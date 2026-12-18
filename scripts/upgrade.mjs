@@ -28,7 +28,7 @@ async function main() {
     say(`已经是最新版本 v${current}。`);
     return;
   }
-  say(`有新版本 v${latest}。更新内容见 https://github.com/Yang1999222/shipment-status/releases/tag/v${latest}`);
+  say(`有新版本 v${latest}。更新内容见 https://github.com/Yang1999222/shipment-board/releases/tag/v${latest}`);
   if (args.has("--check")) return;
   say("升级时：第一次启动会先把数据自动备份一份，再更新数据库；不满意可以运行「回到上个版本」。");
   if (!(await confirm(`升级到 v${latest}？`, args.has("--yes")))) {
