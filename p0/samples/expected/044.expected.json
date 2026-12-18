@@ -1,0 +1,20 @@
+{
+  "id": "044",
+  "scenario": "iherb_shipped",
+  "classification": "shipment",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "iHerb",
+    "orderNo": "8000090187",
+    "mergeKey": "iHerb｜8000090187",
+    "carrier": "顺丰快递",
+    "trackingNo": null,
+    "statusHint": "运输中"
+  },
+  "review": null,
+  "tasks": []
+}

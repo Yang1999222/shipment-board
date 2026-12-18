@@ -1,0 +1,16 @@
+{
+  "id": "027",
+  "scenario": "ambiguous_duplicate_orders",
+  "tags": [
+    "match",
+    "ambiguous",
+    "review"
+  ],
+  "source": "gmail",
+  "externalId": "syn-027-ambiguous_duplicate_orders",
+  "receivedAt": "2026-10-28T10:00:00+08:00",
+  "subject": "订单更新｜Amazon.co.jp｜250-9002002-2002002",
+  "from": "auto-confirm@amazon.co.jp",
+  "bodyText": "注文番号: 250-9002002-2002002\n状态: 运输中",
+  "desensitized": true
+}

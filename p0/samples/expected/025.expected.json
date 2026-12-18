@@ -1,0 +1,31 @@
+{
+  "id": "025",
+  "scenario": "cmb_daily_digest",
+  "classification": "payment",
+  "action": "noop_or_payment_ledger",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "platform": null,
+    "orderNo": null,
+    "payments": [
+      {
+        "merchant": "MYUS.COM",
+        "amount": 47.89,
+        "currency": "USD"
+      },
+      {
+        "merchant": "唯品会",
+        "amount": -1548,
+        "currency": "CNY"
+      }
+    ]
+  },
+  "review": {
+    "reason": "payment_digest",
+    "note": "银行摘要不自动合并物流订单；可后续对账进核实"
+  },
+  "tasks": []
+}

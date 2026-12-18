@@ -1,0 +1,22 @@
+{
+  "id": "015",
+  "scenario": "myus_shipped",
+  "classification": "shipment",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "MyUS",
+    "orderNo": "SH-9005716",
+    "mergeKey": "MyUS｜SH-9005716",
+    "carrier": "DHL",
+    "trackingNo": "2769001941",
+    "currency": "USD",
+    "amount": 183.6,
+    "statusHint": "运输中"
+  },
+  "review": null,
+  "tasks": []
+}

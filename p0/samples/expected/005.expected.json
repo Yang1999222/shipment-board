@@ -1,0 +1,23 @@
+{
+  "id": "005",
+  "scenario": "amzjp_split_ship_4",
+  "classification": "shipment",
+  "action": "link_package",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "carrier": "ECMS",
+    "trackingNo": "ESECMJ1090001004",
+    "packageIndex": 4,
+    "packageTotal": 4,
+    "statusHint": "运输中"
+  },
+  "review": null,
+  "tasks": [],
+  "orderStatusAfter": "运输中"
+}

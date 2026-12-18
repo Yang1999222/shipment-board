@@ -1,0 +1,20 @@
+{
+  "id": "039",
+  "scenario": "amzus_delivered",
+  "classification": "tracking",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.com",
+    "orderNo": "112-9007007-7007007",
+    "mergeKey": "Amazon.com｜112-9007007-7007007",
+    "carrier": "UPS",
+    "trackingNo": "1Z999CC30123456789",
+    "statusHint": "已签收"
+  },
+  "review": null,
+  "tasks": []
+}

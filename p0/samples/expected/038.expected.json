@@ -1,0 +1,20 @@
+{
+  "id": "038",
+  "scenario": "amzjp_ship_single",
+  "classification": "shipment",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9006006-6006006",
+    "mergeKey": "Amazon.co.jp｜250-9006006-6006006",
+    "carrier": "ECMS",
+    "trackingNo": "ESECMJ1090006001",
+    "statusHint": "运输中"
+  },
+  "review": null,
+  "tasks": []
+}

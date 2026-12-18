@@ -1,0 +1,23 @@
+{
+  "id": "020",
+  "scenario": "target_cancel",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Target",
+    "orderNo": "102009900799318",
+    "mergeKey": "Target｜102009900799318",
+    "statusHint": "已取消",
+    "items": null,
+    "amount": null
+  },
+  "review": {
+    "reason": "extract_incomplete",
+    "note": "商品名/金额缺失 → 可建单但进核实提示"
+  },
+  "tasks": []
+}

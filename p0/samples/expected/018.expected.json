@@ -1,0 +1,27 @@
+{
+  "id": "018",
+  "scenario": "amzus_shipped_no_order_in_body",
+  "classification": "shipment",
+  "action": "review",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "platform": "Amazon.com",
+    "orderNo": null,
+    "carrier": "UPS",
+    "trackingNo": "1Z999AA10123456784"
+  },
+  "review": {
+    "reason": "missing_keys",
+    "note": "主题无订单号，正文无订单号 → 核实队列"
+  },
+  "tasks": [
+    {
+      "type": "review",
+      "title": "确认发货邮件关联订单",
+      "source": "rule"
+    }
+  ]
+}

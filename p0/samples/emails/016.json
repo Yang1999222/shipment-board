@@ -1,0 +1,16 @@
+{
+  "id": "016",
+  "scenario": "myus_delivered",
+  "tags": [
+    "myus",
+    "tracking",
+    "delivered"
+  ],
+  "source": "gmail",
+  "externalId": "syn-016-myus_delivered",
+  "receivedAt": "2026-10-17T10:00:00+08:00",
+  "subject": "DHL Delivered 2769001941",
+  "from": "noreply@dhl.example",
+  "bodyText": "Tracking 2769001941 delivered at destination hub.\nReference SH-9005716.",
+  "desensitized": true
+}

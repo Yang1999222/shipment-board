@@ -1,0 +1,16 @@
+{
+  "id": "024",
+  "scenario": "apple_digital",
+  "tags": [
+    "apple",
+    "digital",
+    "non_physical"
+  ],
+  "source": "gmail",
+  "externalId": "syn-024-apple_digital",
+  "receivedAt": "2026-10-25T10:00:00+08:00",
+  "subject": "Your Apple Gift Card order W1849006261",
+  "from": "order_status@apple.example",
+  "bodyText": "Order W1849006261 — Items to Be Emailed. No physical shipment.",
+  "desensitized": true
+}

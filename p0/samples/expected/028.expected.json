@@ -1,0 +1,21 @@
+{
+  "id": "028",
+  "scenario": "multi_account_merge_key",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.com",
+    "orderNo": "112-9003003-3003003",
+    "accountKey": "buyer-b",
+    "mergeKey": "Amazon.com｜112-9003003-3003003｜buyer-b",
+    "currency": "USD",
+    "amount": 59,
+    "statusHint": "待发货"
+  },
+  "review": null,
+  "tasks": []
+}

@@ -1,0 +1,16 @@
+{
+  "id": "030",
+  "scenario": "hume_overdue_watch",
+  "tags": [
+    "hume",
+    "anomaly",
+    "deadline"
+  ],
+  "source": "gmail",
+  "externalId": "syn-030-hume_overdue_watch",
+  "receivedAt": "2026-10-03T10:00:00+08:00",
+  "subject": "Delivery window passed｜SHHUME#1000001",
+  "from": "orders@hume.example",
+  "bodyText": "Order SHHUME#1000001 expected by 2026-10-31 but no delivery confirmation yet.",
+  "desensitized": true
+}

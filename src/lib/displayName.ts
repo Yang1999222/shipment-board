@@ -1,0 +1,38 @@
+/** Reject email-body fragments wrongly captured as product titles. */
+export function isPlausibleItemName(name: string): boolean {
+  const n = name.trim();
+  // Amazon JP / long marketplace titles can exceed 200 chars
+  if (n.length < 2 || n.length > 320) return false;
+  if (/^[，。,.、；;!！?？\s]/.test(n)) return false;
+  // Mid-sentence Chinese fragments (parser cut the real subject).
+  if (/^(后|因此|所以|另外|此外|在这种情况下)[，,]/.test(n)) return false;
+  if (
+    /拒收包裹|退回仓库|退款金额|欢迎随时联系|如有其他问题|个人原因退货|更改付款方式|合作伙伴积分|不足以支付该订单/.test(
+      n,
+    )
+  ) {
+    return false;
+  }
+  // Common Amazon notification subjects mistaken for item names.
+  if (
+    /^(Did your recent Amazon|Payment declined|Update your payment|Your Amazon\.com order)/i.test(
+      n,
+    )
+  ) {
+    return false;
+  }
+  // Multiple *sentence* terminators → body prose, not a product name.
+  // Ignore mid-token dots (Acme.Net, Wi-Fi 6, 2.5G Ports).
+  const sentenceEnds = n.match(/[。！？!?]|[.]\s+|[.]$/g);
+  if (sentenceEnds && sentenceEnds.length >= 2) return false;
+  return true;
+}
+
+export function sanitizeDisplayName(
+  name: string | null | undefined,
+  fallback: string,
+): string {
+  const raw = (name || "").trim();
+  if (raw && isPlausibleItemName(raw)) return raw;
+  return fallback;
+}

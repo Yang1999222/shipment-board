@@ -1,0 +1,22 @@
+# docker compose up -d   →  http://127.0.0.1:43125
+# 只在本机访问：端口只绑 127.0.0.1。数据和备份放在当前目录的 data/、backups/。
+services:
+  board:
+    build: .
+    image: shipment-status
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # 容器里监听 0.0.0.0，浏览器经 127.0.0.1:43125 访问，Host 白名单照旧只放本机。
+      API_HOST: 0.0.0.0
+      # 宿主机的请求进容器后来自网桥网关（私网地址）而不是 127.0.0.1，没有令牌时
+      # 会被拒绝。下面这项把私网来源当本机，前提是端口只绑在 127.0.0.1（见 ports）。
+      # 改成对外开放端口时必须去掉它，并配置 BOARD_API_TOKEN。
+      API_TRUST_CONTAINER_NETWORK: "1"
+    ports:
+      - "127.0.0.1:43125:43125"
+    volumes:
+      - ./data:/app/data
+      - ./backups:/app/backups

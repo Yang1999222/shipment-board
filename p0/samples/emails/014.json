@@ -1,0 +1,16 @@
+{
+  "id": "014",
+  "scenario": "buyship_outbound",
+  "tags": [
+    "buyship",
+    "consolidation",
+    "outbound"
+  ],
+  "source": "gmail",
+  "externalId": "syn-014-buyship_outbound",
+  "receivedAt": "2026-10-15T10:00:00+08:00",
+  "subject": "转运货件已打包待出库｜CN-90077",
+  "from": "notify@buyandship.example",
+  "bodyText": "集运单 CN-90077\n入库包裹: TBA9001002001, TBA9001002002\n出库快递: EMS\n出库运单: EX000900001HK\n费用: CNY 85",
+  "desensitized": true
+}

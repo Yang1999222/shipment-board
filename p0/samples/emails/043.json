@@ -1,0 +1,14 @@
+{
+  "id": "043",
+  "scenario": "sf_in_transit",
+  "tags": [
+    "tracking"
+  ],
+  "source": "gmail",
+  "externalId": "syn-043-sf_in_transit",
+  "receivedAt": "2026-10-16T10:00:00+08:00",
+  "subject": "顺丰运单 SF0200919006933 运输中",
+  "from": "noreply@synthetic.example",
+  "bodyText": "运单 SF0200919006933 正在派送途中。订单 SHHUME#1000001",
+  "desensitized": true
+}

@@ -1,0 +1,16 @@
+{
+  "id": "025",
+  "scenario": "cmb_daily_digest",
+  "tags": [
+    "bank",
+    "payment",
+    "non_logistics"
+  ],
+  "source": "gmail",
+  "externalId": "syn-025-cmb_daily_digest",
+  "receivedAt": "2026-10-26T10:00:00+08:00",
+  "subject": "每日信用管家",
+  "from": "credit@cmb.example",
+  "bodyText": "消费明细日期 2026/10/31；USD 47.89 消费 MYUS.COM\nCNY -1548.00 退货 唯品会",
+  "desensitized": true
+}

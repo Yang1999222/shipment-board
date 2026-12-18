@@ -1,0 +1,20 @@
+{
+  "id": "040",
+  "scenario": "vip_shipped",
+  "classification": "shipment",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "唯品会",
+    "orderNo": "26109002002888",
+    "mergeKey": "唯品会｜26109002002888",
+    "carrier": "圆通",
+    "trackingNo": "YT9000000001",
+    "statusHint": "运输中"
+  },
+  "review": null,
+  "tasks": []
+}

@@ -1,0 +1,29 @@
+{
+  "id": "006",
+  "scenario": "amzjp_customs_action",
+  "classification": "action_required",
+  "action": "create_task",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "carrier": "ECMS",
+    "trackingNo": "ESECMJ1090001001",
+    "anomalyFlags": [
+      "customs_docs_required"
+    ]
+  },
+  "review": null,
+  "tasks": [
+    {
+      "type": "customs",
+      "title": "提交清关资料",
+      "dueInDays": 7,
+      "source": "rule"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "008",
+  "scenario": "duplicate_same_external_id",
+  "tags": [
+    "dedupe",
+    "repeat"
+  ],
+  "source": "gmail",
+  "externalId": "syn-001-amzjp_order",
+  "receivedAt": "2026-10-09T10:00:00+08:00",
+  "subject": "Amazon.co.jp ご注文の確認（注文番号 250-9001001-1001001）",
+  "from": "auto-confirm@amazon.co.jp",
+  "bodyText": "注文番号: 250-9001001-1001001\n商品: Acme Fit Band ×4\n合計: JPY 44000",
+  "desensitized": true
+}

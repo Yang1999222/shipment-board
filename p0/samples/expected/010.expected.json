@@ -1,0 +1,23 @@
+{
+  "id": "010",
+  "scenario": "newer_event_applies",
+  "classification": "tracking",
+  "action": "update_events",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "event": {
+      "occurredAt": "2026-11-02T15:30:00+08:00",
+      "summary": "派送中"
+    },
+    "currentProgressOccurredAt": "2026-11-01T09:00:00+08:00",
+    "shouldUpdateLatestProgress": true
+  },
+  "review": null,
+  "tasks": []
+}

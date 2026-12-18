@@ -1,0 +1,429 @@
+/**
+ * §5.1 transport legs — independent segments under a physical package.
+ */
+import { currentActor } from "../identity.ts";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import type { PackageStage } from "../../src/domain/types.ts";
+import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
+import type { AppDb } from "../db/client.ts";
+import {
+  auditLogs,
+  orderPackages,
+  packageLegs,
+  packages,
+} from "../db/schema.ts";
+
+const STAGES: PackageStage[] = [
+  "pending_ship",
+  "in_transit",
+  "awaiting_pickup",
+  "at_warehouse",
+  "delivered",
+  "cancelled",
+  "unknown",
+];
+
+function asStage(raw?: string | null): PackageStage {
+  if (raw && (STAGES as string[]).includes(raw)) return raw as PackageStage;
+  return "pending_ship";
+}
+
+export async function listPackageLegs(db: AppDb, packageId: string) {
+  return db
+    .select()
+    .from(packageLegs)
+    .where(eq(packageLegs.packageId, packageId))
+    .orderBy(asc(packageLegs.seq));
+}
+
+type PackageLegRow = typeof packageLegs.$inferSelect;
+
+export async function getOpenPackageLeg(db: AppDb, packageId: string) {
+  const [open] = await db
+    .select()
+    .from(packageLegs)
+    .where(
+      and(eq(packageLegs.packageId, packageId), isNull(packageLegs.closedAt)),
+    )
+    .orderBy(desc(packageLegs.seq))
+    .limit(1);
+  return open || null;
+}
+
+/** Ensure at least one leg exists (mirrors package row). */
+export async function ensurePackageLeg(db: AppDb, packageId: string) {
+  const existing = await listPackageLegs(db, packageId);
+  if (existing.length) {
+    return (
+      existing.find((l) => !l.closedAt) || existing[existing.length - 1]!
+    );
+  }
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  if (!pkg) return null;
+  const [leg] = await db
+    .insert(packageLegs)
+    .values({
+      packageId,
+      seq: 1,
+      carrier: pkg.carrier,
+      trackingNo: pkg.trackingNo,
+      carrierTrackingKey: pkg.carrierTrackingKey,
+      stage: asStage(pkg.stage),
+      latestSummary: pkg.latestSummary,
+    })
+    .returning();
+  return leg!;
+}
+
+/**
+ * Mirror package-level stage/carrier/summary onto the open leg.
+ * Closing rules: delivered/cancelled always close; at_warehouse closes the
+ * segment (T07) so a later forwarder leg can open without rewriting history.
+ */
+export async function mirrorPackageOntoOpenLeg(
+  db: AppDb,
+  packageId: string,
+  patch: {
+    stage?: string | null;
+    carrier?: string | null;
+    trackingNo?: string | null;
+    carrierTrackingKey?: string | null;
+    latestSummary?: string | null;
+  },
+) {
+  let open: PackageLegRow | null = await getOpenPackageLeg(db, packageId);
+  if (!open) {
+    open = await ensurePackageLeg(db, packageId);
+  }
+  if (!open) return null;
+
+  const nextStage = patch.stage != null ? asStage(patch.stage) : asStage(open.stage);
+  const closeSegment =
+    nextStage === "delivered" ||
+    nextStage === "cancelled" ||
+    nextStage === "at_warehouse";
+
+  const [fresh] = await db
+    .update(packageLegs)
+    .set({
+      stage: nextStage,
+      carrier: patch.carrier !== undefined ? patch.carrier : open.carrier,
+      trackingNo:
+        patch.trackingNo !== undefined ? patch.trackingNo : open.trackingNo,
+      carrierTrackingKey:
+        patch.carrierTrackingKey !== undefined
+          ? patch.carrierTrackingKey
+          : open.carrierTrackingKey,
+      latestSummary:
+        patch.latestSummary !== undefined
+          ? patch.latestSummary
+          : open.latestSummary,
+      // Terminal / warehouse closes the segment; other stages reopen if needed (T10 undo).
+      closedAt: closeSegment ? open.closedAt || new Date() : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(packageLegs.id, open.id))
+    .returning();
+  return fresh!;
+}
+
+/** Open a new transport leg (e.g. warehouse → final mile) and mirror onto package. */
+export async function openPackageLeg(
+  db: AppDb,
+  packageId: string,
+  input: {
+    carrier?: string;
+    trackingNo?: string;
+    stage?: string;
+    origin?: string;
+    destination?: string;
+    latestSummary?: string;
+    actor?: string;
+  },
+) {
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  if (!pkg) {
+    return { ok: false as const, message: "包裹不存在" };
+  }
+
+  await ensurePackageLeg(db, packageId);
+  const open = await getOpenPackageLeg(db, packageId);
+  // v2.58.0 记下上一段原来是不是开着的（删掉后续段时照原样恢复）
+  const prev = open ?? (await listPackageLegs(db, packageId)).at(-1) ?? null;
+  const prevClosedAt = prev?.closedAt ? prev.closedAt.toISOString() : null;
+  if (open) {
+    await db
+      .update(packageLegs)
+      .set({
+        closedAt: open.closedAt || new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(packageLegs.id, open.id));
+  }
+
+  const [{ maxSeq }] = await db
+    .select({ maxSeq: sql<number>`coalesce(max(${packageLegs.seq}), 0)` })
+    .from(packageLegs)
+    .where(eq(packageLegs.packageId, packageId));
+
+  const stage = asStage(input.stage || "in_transit");
+  const carrierTrackingKey = buildTrackingKey(
+    input.carrier,
+    input.trackingNo,
+  );
+  const [leg] = await db
+    .insert(packageLegs)
+    .values({
+      packageId,
+      seq: Number(maxSeq) + 1,
+      carrier: input.carrier || null,
+      trackingNo: input.trackingNo || null,
+      carrierTrackingKey: carrierTrackingKey ?? null,
+      stage,
+      origin: input.origin || null,
+      destination: input.destination || null,
+      latestSummary: input.latestSummary || "新运输段",
+    })
+    .returning();
+
+  await db
+    .update(packages)
+    .set({
+      carrier: input.carrier ?? pkg.carrier,
+      trackingNo: input.trackingNo ?? pkg.trackingNo,
+      carrierTrackingKey:
+        carrierTrackingKey ?? pkg.carrierTrackingKey,
+      stage,
+      latestSummary: input.latestSummary || "新运输段",
+      updatedAt: new Date(),
+    })
+    .where(eq(packages.id, packageId));
+
+  await db.insert(auditLogs).values({
+    actor: input.actor || currentActor(),
+    action: "package.leg_open",
+    objectType: "package",
+    objectId: packageId,
+    summary: `开启运输段 #${leg!.seq}`,
+    diff: {
+      legId: leg!.id,
+      seq: leg!.seq,
+      carrier: input.carrier,
+      trackingNo: input.trackingNo,
+      stage,
+      prevLegId: prev?.id ?? null,
+      prevClosedAt,
+    },
+  });
+
+  const linked = await db
+    .select()
+    .from(orderPackages)
+    .where(eq(orderPackages.packageId, packageId));
+  const { refreshOrderStatus } = await import("./orders.ts");
+  for (const link of linked) {
+    await refreshOrderStatus(db, link.orderId);
+  }
+
+  return { ok: true as const, leg: leg! };
+}
+
+/**
+ * Manually set / fill the package's current tracking number onto the open leg.
+ * Prefer this over openPackageLeg when the first waybill is still missing.
+ */
+export async function setPackageTracking(
+  db: AppDb,
+  packageId: string,
+  input: {
+    trackingNo: string;
+    carrier?: string;
+    stage?: string;
+    actor?: string;
+  },
+) {
+  const trackingNo = String(input.trackingNo || "")
+    .trim()
+    .replace(/\s+/g, "")
+    .toUpperCase();
+  if (!trackingNo) {
+    return { ok: false as const, message: "运单号不能为空" };
+  }
+
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  if (!pkg) {
+    return { ok: false as const, message: "包裹不存在" };
+  }
+
+  const carrierRaw =
+    input.carrier !== undefined
+      ? String(input.carrier || "").trim()
+      : String(pkg.carrier || "").trim();
+  const carrier = carrierRaw || null;
+  const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
+  const stage =
+    input.stage != null
+      ? asStage(input.stage)
+      : asStage(pkg.stage || "in_transit");
+  const hadTracking = Boolean(String(pkg.trackingNo || "").trim());
+  const summary = hadTracking
+    ? `运单号已更新为 ${trackingNo}`
+    : `已补全运单号 ${trackingNo}`;
+
+  await db
+    .update(packages)
+    .set({
+      trackingNo,
+      carrier,
+      carrierTrackingKey: carrierTrackingKey ?? null,
+      stage: stage === "pending_ship" && !hadTracking ? "in_transit" : stage,
+      latestSummary: summary,
+      updatedAt: new Date(),
+    })
+    .where(eq(packages.id, packageId));
+
+  const nextStage =
+    stage === "pending_ship" && !hadTracking ? "in_transit" : stage;
+
+  await mirrorPackageOntoOpenLeg(db, packageId, {
+    trackingNo,
+    carrier,
+    carrierTrackingKey: carrierTrackingKey ?? null,
+    stage: nextStage,
+    latestSummary: summary,
+  });
+
+  await db.insert(auditLogs).values({
+    actor: input.actor || currentActor(),
+    action: "package.tracking_set",
+    objectType: "package",
+    objectId: packageId,
+    summary,
+    diff: {
+      fromTrackingNo: pkg.trackingNo,
+      toTrackingNo: trackingNo,
+      fromCarrier: pkg.carrier,
+      toCarrier: carrier,
+      stage: nextStage,
+    },
+  });
+
+  const linked = await db
+    .select()
+    .from(orderPackages)
+    .where(eq(orderPackages.packageId, packageId));
+  const { refreshOrderStatus } = await import("./orders.ts");
+  for (const link of linked) {
+    await refreshOrderStatus(db, link.orderId);
+  }
+
+  const [fresh] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+
+  return {
+    ok: true as const,
+    package: fresh!,
+    message: summary,
+  };
+}
+
+// ── v2.58.0 手动加入后续转运单 ─────────────────────────────────────────
+
+/** 单号：去空格、转大写（和 setPackageTracking 一样） */
+export function normalizeTrackingNo(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .replace(/\s+/g, "")
+    .toUpperCase();
+}
+
+/**
+ * 运单详情「＋ 添加后续单号」：转运商回传的国内单号 / 下一段转运单。
+ * 开一段新的运输段（上一段关掉），包裹的当前单号换成新单号，之后自动查件跟着新单号走；旧单号留在前一段。
+ */
+export async function addFollowupLeg(
+  db: AppDb,
+  packageId: string,
+  input: { carrier?: unknown; trackingNo?: unknown; actor?: string },
+) {
+  const trackingNo = normalizeTrackingNo(input.trackingNo);
+  const carrier = String(input.carrier ?? "").trim().slice(0, 60);
+  if (!trackingNo) return { ok: false as const, status: 400, message: "单号不能为空" };
+  if (trackingNo.length > 64 || !/^[A-Z0-9-]+$/.test(trackingNo)) {
+    return { ok: false as const, status: 400, message: "单号只能是字母、数字和短横线，最多 64 位" };
+  }
+  const [pkg] = await db.select({ id: packages.id }).from(packages).where(eq(packages.id, packageId));
+  if (!pkg) return { ok: false as const, status: 404, message: "包裹不存在" };
+  await ensurePackageLeg(db, packageId);
+  const legs = await listPackageLegs(db, packageId);
+  const dup = legs.find((l) => normalizeTrackingNo(l.trackingNo) === trackingNo);
+  if (dup) return { ok: false as const, status: 409, message: `这个单号已经在第 ${dup.seq} 段了` };
+  const r = await openPackageLeg(db, packageId, {
+    carrier: carrier || undefined,
+    trackingNo,
+    stage: "in_transit",
+    latestSummary: `手动加入后续单号 ${trackingNo}`,
+    actor: input.actor,
+  });
+  if (!r.ok) return { ok: false as const, status: 400, message: r.message };
+  return { ok: true as const, leg: r.leg };
+}
+
+/**
+ * 删掉最后一段（填错了）：只能删第 2 段以后的最后一段；上一段照加之前的样子恢复（原来开着就重新打开），
+ * 包裹的单号、承运商、阶段换回上一段的。
+ */
+export async function removeLastPackageLeg(db: AppDb, packageId: string, legId: string, actor?: string) {
+  const legs = await listPackageLegs(db, packageId);
+  const last = legs.at(-1);
+  if (!last || last.id !== legId) return { ok: false as const, status: 409, message: "只能删除最后一段" };
+  if (legs.length < 2) return { ok: false as const, status: 409, message: "第一段不能删除" };
+  const prev = legs.at(-2)!;
+  const [opened] = await db
+    .select({ diff: auditLogs.diff })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.action, "package.leg_open"), eq(auditLogs.objectId, packageId), sql`${auditLogs.diff}->>'legId' = ${legId}`))
+    .limit(1);
+  const diff = (opened?.diff ?? {}) as { prevLegId?: string | null; prevClosedAt?: string | null };
+  // 没有记录（旧版本开的段）时按「上一段原来开着」处理
+  const reopen = diff.prevLegId === prev.id ? !diff.prevClosedAt : true;
+  await db.delete(packageLegs).where(eq(packageLegs.id, legId));
+  await db
+    .update(packageLegs)
+    .set({ closedAt: reopen ? null : prev.closedAt, updatedAt: new Date() })
+    .where(eq(packageLegs.id, prev.id));
+  await db
+    .update(packages)
+    .set({
+      carrier: prev.carrier,
+      trackingNo: prev.trackingNo,
+      carrierTrackingKey: prev.carrierTrackingKey,
+      stage: asStage(prev.stage),
+      latestSummary: prev.latestSummary,
+      updatedAt: new Date(),
+    })
+    .where(eq(packages.id, packageId));
+  await db.insert(auditLogs).values({
+    actor: actor || currentActor(),
+    action: "package.leg_remove",
+    objectType: "package",
+    objectId: packageId,
+    summary: `删除运输段 #${last.seq}（${last.trackingNo || "无单号"}）`,
+    diff: { legId, seq: last.seq, carrier: last.carrier, trackingNo: last.trackingNo, restoredTrackingNo: prev.trackingNo, reopened: reopen },
+  });
+  const linked = await db.select().from(orderPackages).where(eq(orderPackages.packageId, packageId));
+  const { refreshOrderStatus } = await import("./orders.ts");
+  for (const link of linked) await refreshOrderStatus(db, link.orderId);
+  return { ok: true as const, restoredTrackingNo: prev.trackingNo };
+}

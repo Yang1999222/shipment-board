@@ -1,0 +1,151 @@
+/**
+ * v2.6.0 设置 → 版本更新: check and upgrade from the page with a fake git, so
+ * nothing is fetched or checked out for real.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { PGlite } from "@electric-sql/pglite";
+import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
+import { applyMigrations } from "../../server/db/migrate.ts";
+import { dispatch } from "../../server/http/router.ts";
+import { ROUTES } from "../../server/routes/index.ts";
+import { UPGRADE_EXIT_CODE, setShutdownHandler } from "../../server/lifecycle.ts";
+import { appVersion } from "../../server/services/about.ts";
+import { notesBetween, releaseVersions, setGitRunnerForTests } from "../../server/services/selfUpdate.ts";
+
+async function call(db: AppDb, method: string, path: string, body?: unknown) {
+  let text = "";
+  const res = {
+    statusCode: 0,
+    headersSent: false,
+    writableEnded: false,
+    req: { headers: {} },
+    setHeader() {},
+    end(data?: string) {
+      text = String(data || "");
+      res.headersSent = true;
+      res.writableEnded = true;
+    },
+  };
+  const url = new URL(`http://127.0.0.1${path}`);
+  const req = {
+    method,
+    headers: { "content-type": "application/json" },
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.from(JSON.stringify(body ?? {}));
+    },
+    on() {
+      return req;
+    },
+  };
+  await dispatch(ROUTES, { req: req as unknown as IncomingMessage, res: res as unknown as ServerResponse, url, path: url.pathname, db });
+  return { status: res.statusCode, json: JSON.parse(text) };
+}
+
+const bump = (v: string, i: number) => {
+  const p = v.split(".").map(Number);
+  p[i]! += 1;
+  for (let k = i + 1; k < 3; k++) p[k] = 0;
+  return p.join(".");
+};
+
+describe("self update", () => {
+  const current = appVersion();
+  const next = bump(current, 1);
+  let db: AppDb;
+  let client: PGlite;
+  let calls: string[][] = [];
+  let state = { dirty: "", branch: "HEAD", fetchOk: true };
+
+  beforeAll(async () => {
+    const mem = await createMemoryDb();
+    db = mem.db;
+    client = mem.client;
+    await applyMigrations(db);
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await client.close();
+  });
+  beforeEach(() => {
+    calls = [];
+    state = { dirty: "", branch: "HEAD", fetchOk: true };
+    setGitRunnerForTests(async (args) => {
+      calls.push(args);
+      const [cmd] = args;
+      if (cmd === "status") return { ok: true, out: state.dirty, err: "" };
+      if (cmd === "rev-parse" && args[1] === "--abbrev-ref") return { ok: true, out: state.branch, err: "" };
+      if (cmd === "fetch") return { ok: state.fetchOk, out: "", err: state.fetchOk ? "" : "network" };
+      if (cmd === "tag") return { ok: true, out: [`v${current}`, `v${next}`, "v1.0.0", "nightly"].join("\n"), err: "" };
+      if (cmd === "show") {
+        return {
+          ok: true,
+          out: `# 变更记录\n\n## v${next} · 2026-12-11 · 分支 \`x\`（#50）\n\n### 50. 设置里能更新版本\n\n## v${current} · 2026-12-10 · 分支 \`y\`（#49）\n\n### 49. 旧的\n`,
+          err: "",
+        };
+      }
+      return { ok: true, out: "", err: "" };
+    });
+  });
+
+  it("parses tags and changelog headings", () => {
+    expect(releaseVersions("v2.10.0\nv2.9.1\nfoo\nv2.9.10\n")).toEqual(["2.10.0", "2.9.10", "2.9.1"]);
+    expect(
+      notesBetween("## v2.6.0 · 2026-12-11 · 分支 a\n\n### 50. 新功能\n\n## v2.5.0 · 2026-12-10\n### 49. 旧", "2.5.0"),
+    ).toEqual([{ version: "2.6.0", date: "2026-12-11", title: "新功能" }]);
+  });
+
+  it("finds the newer release with its notes; not offered when not started by the launcher", async () => {
+    vi.stubEnv("BOARD_SUPERVISED", "");
+    const r = await call(db, "GET", "/api/settings/update?check=1");
+    expect(r.json.update).toMatchObject({ current, latest: next, available: true, canUpgrade: false, error: null });
+    expect(r.json.update.notes).toEqual([{ version: next, date: "2026-12-11", title: "设置里能更新版本" }]);
+    expect(r.json.update.blockers.join()).toContain("升级看板.bat");
+    expect(calls.some((c) => c[0] === "fetch")).toBe(true);
+    // the settings payload carries the last result without going online
+    calls = [];
+    expect((await call(db, "GET", "/api/settings")).json.update.latest).toBe(next);
+    expect(calls).toEqual([]);
+
+    const refused = await call(db, "POST", "/api/settings/update", { version: next });
+    expect(refused.status).toBe(400);
+    expect(calls.some((c) => c[0] === "checkout")).toBe(false);
+  });
+
+  it("refuses with edited files or on a development branch, and reports a network failure", async () => {
+    vi.stubEnv("BOARD_SUPERVISED", "1");
+    setShutdownHandler(() => {});
+    state.dirty = " M src/App.tsx";
+    state.branch = "feature/x";
+    state.fetchOk = false;
+    const r = await call(db, "GET", "/api/settings/update?check=1");
+    expect(r.json.update.canUpgrade).toBe(false);
+    expect(r.json.update.blockers.join()).toMatch(/改过的文件.*开发分支/);
+    expect(r.json.update.error).toContain("GitHub");
+    expect((await call(db, "POST", "/api/settings/update", { version: next })).json.code).toBe("blocked");
+  });
+
+  it("switches the code and exits for the launcher to upgrade", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubEnv("BOARD_SUPERVISED", "1");
+      const exits: number[] = [];
+      setShutdownHandler((_reason, code) => {
+        exits.push(code);
+      });
+      expect((await call(db, "POST", "/api/settings/update", { version: current })).json.code).toBe("not_available");
+      expect((await call(db, "POST", "/api/settings/update", { version: "9.9.9" })).json.code).toBe("not_available");
+
+      const r = await call(db, "POST", "/api/settings/update", { version: `v${next}` });
+      expect(r.status).toBe(200);
+      expect(r.json).toMatchObject({ ok: true, from: current, to: next, restarting: true });
+      expect(calls).toContainEqual(["checkout", "--quiet", `v${next}`]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(exits).toEqual([UPGRADE_EXIT_CODE]);
+      // a second click while restarting is refused
+      expect((await call(db, "POST", "/api/settings/update", { version: next })).status).toBe(409);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

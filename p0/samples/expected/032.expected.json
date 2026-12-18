@@ -1,0 +1,19 @@
+{
+  "id": "032",
+  "scenario": "amzjp_tax_refund",
+  "classification": "payment",
+  "action": "append_event_only",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "preserveStatus": true,
+    "statusHint": null
+  },
+  "review": null,
+  "tasks": []
+}

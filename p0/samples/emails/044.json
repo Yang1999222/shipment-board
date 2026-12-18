@@ -1,0 +1,15 @@
+{
+  "id": "044",
+  "scenario": "iherb_shipped",
+  "tags": [
+    "iherb",
+    "shipment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-044-iherb_shipped",
+  "receivedAt": "2026-10-17T10:00:00+08:00",
+  "subject": "订单更新 #8000090187",
+  "from": "noreply@synthetic.example",
+  "bodyText": "订单 #8000090187 已发货，顺丰快递。",
+  "desensitized": true
+}

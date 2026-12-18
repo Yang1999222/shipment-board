@@ -1,0 +1,22 @@
+{
+  "id": "007",
+  "scenario": "amzjp_partial_delivered",
+  "classification": "tracking",
+  "action": "update_events",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "deliveredTrackingNos": [
+      "ESECMJ1090001001",
+      "ESECMJ1090001002"
+    ]
+  },
+  "review": null,
+  "orderStatusAfter": "部分签收",
+  "tasks": []
+}

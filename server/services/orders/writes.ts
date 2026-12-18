@@ -1,0 +1,671 @@
+/** orders · writes (split from server/services/orders.ts). */
+import { parseOrderedAt } from "../../../src/domain/orderInput.ts";
+import { currentActor } from "../../identity.ts";
+import { preferFullerProductName } from "../../../src/domain/extract.ts";
+import { lockFields, mergeFieldsWithLocks, unlockFields } from "../../../src/domain/fields.ts";
+import type { FieldLocks } from "../../../src/domain/fields.ts";
+import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
+import { mapOrderStatusToStage } from "../../../src/domain/status.ts";
+import type { PackageStage } from "../../../src/domain/types.ts";
+import type { AppDb } from "../../db/client.ts";
+import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
+import { enqueueNotionMirrorJob } from "../syncJobs.ts";
+import { eq } from "drizzle-orm";
+import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
+import { refreshOrderStatus } from "./lifecycle.ts";
+import { linkPackage } from "./packageOps.ts";
+import { getOrder } from "./queries.ts";
+
+const LOCKABLE_ORDER_FIELDS = [
+  "notes",
+  "amount",
+  "currency",
+  "expectedDeliveryDate",
+  "latestSummary",
+  "platform",
+  "orderNo",
+  // v2.5.0: edited on the detail page
+  "orderedAt",
+  "itemName",
+] as const;
+
+export function asFieldLocks(value: unknown): FieldLocks {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: FieldLocks = {};
+  for (const [key, meta] of Object.entries(value as Record<string, unknown>)) {
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) continue;
+    const m = meta as Record<string, unknown>;
+    if (m.locked !== true) continue;
+    out[key] = {
+      locked: true,
+      lockedAt: String(m.lockedAt || ""),
+      lockedBy: String(m.lockedBy || currentActor()),
+      reason: m.reason != null ? String(m.reason) : undefined,
+    };
+  }
+  return out;
+}
+
+export type CreateOrderInput = {
+  platform: string;
+  accountKey?: string;
+  orderNo?: string;
+  orderedAt?: string;
+  currency?: string;
+  amount?: string | number;
+  status?: string;
+  notes?: string;
+  /** User note (备注); kept apart from notes, which mail ingest rewrites. */
+  remark?: string;
+  expectedDeliveryDate?: string;
+  items?: { name: string; quantity?: number; unitPrice?: string | number; sku?: string }[];
+  package?: {
+    carrier?: string;
+    trackingNo?: string;
+    stage?: PackageStage;
+  };
+  actor?: string;
+};
+
+/**
+ * A Date the database can store, or undefined. `new Date("2026-12-10～12-12")`
+ * is an Invalid Date, and drizzle's toISOString() on it threw "Invalid time
+ * value" (v2.4.0); routes reject such text first, this guards other callers.
+ */
+function readableDate(v: unknown): Date | undefined {
+  if (v == null || v === "") return undefined;
+  const d = v instanceof Date ? v : new Date(String(v));
+  if (Number.isFinite(d.getTime())) return d;
+  const iso = parseOrderedAt(String(v));
+  return iso ? new Date(iso) : undefined;
+}
+
+export async function createOrder(db: AppDb, input: CreateOrderInput) {
+  const mergeKey = buildMergeKey({
+    platform: input.platform,
+    orderNo: input.orderNo,
+    accountKey: input.accountKey,
+  });
+
+  if (mergeKey) {
+    const existing = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.mergeKey, mergeKey));
+    if (existing.length === 1) {
+      return {
+        conflict: "duplicate_merge_key" as const,
+        existing: existing[0],
+      };
+    }
+    if (existing.length > 1) {
+      return {
+        conflict: "ambiguous_merge_key" as const,
+        existingIds: existing.map((e) => e.id),
+      };
+    }
+  }
+
+  // T03: business row + mirror intent commit together (no orphan order without job).
+  return db.transaction(async (tx) => {
+    const dbTx = tx as unknown as AppDb;
+    const [order] = await dbTx
+      .insert(orders)
+      .values({
+        platform: input.platform,
+        accountKey: input.accountKey,
+        orderNo: input.orderNo,
+        mergeKey: mergeKey ?? undefined,
+        orderedAt: readableDate(input.orderedAt),
+        currency: input.currency,
+        amount: input.amount !== undefined ? String(input.amount) : undefined,
+        status: input.status || "待发货",
+        notes: input.notes,
+        remark: normalizeRemark(input.remark),
+        expectedDeliveryDate: input.expectedDeliveryDate,
+        systemEta: input.expectedDeliveryDate,
+      })
+      .returning();
+
+    if (input.items?.length) {
+      await dbTx.insert(orderItems).values(
+        input.items.map((it) => ({
+          orderId: order!.id,
+          name: it.name,
+          quantity: it.quantity ?? 1,
+          unitPrice:
+            it.unitPrice !== undefined ? String(it.unitPrice) : undefined,
+          sku: it.sku,
+        })),
+      );
+    }
+
+    let pkg = null;
+    if (input.package?.trackingNo || input.package?.carrier) {
+      const trackingNo = input.package.trackingNo;
+      const carrier = input.package.carrier;
+      const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
+      const [createdPkg] = await dbTx
+        .insert(packages)
+        .values({
+          carrier,
+          trackingNo,
+          carrierTrackingKey: carrierTrackingKey ?? undefined,
+          stage: input.package.stage || "pending_ship",
+        })
+        .returning();
+      pkg = createdPkg;
+      await dbTx.insert(orderPackages).values({
+        orderId: order!.id,
+        packageId: createdPkg!.id,
+        linkSource: "manual",
+      });
+      const { ensurePackageLeg } = await import("../packageLegs.ts");
+      await ensurePackageLeg(dbTx, createdPkg!.id);
+    }
+
+    await dbTx.insert(auditLogs).values({
+      actor: input.actor || currentActor(),
+      action: "order.create",
+      objectType: "order",
+      objectId: order!.id,
+      summary: `创建订单 ${mergeKey || order!.id}`,
+      diff: { input },
+    });
+
+    await refreshOrderStatus(dbTx, order!.id);
+    await enqueueNotionMirrorJob(dbTx, order!.id);
+    const full = await getOrder(dbTx, order!.id);
+    return { conflict: null, order: full, package: pkg };
+  });
+}
+
+function statusToStage(status?: string | null): PackageStage | undefined {
+  return mapOrderStatusToStage(status);
+}
+
+export type MailExtractUpdateInput = {
+  status?: string;
+  notes?: string;
+  currency?: string;
+  amount?: string | number;
+  orderedAt?: string;
+  expectedDeliveryDate?: string;
+  latestSummary?: string;
+  items?: { name: string; quantity?: number }[];
+  package?: {
+    carrier?: string;
+    trackingNo?: string;
+    stage?: PackageStage;
+  };
+  actor?: string;
+  matchReason?: string;
+};
+
+/**
+ * Apply extracted mail onto an existing order (P2-4 update path).
+ * Empty incoming fields do not overwrite; locked human fields are preserved
+ * and conflicting candidates are audited (T11).
+ */
+export async function applyMailExtractUpdate(
+  db: AppDb,
+  orderId: string,
+  input: MailExtractUpdateInput,
+) {
+  const [existing] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.id, orderId));
+  if (!existing) {
+    return { ok: false as const, message: "订单不存在" };
+  }
+
+  const locks = asFieldLocks(existing.fieldLocks);
+  const fullerNotes =
+    preferFullerProductName(existing.notes, input.notes) ||
+    input.notes ||
+    existing.notes ||
+    undefined;
+  const mergeResult = mergeFieldsWithLocks(
+    {
+      status: existing.status,
+      notes: existing.notes,
+      currency: existing.currency,
+      amount: existing.amount,
+      expectedDeliveryDate: existing.expectedDeliveryDate,
+      latestSummary: existing.latestSummary,
+      orderedAt: existing.orderedAt
+        ? existing.orderedAt.toISOString()
+        : undefined,
+    },
+    {
+      status: input.status,
+      notes: fullerNotes,
+      currency: input.currency,
+      amount:
+        input.amount !== undefined && input.amount !== null
+          ? String(input.amount)
+          : undefined,
+      expectedDeliveryDate: input.expectedDeliveryDate,
+      latestSummary: input.latestSummary || fullerNotes,
+      orderedAt: input.orderedAt,
+    },
+    locks,
+  );
+  const merged = mergeResult.merged;
+
+  await db
+    .update(orders)
+    .set({
+      status: (merged.status as string) || existing.status,
+      notes: (merged.notes as string | null) ?? existing.notes,
+      currency: (merged.currency as string | null) ?? existing.currency,
+      amount: (merged.amount as string | null) ?? existing.amount,
+      expectedDeliveryDate:
+        (merged.expectedDeliveryDate as string | null) ??
+        existing.expectedDeliveryDate,
+      // v2.19.0：手动锁定了也记下系统的新日期（恢复系统估算用）。
+      systemEta: input.expectedDeliveryDate || existing.systemEta,
+      latestSummary:
+        (merged.latestSummary as string | null) ?? existing.latestSummary,
+      orderedAt: readableDate(merged.orderedAt) ?? existing.orderedAt,
+      updatedAt: new Date(),
+    })
+    .where(eq(orders.id, orderId));
+
+  if (input.items?.length) {
+    const currentItems = await db
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.orderId, orderId));
+    for (const it of input.items) {
+      const qty = it.quantity ?? 1;
+      const primary = currentItems[0];
+      const fuller =
+        preferFullerProductName(primary?.name, it.name) || it.name;
+      // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
+      if (primary && primary.name !== fuller && !locks.itemName?.locked) {
+        await db
+          .update(orderItems)
+          .set({ name: fuller })
+          .where(eq(orderItems.id, primary.id));
+        primary.name = fuller;
+        continue;
+      }
+      const exists = currentItems.some(
+        (c) => c.name === fuller && c.quantity === qty,
+      );
+      if (exists) continue;
+      await db.insert(orderItems).values({
+        orderId,
+        name: fuller,
+        quantity: qty,
+      });
+    }
+  }
+
+  let linkedPackageId: string | undefined;
+  if (input.package?.trackingNo || input.package?.carrier) {
+    const trackingKey = buildTrackingKey(
+      input.package.carrier,
+      input.package.trackingNo,
+    );
+    const linked = await db
+      .select({ pkg: packages })
+      .from(orderPackages)
+      .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+      .where(eq(orderPackages.orderId, orderId));
+
+    const already = linked.find((l) => {
+      const key =
+        l.pkg.carrierTrackingKey ||
+        buildTrackingKey(l.pkg.carrier, l.pkg.trackingNo);
+      if (trackingKey && key === trackingKey) return true;
+      return (
+        input.package?.trackingNo &&
+        l.pkg.trackingNo === input.package.trackingNo
+      );
+    });
+
+    if (already) {
+      linkedPackageId = already.pkg.id;
+      const stage =
+        input.package.stage || statusToStage(input.status) || undefined;
+      if (stage && stage !== already.pkg.stage) {
+        await db
+          .update(packages)
+          .set({ stage, updatedAt: new Date() })
+          .where(eq(packages.id, already.pkg.id));
+      }
+    } else {
+      const pkg = await linkPackage(db, orderId, {
+        carrier: input.package.carrier,
+        trackingNo: input.package.trackingNo,
+        stage:
+          input.package.stage ||
+          statusToStage(input.status) ||
+          "in_transit",
+        linkSource: "auto",
+      });
+      linkedPackageId = pkg?.id;
+    }
+  }
+
+  await db.insert(auditLogs).values({
+    actor: input.actor || "mail_job",
+    action: "order.mail_update",
+    objectType: "order",
+    objectId: orderId,
+    summary: mergeResult.conflicts.length
+      ? `邮件匹配更新 ${input.matchReason || "update"}（${mergeResult.conflicts.length} 个锁定字段冲突）`
+      : `邮件匹配更新 ${input.matchReason || "update"}`,
+    diff: {
+      input,
+      linkedPackageId,
+      applied: mergeResult.applied,
+      skippedLocked: mergeResult.skippedLocked,
+      conflicts: mergeResult.conflicts,
+    },
+  });
+
+  await refreshOrderStatus(db, orderId);
+  const full = await getOrder(db, orderId);
+  return {
+    ok: true as const,
+    order: full,
+    packageId: linkedPackageId,
+    conflicts: mergeResult.conflicts,
+    skippedLocked: mergeResult.skippedLocked,
+  };
+}
+
+export type PatchOrderFieldsInput = {
+  /** v2.5.0 (detail page 编辑): 平台 / 订单号 also move the merge key. */
+  platform?: string;
+  orderNo?: string | null;
+  /** ISO instant (routes run checkOrderFields first); null clears it. */
+  orderedAt?: string | null;
+  /** Renames the order's first item (adds one when there is none). */
+  itemName?: string;
+  notes?: string | null;
+  amount?: string | number | null;
+  currency?: string | null;
+  expectedDeliveryDate?: string | null;
+  latestSummary?: string | null;
+  /** Fields to unlock (auditable). */
+  unlock?: string[];
+  /** Optimistic concurrency; omit to skip check. */
+  expectedVersion?: number;
+  actor?: string;
+  reason?: string;
+};
+
+/**
+ * Human patch: write values and lock changed fields so auto re-parse cannot overwrite (T11).
+ */
+export async function patchOrderFields(
+  db: AppDb,
+  orderId: string,
+  input: PatchOrderFieldsInput,
+) {
+  const [existing] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.id, orderId));
+  if (!existing) {
+    return { ok: false as const, message: "订单不存在" };
+  }
+  if (
+    input.expectedVersion != null &&
+    existing.rowVersion !== input.expectedVersion
+  ) {
+    return {
+      ok: false as const,
+      conflict: "version_mismatch" as const,
+      message: `版本冲突：当前 ${existing.rowVersion}，提交 ${input.expectedVersion}`,
+      currentVersion: existing.rowVersion,
+    };
+  }
+
+  const actor = input.actor || currentActor();
+  let locks = asFieldLocks(existing.fieldLocks);
+  if (input.unlock?.length) {
+    locks = unlockFields(locks, input.unlock);
+  }
+
+  const patch: Record<string, unknown> = {};
+  const lockedNow: string[] = [];
+  const setNotes = Object.prototype.hasOwnProperty.call(input, "notes");
+  const setAmount = Object.prototype.hasOwnProperty.call(input, "amount");
+  const setCurrency = Object.prototype.hasOwnProperty.call(input, "currency");
+  const setEta = Object.prototype.hasOwnProperty.call(
+    input,
+    "expectedDeliveryDate",
+  );
+  const setSummary = Object.prototype.hasOwnProperty.call(
+    input,
+    "latestSummary",
+  );
+
+  const has = (k: keyof PatchOrderFieldsInput) => Object.prototype.hasOwnProperty.call(input, k);
+  if (has("platform") || has("orderNo")) {
+    const platform = has("platform") ? String(input.platform ?? "").trim() : existing.platform;
+    const orderNo = has("orderNo") ? String(input.orderNo ?? "").trim() || null : existing.orderNo;
+    if (!platform) return { ok: false as const, code: "invalid_field" as const, field: "platform", message: "购物平台不能为空" };
+    const mergeKey = buildMergeKey({ platform, orderNo, accountKey: existing.accountKey });
+    if (mergeKey && mergeKey !== existing.mergeKey) {
+      const clash = await db.select({ id: orders.id }).from(orders).where(eq(orders.mergeKey, mergeKey));
+      if (clash.some((o) => o.id !== orderId)) {
+        return {
+          ok: false as const,
+          conflict: "duplicate_merge_key" as const,
+          message: `已有「${platform}」订单号 ${orderNo} 的另一笔订单，没有修改。要合并请用「合箱 / 拆分」或核实队列。`,
+        };
+      }
+    }
+    if (has("platform")) {
+      patch.platform = platform;
+      lockedNow.push("platform");
+    }
+    if (has("orderNo")) {
+      patch.orderNo = orderNo;
+      lockedNow.push("orderNo");
+    }
+    patch.mergeKey = mergeKey ?? null;
+  }
+  if (has("orderedAt")) {
+    const d = input.orderedAt ? new Date(input.orderedAt) : null;
+    if (d && !Number.isFinite(d.getTime())) {
+      return { ok: false as const, code: "invalid_field" as const, field: "orderedAt", message: "下单时间看不懂" };
+    }
+    patch.orderedAt = d;
+    lockedNow.push("orderedAt");
+  }
+  const itemName = has("itemName") ? String(input.itemName ?? "").trim() : null;
+  if (has("itemName") && !itemName) {
+    return { ok: false as const, code: "invalid_field" as const, field: "itemName", message: "商品名称不能为空" };
+  }
+  if (itemName) lockedNow.push("itemName");
+  if (setNotes) {
+    patch.notes = input.notes;
+    lockedNow.push("notes");
+  }
+  if (setAmount) {
+    patch.amount =
+      input.amount === null || input.amount === undefined
+        ? null
+        : String(input.amount);
+    lockedNow.push("amount");
+  }
+  if (setCurrency) {
+    patch.currency = input.currency;
+    lockedNow.push("currency");
+  }
+  if (setEta) {
+    // v2.19.0：第一次手动设定前，现在的日期是系统给的，先留到 system_eta。
+    const wasManual = Boolean(asFieldLocks(existing.fieldLocks).expectedDeliveryDate?.locked);
+    if (!wasManual && existing.expectedDeliveryDate) patch.systemEta = existing.expectedDeliveryDate;
+    patch.expectedDeliveryDate = input.expectedDeliveryDate;
+    lockedNow.push("expectedDeliveryDate");
+  }
+  if (setSummary) {
+    patch.latestSummary = input.latestSummary;
+    lockedNow.push("latestSummary");
+  }
+
+  const toLock = lockedNow.filter((f) =>
+    (LOCKABLE_ORDER_FIELDS as readonly string[]).includes(f),
+  );
+  if (toLock.length) {
+    locks = lockFields(locks, toLock, {
+      lockedBy: actor,
+      reason: input.reason || "human_patch",
+    });
+  }
+
+  const nextVersion = existing.rowVersion + 1;
+  await db
+    .update(orders)
+    .set({
+      ...patch,
+      fieldLocks: locks,
+      rowVersion: nextVersion,
+      updatedAt: new Date(),
+    })
+    .where(eq(orders.id, orderId));
+
+  if (itemName) {
+    const [first] = await db
+      .select({ id: orderItems.id, name: orderItems.name })
+      .from(orderItems)
+      .where(eq(orderItems.orderId, orderId))
+      .limit(1); // the same row the list shows first (reads have no ORDER BY either)
+    if (first) {
+      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(eq(orderItems.id, first.id));
+    } else {
+      await db.insert(orderItems).values({ orderId, name: itemName, quantity: 1 });
+    }
+    patch.itemName = itemName; // for the audit diff only
+  }
+
+  await db.insert(auditLogs).values({
+    actor,
+    action: "order.field_patch",
+    objectType: "order",
+    objectId: orderId,
+    summary: toLock.length
+      ? `人工修正并锁定：${toLock.join(", ")}`
+      : input.unlock?.length
+        ? `解除字段锁：${input.unlock.join(", ")}`
+        : "人工修正订单字段",
+    diff: {
+      patch,
+      locked: toLock,
+      unlocked: input.unlock || [],
+      rowVersion: nextVersion,
+    },
+  });
+
+  await enqueueNotionMirrorJob(db, orderId, { targetVersion: nextVersion });
+  const full = await getOrder(db, orderId);
+  return { ok: true as const, order: full, locked: toLock };
+}
+
+/** Longest note kept; longer input is cut (a note, not a document). */
+export const REMARK_MAX_LENGTH = 2000;
+
+export function normalizeRemark(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).replace(/\r\n?/g, "\n").trim();
+  if (!text) return null;
+  return text.slice(0, REMARK_MAX_LENGTH);
+}
+
+/**
+ * Set or clear the user's note on an order. Separate from patchOrderFields:
+ * no field lock or row version is needed because nothing but the user ever
+ * writes this column, and editing a note must not conflict with other edits.
+ */
+export async function setOrderRemark(
+  db: AppDb,
+  orderId: string,
+  rawRemark: unknown,
+  opts?: { actor?: string },
+) {
+  const [existing] = await db
+    .select({ id: orders.id, remark: orders.remark })
+    .from(orders)
+    .where(eq(orders.id, orderId));
+  if (!existing) return { ok: false as const, message: "订单不存在" };
+  const remark = normalizeRemark(rawRemark);
+  if ((existing.remark ?? null) === remark) {
+    return { ok: true as const, remark, unchanged: true as const };
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .update(orders)
+      .set({ remark, updatedAt: new Date() })
+      .where(eq(orders.id, orderId));
+    await tx.insert(auditLogs).values({
+      actor: opts?.actor || currentActor(),
+      action: "order.remark",
+      objectType: "order",
+      objectId: orderId,
+      summary: remark ? `备注：${remark.slice(0, 60)}` : "清空备注",
+      diff: { before: existing.remark ?? null, after: remark },
+    });
+  });
+  return { ok: true as const, remark };
+}
+
+/**
+ * 锁定或清除订单汇率（v2.3.0，汇率换算页「写入该订单账单」）。
+ * rate = 1 单位订单币种折合多少人民币；null 清除，恢复按订单日期自动查汇率。
+ * 人民币订单和没有金额 / 币种的订单不接受。
+ */
+export async function setOrderFxRate(
+  db: AppDb,
+  orderId: string,
+  rawRate: unknown,
+  opts?: { actor?: string },
+) {
+  const [existing] = await db
+    .select({ id: orders.id, fxRate: orders.fxRate, currency: orders.currency, amount: orders.amount })
+    .from(orders)
+    .where(eq(orders.id, orderId));
+  if (!existing) return { ok: false as const, message: "订单不存在" };
+  let rate: string | null = null;
+  if (rawRate !== null && rawRate !== "") {
+    const v = typeof rawRate === "number" ? String(rawRate) : typeof rawRate === "string" ? rawRate.trim() : "";
+    if (!/^\d{1,7}(\.\d{1,8})?$/.test(v) || !(Number(v) > 0)) {
+      return { ok: false as const, code: "invalid_rate", message: "汇率须为大于 0 的数字（最多 8 位小数）" };
+    }
+    const cur = normalizeCurrency(existing.currency);
+    if (!cur || existing.amount == null) {
+      return { ok: false as const, code: "no_amount", message: "这单没有金额或币种，不能锁定汇率" };
+    }
+    if (cur === "CNY") {
+      return { ok: false as const, code: "cny_order", message: "人民币订单不需要汇率" };
+    }
+    rate = v;
+  }
+  const before = existing.fxRate == null ? null : String(existing.fxRate);
+  if (before === rate || (before && rate && Number(before) === Number(rate))) {
+    return { ok: true as const, fxRate: before, unchanged: true as const };
+  }
+  await db.transaction(async (tx) => {
+    await tx.update(orders).set({ fxRate: rate, updatedAt: new Date() }).where(eq(orders.id, orderId));
+    await tx.insert(auditLogs).values({
+      actor: opts?.actor || currentActor(),
+      action: "order.fx_rate",
+      objectType: "order",
+      objectId: orderId,
+      summary: rate ? `锁定汇率：1 ${normalizeCurrency(existing.currency)} = ${rate} CNY` : "清除锁定汇率，恢复自动",
+      diff: { before, after: rate },
+    });
+  });
+  // Notion 镜像带「汇率」列，跟着更新。
+  await enqueueNotionMirrorJob(db, orderId, { reason: "fx_rate" });
+  return { ok: true as const, fxRate: rate };
+}
+

@@ -1,0 +1,17 @@
+{
+  "id": "018",
+  "scenario": "amzus_shipped_no_order_in_body",
+  "tags": [
+    "amazon.com",
+    "shipment",
+    "review",
+    "missing_keys"
+  ],
+  "source": "gmail",
+  "externalId": "syn-018-amzus_shipped_no_order_in_body",
+  "receivedAt": "2026-10-19T10:00:00+08:00",
+  "subject": "Shipped 1 item: Fitness Technology",
+  "from": "shipment-tracking@amazon.com",
+  "bodyText": "Your package has shipped via UPS. Tracking: 1Z999AA10123456784",
+  "desensitized": true
+}

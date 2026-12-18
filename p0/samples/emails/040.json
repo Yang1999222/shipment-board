@@ -1,0 +1,15 @@
+{
+  "id": "040",
+  "scenario": "vip_shipped",
+  "tags": [
+    "vip",
+    "shipment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-040-vip_shipped",
+  "receivedAt": "2026-10-13T10:00:00+08:00",
+  "subject": "唯品会订单26109002002888已发货",
+  "from": "noreply@synthetic.example",
+  "bodyText": "订单号 26109002002888 已发货，承运商 圆通，运单 YT9000000001",
+  "desensitized": true
+}

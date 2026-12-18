@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="个人转卖物流进度。查看在途、需关注和已完成包裹。进度条为节点估算，不连接承运商。"
+    />
+    <title>物流进度</title>
+    <script>
+      (function () {
+        try {
+          var key = "wuliu-theme-preference";
+          var pref = localStorage.getItem(key) || "system";
+          var allowed = {
+            system: 1,
+            sand: 1,
+            ocean: 1,
+            bamboo: 1,
+            ink: 1,
+            slate: 1,
+          };
+          if (!allowed[pref]) pref = "system";
+          var resolved = pref;
+          if (pref === "system") {
+            resolved = window.matchMedia("(prefers-color-scheme: dark)")
+              .matches
+              ? "ink"
+              : "sand";
+          }
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.dataset.themePreference = pref;
+          document.documentElement.style.colorScheme =
+            resolved === "ink" || resolved === "slate" ? "dark" : "light";
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

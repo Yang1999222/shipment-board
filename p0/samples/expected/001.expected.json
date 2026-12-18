@@ -1,0 +1,26 @@
+{
+  "id": "001",
+  "scenario": "amzjp_order",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "currency": "JPY",
+    "amount": 44000,
+    "items": [
+      {
+        "name": "Acme Fit Band",
+        "quantity": 4
+      }
+    ],
+    "statusHint": "待发货"
+  },
+  "review": null,
+  "tasks": []
+}

@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "description": "Multi-mail sequential fixtures for merge / event / status rules",
+  "scenarios": [
+    {
+      "id": "seq-split-partial",
+      "title": "一单四票 → 两票签收 → 部分签收",
+      "steps": [
+        {
+          "mailId": "001",
+          "assert": { "orderStatus": "待发货", "packageCount": 0 }
+        },
+        {
+          "mailId": "002",
+          "assert": { "orderStatus": "运输中", "packageCount": 1 }
+        },
+        {
+          "mailId": "003",
+          "assert": { "orderStatus": "运输中", "packageCount": 2 }
+        },
+        {
+          "mailId": "004",
+          "assert": { "orderStatus": "运输中", "packageCount": 3 }
+        },
+        {
+          "mailId": "005",
+          "assert": { "orderStatus": "运输中", "packageCount": 4 }
+        },
+        {
+          "mailId": "008",
+          "assert": { "orderStatus": "部分签收", "deliveredCount": 2 }
+        }
+      ]
+    },
+    {
+      "id": "seq-dedupe",
+      "title": "同一 external_id 重复处理不新建",
+      "steps": [
+        { "mailId": "001", "assert": { "sourceRecordCount": 1, "orderCount": 1 } },
+        {
+          "mailId": "009",
+          "note": "009 externalId 故意等于 001",
+          "assert": { "sourceRecordCount": 1, "orderCount": 1, "action": "noop_dedupe" }
+        }
+      ]
+    },
+    {
+      "id": "seq-old-event",
+      "title": "旧事件不覆盖新进展",
+      "steps": [
+        {
+          "setup": {
+            "latestOccurredAt": "2026-11-01T09:00:00+08:00",
+            "latestSummary": "清关中"
+          }
+        },
+        {
+          "mailId": "010",
+          "assert": {
+            "shouldUpdateLatestProgress": false,
+            "latestSummaryStill": "清关中"
+          }
+        },
+        {
+          "mailId": "011",
+          "assert": {
+            "shouldUpdateLatestProgress": true,
+            "latestSummary": "派送中"
+          }
+        }
+      ]
+    },
+    {
+      "id": "seq-empty-fields",
+      "title": "空值不覆盖有效金额",
+      "steps": [
+        {
+          "setup": { "amount": 44000, "currency": "JPY" }
+        },
+        {
+          "mailId": "012",
+          "assert": { "amount": 44000, "currency": "JPY", "statusHintApplied": "运输中" }
+        }
+      ]
+    },
+    {
+      "id": "seq-cross-source",
+      "title": "Gmail 与 QQ 邮箱不同 source 不去重，按 merge_key 更新",
+      "steps": [
+        { "mailId": "001", "assert": { "sourceRecordCount": 1 } },
+        {
+          "mailId": "030",
+          "assert": {
+            "sourceRecordCount": 2,
+            "orderCount": 1,
+            "sources": ["gmail", "qq_mail"]
+          }
+        }
+      ]
+    }
+  ]
+}

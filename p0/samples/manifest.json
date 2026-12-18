@@ -1,0 +1,552 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-24T14:41:32.664Z",
+  "timezone": "Asia/Shanghai",
+  "count": 50,
+  "note": "全部为脱敏合成样本，不含真实邮箱原文、真人或真实运单对应关系。",
+  "requiredCoverage": [
+    "split",
+    "consolidation",
+    "dedupe",
+    "old_event",
+    "non_logistics",
+    "partial_sign",
+    "ambiguous",
+    "missing_keys",
+    "user_confirmed",
+    "payment"
+  ],
+  "samples": [
+    {
+      "id": "001",
+      "scenario": "amzjp_order",
+      "tags": [
+        "amazon.co.jp",
+        "order",
+        "create"
+      ],
+      "email": "emails/001.json",
+      "expected": "expected/001.expected.json"
+    },
+    {
+      "id": "002",
+      "scenario": "amzjp_split_ship_1",
+      "tags": [
+        "amazon.co.jp",
+        "shipment",
+        "split"
+      ],
+      "email": "emails/002.json",
+      "expected": "expected/002.expected.json"
+    },
+    {
+      "id": "003",
+      "scenario": "amzjp_split_ship_2",
+      "tags": [
+        "amazon.co.jp",
+        "shipment",
+        "split"
+      ],
+      "email": "emails/003.json",
+      "expected": "expected/003.expected.json"
+    },
+    {
+      "id": "004",
+      "scenario": "amzjp_split_ship_3",
+      "tags": [
+        "amazon.co.jp",
+        "shipment",
+        "split"
+      ],
+      "email": "emails/004.json",
+      "expected": "expected/004.expected.json"
+    },
+    {
+      "id": "005",
+      "scenario": "amzjp_split_ship_4",
+      "tags": [
+        "amazon.co.jp",
+        "shipment",
+        "split"
+      ],
+      "email": "emails/005.json",
+      "expected": "expected/005.expected.json"
+    },
+    {
+      "id": "006",
+      "scenario": "amzjp_customs_action",
+      "tags": [
+        "amazon.co.jp",
+        "action_required",
+        "customs",
+        "split"
+      ],
+      "email": "emails/006.json",
+      "expected": "expected/006.expected.json"
+    },
+    {
+      "id": "007",
+      "scenario": "amzjp_partial_delivered",
+      "tags": [
+        "amazon.co.jp",
+        "tracking",
+        "partial_sign"
+      ],
+      "email": "emails/007.json",
+      "expected": "expected/007.expected.json"
+    },
+    {
+      "id": "008",
+      "scenario": "duplicate_same_external_id",
+      "tags": [
+        "dedupe",
+        "repeat"
+      ],
+      "email": "emails/008.json",
+      "expected": "expected/008.expected.json"
+    },
+    {
+      "id": "009",
+      "scenario": "old_event_stale",
+      "tags": [
+        "events",
+        "old_event"
+      ],
+      "email": "emails/009.json",
+      "expected": "expected/009.expected.json"
+    },
+    {
+      "id": "010",
+      "scenario": "newer_event_applies",
+      "tags": [
+        "events",
+        "new_event"
+      ],
+      "email": "emails/010.json",
+      "expected": "expected/010.expected.json"
+    },
+    {
+      "id": "011",
+      "scenario": "empty_fields_no_overwrite",
+      "tags": [
+        "fields",
+        "empty_no_overwrite"
+      ],
+      "email": "emails/011.json",
+      "expected": "expected/011.expected.json"
+    },
+    {
+      "id": "012",
+      "scenario": "buyship_inbound",
+      "tags": [
+        "buyship",
+        "consolidation",
+        "inbound",
+        "missing_keys"
+      ],
+      "email": "emails/012.json",
+      "expected": "expected/012.expected.json"
+    },
+    {
+      "id": "013",
+      "scenario": "buyship_ready_consolidate",
+      "tags": [
+        "buyship",
+        "consolidation",
+        "deadline"
+      ],
+      "email": "emails/013.json",
+      "expected": "expected/013.expected.json"
+    },
+    {
+      "id": "014",
+      "scenario": "buyship_outbound",
+      "tags": [
+        "buyship",
+        "consolidation",
+        "outbound"
+      ],
+      "email": "emails/014.json",
+      "expected": "expected/014.expected.json"
+    },
+    {
+      "id": "015",
+      "scenario": "myus_shipped",
+      "tags": [
+        "myus",
+        "shipment"
+      ],
+      "email": "emails/015.json",
+      "expected": "expected/015.expected.json"
+    },
+    {
+      "id": "016",
+      "scenario": "myus_delivered",
+      "tags": [
+        "myus",
+        "tracking",
+        "delivered"
+      ],
+      "email": "emails/016.json",
+      "expected": "expected/016.expected.json"
+    },
+    {
+      "id": "017",
+      "scenario": "amzus_order",
+      "tags": [
+        "amazon.com",
+        "order"
+      ],
+      "email": "emails/017.json",
+      "expected": "expected/017.expected.json"
+    },
+    {
+      "id": "018",
+      "scenario": "amzus_shipped_no_order_in_body",
+      "tags": [
+        "amazon.com",
+        "shipment",
+        "review",
+        "missing_keys"
+      ],
+      "email": "emails/018.json",
+      "expected": "expected/018.expected.json"
+    },
+    {
+      "id": "019",
+      "scenario": "vip_invoice",
+      "tags": [
+        "vip",
+        "payment",
+        "review"
+      ],
+      "email": "emails/019.json",
+      "expected": "expected/019.expected.json"
+    },
+    {
+      "id": "020",
+      "scenario": "target_cancel",
+      "tags": [
+        "target",
+        "cancel"
+      ],
+      "email": "emails/020.json",
+      "expected": "expected/020.expected.json"
+    },
+    {
+      "id": "021",
+      "scenario": "iherb_delivered",
+      "tags": [
+        "iherb",
+        "tracking",
+        "delivered"
+      ],
+      "email": "emails/021.json",
+      "expected": "expected/021.expected.json"
+    },
+    {
+      "id": "022",
+      "scenario": "yamato_delivery_notice",
+      "tags": [
+        "yamato",
+        "tracking",
+        "review",
+        "missing_keys"
+      ],
+      "email": "emails/022.json",
+      "expected": "expected/022.expected.json"
+    },
+    {
+      "id": "023",
+      "scenario": "google_store_delivered",
+      "tags": [
+        "google_store",
+        "tracking",
+        "delivered"
+      ],
+      "email": "emails/023.json",
+      "expected": "expected/023.expected.json"
+    },
+    {
+      "id": "024",
+      "scenario": "apple_digital",
+      "tags": [
+        "apple",
+        "digital",
+        "non_physical"
+      ],
+      "email": "emails/024.json",
+      "expected": "expected/024.expected.json"
+    },
+    {
+      "id": "025",
+      "scenario": "cmb_daily_digest",
+      "tags": [
+        "bank",
+        "payment",
+        "non_logistics"
+      ],
+      "email": "emails/025.json",
+      "expected": "expected/025.expected.json"
+    },
+    {
+      "id": "026",
+      "scenario": "promo_newsletter",
+      "tags": [
+        "non_logistics",
+        "marketing"
+      ],
+      "email": "emails/026.json",
+      "expected": "expected/026.expected.json"
+    },
+    {
+      "id": "027",
+      "scenario": "ambiguous_duplicate_orders",
+      "tags": [
+        "match",
+        "ambiguous",
+        "review"
+      ],
+      "email": "emails/027.json",
+      "expected": "expected/027.expected.json"
+    },
+    {
+      "id": "028",
+      "scenario": "multi_account_merge_key",
+      "tags": [
+        "account",
+        "merge_key"
+      ],
+      "email": "emails/028.json",
+      "expected": "expected/028.expected.json"
+    },
+    {
+      "id": "029",
+      "scenario": "hume_shipped",
+      "tags": [
+        "hume",
+        "shipment"
+      ],
+      "email": "emails/029.json",
+      "expected": "expected/029.expected.json"
+    },
+    {
+      "id": "030",
+      "scenario": "hume_overdue_watch",
+      "tags": [
+        "hume",
+        "anomaly",
+        "deadline"
+      ],
+      "email": "emails/030.json",
+      "expected": "expected/030.expected.json"
+    },
+    {
+      "id": "031",
+      "scenario": "qq_mail_same_order",
+      "tags": [
+        "qq_mail",
+        "dedupe",
+        "source"
+      ],
+      "email": "emails/031.json",
+      "expected": "expected/031.expected.json"
+    },
+    {
+      "id": "032",
+      "scenario": "amzjp_tax_refund",
+      "tags": [
+        "amazon.co.jp",
+        "payment",
+        "no_status_overwrite"
+      ],
+      "email": "emails/032.json",
+      "expected": "expected/032.expected.json"
+    },
+    {
+      "id": "033",
+      "scenario": "amzjp_cancel",
+      "tags": [
+        "amazon.co.jp",
+        "cancel"
+      ],
+      "email": "emails/033.json",
+      "expected": "expected/033.expected.json"
+    },
+    {
+      "id": "034",
+      "scenario": "pickup_locker",
+      "tags": [
+        "pickup",
+        "action_required"
+      ],
+      "email": "emails/034.json",
+      "expected": "expected/034.expected.json"
+    },
+    {
+      "id": "035",
+      "scenario": "multi_order_one_package",
+      "tags": [
+        "match",
+        "multi_order",
+        "review"
+      ],
+      "email": "emails/035.json",
+      "expected": "expected/035.expected.json"
+    },
+    {
+      "id": "036",
+      "scenario": "user_confirmed_lock",
+      "tags": [
+        "audit",
+        "user_confirmed"
+      ],
+      "email": "emails/036.json",
+      "expected": "expected/036.expected.json"
+    },
+    {
+      "id": "037",
+      "scenario": "quantity_unknown_review",
+      "tags": [
+        "status",
+        "review",
+        "partial_sign"
+      ],
+      "email": "emails/037.json",
+      "expected": "expected/037.expected.json"
+    },
+    {
+      "id": "038",
+      "scenario": "amzjp_ship_single",
+      "tags": [
+        "amazon.co.jp",
+        "shipment"
+      ],
+      "email": "emails/038.json",
+      "expected": "expected/038.expected.json"
+    },
+    {
+      "id": "039",
+      "scenario": "amzus_delivered",
+      "tags": [
+        "amazon.com",
+        "tracking",
+        "delivered"
+      ],
+      "email": "emails/039.json",
+      "expected": "expected/039.expected.json"
+    },
+    {
+      "id": "040",
+      "scenario": "vip_shipped",
+      "tags": [
+        "vip",
+        "shipment"
+      ],
+      "email": "emails/040.json",
+      "expected": "expected/040.expected.json"
+    },
+    {
+      "id": "041",
+      "scenario": "buyship_second_inbound",
+      "tags": [
+        "buyship",
+        "consolidation"
+      ],
+      "email": "emails/041.json",
+      "expected": "expected/041.expected.json"
+    },
+    {
+      "id": "042",
+      "scenario": "spam_ads",
+      "tags": [
+        "non_logistics"
+      ],
+      "email": "emails/042.json",
+      "expected": "expected/042.expected.json"
+    },
+    {
+      "id": "043",
+      "scenario": "sf_in_transit",
+      "tags": [
+        "tracking"
+      ],
+      "email": "emails/043.json",
+      "expected": "expected/043.expected.json"
+    },
+    {
+      "id": "044",
+      "scenario": "iherb_shipped",
+      "tags": [
+        "iherb",
+        "shipment"
+      ],
+      "email": "emails/044.json",
+      "expected": "expected/044.expected.json"
+    },
+    {
+      "id": "045",
+      "scenario": "google_shipped",
+      "tags": [
+        "google_store",
+        "shipment"
+      ],
+      "email": "emails/045.json",
+      "expected": "expected/045.expected.json"
+    },
+    {
+      "id": "046",
+      "scenario": "manual_note_mail",
+      "tags": [
+        "manual",
+        "review"
+      ],
+      "email": "emails/046.json",
+      "expected": "expected/046.expected.json"
+    },
+    {
+      "id": "047",
+      "scenario": "amzjp_payment_failed",
+      "tags": [
+        "amazon.co.jp",
+        "action_required",
+        "payment"
+      ],
+      "email": "emails/047.json",
+      "expected": "expected/047.expected.json"
+    },
+    {
+      "id": "048",
+      "scenario": "amzjp_pad_1",
+      "tags": [
+        "amazon.co.jp",
+        "order",
+        "pad"
+      ],
+      "email": "emails/048.json",
+      "expected": "expected/048.expected.json"
+    },
+    {
+      "id": "049",
+      "scenario": "amzjp_pad_2",
+      "tags": [
+        "amazon.co.jp",
+        "order",
+        "pad"
+      ],
+      "email": "emails/049.json",
+      "expected": "expected/049.expected.json"
+    },
+    {
+      "id": "050",
+      "scenario": "amzjp_pad_3",
+      "tags": [
+        "amazon.co.jp",
+        "order",
+        "pad"
+      ],
+      "email": "emails/050.json",
+      "expected": "expected/050.expected.json"
+    }
+  ]
+}

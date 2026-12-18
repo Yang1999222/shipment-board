@@ -1,0 +1,13 @@
+{
+  "id": "026",
+  "scenario": "promo_newsletter",
+  "classification": "non_logistics",
+  "action": "ignore",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": null,
+  "review": null,
+  "tasks": []
+}

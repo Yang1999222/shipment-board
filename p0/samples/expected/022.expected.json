@@ -1,0 +1,26 @@
+{
+  "id": "022",
+  "scenario": "yamato_delivery_notice",
+  "classification": "tracking",
+  "action": "review",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "carrier": "ヤマト運輸",
+    "trackingNo": "4433-9000-4131",
+    "statusHint": "待取件"
+  },
+  "review": {
+    "reason": "missing_keys",
+    "note": "仅运单，无平台订单号"
+  },
+  "tasks": [
+    {
+      "type": "pickup",
+      "title": "当日派送取件提醒",
+      "source": "rule"
+    }
+  ]
+}

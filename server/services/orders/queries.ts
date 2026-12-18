@@ -1,0 +1,336 @@
+/** orders · queries (split from server/services/orders.ts). */
+import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
+import type { MatchCandidate, PackageStage } from "../../../src/domain/types.ts";
+import type { AppDb } from "../../db/client.ts";
+import { events, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
+import { enrichOrderProductFromMail } from "../productFromMail.ts";
+import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
+import { tagIdsByOrder } from "../tags.ts";
+import { categoryIdByOrder } from "../categories.ts";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+
+export function stageToPackageView(stage: string): PackageStage {
+  const allowed: PackageStage[] = [
+    "pending_ship",
+    "in_transit",
+    "awaiting_pickup",
+    "at_warehouse",
+    "delivered",
+    "cancelled",
+    "unknown",
+  ];
+  return (allowed.includes(stage as PackageStage)
+    ? stage
+    : "unknown") as PackageStage;
+}
+
+const WIDE_IN_LIST = 500;
+
+/** Latest logistics event time per package (occurredAt), not write/audit clock. */
+export async function latestEventAtByPackageIds(
+  db: AppDb,
+  packageIds: string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const ids = [...new Set(packageIds.filter(Boolean))];
+  if (!ids.length) return map;
+  // One row per package (max), instead of every event row sorted.
+  // Many ids (the whole order list): a 5000-item IN list costs more to send and
+  // parse than grouping every package's events, so group all and pick here.
+  const wide = ids.length > WIDE_IN_LIST;
+  const wanted = wide ? new Set(ids) : null;
+  const rows = await db
+    .select({
+      objectId: events.objectId,
+      occurredAt: sql<Date | string | null>`max(${events.occurredAt})`,
+    })
+    .from(events)
+    .where(
+      wide
+        ? eq(events.objectType, "package")
+        : and(eq(events.objectType, "package"), inArray(events.objectId, ids)),
+    )
+    .groupBy(events.objectId);
+  for (const row of rows) {
+    if (!row.objectId || !row.occurredAt) continue;
+    if (wanted && !wanted.has(row.objectId)) continue;
+    const at = row.occurredAt instanceof Date ? row.occurredAt : new Date(row.occurredAt);
+    map.set(row.objectId, at.toISOString());
+  }
+  return map;
+}
+
+/**
+ * 看板页面用到的列（`?view=board`，v1.9.2）：和 src/lib/ordersApi.ts 的 ApiOrder /
+ * ApiPackage 对齐。少传的列：订单 anomalyFlags，包裹 carrierTrackingKey /
+ * anomalyFlags / createdAt / updatedAt，商品 orderId / unitPrice / sku / cancelled / raw。
+ * 5000 单时 JSON 从 6.9 MB 降到约 4.9 MB，PGlite 传回的列也少了。
+ * 不带 view 的请求（脚本、导出）照旧返回所有列。
+ */
+const BOARD_ORDER_COLUMNS = {
+  id: orders.id,
+  platform: orders.platform,
+  accountKey: orders.accountKey,
+  orderNo: orders.orderNo,
+  mergeKey: orders.mergeKey,
+  orderedAt: orders.orderedAt,
+  currency: orders.currency,
+  amount: orders.amount,
+  /** 手动锁定的汇率（v2.3.0，汇率换算页写入）；多数订单为 null。 */
+  fxRate: orders.fxRate,
+  status: orders.status,
+  latestSummary: orders.latestSummary,
+  expectedDeliveryDate: orders.expectedDeliveryDate,
+  notes: orders.notes,
+  remark: orders.remark,
+  fulfillmentConfirmedAt: orders.fulfillmentConfirmedAt,
+  fulfillmentConfirmedBy: orders.fulfillmentConfirmedBy,
+  fieldLocks: orders.fieldLocks,
+  rowVersion: orders.rowVersion,
+  createdAt: orders.createdAt,
+  updatedAt: orders.updatedAt,
+};
+const BOARD_PACKAGE_COLUMNS = {
+  id: packages.id,
+  carrier: packages.carrier,
+  trackingNo: packages.trackingNo,
+  stage: packages.stage,
+  latestSummary: packages.latestSummary,
+  expectedDeliveryDate: packages.expectedDeliveryDate,
+};
+
+export type OrderListView = "full" | "board";
+
+export async function listOrders(
+  db: AppDb,
+  filters?: { status?: string; platform?: string },
+  view: OrderListView = "full",
+) {
+  const where = and(
+    filters?.status ? eq(orders.status, filters.status) : undefined,
+    filters?.platform ? eq(orders.platform, filters.platform) : undefined,
+  );
+  return buildOrderList(db, where, view);
+}
+
+/**
+ * The same rows as listOrders, only for these orders (missing ids are skipped).
+ * Used to patch the board list after a write (listSnapshot.ts, v2.1.0).
+ */
+export async function listOrdersByIds(db: AppDb, ids: string[], view: OrderListView = "full") {
+  if (!ids.length) return [];
+  return buildOrderList(db, inArray(orders.id, ids), view);
+}
+
+async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderListView) {
+  const board = view === "board";
+  // The board view selects fewer columns; the row type is the same for the
+  // code below (orderId / id are always present), so cast to the full type.
+  const rows = (await (board ? db.select(BOARD_ORDER_COLUMNS) : db.select())
+    .from(orders)
+    .where(where)
+    .orderBy(desc(orders.updatedAt))) as (typeof orders.$inferSelect)[];
+  if (!rows.length) return [];
+
+  // Three queries in total instead of two per order (N+1): with 2000 orders
+  // the old loop made ~4000 round trips and took ~5 s.
+  const scope = where
+    ? db.select({ id: orders.id }).from(orders).where(where)
+    : undefined;
+  const [linked, itemRows] = await Promise.all([
+    db
+      .select({ orderId: orderPackages.orderId, pkg: board ? BOARD_PACKAGE_COLUMNS : packages })
+      .from(orderPackages)
+      .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+      .where(scope ? inArray(orderPackages.orderId, scope) : undefined)
+      // Fixed order (linked first, then id): the full list, a patched list and
+      // the order detail must agree on which package comes first (v2.1.0).
+      .orderBy(asc(orderPackages.createdAt), asc(orderPackages.packageId)) as unknown as Promise<
+      { orderId: string; pkg: typeof packages.$inferSelect }[]
+    >,
+    (board
+      ? db
+          .select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity })
+          .from(orderItems)
+      : db.select().from(orderItems)
+    ).where(scope ? inArray(orderItems.orderId, scope) : undefined) as unknown as Promise<(typeof orderItems.$inferSelect)[]>,
+  ]);
+
+  const pkgsByOrder = new Map<string, (typeof linked)[number]["pkg"][]>();
+  const allPkgIds: string[] = [];
+  for (const { orderId, pkg } of linked) {
+    const list = pkgsByOrder.get(orderId);
+    if (list) list.push(pkg);
+    else pkgsByOrder.set(orderId, [pkg]);
+    allPkgIds.push(pkg.id);
+  }
+  const itemsByOrder = new Map<string, Partial<(typeof itemRows)[number]>[]>();
+  for (const item of itemRows) {
+    // Board view: orderId was only needed for grouping.
+    const out = board ? { id: item.id, name: item.name, quantity: item.quantity } : item;
+    const list = itemsByOrder.get(item.orderId);
+    if (list) list.push(out);
+    else itemsByOrder.set(item.orderId, [out]);
+  }
+
+  const lastEventAt = await latestEventAtByPackageIds(db, allPkgIds);
+  const fx = await loadFxIndex(db);
+  // v2.37.0 标签：只带 id，名字和颜色由 GET /api/tags 给
+  const tagMap = await tagIdsByOrder(db, where ? rows.map((r) => r.id) : "all");
+  // v2.47.0 货物分类：只带 id，名字和颜色由 GET /api/categories 给
+  const catMap = await categoryIdByOrder(db, where ? rows.map((r) => r.id) : "all");
+  return rows.map((order) => ({
+    ...order,
+    tagIds: tagMap.get(order.id) || [],
+    categoryId: catMap.get(order.id) ?? null,
+    /** Amount in CNY at the rate of the order date (null: no amount / unknown currency). */
+    amountCny: amountToCny(fx, order.amount, order.currency, orderDay(order), order.fxRate),
+    items: itemsByOrder.get(order.id) || [],
+    packages: (pkgsByOrder.get(order.id) || []).map((pkg) => ({
+      ...pkg,
+      lastEventAt: lastEventAt.get(pkg.id) || null,
+    })),
+  }));
+}
+
+export async function getOrder(db: AppDb, id: string) {
+  // Backfill full product titles from mail bodies (subject often truncates).
+  await enrichOrderProductFromMail(db, id);
+
+  const [order] = await db.select().from(orders).where(eq(orders.id, id));
+  if (!order) return null;
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, id));
+  const linked = await db
+    .select({ pkg: packages, linkSource: orderPackages.linkSource })
+    .from(orderPackages)
+    .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+    .where(eq(orderPackages.orderId, id))
+    .orderBy(asc(orderPackages.createdAt), asc(orderPackages.packageId));
+  const timeline = await db
+    .select()
+    .from(events)
+    .where(and(eq(events.objectType, "order"), eq(events.objectId, id)))
+    .orderBy(desc(events.occurredAt));
+  const packageEvents = [];
+  for (const l of linked) {
+    const ev = await db
+      .select()
+      .from(events)
+      .where(
+        and(eq(events.objectType, "package"), eq(events.objectId, l.pkg.id)),
+      )
+      .orderBy(desc(events.occurredAt));
+    packageEvents.push({ packageId: l.pkg.id, events: ev });
+  }
+  const lastEventAt = await latestEventAtByPackageIds(
+    db,
+    linked.map((l) => l.pkg.id),
+  );
+  const fx = await loadFxIndex(db);
+  const tagMap = await tagIdsByOrder(db, [id]);
+  const catMap = await categoryIdByOrder(db, [id]);
+  return {
+    ...order,
+    tagIds: tagMap.get(id) || [],
+    categoryId: catMap.get(id) ?? null,
+    amountCny: amountToCny(fx, order.amount, order.currency, orderDay(order), order.fxRate),
+    items,
+    packages: linked.map((l) => ({
+      ...l.pkg,
+      linkSource: l.linkSource,
+      lastEventAt: lastEventAt.get(l.pkg.id) || null,
+    })),
+    timeline,
+    packageEvents,
+  };
+}
+
+const ORDER_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolve an order reference that may be the internal UUID or external 订单号.
+ */
+export async function resolveOrderRef(
+  db: AppDb,
+  raw: string,
+): Promise<
+  | { ok: true; orderId: string; orderNo: string | null }
+  | { ok: false; message: string }
+> {
+  const target = String(raw || "").trim();
+  if (!target) {
+    return { ok: false, message: "缺少订单引用（内部 UUID 或订单号）" };
+  }
+
+  if (ORDER_UUID_RE.test(target)) {
+    const [byId] = await db.select().from(orders).where(eq(orders.id, target));
+    if (byId) {
+      return { ok: true, orderId: byId.id, orderNo: byId.orderNo };
+    }
+  }
+
+  const byNo = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.orderNo, target));
+  if (byNo.length === 1) {
+    return {
+      ok: true,
+      orderId: byNo[0]!.id,
+      orderNo: byNo[0]!.orderNo,
+    };
+  }
+  if (byNo.length > 1) {
+    return {
+      ok: false,
+      message: `订单号 ${target} 匹配到 ${byNo.length} 条内部订单，请改用内部订单 UUID`,
+    };
+  }
+
+  return {
+    ok: false,
+    message: ORDER_UUID_RE.test(target)
+      ? `找不到内部订单 ${target}`
+      : `找不到订单号 ${target}（也可粘贴详情里的内部订单 UUID）`,
+  };
+}
+
+export async function healthCheck(db: AppDb) {
+  const result = await db.execute(sql`select 1 as ok`);
+  return result;
+}
+
+/** Candidates for decideMatch: order merge keys + linked package tracking keys. */
+export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> {
+  const orderRows = await db
+    .select({ id: orders.id, mergeKey: orders.mergeKey })
+    .from(orders);
+  const candidates: MatchCandidate[] = orderRows.map((o) => ({
+    id: o.id,
+    mergeKey: o.mergeKey,
+  }));
+
+  const linked = await db
+    .select({
+      orderId: orderPackages.orderId,
+      carrier: packages.carrier,
+      trackingNo: packages.trackingNo,
+      carrierTrackingKey: packages.carrierTrackingKey,
+    })
+    .from(orderPackages)
+    .innerJoin(packages, eq(orderPackages.packageId, packages.id));
+
+  for (const row of linked) {
+    const trackingKey =
+      row.carrierTrackingKey ||
+      buildTrackingKey(row.carrier, row.trackingNo) ||
+      undefined;
+    if (!trackingKey) continue;
+    candidates.push({ id: row.orderId, trackingKey });
+  }
+  return candidates;
+}

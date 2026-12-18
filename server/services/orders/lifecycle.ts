@@ -1,0 +1,246 @@
+/** orders · lifecycle (split from server/services/orders.ts). */
+import { currentActor } from "../../identity.ts";
+import { selectPackagesForFinalDelivery } from "../../../src/domain/consolidation.ts";
+import { recomputeOrderStatus } from "../../../src/domain/status.ts";
+import type { AppDb } from "../../db/client.ts";
+import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
+import { enqueueNotionMirrorJob } from "../syncJobs.ts";
+import { eq, inArray } from "drizzle-orm";
+import { appendPackageEvent } from "./packageOps.ts";
+import { stageToPackageView } from "./queries.ts";
+
+export async function refreshOrderStatus(db: AppDb, orderId: string) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  const linked = await db
+    .select({ pkg: packages })
+    .from(orderPackages)
+    .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+    .where(eq(orderPackages.orderId, orderId));
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, orderId));
+
+  const views = linked.map((l) => ({
+    id: l.pkg.id,
+    stage: stageToPackageView(l.pkg.stage),
+    trackingNo: l.pkg.trackingNo,
+    carrier: l.pkg.carrier,
+  }));
+  const pkgIds = views.map((v) => v.id);
+  // Load full consolidation graphs (not only edges whose package is on this order),
+  // otherwise multi-order 合箱 under-weights the shared outbound (stress/T09).
+  let edges: (typeof consolidationPackages.$inferSelect)[] = [];
+  if (pkgIds.length) {
+    const partial = await db
+      .select()
+      .from(consolidationPackages)
+      .where(inArray(consolidationPackages.packageId, pkgIds));
+    const consolIds = [
+      ...new Set(partial.map((e) => e.consolidationId)),
+    ];
+    edges = consolIds.length
+      ? await db
+          .select()
+          .from(consolidationPackages)
+          .where(inArray(consolidationPackages.consolidationId, consolIds))
+      : [];
+  }
+  // T09: inbound members of a consolidation with outbound do not count for final delivery.
+  const forFinal = selectPackagesForFinalDelivery(views, edges);
+
+  const itemIds = items.map((it) => it.id);
+  const allocRows = itemIds.length
+    ? await db
+        .select({
+          orderItemId: orderItemAllocations.orderItemId,
+          packageId: orderItemAllocations.packageId,
+          quantity: orderItemAllocations.quantity,
+        })
+        .from(orderItemAllocations)
+        .where(inArray(orderItemAllocations.orderItemId, itemIds))
+    : [];
+  const stageByPkg = new Map(views.map((v) => [v.id, v.stage]));
+  const allocations =
+    allocRows.length > 0
+      ? allocRows.map((a) => {
+          const stage = stageByPkg.get(a.packageId) || "unknown";
+          return {
+            packageId: a.packageId,
+            quantity: a.quantity,
+            delivered: stage === "delivered",
+            cancelled: stage === "cancelled",
+          };
+        })
+      : undefined;
+
+  // Empty item rows = legacy "no manifesto" (omit), not quantityUnknown ([]).
+  const status = recomputeOrderStatus(forFinal, {
+    items: items.length
+      ? items.map((it) => ({
+          quantity: it.quantity,
+          cancelled: Boolean(it.cancelled),
+        }))
+      : undefined,
+    shipmentsCompleteConfirmed: Boolean(order?.fulfillmentConfirmedAt),
+    allocations,
+  });
+
+  await db
+    .update(orders)
+    .set({ status, updatedAt: new Date() })
+    .where(eq(orders.id, orderId));
+
+  return status;
+}
+
+/**
+ * T17: cancel remaining delivery — mark items cancelled + packages cancelled,
+ * recompute to 已取消 (never 已签收 via zero remaining qty).
+ */
+export async function cancelOrder(
+  db: AppDb,
+  orderId: string,
+  opts?: { actor?: string; note?: string },
+) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  if (!order) {
+    return { ok: false as const, message: "订单不存在" };
+  }
+  const actor = opts?.actor || currentActor();
+  const note = opts?.note?.trim() || "整单取消，无剩余交付";
+  const now = new Date();
+
+  await db
+    .update(orderItems)
+    .set({ cancelled: true })
+    .where(eq(orderItems.orderId, orderId));
+
+  const linked = await db
+    .select({ pkg: packages })
+    .from(orderPackages)
+    .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+    .where(eq(orderPackages.orderId, orderId));
+
+  for (const row of linked) {
+    if (row.pkg.stage === "cancelled") continue;
+    await db
+      .update(packages)
+      .set({
+        stage: "cancelled",
+        latestSummary: note,
+        updatedAt: now,
+      })
+      .where(eq(packages.id, row.pkg.id));
+    await appendPackageEvent(db, row.pkg.id, {
+      occurredAt: now.toISOString(),
+      summary: note,
+      eventType: "user_cancel",
+      isUserConfirmed: true,
+    });
+  }
+
+  const status = await refreshOrderStatus(db, orderId);
+  await db.insert(auditLogs).values({
+    actor,
+    action: "order.cancel",
+    objectType: "order",
+    objectId: orderId,
+    summary: note,
+    diff: {
+      status,
+      packagesCancelled: linked.length,
+    },
+  });
+
+  return { ok: true as const, status, orderId };
+}
+
+/** Human confirm that expected shipments are complete → may close as 已签收. */
+export async function confirmOrderFulfillment(
+  db: AppDb,
+  orderId: string,
+  opts?: { actor?: string; note?: string },
+) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  if (!order) {
+    return { ok: false as const, message: "订单不存在" };
+  }
+  const actor = opts?.actor || currentActor();
+  const now = new Date();
+  await db
+    .update(orders)
+    .set({
+      fulfillmentConfirmedAt: now,
+      fulfillmentConfirmedBy: actor,
+      updatedAt: now,
+    })
+    .where(eq(orders.id, orderId));
+
+  const status = await refreshOrderStatus(db, orderId);
+  await db.insert(auditLogs).values({
+    actor,
+    action: "order.fulfillment_confirm",
+    objectType: "order",
+    objectId: orderId,
+    summary: opts?.note?.trim()
+      ? `确认履约已齐：${opts.note.trim()}`
+      : "确认履约已齐（覆盖门闩放行）",
+    diff: {
+      fulfillmentConfirmedAt: now.toISOString(),
+      status,
+    },
+  });
+  await enqueueNotionMirrorJob(db, orderId);
+  const [fresh] = await db.select().from(orders).where(eq(orders.id, orderId));
+  return { ok: true as const, order: fresh, status };
+}
+
+/** §5.4: clear human fulfillment confirmation and recompute. */
+export async function undoConfirmOrderFulfillment(
+  db: AppDb,
+  orderId: string,
+  opts?: { actor?: string; note?: string },
+) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  if (!order) {
+    return { ok: false as const, message: "订单不存在" };
+  }
+  if (!order.fulfillmentConfirmedAt) {
+    return {
+      ok: false as const,
+      message: "订单尚未确认履约覆盖",
+    };
+  }
+  const actor = opts?.actor || currentActor();
+  const now = new Date();
+  await db
+    .update(orders)
+    .set({
+      fulfillmentConfirmedAt: null,
+      fulfillmentConfirmedBy: null,
+      updatedAt: now,
+    })
+    .where(eq(orders.id, orderId));
+
+  const status = await refreshOrderStatus(db, orderId);
+  await db.insert(auditLogs).values({
+    actor,
+    action: "order.fulfillment_confirm_undo",
+    objectType: "order",
+    objectId: orderId,
+    summary: opts?.note?.trim()
+      ? `撤销履约确认：${opts.note.trim()}`
+      : "撤销履约覆盖确认",
+    diff: {
+      previousConfirmedAt: order.fulfillmentConfirmedAt?.toISOString?.()
+        ? order.fulfillmentConfirmedAt.toISOString()
+        : String(order.fulfillmentConfirmedAt),
+      previousConfirmedBy: order.fulfillmentConfirmedBy,
+      status,
+    },
+  });
+  await enqueueNotionMirrorJob(db, orderId);
+  const [fresh] = await db.select().from(orders).where(eq(orders.id, orderId));
+  return { ok: true as const, order: fresh, status };
+}

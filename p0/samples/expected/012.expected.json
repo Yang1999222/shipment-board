@@ -1,0 +1,33 @@
+{
+  "id": "012",
+  "scenario": "buyship_inbound",
+  "classification": "consolidation",
+  "action": "upsert_package",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "platform": "Buy&Ship",
+    "orderNo": null,
+    "carrier": "Buy&Ship",
+    "trackingNo": "TBA9001002001",
+    "warehouse": "Portland US",
+    "statusHint": "待取件",
+    "anomalyFlags": [
+      "declare_required"
+    ]
+  },
+  "review": {
+    "reason": "missing_keys",
+    "note": "无购物平台订单号，入库包裹进核实或按运单建包裹"
+  },
+  "tasks": [
+    {
+      "type": "customs",
+      "title": "完成 Buy&Ship 申报",
+      "dueInDays": 30,
+      "source": "rule"
+    }
+  ]
+}

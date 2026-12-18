@@ -1,0 +1,21 @@
+{
+  "id": "031",
+  "scenario": "qq_mail_same_order",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "dedupe": {
+    "alreadyProcessed": false,
+    "note": "不同 source 的 external_id 不去重；按 merge_key 更新"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001"
+  },
+  "review": null,
+  "tasks": []
+}

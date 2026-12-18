@@ -1,0 +1,31 @@
+{
+  "id": "013",
+  "scenario": "buyship_ready_consolidate",
+  "classification": "consolidation",
+  "action": "update_events",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "platform": "Buy&Ship",
+    "carrier": "Buy&Ship",
+    "trackingNo": "TBA9001002001",
+    "statusHint": "待取件",
+    "anomalyFlags": [
+      "storage_deadline"
+    ]
+  },
+  "review": {
+    "reason": "missing_keys",
+    "note": "无订单号；若库中已有唯一运单可走 tracking_fallback → update"
+  },
+  "tasks": [
+    {
+      "type": "reminder",
+      "title": "集运前确认存仓期限",
+      "dueInDays": 25,
+      "source": "rule"
+    }
+  ]
+}

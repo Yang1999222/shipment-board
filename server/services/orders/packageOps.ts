@@ -1,0 +1,596 @@
+/** orders · packageOps (split from server/services/orders.ts). */
+import { currentActor } from "../../identity.ts";
+import { parseEventTime } from "../../../src/domain/eventTime.ts";
+import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
+import type { PackageStage } from "../../../src/domain/types.ts";
+import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
+import type { AppDb } from "../../db/client.ts";
+import { auditLogs, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
+import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
+import { and, desc, eq } from "drizzle-orm";
+import { refreshOrderStatus } from "./lifecycle.ts";
+import { resolveOrderRef } from "./queries.ts";
+
+export async function linkPackage(
+  db: AppDb,
+  orderIdOrRef: string,
+  pkgInput: {
+    carrier?: string;
+    trackingNo?: string;
+    stage?: PackageStage;
+    linkSource?: string;
+    /**
+     * Put the tracking number into a package of this order that has none yet
+     * (e.g. only a carrier was entered) instead of adding a second package,
+     * which would leave the empty one under 「缺运单号」.
+     */
+    fillEmpty?: boolean;
+  },
+) {
+  const resolved = await resolveOrderRef(db, orderIdOrRef);
+  if (!resolved.ok) {
+    throw new Error(resolved.message);
+  }
+  const orderId = resolved.orderId;
+
+  const carrierTrackingKey = buildTrackingKey(
+    pkgInput.carrier,
+    pkgInput.trackingNo,
+  );
+
+  // Reuse an already-linked package on this order (same tracking / key).
+  const linked = await db
+    .select({ pkg: packages })
+    .from(orderPackages)
+    .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+    .where(eq(orderPackages.orderId, orderId));
+  const existing = linked.find((row) => {
+    const key =
+      row.pkg.carrierTrackingKey ||
+      buildTrackingKey(row.pkg.carrier, row.pkg.trackingNo);
+    if (carrierTrackingKey && key === carrierTrackingKey) return true;
+    return Boolean(
+      pkgInput.trackingNo && row.pkg.trackingNo === pkgInput.trackingNo,
+    );
+  });
+  if (existing) {
+    const stage = pkgInput.stage;
+    if (stage && stage !== existing.pkg.stage) {
+      await db
+        .update(packages)
+        .set({ stage, updatedAt: new Date() })
+        .where(eq(packages.id, existing.pkg.id));
+      existing.pkg.stage = stage;
+    }
+    await refreshOrderStatus(db, orderId);
+    return existing.pkg;
+  }
+
+  if (pkgInput.fillEmpty && pkgInput.trackingNo) {
+    const inputCarrier = String(pkgInput.carrier || "").trim().toLowerCase();
+    const empty = linked.find(
+      (row) =>
+        !String(row.pkg.trackingNo || "").trim() &&
+        row.pkg.stage !== "delivered" &&
+        row.pkg.stage !== "cancelled" &&
+        (!inputCarrier ||
+          !row.pkg.carrier ||
+          row.pkg.carrier.trim().toLowerCase() === inputCarrier),
+    );
+    if (empty) {
+      const carrier = pkgInput.carrier || empty.pkg.carrier || undefined;
+      const [filled] = await db
+        .update(packages)
+        .set({
+          carrier,
+          trackingNo: pkgInput.trackingNo,
+          carrierTrackingKey: buildTrackingKey(carrier, pkgInput.trackingNo) ?? null,
+          stage: pkgInput.stage || empty.pkg.stage,
+          updatedAt: new Date(),
+        })
+        .where(eq(packages.id, empty.pkg.id))
+        .returning();
+      await mirrorPackageOntoOpenLeg(db, empty.pkg.id, {
+        stage: filled?.stage,
+        carrier: filled?.carrier ?? null,
+        trackingNo: filled?.trackingNo ?? null,
+        carrierTrackingKey: filled?.carrierTrackingKey ?? null,
+      });
+      await refreshOrderStatus(db, orderId);
+      return filled ?? empty.pkg;
+    }
+  }
+
+  const [pkg] = await db
+    .insert(packages)
+    .values({
+      carrier: pkgInput.carrier,
+      trackingNo: pkgInput.trackingNo,
+      carrierTrackingKey: carrierTrackingKey ?? undefined,
+      stage: pkgInput.stage || "in_transit",
+    })
+    .returning();
+
+  await db.insert(orderPackages).values({
+    orderId,
+    packageId: pkg!.id,
+    linkSource: pkgInput.linkSource || "manual",
+  });
+  const { ensurePackageLeg } = await import("../packageLegs.ts");
+  await ensurePackageLeg(db, pkg!.id);
+
+  await refreshOrderStatus(db, orderId);
+  return pkg;
+}
+
+/**
+ * Detach a package from an order. Deletes the package when it has no other
+ * order links (events/legs cascade via FK or are cleaned with the package).
+ */
+export async function unlinkPackageFromOrder(
+  db: AppDb,
+  orderIdOrRef: string,
+  packageId: string,
+) {
+  const resolved = await resolveOrderRef(db, orderIdOrRef);
+  if (!resolved.ok) {
+    return { ok: false as const, message: resolved.message };
+  }
+  const orderId = resolved.orderId;
+  const removed = await db
+    .delete(orderPackages)
+    .where(
+      and(
+        eq(orderPackages.orderId, orderId),
+        eq(orderPackages.packageId, packageId),
+      ),
+    )
+    .returning();
+  if (!removed.length) {
+    return { ok: false as const, message: "订单未关联该包裹" };
+  }
+
+  const stillLinked = await db
+    .select()
+    .from(orderPackages)
+    .where(eq(orderPackages.packageId, packageId));
+  let packageDeleted = false;
+  if (!stillLinked.length) {
+    // events use polymorphic object_id — clear package-scoped rows first.
+    await db
+      .delete(events)
+      .where(
+        and(eq(events.objectType, "package"), eq(events.objectId, packageId)),
+      );
+    await db.delete(packages).where(eq(packages.id, packageId));
+    packageDeleted = true;
+  }
+
+  await refreshOrderStatus(db, orderId);
+  await db.insert(auditLogs).values({
+    actor: "user",
+    action: "order.unlink_package",
+    objectType: "order",
+    objectId: orderId,
+    summary: `解绑包裹 ${packageId}${packageDeleted ? "（已删除）" : ""}`,
+    diff: { packageId, packageDeleted },
+  });
+  return { ok: true as const, orderId, packageId, packageDeleted };
+}
+
+export async function appendPackageEvent(
+  db: AppDb,
+  packageId: string,
+  input: {
+    occurredAt: string;
+    summary: string;
+    eventType?: string;
+    rawText?: string;
+    isUserConfirmed?: boolean;
+    packageLegId?: string | null;
+  },
+) {
+  // v2.22.1：读不出的时间不再抛「Invalid time value」把整轮查件停掉，只跳过这一条。
+  // 指纹仍用原始文字，和以前写进去的对得上。
+  const occurredAt = parseEventTime(input.occurredAt);
+  if (!occurredAt) {
+    return { inserted: false, reason: "bad_time" as const };
+  }
+  const fingerprint = eventFingerprint({
+    time: input.occurredAt,
+    description: input.summary,
+  });
+
+  let packageLegId = input.packageLegId ?? null;
+  if (packageLegId === null) {
+    const open = await getOpenPackageLeg(db, packageId);
+    if (open) {
+      packageLegId = open.id;
+    } else {
+      const ensured = await ensurePackageLeg(db, packageId);
+      packageLegId = ensured?.id ?? null;
+    }
+  }
+
+  try {
+    const [ev] = await db
+      .insert(events)
+      .values({
+        objectType: "package",
+        objectId: packageId,
+        packageLegId: packageLegId || undefined,
+        eventType: input.eventType,
+        occurredAt,
+        summary: input.summary,
+        rawText: input.rawText,
+        fingerprint,
+        isUserConfirmed: input.isUserConfirmed ?? false,
+      })
+      .returning();
+
+    await db
+      .update(packages)
+      .set({
+        latestSummary: input.summary,
+        updatedAt: new Date(),
+      })
+      .where(eq(packages.id, packageId));
+
+    if (packageLegId) {
+      await db
+        .update(packageLegs)
+        .set({
+          latestSummary: input.summary,
+          updatedAt: new Date(),
+        })
+        .where(eq(packageLegs.id, packageLegId));
+    }
+
+    const links = await db
+      .select()
+      .from(orderPackages)
+      .where(eq(orderPackages.packageId, packageId));
+    for (const link of links) {
+      await refreshOrderStatus(db, link.orderId);
+    }
+    return { inserted: true, event: ev };
+  } catch (err) {
+    const message = [
+      err instanceof Error ? err.message : String(err),
+      err && typeof err === "object" && "cause" in err
+        ? String((err as { cause?: unknown }).cause)
+        : "",
+    ].join("\n");
+    if (/unique|duplicate|23505/i.test(message)) {
+      return { inserted: false, reason: "duplicate_fingerprint" as const };
+    }
+    throw err;
+  }
+}
+
+/** Manually mark a package as delivered (user confirmed). */
+export async function completePackage(
+  db: AppDb,
+  packageId: string,
+  opts?: { actor?: string; summary?: string },
+) {
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  if (!pkg) {
+    return { ok: false as const, message: "包裹不存在" };
+  }
+  if (pkg.stage === "delivered") {
+    return { ok: true as const, package: pkg, already: true as const };
+  }
+
+  const summary = opts?.summary?.trim() || "手动标记已签收";
+  const now = new Date();
+  const [saved] = await db
+    .update(packages)
+    .set({
+      stage: "delivered",
+      latestSummary: summary,
+      updatedAt: now,
+    })
+    .where(eq(packages.id, packageId))
+    .returning();
+
+  const { mirrorPackageOntoOpenLeg } = await import("../packageLegs.ts");
+  await mirrorPackageOntoOpenLeg(db, packageId, {
+    stage: "delivered",
+    latestSummary: summary,
+    // The row as saved, not the copy read earlier (v2.62.1).
+    carrier: (saved ?? pkg).carrier,
+    trackingNo: (saved ?? pkg).trackingNo,
+    carrierTrackingKey: (saved ?? pkg).carrierTrackingKey,
+  });
+
+  await appendPackageEvent(db, packageId, {
+    occurredAt: now.toISOString(),
+    summary,
+    eventType: "user_complete",
+    isUserConfirmed: true,
+  });
+
+  await db.insert(auditLogs).values({
+    actor: opts?.actor || currentActor(),
+    action: "package.complete",
+    objectType: "package",
+    objectId: packageId,
+    summary,
+    diff: { from: pkg.stage, to: "delivered" },
+  });
+
+  const links = await db
+    .select()
+    .from(orderPackages)
+    .where(eq(orderPackages.packageId, packageId));
+  for (const link of links) {
+    await refreshOrderStatus(db, link.orderId);
+  }
+
+  const [fresh] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  return { ok: true as const, package: fresh, already: false as const };
+}
+
+/**
+ * §5.4: undo manual complete — restore prior stage from audit, write correction event, recompute.
+ * Only undoes packages that were closed via `user_complete` / `package.complete`.
+ */
+export async function undoCompletePackage(
+  db: AppDb,
+  packageId: string,
+  opts?: { actor?: string; note?: string },
+) {
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  if (!pkg) {
+    return { ok: false as const, message: "包裹不存在" };
+  }
+  if (pkg.stage !== "delivered") {
+    return {
+      ok: false as const,
+      message: "仅已签收包裹可撤销人工完成",
+    };
+  }
+
+  const [userComplete] = await db
+    .select()
+    .from(events)
+    .where(
+      and(
+        eq(events.objectType, "package"),
+        eq(events.objectId, packageId),
+        eq(events.eventType, "user_complete"),
+      ),
+    )
+    .orderBy(desc(events.occurredAt))
+    .limit(1);
+  if (!userComplete) {
+    return {
+      ok: false as const,
+      message: "无人工完成记录，承运商签收不可由此撤销",
+    };
+  }
+
+  const [completeAudit] = await db
+    .select()
+    .from(auditLogs)
+    .where(
+      and(
+        eq(auditLogs.objectType, "package"),
+        eq(auditLogs.objectId, packageId),
+        eq(auditLogs.action, "package.complete"),
+      ),
+    )
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(1);
+
+  const diff = (completeAudit?.diff || {}) as { from?: string };
+  const restoreRaw = diff.from || "in_transit";
+  const allowedRestore: PackageStage[] = [
+    "pending_ship",
+    "in_transit",
+    "awaiting_pickup",
+    "at_warehouse",
+    "cancelled",
+    "unknown",
+  ];
+  const restoreStage: PackageStage = allowedRestore.includes(
+    restoreRaw as PackageStage,
+  )
+    ? (restoreRaw as PackageStage)
+    : "in_transit";
+
+  const actor = opts?.actor || currentActor();
+  const summary =
+    opts?.note?.trim() ||
+    `撤销人工完成，恢复为 ${restoreStage}`;
+  const now = new Date();
+
+  const [saved] = await db
+    .update(packages)
+    .set({
+      stage: restoreStage,
+      latestSummary: summary,
+      updatedAt: now,
+    })
+    .where(eq(packages.id, packageId))
+    .returning();
+
+  const { mirrorPackageOntoOpenLeg: mirrorUndoLeg } = await import(
+    "../packageLegs.ts"
+  );
+  await mirrorUndoLeg(db, packageId, {
+    stage: restoreStage,
+    latestSummary: summary,
+    // The row as saved, not the copy read earlier (v2.62.1).
+    carrier: (saved ?? pkg).carrier,
+    trackingNo: (saved ?? pkg).trackingNo,
+    carrierTrackingKey: (saved ?? pkg).carrierTrackingKey,
+  });
+
+  await appendPackageEvent(db, packageId, {
+    occurredAt: now.toISOString(),
+    summary,
+    eventType: "user_complete_undo",
+    isUserConfirmed: true,
+  });
+
+  await db.insert(auditLogs).values({
+    actor,
+    action: "package.complete_undo",
+    objectType: "package",
+    objectId: packageId,
+    summary,
+    diff: {
+      from: "delivered",
+      to: restoreStage,
+      undoneEventId: userComplete.id,
+    },
+  });
+
+  const links = await db
+    .select()
+    .from(orderPackages)
+    .where(eq(orderPackages.packageId, packageId));
+  for (const link of links) {
+    await refreshOrderStatus(db, link.orderId);
+  }
+
+  const [fresh] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  return { ok: true as const, package: fresh, restoredStage: restoreStage };
+}
+
+/**
+ * T10: auditable human stage correction (incl. intentional regression).
+ * Keeps original events; writes correction event + audit; recomputes orders.
+ */
+/** Timeline wording (v2.5.0): 「运输中 → 待取件」, not the stage codes. */
+const STAGE_NAMES: Record<string, string> = {
+  pending_ship: "待发货",
+  in_transit: "运输中",
+  awaiting_pickup: "待取件",
+  at_warehouse: "待集运 / 到仓",
+  delivered: "已签收",
+  cancelled: "已取消",
+  unknown: "未知",
+};
+
+export async function correctPackageStage(
+  db: AppDb,
+  packageId: string,
+  opts: {
+    toStage: PackageStage;
+    reason: string;
+    actor?: string;
+  },
+) {
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  if (!pkg) {
+    return { ok: false as const, message: "包裹不存在" };
+  }
+  const reason = String(opts.reason || "").trim();
+  if (!reason) {
+    return { ok: false as const, message: "更正原因必填" };
+  }
+  const allowed: PackageStage[] = [
+    "pending_ship",
+    "in_transit",
+    "awaiting_pickup",
+    "at_warehouse",
+    "delivered",
+    "cancelled",
+    "unknown",
+  ];
+  if (!allowed.includes(opts.toStage)) {
+    return { ok: false as const, message: "无效目标阶段" };
+  }
+  if (pkg.stage === opts.toStage) {
+    return {
+      ok: true as const,
+      package: pkg,
+      unchanged: true as const,
+    };
+  }
+
+  const actor = opts.actor || currentActor();
+  const fromStage = (pkg.stage || "unknown") as PackageStage;
+  const summary = `阶段更正：${STAGE_NAMES[fromStage] ?? fromStage} → ${STAGE_NAMES[opts.toStage] ?? opts.toStage}（${reason}）`;
+  const now = new Date();
+
+  const [saved] = await db
+    .update(packages)
+    .set({
+      stage: opts.toStage,
+      latestSummary: summary,
+      updatedAt: now,
+    })
+    .where(eq(packages.id, packageId))
+    .returning();
+
+  const { mirrorPackageOntoOpenLeg: mirrorCorrectLeg } = await import(
+    "../packageLegs.ts"
+  );
+  await mirrorCorrectLeg(db, packageId, {
+    stage: opts.toStage,
+    latestSummary: summary,
+    // The row as saved, not the copy read earlier (v2.62.1).
+    carrier: (saved ?? pkg).carrier,
+    trackingNo: (saved ?? pkg).trackingNo,
+    carrierTrackingKey: (saved ?? pkg).carrierTrackingKey,
+  });
+
+  await appendPackageEvent(db, packageId, {
+    occurredAt: now.toISOString(),
+    summary,
+    eventType: "user_stage_correct",
+    isUserConfirmed: true,
+  });
+
+  await db.insert(auditLogs).values({
+    actor,
+    action: "package.stage_correct",
+    objectType: "package",
+    objectId: packageId,
+    summary,
+    diff: {
+      from: fromStage,
+      to: opts.toStage,
+      reason,
+    },
+  });
+
+  const links = await db
+    .select()
+    .from(orderPackages)
+    .where(eq(orderPackages.packageId, packageId));
+  for (const link of links) {
+    await refreshOrderStatus(db, link.orderId);
+  }
+
+  const [fresh] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.id, packageId));
+  return {
+    ok: true as const,
+    package: fresh,
+    unchanged: false as const,
+    fromStage,
+    toStage: opts.toStage,
+  };
+}

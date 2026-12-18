@@ -1,0 +1,17 @@
+{
+  "id": "012",
+  "scenario": "buyship_inbound",
+  "tags": [
+    "buyship",
+    "consolidation",
+    "inbound",
+    "missing_keys"
+  ],
+  "source": "gmail",
+  "externalId": "syn-012-buyship_inbound",
+  "receivedAt": "2026-10-13T10:00:00+08:00",
+  "subject": "货件已到达海外仓库｜TBA9001002001",
+  "from": "notify@buyandship.example",
+  "bodyText": "运单号 TBA9001002001\n仓库: 美国波特兰（免税）\n请在 30 天内完成申报，否则视为弃件。",
+  "desensitized": true
+}

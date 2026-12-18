@@ -1,0 +1,16 @@
+{
+  "id": "013",
+  "scenario": "buyship_ready_consolidate",
+  "tags": [
+    "buyship",
+    "consolidation",
+    "deadline"
+  ],
+  "source": "gmail",
+  "externalId": "syn-013-buyship_ready_consolidate",
+  "receivedAt": "2026-10-14T10:00:00+08:00",
+  "subject": "货件可进行集运操作提示｜TBA9001002001",
+  "from": "notify@buyandship.example",
+  "bodyText": "运单 TBA9001002001 已到达香港仓库（分拣中心）。免费存放 30 天，超期 ¥8/天。",
+  "desensitized": true
+}

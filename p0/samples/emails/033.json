@@ -1,0 +1,15 @@
+{
+  "id": "033",
+  "scenario": "amzjp_cancel",
+  "tags": [
+    "amazon.co.jp",
+    "cancel"
+  ],
+  "source": "gmail",
+  "externalId": "syn-033-amzjp_cancel",
+  "receivedAt": "2026-10-06T10:00:00+08:00",
+  "subject": "商品已取消：注文 250-9004004-4004004",
+  "from": "auto-confirm@amazon.co.jp",
+  "bodyText": "注文番号: 250-9004004-4004004\n订单已取消，未收费。",
+  "desensitized": true
+}

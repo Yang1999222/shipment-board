@@ -1,0 +1,15 @@
+{
+  "id": "011",
+  "scenario": "empty_fields_no_overwrite",
+  "tags": [
+    "fields",
+    "empty_no_overwrite"
+  ],
+  "source": "gmail",
+  "externalId": "syn-011-empty_fields_no_overwrite",
+  "receivedAt": "2026-10-12T10:00:00+08:00",
+  "subject": "订单状态摘要（无金额）｜250-9001001-1001001",
+  "from": "auto-confirm@amazon.co.jp",
+  "bodyText": "注文番号: 250-9001001-1001001\n状态更新：运输中\n金额：\n币种：",
+  "desensitized": true
+}

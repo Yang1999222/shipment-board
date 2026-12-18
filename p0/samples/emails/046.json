@@ -1,0 +1,15 @@
+{
+  "id": "046",
+  "scenario": "manual_note_mail",
+  "tags": [
+    "manual",
+    "review"
+  ],
+  "source": "gmail",
+  "externalId": "syn-046-manual_note_mail",
+  "receivedAt": "2026-10-19T10:00:00+08:00",
+  "subject": "Fwd: 手写单号备注",
+  "from": "noreply@synthetic.example",
+  "bodyText": "同事转发：追踪号好像是 DHL 2769001941，不确定订单号。",
+  "desensitized": true
+}

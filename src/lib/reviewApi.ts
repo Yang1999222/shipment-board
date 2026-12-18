@@ -1,0 +1,176 @@
+import { boardFetch } from "./boardFetch.ts";
+export type ApiReviewSourceMail = {
+  subject?: string | null;
+  source?: string | null;
+  receivedAt?: string | Date | null;
+  externalId?: string | null;
+};
+
+export type ApiReviewItem = {
+  id: string;
+  reason: string;
+  candidates: unknown;
+  proposed: unknown;
+  sourceRecordId: string | null;
+  status: string;
+  resolution: unknown;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  /** Joined from source_records when sourceRecordId is set. */
+  sourceMail?: ApiReviewSourceMail | null;
+};
+
+export type ResolveAction =
+  | "ignore"
+  | "link_existing"
+  | "confirm_create"
+  | "split";
+
+export const REVIEW_REASON_LABEL: Record<string, string> = {
+  duplicate_merge_key: "合并键重复",
+  ambiguous_merge_key: "合并键多条碰撞",
+  ambiguous_tracking: "运单匹配不清",
+  missing_keys: "缺少订单键",
+  tracking_key_missing: "缺运单键 / 待补轨迹",
+  extract_fail: "抽取失败",
+  manual: "手动入队",
+  domestic_tracking_candidate: "国内段单号候选",
+};
+
+export async function fetchOpenReviewItems(): Promise<ApiReviewItem[]> {
+  const res = await boardFetch("/api/review-items", { cache: "no-store" });
+  if (!res.ok) throw new Error(`拉取核实队列失败：HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    ok?: boolean;
+    reviewItems?: ApiReviewItem[];
+  };
+  return data.reviewItems || [];
+}
+
+export async function createReviewItem(input: {
+  reason: string;
+  candidates?: unknown;
+  proposed?: unknown;
+}): Promise<{ ok: boolean; reviewItem?: ApiReviewItem; message?: string }> {
+  const res = await boardFetch("/api/review-items", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    reviewItem?: ApiReviewItem;
+    message?: string;
+  };
+}
+
+export async function resolveReviewItem(
+  id: string,
+  input: {
+    action: ResolveAction;
+    targetOrderId?: string;
+    note?: string;
+  },
+): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult }> {
+  const res = await boardFetch(`/api/review-items/${id}/resolve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    message?: string;
+    sideEffect?: unknown;
+    track?: ReviewTrackResult;
+  };
+}
+
+/** The query the server runs right after a tracking number is linked. */
+export type ReviewTrackResult = {
+  ok: boolean;
+  pending: boolean;
+  inserted?: number;
+  eventCount?: number;
+  cached?: boolean;
+  provider?: string;
+  message?: string;
+};
+
+/** One line for the review queue: what the immediate query found. */
+export function describeReviewTrack(track?: ReviewTrackResult): string {
+  if (!track) return "";
+  if (track.pending) return "物流商响应较慢，正在后台查询，稍后到「物流动态检测」查看。";
+  if (!track.ok) return `已写入物流动态检测，但这次没查到轨迹：${track.message || "查询失败"}`;
+  if (track.cached) return "已写入物流动态检测（刚查过，用的是已有轨迹）。";
+  const n = track.inserted ?? 0;
+  return n > 0
+    ? `已写入物流动态检测，查到 ${n} 条新轨迹。`
+    : "已写入物流动态检测，物流商暂时还没有轨迹。";
+}
+
+export async function cleanupNonLogisticsReviews(): Promise<{
+  ok: boolean;
+  ignored?: number;
+  scanned?: number;
+  message?: string;
+}> {
+  const res = await boardFetch("/api/review-items/cleanup-non-logistics", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    ignored?: number;
+    scanned?: number;
+    message?: string;
+  };
+}
+
+export async function confirmTrackingReviews(): Promise<{
+  ok: boolean;
+  created?: number;
+  failed?: number;
+  scanned?: number;
+  message?: string;
+}> {
+  const res = await boardFetch("/api/review-items/confirm-tracking", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    created?: number;
+    failed?: number;
+    scanned?: number;
+    message?: string;
+  };
+}
+
+export function summarizeProposed(proposed: unknown): string {
+  if (!proposed || typeof proposed !== "object") return "（无提案）";
+  const p = proposed as Record<string, unknown>;
+  const flat = (p.flat || {}) as Record<string, unknown>;
+  const bits = [
+    flat["购物平台"] || p.platform,
+    flat["订单号"] || p.orderNo,
+    flat["运单号"] ||
+      (p.package as { trackingNo?: string } | undefined)?.trackingNo,
+    flat["商品名称"] || p.notes,
+  ].filter(Boolean);
+  return bits.length ? bits.map(String).join(" · ") : "（无提案字段）";
+}
+
+export function candidateIds(candidates: unknown): string[] {
+  if (!Array.isArray(candidates)) return [];
+  return candidates
+    .map((c) => {
+      if (c && typeof c === "object" && "id" in c) {
+        return String((c as { id: unknown }).id);
+      }
+      return "";
+    })
+    .filter(Boolean);
+}

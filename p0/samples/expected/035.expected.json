@@ -1,0 +1,29 @@
+{
+  "id": "035",
+  "scenario": "multi_order_one_package",
+  "classification": "shipment",
+  "action": "review",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "carrier": "UPS",
+    "trackingNo": "1Z999BB20999999999",
+    "relatedOrderHints": [
+      "A-1001",
+      "B-2002"
+    ]
+  },
+  "review": {
+    "reason": "multi_order_package",
+    "note": "一票多单需人工确认关联，不自动合并"
+  },
+  "tasks": [
+    {
+      "type": "review",
+      "title": "确认一票多单关联",
+      "source": "rule"
+    }
+  ]
+}

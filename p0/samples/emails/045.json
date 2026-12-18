@@ -1,0 +1,15 @@
+{
+  "id": "045",
+  "scenario": "google_shipped",
+  "tags": [
+    "google_store",
+    "shipment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-045-google_shipped",
+  "receivedAt": "2026-10-18T10:00:00+08:00",
+  "subject": "出荷完了｜GS.7300-9004-3433",
+  "from": "noreply@synthetic.example",
+  "bodyText": "注文 GS.7300-9004-3433 が出荷されました。追跡 664393900444",
+  "desensitized": true
+}

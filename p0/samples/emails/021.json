@@ -1,0 +1,16 @@
+{
+  "id": "021",
+  "scenario": "iherb_delivered",
+  "tags": [
+    "iherb",
+    "tracking",
+    "delivered"
+  ],
+  "source": "gmail",
+  "externalId": "syn-021-iherb_delivered",
+  "receivedAt": "2026-10-22T10:00:00+08:00",
+  "subject": "订单 #8000090187 已送达",
+  "from": "orders@iherb.example",
+  "bodyText": "订单 #8000090187 已由顺丰送达。发货方式 順豐快遞 PCR。",
+  "desensitized": true
+}

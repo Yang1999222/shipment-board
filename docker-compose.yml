@@ -1,0 +1,26 @@
+# 可选：给 drizzle-kit 等工具用的真 Postgres（看板本身只用内置的 PGlite，见 server/db/client.ts）。
+#
+#   docker compose -f docker-compose.yml up -d
+#
+# （直接 `docker compose up` 用的是 compose.yaml，也就是看板本身。）
+#
+# - 端口只绑 127.0.0.1：同一网络里的其他电脑连不上。要换端口设 POSTGRES_PORT。
+# - 密码不写在这里：先在 .env 里设 POSTGRES_PASSWORD（compose 会自动读同目录的 .env），
+#   没设就拒绝启动。连接串：postgres://wuliu:<密码>@127.0.0.1:5432/wuliu
+# - v2.36.2 之前这里是 "5432:5432"（所有网卡）+ 写死的弱密码。用旧配置建过数据卷的话，
+#   数据库里仍是旧密码：要么删掉卷（docker volume rm <项目名>_wuliu_pg）重建，
+#   要么进容器 ALTER USER wuliu PASSWORD '…' 改成和 .env 一致。
+services:
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wuliu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?先在 .env 里设置 POSTGRES_PASSWORD（至少 12 位的随机密码）}
+      POSTGRES_DB: ${POSTGRES_DB:-wuliu}
+    volumes:
+      - wuliu_pg:/var/lib/postgresql/data
+
+volumes:
+  wuliu_pg:

@@ -1,0 +1,27 @@
+{
+  "id": "034",
+  "scenario": "pickup_locker",
+  "classification": "action_required",
+  "action": "create_task",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Hume Health",
+    "orderNo": "SHHUME#1000001",
+    "mergeKey": "Hume Health｜SHHUME#1000001",
+    "carrier": "顺丰",
+    "trackingNo": "SF0200919006933",
+    "statusHint": "待取件"
+  },
+  "review": null,
+  "tasks": [
+    {
+      "type": "pickup",
+      "title": "驿站取件",
+      "dueInDays": 3,
+      "source": "rule"
+    }
+  ]
+}

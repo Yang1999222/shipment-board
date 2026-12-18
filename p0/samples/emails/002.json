@@ -1,0 +1,16 @@
+{
+  "id": "002",
+  "scenario": "amzjp_split_ship_1",
+  "tags": [
+    "amazon.co.jp",
+    "shipment",
+    "split"
+  ],
+  "source": "gmail",
+  "externalId": "syn-002-amzjp_split_ship_1",
+  "receivedAt": "2026-10-03T10:00:00+08:00",
+  "subject": "発送のお知らせ：Acme Fit Band（1/4）",
+  "from": "shipment-tracking@amazon.co.jp",
+  "bodyText": "注文番号: 250-9001001-1001001\n追跡番号: ESECMJ1090001001\n配送業者: ECMS\n同一注文が分割発送されています（1/4）。",
+  "desensitized": true
+}

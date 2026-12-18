@@ -1,0 +1,31 @@
+{
+  "id": "037",
+  "scenario": "quantity_unknown_review",
+  "classification": "tracking",
+  "action": "update_events",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9005005-5005005",
+    "mergeKey": "Amazon.co.jp｜250-9005005-5005005",
+    "deliveredTrackingNos": [
+      "ESECMJ1090005001"
+    ],
+    "packageTotalUnknown": true
+  },
+  "review": {
+    "reason": "quantity_unknown",
+    "note": "已知包裹已签收但总数未知 → 提示待核实"
+  },
+  "orderStatusAfter": "待核实",
+  "tasks": [
+    {
+      "type": "review",
+      "title": "确认是否还有未到包裹",
+      "source": "rule"
+    }
+  ]
+}

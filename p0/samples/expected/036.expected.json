@@ -1,0 +1,23 @@
+{
+  "id": "036",
+  "scenario": "user_confirmed_lock",
+  "classification": "tracking",
+  "action": "noop_user_confirmed",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "MyUS",
+    "orderNo": "SH-9005716",
+    "mergeKey": "MyUS｜SH-9005716",
+    "event": {
+      "occurredAt": "2026-11-05T08:00:00+08:00",
+      "summary": "运输中（自动源错误回退）"
+    },
+    "existingUserConfirmed": true,
+    "canAutoOverwrite": false
+  },
+  "review": null,
+  "tasks": []
+}

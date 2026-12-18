@@ -1,0 +1,13 @@
+{
+  "id": "042",
+  "scenario": "spam_ads",
+  "classification": "non_logistics",
+  "action": "ignore",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": null,
+  "review": null,
+  "tasks": []
+}

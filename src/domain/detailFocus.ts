@@ -1,0 +1,181 @@
+/**
+ * v2.46.0 运单详情「当前焦点状态」卡（Stitch v1.7.1 `_74`）的判断：现在卡在哪、和同口岸比快慢、下一步做什么。
+ * 纯函数：服务端用 `customsWindow` 攒口岸清关样本，前端用 `detailFocus` 写那一句话。
+ */
+import { findMilestones } from "./segments.ts";
+import { eventPlace, type Place } from "./places.ts";
+
+const HOUR = 3_600_000;
+/** 停更这么久就建议联系承运商（和看板的「停更」高亮 48 小时分开：再多等一天） */
+export const CONTACT_QUIET_HOURS = 72;
+/** 每个口岸取最近这么多票算中位数 */
+export const PORT_RECENT = 30;
+/** 少于这么多票不给中位数 */
+export const PORT_MIN_SAMPLES = 5;
+
+export type FocusEvent = { at: number; summary: string; raw?: string | null; legSeq?: number | null };
+
+export type CustomsWindow = {
+  start: number;
+  /** 放行时间；还没放行 null */
+  done: number | null;
+  /** 在哪个口岸清关（认不出 null） */
+  port: Place | null;
+};
+
+const sorted = (evs: FocusEvent[]) => [...evs].filter((e) => Number.isFinite(e.at)).sort((a, b) => a.at - b.at);
+
+/**
+ * 清关从哪条开始、哪条放行、在哪个口岸。口岸取清关期间第一条认得出地名的物流；
+ * 都认不出就取清关前最后一条认得出的（通常是到港那条）。没进过清关 null。
+ */
+export function customsWindow(input: FocusEvent[], opts: { delivered: boolean }): CustomsWindow | null {
+  const evs = sorted(input);
+  const m = findMilestones(evs, opts);
+  if (m.customsStart == null) return null;
+  // 放行 = 明确的放行字样，没有就拿清关后第一条派送（findMilestones 的规则）
+  const done = m.customsDone;
+  const until = done ?? Infinity;
+  let port: Place | null = null;
+  for (const e of evs) {
+    if (e.at < m.customsStart || e.at > until) continue;
+    port = eventPlace(e.summary, e.raw);
+    if (port) break;
+  }
+  if (!port) {
+    for (let i = evs.length - 1; i >= 0; i--) {
+      const e = evs[i]!;
+      if (e.at >= m.customsStart) continue;
+      port = eventPlace(e.summary, e.raw);
+      if (port) break;
+    }
+  }
+  return { start: m.customsStart, done, port };
+}
+
+export type PortSample = { port: string; label: string; doneAt: number; hours: number };
+export type PortStat = { key: string; label: string; n: number; p50Hours: number; p75Hours: number };
+
+const quantile = (s: number[], q: number) => {
+  const pos = (s.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return s[lo]! + (s[hi]! - s[lo]!) * (pos - lo);
+};
+
+/** 每个口岸最近 30 票（按放行时间）清关用了多久的中位数和 75 分位；不到 5 票的不给。 */
+export function portStatsFrom(samples: PortSample[], recent = PORT_RECENT, min = PORT_MIN_SAMPLES): Record<string, PortStat> {
+  const by = new Map<string, PortSample[]>();
+  for (const s of samples) {
+    if (!(s.hours >= 0) || s.hours > 60 * 24) continue;
+    const arr = by.get(s.port) || [];
+    arr.push(s);
+    by.set(s.port, arr);
+  }
+  const out: Record<string, PortStat> = {};
+  for (const [key, arr] of by) {
+    const latest = arr.sort((a, b) => b.doneAt - a.doneAt).slice(0, recent);
+    if (latest.length < min) continue;
+    const hours = latest.map((s) => s.hours).sort((a, b) => a - b);
+    out[key] = { key, label: latest[0]!.label, n: latest.length, p50Hours: Math.round(quantile(hours, 0.5)), p75Hours: Math.round(quantile(hours, 0.75)) };
+  }
+  return out;
+}
+
+/** 「5 小时」「36 小时」「2 天」「2.5 天」 */
+export function durationZh(hours: number): string {
+  if (hours < 1) return "不到 1 小时";
+  if (hours < 48) return `${Math.round(hours)} 小时`;
+  const d = Math.round((hours / 24) * 2) / 2;
+  return `${Number.isInteger(d) ? d : d.toFixed(1)} 天`;
+}
+
+export type Focus = {
+  kind: "customs" | "quiet" | "moving";
+  /** 大字：「宁波进口清关处理中」 */
+  headline: string;
+  /** 一句话说明 */
+  detail: string;
+  tone: "warn" | "normal";
+  /** contact = 建议联系承运商；wait = 再等等（hint 说通常多久） */
+  next: { action: "contact" | "wait" | "none"; hint: string };
+  /** 最新一条在哪 */
+  place: Place | null;
+  port: PortStat | null;
+};
+
+/**
+ * 当前焦点：
+ * - 清关中：比同口岸近 30 票清关用时；超过 75 分位或停更 ≥ 72 小时 → 联系承运商，否则等放行。
+ * - 不在清关、停更 ≥ 72 小时 → 联系承运商。
+ * - 其他：正常走着。
+ * 已签收或一条物流都没有返回 null（不显示这张卡）。
+ */
+export function detailFocus(input: {
+  events: FocusEvent[];
+  delivered: boolean;
+  /** 「国际运输中」「国内派送中」之类（看板阶段的文字） */
+  stageLabel: string;
+  nowMs: number;
+  portStats: Record<string, PortStat> | null | undefined;
+}): Focus | null {
+  if (input.delivered) return null;
+  const evs = sorted(input.events);
+  const last = evs[evs.length - 1];
+  if (!last) return null;
+  const quietH = Math.max(0, (input.nowMs - last.at) / HOUR);
+  let place: Place | null = null;
+  for (let i = evs.length - 1; i >= 0 && !place; i--) place = eventPlace(evs[i]!.summary, evs[i]!.raw);
+  const quietText = `已停更 ${durationZh(quietH)}`;
+  const cw = customsWindow(evs, { delivered: false });
+
+  if (cw && cw.done == null) {
+    const usedH = Math.max(0, (input.nowMs - cw.start) / HOUR);
+    const stat = cw.port ? input.portStats?.[cw.port.key] || null : null;
+    const where = cw.port?.label || "";
+    const parts: string[] = [quietH >= 48 ? `清关已 ${durationZh(usedH)}，${quietText}` : `清关已 ${durationZh(usedH)}`];
+    let slow = quietH >= CONTACT_QUIET_HOURS;
+    if (stat) {
+      const median = durationZh(stat.p50Hours);
+      if (usedH > stat.p50Hours) parts.push(`高于${stat.label}口岸近 ${stat.n} 票清关中位数（${median}）`);
+      else parts.push(`${stat.label}口岸近 ${stat.n} 票清关中位数 ${median}`);
+      if (usedH > stat.p75Hours) slow = true;
+    } else parts.push(where ? `${where}口岸清关样本还不够，暂时没法比` : "认不出清关口岸，暂时没法和别的包裹比");
+    const hint = slow
+      ? "清关比平常久，可以问承运商是不是要补资料或交税"
+      : stat
+        ? `通常 ${durationZh(stat.p75Hours)} 内放行，再等等`
+        : "放行后会转国内派送";
+    return {
+      kind: "customs",
+      headline: `${where}进口清关处理中`,
+      detail: `${parts.join("，")}。`,
+      tone: slow ? "warn" : "normal",
+      next: { action: slow ? "contact" : "wait", hint },
+      place: cw.port || place,
+      port: stat,
+    };
+  }
+
+  const head = place ? `${place.label} · ${input.stageLabel}` : input.stageLabel;
+  if (quietH >= CONTACT_QUIET_HOURS) {
+    return {
+      kind: "quiet",
+      headline: head,
+      detail: `${quietText}${place ? `，最后一条在${place.label}` : ""}。`,
+      tone: "warn",
+      next: { action: "contact", hint: "很久没有新轨迹，可以问承运商包裹现在在哪" },
+      place,
+      port: null,
+    };
+  }
+  return {
+    kind: "moving",
+    headline: head,
+    detail: quietH < 1 ? "刚有新轨迹。" : `最新轨迹在 ${durationZh(quietH)}前。`,
+    tone: quietH >= 48 ? "warn" : "normal",
+    next: { action: "none", hint: "" },
+    place,
+    port: null,
+  };
+}

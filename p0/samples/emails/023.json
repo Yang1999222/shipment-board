@@ -1,0 +1,16 @@
+{
+  "id": "023",
+  "scenario": "google_store_delivered",
+  "tags": [
+    "google_store",
+    "tracking",
+    "delivered"
+  ],
+  "source": "gmail",
+  "externalId": "syn-023-google_store_delivered",
+  "receivedAt": "2026-10-24T10:00:00+08:00",
+  "subject": "配達完了のお知らせ｜GS.7300-9004-3433",
+  "from": "noreply@store.google.example",
+  "bodyText": "注文番号 GS.7300-9004-3433\n追跡番号 664393900444\n配達完了",
+  "desensitized": true
+}

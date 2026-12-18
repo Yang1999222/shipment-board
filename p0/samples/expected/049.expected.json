@@ -1,0 +1,20 @@
+{
+  "id": "049",
+  "scenario": "amzjp_pad_2",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9099002-9099002",
+    "mergeKey": "Amazon.co.jp｜250-9099002-9099002",
+    "currency": "JPY",
+    "amount": 1002,
+    "statusHint": "待发货"
+  },
+  "review": null,
+  "tasks": []
+}

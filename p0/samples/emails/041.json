@@ -1,0 +1,15 @@
+{
+  "id": "041",
+  "scenario": "buyship_second_inbound",
+  "tags": [
+    "buyship",
+    "consolidation"
+  ],
+  "source": "gmail",
+  "externalId": "syn-041-buyship_second_inbound",
+  "receivedAt": "2026-10-14T10:00:00+08:00",
+  "subject": "货件已到达海外仓库｜TBA9001002002",
+  "from": "noreply@synthetic.example",
+  "bodyText": "运单号 TBA9001002002 已入库美国波特兰。请申报。",
+  "desensitized": true
+}

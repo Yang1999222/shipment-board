@@ -1,0 +1,16 @@
+{
+  "id": "047",
+  "scenario": "amzjp_payment_failed",
+  "tags": [
+    "amazon.co.jp",
+    "action_required",
+    "payment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-047-amzjp_payment_failed",
+  "receivedAt": "2026-10-20T10:00:00+08:00",
+  "subject": "付款被拒｜250-9008008-8008008",
+  "from": "noreply@synthetic.example",
+  "bodyText": "注文番号: 250-9008008-8008008\n付款被拒，请在 2 小时内修改支付方式。",
+  "desensitized": true
+}

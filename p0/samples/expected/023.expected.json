@@ -1,0 +1,20 @@
+{
+  "id": "023",
+  "scenario": "google_store_delivered",
+  "classification": "tracking",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Google Store",
+    "orderNo": "GS.7300-9004-3433",
+    "mergeKey": "Google Store｜GS.7300-9004-3433",
+    "carrier": "Yamato",
+    "trackingNo": "664393900444",
+    "statusHint": "已签收"
+  },
+  "review": null,
+  "tasks": []
+}

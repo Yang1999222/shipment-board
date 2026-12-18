@@ -1,0 +1,16 @@
+{
+  "id": "035",
+  "scenario": "multi_order_one_package",
+  "tags": [
+    "match",
+    "multi_order",
+    "review"
+  ],
+  "source": "gmail",
+  "externalId": "syn-035-multi_order_one_package",
+  "receivedAt": "2026-10-08T10:00:00+08:00",
+  "subject": "合单发货通知｜UPS 1Z999BB20999999999",
+  "from": "ship@merchant.example",
+  "bodyText": "本包裹包含订单 A-1001 与 B-2002。承运商 UPS，运单 1Z999BB20999999999。",
+  "desensitized": true
+}

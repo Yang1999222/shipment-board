@@ -1,0 +1,15 @@
+{
+  "id": "036",
+  "scenario": "user_confirmed_lock",
+  "tags": [
+    "audit",
+    "user_confirmed"
+  ],
+  "source": "gmail",
+  "externalId": "syn-036-user_confirmed_lock",
+  "receivedAt": "2026-10-09T10:00:00+08:00",
+  "subject": "自动轨迹试图回退状态｜2769001941",
+  "from": "track@dhl.example",
+  "bodyText": "Tracking 2769001941\n事件时间 2026-11-05T08:00:00+08:00\n摘要: 运输中（自动源错误回退）\nReference SH-9005716",
+  "desensitized": true
+}

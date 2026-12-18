@@ -1,0 +1,26 @@
+{
+  "id": "017",
+  "scenario": "amzus_order",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.com",
+    "orderNo": "112-9001002-2002002",
+    "mergeKey": "Amazon.com｜112-9001002-2002002",
+    "currency": "USD",
+    "amount": 219.99,
+    "items": [
+      {
+        "name": "Fitness Tracker",
+        "quantity": 1
+      }
+    ],
+    "statusHint": "待发货"
+  },
+  "review": null,
+  "tasks": []
+}

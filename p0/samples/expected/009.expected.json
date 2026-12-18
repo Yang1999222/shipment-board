@@ -1,0 +1,24 @@
+{
+  "id": "009",
+  "scenario": "old_event_stale",
+  "classification": "tracking",
+  "action": "append_event_only",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "trackingNo": "ESECMJ1090001001",
+    "event": {
+      "occurredAt": "2026-10-05T08:00:00+08:00",
+      "summary": "已揽收（旧事件）"
+    },
+    "currentProgressOccurredAt": "2026-11-01T09:00:00+08:00",
+    "shouldUpdateLatestProgress": false
+  },
+  "review": null,
+  "tasks": []
+}

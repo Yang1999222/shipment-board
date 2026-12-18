@@ -1,0 +1,16 @@
+{
+  "id": "019",
+  "scenario": "vip_invoice",
+  "tags": [
+    "vip",
+    "payment",
+    "review"
+  ],
+  "source": "gmail",
+  "externalId": "syn-019-vip_invoice",
+  "receivedAt": "2026-10-20T10:00:00+08:00",
+  "subject": "您的唯品会订单26109001001888电子发票已开具",
+  "from": "invoice@vip.example",
+  "bodyText": "订单号 26109001001888 电子发票已开具，发票号码 269900000000111222",
+  "desensitized": true
+}

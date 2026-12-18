@@ -1,0 +1,15 @@
+{
+  "id": "010",
+  "scenario": "newer_event_applies",
+  "tags": [
+    "events",
+    "new_event"
+  ],
+  "source": "gmail",
+  "externalId": "syn-010-newer_event_applies",
+  "receivedAt": "2026-10-11T10:00:00+08:00",
+  "subject": "最新轨迹｜ESECMJ1090001001 派送中",
+  "from": "track@carrier.example",
+  "bodyText": "跟踪号 ESECMJ1090001001\n事件时间: 2026-11-02T15:30:00+08:00\n摘要: 派送中\n订单 250-9001001-1001001",
+  "desensitized": true
+}

@@ -1,0 +1,23 @@
+{
+  "id": "041",
+  "scenario": "buyship_second_inbound",
+  "classification": "consolidation",
+  "action": "review",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "platform": "Buy&Ship",
+    "orderNo": null,
+    "mergeKey": null,
+    "carrier": "Buy&Ship",
+    "trackingNo": "TBA9001002002",
+    "statusHint": "待取件"
+  },
+  "review": {
+    "reason": "missing_keys",
+    "note": "信息不完整，进核实"
+  },
+  "tasks": []
+}

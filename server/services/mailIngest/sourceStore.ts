@@ -1,0 +1,202 @@
+/** mailIngest · sourceStore (split from server/services/mailIngest.ts). */
+import { buildDedupeKey } from "../../../src/domain/mergeKey.ts";
+import type { AppDb } from "../../db/client.ts";
+import { auditLogs, sourceRecords } from "../../db/schema.ts";
+import { and, asc, desc, eq, gte, inArray, lt, ne, notInArray } from "drizzle-orm";
+import { classifySourceMail } from "./config.ts";
+import { processSourceRecord } from "./process.ts";
+
+function errorLooksUnique(err: unknown): boolean {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur; i += 1) {
+    if (cur instanceof Error) {
+      parts.push(cur.message);
+      const code = (cur as Error & { code?: string }).code;
+      if (code) parts.push(String(code));
+      cur = cur.cause;
+      continue;
+    }
+    if (typeof cur === "object" && cur !== null) {
+      const obj = cur as { message?: string; code?: string; cause?: unknown };
+      if (obj.message) parts.push(obj.message);
+      if (obj.code) parts.push(String(obj.code));
+      cur = obj.cause;
+      continue;
+    }
+    parts.push(String(cur));
+    break;
+  }
+  return /unique|duplicate|23505|source_records_dedupe/i.test(parts.join(" "));
+}
+
+/** Postgres text cannot hold NUL (0x00); badly encoded mail sometimes has it. */
+export function stripNul(text: string): string {
+  return text.includes("\u0000") ? text.split("\u0000").join("") : text;
+}
+
+export async function upsertSourceRecord(
+  db: AppDb,
+  input: {
+    source: string;
+    externalId: string;
+    receivedAt: Date;
+    subject: string;
+    rawText: string;
+  },
+) {
+  // v2.20.0: one mail with a NUL byte used to fail the whole pull.
+  input = { ...input, externalId: stripNul(input.externalId), subject: stripNul(input.subject || ""), rawText: stripNul(input.rawText || "") };
+  const dedupeKey = buildDedupeKey(input.source, input.externalId);
+  if (!dedupeKey) {
+    return { inserted: false as const, reason: "bad_dedupe_key" as const };
+  }
+
+  const existing = await db
+    .select({ id: sourceRecords.id })
+    .from(sourceRecords)
+    .where(eq(sourceRecords.dedupeKey, dedupeKey))
+    .limit(1);
+  if (existing[0]) {
+    return { inserted: false as const, reason: "duplicate" as const };
+  }
+
+  try {
+    const [row] = await db
+      .insert(sourceRecords)
+      .values({
+        source: input.source,
+        externalId: input.externalId,
+        receivedAt: input.receivedAt,
+        subject: input.subject || null,
+        // Keep enough of HTML emails for later readable extraction
+        rawText: input.rawText.slice(0, 100_000),
+        storageUri: `${input.source === "manual" ? "manual" : "imap"}://${input.source}/${input.externalId}`,
+        classification: classifySourceMail({
+          subject: input.subject,
+          bodyText: input.rawText,
+        }),
+        processStatus: "pending",
+        dedupeKey,
+      })
+      .returning();
+    return { inserted: true as const, record: row! };
+  } catch (err) {
+    if (errorLooksUnique(err)) {
+      return { inserted: false as const, reason: "duplicate" as const };
+    }
+    throw err;
+  }
+}
+
+export async function listSourceRecords(
+  db: AppDb,
+  opts?: { limit?: number; status?: string },
+) {
+  const limit = Math.min(Math.max(opts?.limit || 50, 1), 200);
+  if (opts?.status) {
+    return db
+      .select()
+      .from(sourceRecords)
+      .where(eq(sourceRecords.processStatus, opts.status))
+      .orderBy(desc(sourceRecords.receivedAt))
+      .limit(limit);
+  }
+  return db
+    .select()
+    .from(sourceRecords)
+    .orderBy(desc(sourceRecords.receivedAt))
+    .limit(limit);
+}
+
+export async function getSourceRecord(db: AppDb, id: string) {
+  const [row] = await db
+    .select()
+    .from(sourceRecords)
+    .where(eq(sourceRecords.id, id));
+  return row || null;
+}
+
+/** Pending / stuck processing / failed sources eligible for crash recovery sweep. */
+export async function listUnprocessedSourceIds(
+  db: AppDb,
+  limit = 50,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: sourceRecords.id })
+    .from(sourceRecords)
+    .where(
+      inArray(sourceRecords.processStatus, [
+        "pending",
+        "processing",
+        "failed",
+      ]),
+    )
+    .orderBy(asc(sourceRecords.receivedAt))
+    .limit(Math.min(Math.max(limit, 1), 200));
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Re-run unprocessed source records (T02 at scale). Safe to call after IMAP
+ * sync so backlog is not limited to newly inserted ids.
+ */
+export async function sweepUnprocessedSources(
+  db: AppDb,
+  opts?: { limit?: number; actor?: string },
+) {
+  const ids = await listUnprocessedSourceIds(db, opts?.limit ?? 50);
+  let processed = 0;
+  let failed = 0;
+  for (const id of ids) {
+    const result = await processSourceRecord(db, id);
+    if (result.ok) processed += 1;
+    else failed += 1;
+  }
+  if (ids.length) {
+    await db.insert(auditLogs).values({
+      actor: opts?.actor || "mail_job",
+      action: "mail.sweep_unprocessed",
+      objectType: "source_record",
+      summary: `来源积压清扫 scanned=${ids.length} processed=${processed} failed=${failed}`,
+      diff: { scanned: ids.length, processed, failed },
+    });
+  }
+  return {
+    ok: failed === 0,
+    scanned: ids.length,
+    processed,
+    failed,
+  };
+}
+
+/**
+ * v2.34.0 日历圆点: how many forwarder mails came in each Shanghai day between
+ * fromDay and toDay ("YYYY-MM-DD", both included, at most ~3 months).
+ * Mails that were filed as unrelated (ignored) and manual pastes do not count.
+ */
+export async function mailDayCounts(db: AppDb, fromDay: string, toDay: string): Promise<Record<string, number>> {
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  if (!DAY_RE.test(fromDay) || !DAY_RE.test(toDay) || fromDay > toDay) return {};
+  const OFFSET = 8 * 3_600_000;
+  const start = new Date(Date.parse(`${fromDay}T00:00:00Z`) - OFFSET);
+  const end = new Date(Date.parse(`${toDay}T00:00:00Z`) - OFFSET + 86_400_000);
+  if (end.getTime() - start.getTime() > 125 * 86_400_000) return {};
+  const rows = await db
+    .select({ receivedAt: sourceRecords.receivedAt })
+    .from(sourceRecords)
+    .where(
+      and(
+        gte(sourceRecords.receivedAt, start),
+        lt(sourceRecords.receivedAt, end),
+        notInArray(sourceRecords.source, ["manual", "paste", "api"]),
+        ne(sourceRecords.processStatus, "ignored"),
+      ),
+    );
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    const day = new Date(new Date(r.receivedAt).getTime() + OFFSET).toISOString().slice(0, 10);
+    out[day] = (out[day] || 0) + 1;
+  }
+  return out;
+}

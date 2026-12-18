@@ -1,0 +1,17 @@
+{
+  "id": "022",
+  "scenario": "yamato_delivery_notice",
+  "tags": [
+    "yamato",
+    "tracking",
+    "review",
+    "missing_keys"
+  ],
+  "source": "gmail",
+  "externalId": "syn-022-yamato_delivery_notice",
+  "receivedAt": "2026-10-23T10:00:00+08:00",
+  "subject": "本日、お荷物をお届けいたします",
+  "from": "service@kuronekoyamato.example",
+  "bodyText": "伝票番号 4433-9000-4131\nサービス: 宅急便\n本日お届け予定です。",
+  "desensitized": true
+}

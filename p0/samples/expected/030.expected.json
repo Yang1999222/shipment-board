@@ -1,0 +1,27 @@
+{
+  "id": "030",
+  "scenario": "hume_overdue_watch",
+  "classification": "action_required",
+  "action": "create_task",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Hume Health",
+    "orderNo": "SHHUME#1000001",
+    "mergeKey": "Hume Health｜SHHUME#1000001",
+    "anomalyFlags": [
+      "stale_no_update"
+    ]
+  },
+  "review": null,
+  "tasks": [
+    {
+      "type": "reminder",
+      "title": "长期未更新，核实物流",
+      "dueInDays": 0,
+      "source": "rule"
+    }
+  ]
+}

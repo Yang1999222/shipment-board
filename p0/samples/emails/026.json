@@ -1,0 +1,15 @@
+{
+  "id": "026",
+  "scenario": "promo_newsletter",
+  "tags": [
+    "non_logistics",
+    "marketing"
+  ],
+  "source": "gmail",
+  "externalId": "syn-026-promo_newsletter",
+  "receivedAt": "2026-10-27T10:00:00+08:00",
+  "subject": "会员日促销｜全场优惠券待领取",
+  "from": "marketing@shop.example",
+  "bodyText": "本周会员日大促，点击领取优惠券。unsubscribe here.",
+  "desensitized": true
+}

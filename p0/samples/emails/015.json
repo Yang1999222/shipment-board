@@ -1,0 +1,15 @@
+{
+  "id": "015",
+  "scenario": "myus_shipped",
+  "tags": [
+    "myus",
+    "shipment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-015-myus_shipped",
+  "receivedAt": "2026-10-16T10:00:00+08:00",
+  "subject": "Your MyUS package SH-9005716 has shipped",
+  "from": "noreply@myus.example",
+  "bodyText": "Package: SH-9005716\nCarrier: DHL\nTracking: 2769001941\nDeclared value: USD 183.60",
+  "desensitized": true
+}

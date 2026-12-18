@@ -1,0 +1,16 @@
+{
+  "id": "037",
+  "scenario": "quantity_unknown_review",
+  "tags": [
+    "status",
+    "review",
+    "partial_sign"
+  ],
+  "source": "gmail",
+  "externalId": "syn-037-quantity_unknown_review",
+  "receivedAt": "2026-10-10T10:00:00+08:00",
+  "subject": "签收确认（包裹数未知）｜250-9005005-5005005",
+  "from": "shipment-tracking@amazon.co.jp",
+  "bodyText": "注文番号: 250-9005005-5005005\nESECMJ1090005001 配達完了\n商家未声明总票数。",
+  "desensitized": true
+}

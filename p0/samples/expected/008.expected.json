@@ -1,0 +1,20 @@
+{
+  "id": "008",
+  "scenario": "duplicate_same_external_id",
+  "classification": "order",
+  "action": "noop_dedupe",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "dedupe": {
+    "alreadyProcessed": true
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001"
+  },
+  "review": null,
+  "tasks": []
+}

@@ -1,0 +1,32 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { deleteImage, fetchOrderImages, imagesKey, setMainImage, type OrderImage } from "../lib/imagesApi.ts";
+
+/** 一单的图片（运单详情和订单详情抽屉共用一份缓存），外加设主图 / 删除后刷新。 */
+export function useOrderImages(orderId: string | null | undefined) {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: imagesKey(orderId || ""),
+    queryFn: () => fetchOrderImages(orderId!),
+    enabled: Boolean(orderId),
+    staleTime: 30_000,
+  });
+  const refresh = useCallback(() => {
+    if (orderId) void qc.invalidateQueries({ queryKey: imagesKey(orderId) });
+  }, [qc, orderId]);
+  const makeMain = useCallback(
+    async (img: OrderImage) => {
+      await setMainImage(img.id);
+      refresh();
+    },
+    [refresh],
+  );
+  const remove = useCallback(
+    async (img: OrderImage) => {
+      await deleteImage(img.id);
+      refresh();
+    },
+    [refresh],
+  );
+  return { images: q.data || [], loading: q.isLoading, error: q.error as Error | null, refresh, makeMain, remove };
+}

@@ -1,0 +1,30 @@
+{
+  "id": "027",
+  "scenario": "ambiguous_duplicate_orders",
+  "classification": "order",
+  "action": "review",
+  "match": {
+    "result": "review",
+    "reason": "ambiguous_duplicates",
+    "candidateIds": [
+      "ord-dup-a",
+      "ord-dup-b"
+    ]
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9002002-2002002",
+    "mergeKey": "Amazon.co.jp｜250-9002002-2002002"
+  },
+  "review": {
+    "reason": "ambiguous_duplicates",
+    "note": "库中已有多条相同 merge_key → 待核实，不自动合并"
+  },
+  "tasks": [
+    {
+      "type": "review",
+      "title": "处理重复订单合并键",
+      "source": "rule"
+    }
+  ]
+}

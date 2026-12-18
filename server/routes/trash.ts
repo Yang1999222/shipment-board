@@ -1,0 +1,61 @@
+/**
+ * v2.31.0 删除运单 · 最近删除（server/services/trash.ts）。
+ *
+ *   POST /api/shipments/delete  {items:[{orderId, packageId?, stageLabel?}], withBill?}
+ *                               → {ok, deleted:[TrashEntry], missing}
+ *   GET  /api/trash             → {ok, days, items:[TrashEntry]}
+ *   POST /api/trash/restore     {ids}        → {ok, restored, failed:[{id,title,reason}]}
+ *   POST /api/trash/purge       {ids} | {all:true}  → {ok, purged}（不可撤销）
+ */
+import type { Route } from "../http/router.ts";
+import { readBody, send } from "../http/respond.ts";
+import { currentActor } from "../identity.ts";
+import { deleteShipments, listTrash, purgeTrash, restoreTrash, type TrashTarget } from "../services/trash.ts";
+
+type Body = Record<string, unknown>;
+
+export const trashRoutes: Route[] = [
+  {
+    method: "POST",
+    pattern: "/api/shipments/delete",
+    handle: async ({ req, res, db }) => {
+      const body = ((await readBody(req)) || {}) as Body;
+      const items = Array.isArray(body.items) ? (body.items as TrashTarget[]) : [];
+      const r = await deleteShipments(db, items, { withBill: body.withBill === true, actor: currentActor() });
+      send(res, r.ok ? 200 : 400, r);
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/api/trash",
+    handle: async ({ res, db }) => {
+      send(res, 200, await listTrash(db));
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/api/trash/restore",
+    handle: async ({ req, res, db }) => {
+      const body = ((await readBody(req)) || {}) as Body;
+      const ids = Array.isArray(body.ids) ? (body.ids as string[]) : [];
+      send(res, 200, await restoreTrash(db, ids, { actor: currentActor() }));
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/api/trash/purge",
+    handle: async ({ req, res, db }) => {
+      const body = ((await readBody(req)) || {}) as Body;
+      if (body.all === true) {
+        send(res, 200, await purgeTrash(db, "all", { actor: currentActor() }));
+        return;
+      }
+      const ids = Array.isArray(body.ids) ? (body.ids as string[]) : [];
+      if (!ids.length) {
+        send(res, 400, { ok: false, code: "bad_request", message: "没有要永久删除的运单" });
+        return;
+      }
+      send(res, 200, await purgeTrash(db, ids, { actor: currentActor() }));
+    },
+  },
+];

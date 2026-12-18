@@ -1,0 +1,15 @@
+{
+  "id": "009",
+  "scenario": "old_event_stale",
+  "tags": [
+    "events",
+    "old_event"
+  ],
+  "source": "gmail",
+  "externalId": "syn-009-old_event_stale",
+  "receivedAt": "2026-11-10T12:00:00+08:00",
+  "subject": "延迟投递的旧轨迹｜ESECMJ1090001001",
+  "from": "track@carrier.example",
+  "bodyText": "跟踪号 ESECMJ1090001001\n事件时间: 2026-10-05T08:00:00+08:00\n摘要: 已揽收（旧事件）\n订单 250-9001001-1001001",
+  "desensitized": true
+}

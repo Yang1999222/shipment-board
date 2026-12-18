@@ -1,0 +1,15 @@
+{
+  "id": "028",
+  "scenario": "multi_account_merge_key",
+  "tags": [
+    "account",
+    "merge_key"
+  ],
+  "source": "gmail",
+  "externalId": "syn-028-multi_account_merge_key",
+  "receivedAt": "2026-10-01T10:00:00+08:00",
+  "subject": "Order confirmation 112-9003003-3003003 (account B)",
+  "from": "auto-confirm@amazon.com",
+  "bodyText": "Account: buyer-b@example.com\nOrder #112-9003003-3003003\nTotal USD 59.00",
+  "desensitized": true
+}

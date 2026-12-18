@@ -1,0 +1,15 @@
+{
+  "id": "017",
+  "scenario": "amzus_order",
+  "tags": [
+    "amazon.com",
+    "order"
+  ],
+  "source": "gmail",
+  "externalId": "syn-017-amzus_order",
+  "receivedAt": "2026-10-18T10:00:00+08:00",
+  "subject": "Your Amazon.com order 112-9001002-2002002",
+  "from": "auto-confirm@amazon.com",
+  "bodyText": "Order #112-9001002-2002002\nItem: Fitness Tracker\nTotal: USD 219.99",
+  "desensitized": true
+}

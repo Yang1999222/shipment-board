@@ -1,0 +1,16 @@
+{
+  "id": "050",
+  "scenario": "amzjp_pad_3",
+  "tags": [
+    "amazon.co.jp",
+    "order",
+    "pad"
+  ],
+  "source": "gmail",
+  "externalId": "syn-050-amzjp_pad_3",
+  "receivedAt": "2026-10-23T10:00:00+08:00",
+  "subject": "ご注文の確認 250-9099003-9099003",
+  "from": "auto-confirm@amazon.co.jp",
+  "bodyText": "注文番号: 250-9099003-9099003\n商品: Pad Item 3\n合計: JPY 1003",
+  "desensitized": true
+}

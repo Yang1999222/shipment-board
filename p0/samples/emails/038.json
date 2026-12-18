@@ -1,0 +1,15 @@
+{
+  "id": "038",
+  "scenario": "amzjp_ship_single",
+  "tags": [
+    "amazon.co.jp",
+    "shipment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-038-amzjp_ship_single",
+  "receivedAt": "2026-10-11T10:00:00+08:00",
+  "subject": "発送のお知らせ｜250-9006006-6006006",
+  "from": "noreply@synthetic.example",
+  "bodyText": "注文番号: 250-9006006-6006006\n追跡番号: ESECMJ1090006001\nECMS",
+  "desensitized": true
+}

@@ -1,0 +1,43 @@
+name: Windows
+
+# The board is used on Windows: double-click .bat files, paths with drive
+# letters, no POSIX signals. Windows minutes count double on a private repo,
+# so this runs only for PRs that touch the server, scripts, .bat files or the
+# tests below (a front-end-only PR skips it), and by hand from the Actions tab.
+on:
+  pull_request:
+    paths:
+      - "server/**"
+      - "scripts/**"
+      - "**/*.bat"
+      - "tests/server/**"
+      - "tests/aboutApi.test.ts"
+      - "vitest.config.ts"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # release tags: 升级 / 回到上个版本 need them
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tests that touch paths, files and processes
+        run: npx vitest run tests/server/storageLocation.test.ts tests/server/safeData.test.ts tests/server/logFile.test.ts tests/aboutApi.test.ts tests/server/aboutHttp.test.ts tests/server/recoveryHttp.test.ts tests/server/dataIntakeExamples.test.ts
+      - name: Release smoke (启动看板 / 从页面重启 / 升级看板 / 回到上个版本 .bat)
+        run: node scripts/ci/release-smoke.mjs

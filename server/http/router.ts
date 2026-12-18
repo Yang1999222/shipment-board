@@ -1,0 +1,52 @@
+/**
+ * Minimal route table for the board API (replaces the old 1300-line if-chain).
+ * A route matches on method + exact path or RegExp; its handler gets the
+ * capture groups in `match`. Routes are tried in order, and a handler that
+ * returns without responding lets matching continue (same as the old chain).
+ */
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AppDb } from "../db/client.ts";
+import { isResponding } from "./respond.ts";
+
+export type RouteContext = {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  path: string;
+  db: AppDb;
+  /** Capture groups for RegExp routes; `[path]` for exact routes. */
+  match: RegExpMatchArray;
+};
+
+export type Route = {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  pattern: string | RegExp;
+  handle: (ctx: RouteContext) => Promise<void>;
+};
+
+export function matchRoute(
+  route: Route,
+  method: string,
+  path: string,
+): RegExpMatchArray | null {
+  if (route.method !== method) return null;
+  if (typeof route.pattern === "string") {
+    return route.pattern === path ? ([path] as RegExpMatchArray) : null;
+  }
+  return path.match(route.pattern);
+}
+
+/** Runs the first matching route(s). Returns true once a response was sent. */
+export async function dispatch(
+  routes: readonly Route[],
+  ctx: Omit<RouteContext, "match">,
+): Promise<boolean> {
+  const method = (ctx.req.method || "GET").toUpperCase();
+  for (const route of routes) {
+    const match = matchRoute(route, method, ctx.path);
+    if (!match) continue;
+    await route.handle({ ...ctx, match });
+    if (ctx.res.headersSent || ctx.res.writableEnded || isResponding(ctx.res)) return true;
+  }
+  return false;
+}

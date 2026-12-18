@@ -1,0 +1,20 @@
+{
+  "id": "029",
+  "scenario": "hume_shipped",
+  "classification": "shipment",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Hume Health",
+    "orderNo": "SHHUME#1000001",
+    "mergeKey": "Hume Health｜SHHUME#1000001",
+    "carrier": "顺丰",
+    "trackingNo": "SF0200919006933",
+    "statusHint": "运输中"
+  },
+  "review": null,
+  "tasks": []
+}

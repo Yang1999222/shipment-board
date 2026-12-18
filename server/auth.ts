@@ -1,0 +1,151 @@
+/**
+ * Board API access control (architecture review §4).
+ * - Prefer loopback bind (API_HOST default 127.0.0.1).
+ * - When BOARD_API_TOKEN (the access password) is set, require either the
+ *   session cookie from 登录 (session.ts / sessionCookie.ts) or the password
+ *   itself as a header (scripts, curl).
+ * - When token unset, reject non-loopback callers (defense if bound to 0.0.0.0).
+ * - API_TRUST_CONTAINER_NETWORK=1 (compose.yaml only): inside a container,
+ *   requests from the host arrive from the bridge gateway, a private address,
+ *   not loopback. Treat private-network callers as local. Safe only when the
+ *   published port is bound to 127.0.0.1 on the host, as compose.yaml does.
+ */
+
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { peekRateLimit, recordRateLimitHit } from "./rateLimit.ts";
+import { hasValidSession } from "./sessionCookie.ts";
+
+/**
+ * Compare a presented token with the configured one in constant time. Both are
+ * hashed first, so neither the content nor the length can be guessed from how
+ * long a refusal takes. An empty token never matches.
+ */
+export function tokensMatch(presented: string, expected: string): boolean {
+  if (!presented || !expected) return false;
+  const a = createHash("sha256").update(presented).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export function configuredBoardToken(): string {
+  return String(process.env.BOARD_API_TOKEN || "").trim();
+}
+
+/** Caller's address as a rate-limit key (IPv4-mapped IPv6 shown as plain IPv4). */
+export function remoteKey(req: IncomingMessage): string {
+  return String(req.socket.remoteAddress || "?").replace(/^::ffff:/, "");
+}
+
+export function isLoopbackRemote(req: IncomingMessage): boolean {
+  const raw = String(req.socket.remoteAddress || "");
+  return (
+    raw === "127.0.0.1" ||
+    raw === "::1" ||
+    raw === "::ffff:127.0.0.1" ||
+    raw.endsWith("/127.0.0.1")
+  );
+}
+
+/** 10/8, 172.16/12, 192.168/16, IPv6 ULA fc00::/7 (also as ::ffff:-mapped v4). */
+export function isPrivateNetworkRemote(req: IncomingMessage): boolean {
+  const raw = String(req.socket.remoteAddress || "").toLowerCase();
+  const v4 = raw.startsWith("::ffff:") ? raw.slice(7) : raw;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(v4);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  return /^f[cd][0-9a-f]{2}:/.test(raw);
+}
+
+export function trustContainerNetwork(): boolean {
+  const v = String(process.env.API_TRUST_CONTAINER_NETWORK || "").trim().toLowerCase();
+  return v === "1" || v === "true";
+}
+
+export function extractBoardToken(req: IncomingMessage): string {
+  const header = req.headers["x-board-token"];
+  if (typeof header === "string" && header.trim()) return header.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === "string") {
+    const m = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (m?.[1]) return m[1].trim();
+  }
+  return "";
+}
+
+export type AuthDecision =
+  | { ok: true }
+  | { ok: false; status: number; code: "login_required" | "local_only" | "rate_limited"; message: string; retryAfterSec?: number };
+
+/**
+ * Protect data-plane /api routes. The static UI (G5 SERVE_DIST) stays loadable
+ * without a login: it holds no data and shows the 登录 screen, after which the
+ * browser sends the session cookie with every API call.
+ */
+export function authorizeBoardRequest(
+  req: IncomingMessage,
+  path: string,
+): AuthDecision {
+  // Non-API paths (static SPA assets) — not board data plane.
+  if (!path.startsWith("/api/") && path !== "/api") {
+    return { ok: true };
+  }
+
+  // Health stays public for probes; 登录 has to answer before a login.
+  if (path === "/api/health" || path === "/api/session") return { ok: true };
+
+  // Google 授权跳回本机（v2.7.0）：浏览器可能没带看板的登录 cookie（127.0.0.1 和
+  // localhost 算不同站点）；靠一次性 state 校验，只能完成由看板发起的那一次连接。
+  if (path === "/api/google/callback") return { ok: true };
+
+  // Track webhook uses its own token check downstream.
+  if (path === "/api/track/webhook") return { ok: true };
+
+  const expected = configuredBoardToken();
+  if (expected) {
+    if (hasValidSession(req, expected)) return { ok: true };
+    const got = extractBoardToken(req);
+    if (got) {
+      // v2.36.1 猜令牌限流：带了令牌头（X-Board-Token / Bearer）猜错，每分钟每地址 10 次
+      // （「board_token」额度，和页面登录分开算）。超了以后连对的也先不答，免得还能一直试；
+      // 只有猜错的才算一次。
+      const key = remoteKey(req);
+      const locked = peekRateLimit("board_token", key);
+      if (!locked.ok) {
+        return {
+          ok: false,
+          status: 429,
+          code: "rate_limited",
+          retryAfterSec: locked.retryAfterSec,
+          message: `访问密码试错太多次，请 ${locked.retryAfterSec} 秒后再试`,
+        };
+      }
+      if (tokensMatch(got, expected)) return { ok: true };
+      recordRateLimitHit("board_token", key);
+      console.warn(`[访问] 来自 ${key} 的请求带了错误的访问密码（X-Board-Token / Bearer）`);
+    }
+    return {
+      ok: false,
+      status: 401,
+      code: "login_required",
+      message: "需要先登录：在页面上输入访问密码（脚本可用 X-Board-Token）",
+    };
+  }
+
+  if (
+    !isLoopbackRemote(req) &&
+    !(trustContainerNetwork() && isPrivateNetworkRemote(req))
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: "local_only",
+      message:
+        "这台看板没有设置访问密码（BOARD_API_TOKEN），只允许本机打开；要让别的电脑访问，先设置访问密码",
+    };
+  }
+  return { ok: true };
+}

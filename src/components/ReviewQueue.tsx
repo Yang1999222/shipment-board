@@ -1,0 +1,653 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  REVIEW_REASON_LABEL,
+  candidateIds,
+  cleanupNonLogisticsReviews,
+  confirmTrackingReviews,
+  describeReviewTrack,
+  resolveReviewItem,
+  type ApiReviewItem,
+} from "../lib/reviewApi.ts";
+import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
+import { reviewProposedHasTracking } from "../lib/reviewProposed.ts";
+import { CopyButton } from "./CopyButton.tsx";
+
+const PAGE_SIZE = 12;
+
+export function ReviewQueue({
+  items,
+  apiOnline,
+  onChanged,
+  onOpenOrder,
+  focusReviewId = null,
+  onFocusHandled,
+}: {
+  items: ApiReviewItem[];
+  apiOnline: boolean;
+  onChanged: (hint?: { orderId?: string; ordersUnchanged?: boolean }) => void | Promise<void>;
+  onOpenOrder?: (info: { orderId: string; packageId?: string }) => void;
+  focusReviewId?: string | null;
+  onFocusHandled?: () => void;
+}) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [cleaning, setCleaning] = useState(false);
+  const [confirmingTrack, setConfirmingTrack] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [linkTarget, setLinkTarget] = useState<Record<string, string>>({});
+  const [reasonFilter, setReasonFilter] = useState("all");
+  const [facet, setFacet] = useState<
+    "all" | "has_tracking" | "no_tracking" | "mail" | "notion"
+  >("all");
+  const [query, setQuery] = useState("");
+  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 本次打开页面后处理过的记录（v2.2.0，设计稿「最近已处理」）：列表只取未处理项，
+  // 所以在页面里自己记着，最多 5 条。
+  const [recentDone, setRecentDone] = useState<
+    { id: string; title: string; status: "resolved" | "ignored"; note: string }[]
+  >([]);
+  // 采用后顶部的提示条（v2.2.0）：留在核实队列继续处理，需要时再去看运单。
+  const [adopted, setAdopted] = useState<{
+    value: string;
+    orderId?: string;
+    packageId?: string;
+  } | null>(null);
+
+  const reasonCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      if (item.status !== "open") continue;
+      map.set(item.reason, (map.get(item.reason) || 0) + 1);
+    }
+    return map;
+  }, [items]);
+
+  const openCount = useMemo(
+    () => items.filter((i) => i.status === "open").length,
+    [items],
+  );
+
+  const processedRows = useMemo(() => {
+    const fromList = items
+      .filter((i) => i.status !== "open")
+      .map((item) => ({
+        id: item.id,
+        title: buildReviewCard(item).title,
+        status: item.status,
+        note: "",
+      }));
+    const seen = new Set(recentDone.map((d) => d.id));
+    return [...recentDone, ...fromList.filter((d) => !seen.has(d.id))].slice(0, 5);
+  }, [items, recentDone]);
+
+  const trackingConfirmCount = useMemo(
+    () =>
+      items.filter(
+        (i) =>
+          i.status === "open" &&
+          (i.reason === "missing_keys" || i.reason === "extract_fail") &&
+          reviewProposedHasTracking(i.proposed),
+      ).length,
+    [items],
+  );
+
+  const filtered = useMemo(
+    () =>
+      filterReviewCards(items, {
+        reason: reasonFilter,
+        facet,
+        query,
+      }),
+    [items, reasonFilter, facet, query],
+  );
+
+  const shown = filtered.slice(0, visible);
+
+  const [appliedFocus, setAppliedFocus] = useState<string | null>(null);
+  if (focusReviewId !== appliedFocus) {
+    setAppliedFocus(focusReviewId);
+    if (focusReviewId && items.some((i) => i.id === focusReviewId && i.status === "open")) {
+      setReasonFilter("all");
+      setFacet("all");
+      setQuery("");
+      setVisible(Math.max(PAGE_SIZE, items.length));
+      setFlashId(focusReviewId);
+      setSelectedId(focusReviewId);
+    }
+  }
+
+  useEffect(() => {
+    if (!focusReviewId) return;
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(`review-${focusReviewId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      onFocusHandled?.();
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [focusReviewId, onFocusHandled]);
+
+  useEffect(() => {
+    if (!flashId) return;
+    const timer = window.setTimeout(() => setFlashId(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [flashId]);
+
+  // Keep selection inside the visible filtered set.
+  const activeId =
+    selectedId && shown.some((r) => r.item.id === selectedId)
+      ? selectedId
+      : shown[0]?.item.id || null;
+  const active = shown.find((r) => r.item.id === activeId) || null;
+
+  async function run(
+    id: string,
+    action: "ignore" | "link_existing" | "confirm_create" | "split",
+  ) {
+    setBusyId(id);
+    setMsg("");
+    try {
+      const targetOrderId = linkTarget[id]?.trim() || undefined;
+      if (action === "link_existing" && !targetOrderId) {
+        const ids = candidateIds(items.find((i) => i.id === id)?.candidates);
+        if (!ids[0]) {
+          setMsg("请先填写要关联的订单号（或内部订单 UUID）");
+          return;
+        }
+      }
+      const result = await resolveReviewItem(id, {
+        action,
+        targetOrderId:
+          action === "link_existing"
+            ? targetOrderId ||
+              candidateIds(items.find((i) => i.id === id)?.candidates)[0]
+            : undefined,
+      });
+      if (!result.ok) {
+        setMsg(result.message || "处理失败");
+        return;
+      }
+      const doneItem = items.find((i) => i.id === id);
+      const doneCard = doneItem ? buildReviewCard(doneItem) : null;
+      const doneValue =
+        doneCard?.trackingNo || doneCard?.orderNo || doneCard?.product || "";
+      const done =
+        action === "ignore"
+          ? "已忽略该核实项。"
+          : action === "link_existing"
+            ? "已关联到已有订单。"
+            : action === "split"
+              ? "已按拆分强制创建新订单。"
+              : "已确认创建新订单。";
+      const trackLine = describeReviewTrack(result.track);
+      setMsg(trackLine ? `${done}${trackLine}` : done);
+      const side = result.sideEffect as
+        | {
+            orderId?: string;
+            packageId?: string;
+            linkedPackageId?: string;
+          }
+        | undefined;
+      setRecentDone((prev) =>
+        [
+          {
+            id,
+            title: doneCard?.title || "核实项",
+            status: (action === "ignore" ? "ignored" : "resolved") as "resolved" | "ignored",
+            note:
+              action === "ignore"
+                ? ""
+                : action === "link_existing"
+                  ? "已关联到已有订单"
+                  : doneValue
+                    ? `已写入 ${doneValue}`
+                    : "已写入清单",
+          },
+          ...prev.filter((d) => d.id !== id),
+        ].slice(0, 5),
+      );
+      setAdopted(
+        action === "ignore"
+          ? null
+          : {
+              value: doneValue,
+              orderId: side?.orderId,
+              packageId: side?.packageId || side?.linkedPackageId,
+            },
+      );
+      if (action !== "ignore") setMsg(trackLine || "");
+      await onChanged(
+        action === "ignore"
+          ? { ordersUnchanged: true }
+          : { orderId: side?.orderId },
+      );
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="section review-section review-stitch" aria-labelledby="review-heading">
+      <div className="section-label">
+        <h2 id="review-heading">核实队列</h2>
+        <p>
+          {apiOnline
+            ? `待处理 ${openCount} 项 · 左列选记录，右侧对比当前值与候选值`
+            : "服务端离线，核实队列暂不可用"}
+        </p>
+      </div>
+
+      {adopted ? (
+        <div className="review-adopted" role="status">
+          <span className="review-adopted-icon" aria-hidden="true">
+            ✓
+          </span>
+          <span>
+            {adopted.value ? (
+              <>
+                已将 <code className="mono">{adopted.value}</code> 写入清单
+              </>
+            ) : (
+              "已写入清单"
+            )}
+          </span>
+          {adopted.orderId && onOpenOrder ? (
+            <button
+              type="button"
+              className="review-adopted-link"
+              onClick={() =>
+                onOpenOrder({ orderId: adopted.orderId!, packageId: adopted.packageId })
+              }
+            >
+              查看运单 ›
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="review-adopted-close"
+            aria-label="关闭提示"
+            onClick={() => setAdopted(null)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      {apiOnline && openCount > 0 ? (
+        <details className="review-advanced">
+          <summary>批量处理与筛选</summary>
+          <div className="mail-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={cleaning || confirmingTrack || busyId !== null}
+            onClick={() => {
+              void (async () => {
+                setCleaning(true);
+                setMsg("");
+                try {
+                  const result = await cleanupNonLogisticsReviews();
+                  if (!result.ok) {
+                    setMsg(result.message || "清理失败");
+                    return;
+                  }
+                  setMsg(
+                    `已忽略非物流核实 ${result.ignored ?? 0} 项（扫描 ${result.scanned ?? 0}）`,
+                  );
+                  await onChanged();
+                } catch (err) {
+                  setMsg(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setCleaning(false);
+                }
+              })();
+            }}
+          >
+            {cleaning ? "清理中…" : "一键忽略支付/营销噪音"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={
+              confirmingTrack || cleaning || busyId !== null || trackingConfirmCount === 0
+            }
+            onClick={() => {
+              if (
+                !window.confirm(
+                  `将把 ${trackingConfirmCount} 条「有运单、缺订单键」核实确认建单（以运单号作为订单键）。继续？`,
+                )
+              ) {
+                return;
+              }
+              void (async () => {
+                setConfirmingTrack(true);
+                setMsg("");
+                try {
+                  const result = await confirmTrackingReviews();
+                  if (!result.ok) {
+                    setMsg(result.message || "批量确认失败");
+                    return;
+                  }
+                  setMsg(
+                    `已确认建单 ${result.created ?? 0} 项` +
+                      (result.failed ? `，失败 ${result.failed}` : "") +
+                      `（扫描 ${result.scanned ?? 0}）`,
+                  );
+                  await onChanged();
+                } catch (err) {
+                  setMsg(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setConfirmingTrack(false);
+                }
+              })();
+            }}
+          >
+            {confirmingTrack
+              ? "确认建单中…"
+              : `一键确认有运单缺键（${trackingConfirmCount}）`}
+          </button>
+          </div>
+        <div className="review-toolbar">
+          <div className="review-filters" role="tablist" aria-label="核实原因">
+            <button
+              type="button"
+              className="chip"
+              data-active={reasonFilter === "all" ? "true" : undefined}
+              onClick={() => {
+                setReasonFilter("all");
+                setVisible(PAGE_SIZE);
+              }}
+            >
+              全部 {openCount}
+            </button>
+            {[...reasonCounts.entries()].map(([reason, count]) => (
+              <button
+                key={reason}
+                type="button"
+                className="chip"
+                data-active={reasonFilter === reason ? "true" : undefined}
+                onClick={() => {
+                  setReasonFilter(reason);
+                  setVisible(PAGE_SIZE);
+                }}
+              >
+                {REVIEW_REASON_LABEL[reason] || reason} {count}
+              </button>
+            ))}
+          </div>
+          <div className="review-filters" role="tablist" aria-label="核实面">
+            {(
+              [
+                ["all", "不限"],
+                ["has_tracking", "有运单"],
+                ["no_tracking", "无运单"],
+                ["mail", "邮件"],
+                ["notion", "Notion"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="chip chip-muted"
+                data-active={facet === key ? "true" : undefined}
+                onClick={() => {
+                  setFacet(key);
+                  setVisible(PAGE_SIZE);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <label className="field review-search">
+            <span className="visually-hidden">搜索核实项</span>
+            <input
+              value={query}
+              placeholder="搜主题 / 运单 / 平台 / 商品"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setVisible(PAGE_SIZE);
+              }}
+            />
+          </label>
+        </div>
+        </details>
+      ) : null}
+
+      {!apiOnline ? (
+        <p className="empty">启动 API 后可处理冲突与待核实项。</p>
+      ) : openCount === 0 ? (
+        <p className="empty">暂无待核实项。重复订单键冲突会自动入队。</p>
+      ) : filtered.length === 0 ? (
+        <p className="empty">当前筛选无结果，试试改原因或清空搜索。</p>
+      ) : (
+        <div className="review-split">
+          <aside className="review-rail" aria-label="待核实记录列表">
+            <header className="review-rail-head">
+              <h3>待核实记录</h3>
+              <span className="tools-review-pill">⏱ {filtered.length} 条待处理</span>
+            </header>
+            <ul className="review-rail-list">
+              {shown.map(({ item, card }) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    id={`review-${item.id}`}
+                    className="review-rail-item"
+                    aria-current={item.id === activeId ? "true" : undefined}
+                    data-flash={flashId === item.id ? "true" : undefined}
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <div className="review-rail-top">
+                      <strong>{card.title}</strong>
+                      {card.trackingNo ? (
+                        <span className="review-rail-tail mono">
+                          尾号 {card.trackingNo.slice(-4)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="review-rail-reason">
+                      <span className="review-rail-chip">
+                        {REVIEW_REASON_LABEL[item.reason] || item.reason} · 待核实
+                      </span>
+                    </span>
+                    <div className="review-rail-meta">
+                      <span>{card.sourceLabel}</span>
+                      <span>{card.queuedAtLabel}</span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {visible < filtered.length ? (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => setVisible((n) => n + PAGE_SIZE)}
+              >
+                再显示 {Math.min(PAGE_SIZE, filtered.length - visible)} 条
+              </button>
+            ) : null}
+            {processedRows.length > 0 ? (
+              <div className="review-rail-processed">
+                <h4>最近已处理</h4>
+                <ul>
+                  {processedRows.map((row) => (
+                    <li key={row.id}>
+                      <span className="review-rail-processed-title">{row.title}</span>
+                      <span className="review-rail-processed-badge" data-status={row.status}>
+                        {row.status === "ignored"
+                          ? "已忽略"
+                          : row.status === "resolved"
+                            ? "✓ 已采用"
+                            : "已处理"}
+                      </span>
+                      {row.note ? (
+                        <span className="review-rail-processed-note mono">{row.note}</span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </aside>
+
+          <div className="review-detail" aria-label="字段核实对比">
+            {active ? (
+              <>
+                <header className="review-detail-head">
+                  <div>
+                    <h3>
+                      {active.card.product || active.card.title}
+                      <span className="review-detail-subject">
+                        {" "}
+                        · {REVIEW_REASON_LABEL[active.item.reason] || active.item.reason}
+                      </span>
+                    </h3>
+                    <p className="field-hint review-detail-route">
+                      {active.card.platform ? `${active.card.platform}` : ""}
+                      {active.card.trackingNo
+                        ? `${active.card.platform ? " · " : ""}单号 ${active.card.trackingNo}`
+                        : ""}
+                      {active.card.snippet ? ` · ${active.card.snippet}` : ""}
+                    </p>
+                  </div>
+                  {active.card.mailboxUrl ? (
+                    <a
+                      className="btn-ghost btn-sm"
+                      href={active.card.mailboxUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      打开邮箱
+                    </a>
+                  ) : null}
+                </header>
+
+                <div className="review-compare">
+                  <div className="review-compare-card">
+                    <span className="review-compare-label">当前台账值</span>
+                    <p className="review-compare-value mono">
+                      {active.card.missing.length
+                        ? "待回传"
+                        : active.card.orderNo || "已有候选，待确认关联"}
+                    </p>
+                    <p className="field-hint">
+                      {active.card.missing.length
+                        ? `待补：${active.card.missing.join("、")}`
+                        : candidateIds(active.item.candidates).length
+                          ? `候选订单 ${candidateIds(active.item.candidates).length} 个`
+                          : "无直接候选订单时，可确认新建或填写订单号关联"}
+                    </p>
+                  </div>
+                  <div className="review-compare-card" data-tone="candidate">
+                    <span className="review-compare-label">
+                      来源中的候选值
+                      <span className="review-compare-source">
+                        {" "}
+                        · {active.card.sourceLabel}
+                      </span>
+                    </span>
+                    <div className="review-compare-value-row">
+                      <p className="review-compare-value mono">
+                        {active.card.trackingNo ||
+                          active.card.orderNo ||
+                          active.card.product ||
+                          "—"}
+                      </p>
+                      {active.card.trackingNo || active.card.orderNo ? (
+                        <CopyButton text={active.card.trackingNo || active.card.orderNo} />
+                      ) : null}
+                    </div>
+                    <p className="field-hint">
+                      {active.card.snippet
+                        ? active.card.snippet
+                        : [
+                            active.card.platform && `平台 ${active.card.platform}`,
+                            active.card.product,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "确认采用后写入清单台账"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="review-detail-actions review-detail-actions-stitch">
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={busyId === active.item.id}
+                    onClick={() => void run(active.item.id, "ignore")}
+                  >
+                    暂不采用
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={busyId === active.item.id}
+                    onClick={() => void run(active.item.id, "confirm_create")}
+                  >
+                    确认采用该值 ✓
+                  </button>
+                  <details className="review-detail-more">
+                    <summary>关联与拆分</summary>
+                    <div className="review-detail-more-body">
+                      <label className="field inline">
+                        <span className="visually-hidden">关联订单号或内部 UUID</span>
+                        <input
+                          placeholder={
+                            candidateIds(active.item.candidates)[0] || "订单号或内部 UUID"
+                          }
+                          value={linkTarget[active.item.id] || ""}
+                          disabled={busyId === active.item.id}
+                          onChange={(e) =>
+                            setLinkTarget((prev) => ({
+                              ...prev,
+                              [active.item.id]: e.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      <div className="provider-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          disabled={busyId === active.item.id}
+                          onClick={() => void run(active.item.id, "link_existing")}
+                        >
+                          关联已有
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          disabled={busyId === active.item.id}
+                          onClick={() => void run(active.item.id, "split")}
+                        >
+                          拆分新建
+                        </button>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+                <p className="field-hint review-adopt-hint">
+                  确认采用后会更新清单台账中的对应字段，并写入审计记录；处理完留在这里，可以接着核实下一条。
+                </p>
+              </>
+            ) : (
+              <p className="empty">选择左侧一条记录开始核实。</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {msg ? (
+        <p className="form-msg" role="status">
+          {msg}
+        </p>
+      ) : null}
+    </section>
+  );
+}

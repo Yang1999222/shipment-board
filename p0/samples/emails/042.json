@@ -1,0 +1,14 @@
+{
+  "id": "042",
+  "scenario": "spam_ads",
+  "tags": [
+    "non_logistics"
+  ],
+  "source": "gmail",
+  "externalId": "syn-042-spam_ads",
+  "receivedAt": "2026-10-15T10:00:00+08:00",
+  "subject": "限时优惠券｜今日截止",
+  "from": "noreply@synthetic.example",
+  "bodyText": "点击领取优惠券，退订 unsubscribe",
+  "desensitized": true
+}

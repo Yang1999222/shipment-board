@@ -1,0 +1,90 @@
+import { buildMergeKey } from "../domain/mergeKey.ts";
+import { normalizeTrackingNo } from "./tracking.ts";
+import type { Shipment } from "../types.ts";
+import type { PasteCandidate } from "./pasteParse.ts";
+
+export type DuplicateHit = {
+  shipmentId: string;
+  name: string;
+  platform: string;
+  orderId: string;
+  trackingNo: string;
+  reason: "merge_key" | "tracking_no" | "order_no";
+  detail: string;
+};
+
+export function findDuplicateShipments(
+  candidate: PasteCandidate,
+  shipments: Shipment[],
+): DuplicateHit[] {
+  const hits: DuplicateHit[] = [];
+  const mergeKey =
+    candidate.mergeKey ||
+    buildMergeKey({
+      platform: candidate.platform,
+      orderNo: candidate.orderNo,
+    });
+  const tracking = candidate.trackingNo
+    ? normalizeTrackingNo(candidate.trackingNo)
+    : "";
+
+  for (const s of shipments) {
+    const sKey = buildMergeKey({
+      platform: s.platform,
+      orderNo: s.orderId,
+    });
+    const sTrack = normalizeTrackingNo(s.trackingNo || "");
+
+    if (mergeKey && sKey && mergeKey === sKey) {
+      hits.push({
+        shipmentId: s.pageId || s.id,
+        name: s.name,
+        platform: s.platform,
+        orderId: s.orderId,
+        trackingNo: s.trackingNo,
+        reason: "merge_key",
+        detail: `合并键相同：${mergeKey}`,
+      });
+      continue;
+    }
+    if (tracking && sTrack && tracking === sTrack) {
+      hits.push({
+        shipmentId: s.pageId || s.id,
+        name: s.name,
+        platform: s.platform,
+        orderId: s.orderId,
+        trackingNo: s.trackingNo,
+        reason: "tracking_no",
+        detail: `运单号相同：${tracking}`,
+      });
+      continue;
+    }
+    if (
+      candidate.orderNo &&
+      s.orderId &&
+      candidate.orderNo === s.orderId &&
+      (!candidate.platform ||
+        !s.platform ||
+        candidate.platform === s.platform ||
+        s.platform === "本地录入")
+    ) {
+      hits.push({
+        shipmentId: s.pageId || s.id,
+        name: s.name,
+        platform: s.platform,
+        orderId: s.orderId,
+        trackingNo: s.trackingNo,
+        reason: "order_no",
+        detail: `订单号相同：${candidate.orderNo}`,
+      });
+    }
+  }
+
+  // Dedupe by shipment id
+  const seen = new Set<string>();
+  return hits.filter((h) => {
+    if (seen.has(h.shipmentId)) return false;
+    seen.add(h.shipmentId);
+    return true;
+  });
+}

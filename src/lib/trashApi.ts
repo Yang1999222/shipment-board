@@ -1,0 +1,100 @@
+/**
+ * v2.31.0 删除运单 · 最近删除（server/routes/trash.ts）。
+ */
+import { boardFetch } from "./boardFetch.ts";
+import type { Shipment } from "../types.ts";
+
+export type TrashEntry = {
+  id: string;
+  orderId: string;
+  packageId: string | null;
+  title: string;
+  trackingNo: string | null;
+  platform: string | null;
+  stageBefore: string | null;
+  orderDeleted: boolean;
+  keepBill: boolean;
+  deletedAt: string;
+  purgeAt: string;
+  daysLeft: number;
+};
+
+export type DeleteReply = { ok: true; deleted: TrashEntry[]; missing: unknown[] } | { ok: false; message: string };
+export type RestoreReply = { ok: true; restored: TrashEntry[]; failed: { id: string; title: string; reason: string }[] };
+
+/** react-query key：设置 · 最近删除。 */
+export const TRASH_KEY = ["trash"] as const;
+/** 剩余天数 ≤ 这个数标黄。 */
+export const TRASH_WARN_DAYS = 7;
+
+async function json<T>(res: Response, what: string): Promise<T> {
+  const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+  if (!res.ok || !data) throw new Error(data?.message || `${what}失败（HTTP ${res.status}）`);
+  return data;
+}
+
+export async function deleteShipments(
+  items: { orderId: string; packageId: string | null; stageLabel?: string }[],
+  withBill: boolean,
+): Promise<DeleteReply> {
+  const res = await boardFetch("/api/shipments/delete", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ items, withBill }),
+  });
+  return json<DeleteReply>(res, "删除");
+}
+
+export async function fetchTrash(): Promise<{ ok: true; days: number; items: TrashEntry[] }> {
+  const res = await boardFetch("/api/trash", { cache: "no-store" });
+  return json(res, "读取最近删除");
+}
+
+export async function restoreTrash(ids: string[]): Promise<RestoreReply> {
+  const res = await boardFetch("/api/trash/restore", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  return json<RestoreReply>(res, "恢复");
+}
+
+export async function purgeTrash(ids: string[] | "all"): Promise<{ ok: true; purged: number }> {
+  const res = await boardFetch("/api/trash/purge", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(ids === "all" ? { all: true } : { ids }),
+  });
+  return json(res, "永久删除");
+}
+
+/** 只有服务端台账里的卡片能删。 */
+export function canDelete(s: Shipment): boolean {
+  return s.source === "server" && Boolean(s.serverOrderId);
+}
+
+/** 在途（清关、派送、国际运输…）：删除前额外提醒。 */
+export function inTransit(s: Shipment): boolean {
+  const st = s.packageStage || "";
+  return !["delivered", "cancelled", "pending_ship"].includes(st) && !/签收|取消|完成/.test(s.status || "");
+}
+
+/** 最近删除的搜索：商品名、单号、平台。 */
+export function matchTrash(e: TrashEntry, q: string): boolean {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  return [e.title, e.trackingNo, e.platform].some((v) => v && v.toLowerCase().includes(needle));
+}
+
+/** 「今天 10:24」/「11-20」（北京时间）。 */
+export function formatDeletedAt(iso: string, nowMs = Date.now()): string {
+  const fmt = (ms: number, opts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", ...opts }).format(ms);
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "—";
+  const day = (ms: number) => fmt(ms, { year: "numeric", month: "2-digit", day: "2-digit" });
+  if (day(t) === day(nowMs)) return `今天 ${fmt(t, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  if (day(t) === day(nowMs - 86_400_000)) return `昨天 ${fmt(t, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  const [, m, d] = day(t).split(/\D+/);
+  return `${m}-${d}`;
+}

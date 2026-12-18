@@ -1,0 +1,18 @@
+{
+  "id": "033",
+  "scenario": "amzjp_cancel",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9004004-4004004",
+    "mergeKey": "Amazon.co.jp｜250-9004004-4004004",
+    "statusHint": "已取消"
+  },
+  "review": null,
+  "tasks": []
+}

@@ -1,0 +1,23 @@
+{
+  "id": "046",
+  "scenario": "manual_note_mail",
+  "classification": "tracking",
+  "action": "review",
+  "match": {
+    "result": "review",
+    "reason": "missing_keys"
+  },
+  "extract": {
+    "platform": null,
+    "orderNo": null,
+    "mergeKey": null,
+    "carrier": "DHL",
+    "trackingNo": "2769001941",
+    "statusHint": null
+  },
+  "review": {
+    "reason": "missing_keys",
+    "note": "信息不完整，进核实"
+  },
+  "tasks": []
+}

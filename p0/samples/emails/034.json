@@ -1,0 +1,15 @@
+{
+  "id": "034",
+  "scenario": "pickup_locker",
+  "tags": [
+    "pickup",
+    "action_required"
+  ],
+  "source": "gmail",
+  "externalId": "syn-034-pickup_locker",
+  "receivedAt": "2026-10-07T10:00:00+08:00",
+  "subject": "包裹已到达驿站，请取件｜SF0200919006933",
+  "from": "notify@sf-express.example",
+  "bodyText": "运单 SF0200919006933 已到达驿站，请在 3 天内取件。关联订单 SHHUME#1000001。",
+  "desensitized": true
+}

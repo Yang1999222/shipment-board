@@ -1,0 +1,24 @@
+{
+  "id": "011",
+  "scenario": "empty_fields_no_overwrite",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9001001-1001001",
+    "mergeKey": "Amazon.co.jp｜250-9001001-1001001",
+    "amount": null,
+    "currency": null,
+    "statusHint": "运输中",
+    "preserveExisting": [
+      "amount",
+      "currency"
+    ]
+  },
+  "review": null,
+  "tasks": []
+}

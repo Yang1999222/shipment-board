@@ -1,0 +1,123 @@
+/**
+ * Recover full product titles from linked / matching mail source bodies.
+ * Amazon subjects often truncate with “…”, while the body still has `* Full Name`.
+ */
+import { desc, eq, or, sql } from "drizzle-orm";
+import {
+  extractMail,
+  preferFullerProductName,
+} from "../../src/domain/extract.ts";
+import { isPlausibleItemName } from "../../src/lib/displayName.ts";
+import type { AppDb } from "../db/client.ts";
+import { orderItems, orders, sourceRecords } from "../db/schema.ts";
+
+function asText(value: unknown): string {
+  return String(value || "").trim();
+}
+
+export async function findMailSourcesForOrder(
+  db: AppDb,
+  order: { id: string; orderNo?: string | null; notes?: string | null },
+) {
+  const orderNo = asText(order.orderNo);
+  if (!orderNo) return [];
+
+  // Prefer exact order-no hits in subject/body; limit scan for personal mailbox size.
+  const rows = await db
+    .select()
+    .from(sourceRecords)
+    .where(
+      or(
+        sql`${sourceRecords.rawText} like ${`%${orderNo}%`}`,
+        sql`${sourceRecords.subject} like ${`%${orderNo}%`}`,
+      ),
+    )
+    .orderBy(desc(sourceRecords.receivedAt))
+    .limit(20);
+  return rows;
+}
+
+export async function resolveFullProductFromMail(
+  db: AppDb,
+  order: { id: string; orderNo?: string | null; notes?: string | null },
+): Promise<string | null> {
+  const sources = await findMailSourcesForOrder(db, order);
+  let best: string | undefined;
+  for (const src of sources) {
+    const extracted = extractMail({
+      subject: src.subject,
+      bodyText: src.rawText,
+    });
+    best =
+      preferFullerProductName(best, extracted.itemName) ||
+      best ||
+      extracted.itemName ||
+      undefined;
+  }
+  if (best && isPlausibleItemName(best)) return best;
+  return null;
+}
+
+/**
+ * If mail bodies hold a fuller product title than notes/items, persist it so
+ * 订单备注 can show the complete name.
+ */
+export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  if (!order) return { updated: false as const, product: null };
+
+  const locks =
+    order.fieldLocks && typeof order.fieldLocks === "object"
+      ? (order.fieldLocks as Record<string, { locked?: boolean }>)
+      : {};
+  const notesLocked = Boolean(locks.notes?.locked);
+
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, orderId));
+  const current =
+    preferFullerProductName(
+      items[0]?.name,
+      order.notes,
+    ) || asText(items[0]?.name) || asText(order.notes) || "";
+
+  const fromMail = await resolveFullProductFromMail(db, order);
+  const next = preferFullerProductName(current, fromMail) || fromMail || current;
+  if (!next || next === current) {
+    return { updated: false as const, product: next || null };
+  }
+
+  // Always ensure an order_items row carries the full title.
+  const hasExact = items.some((it) => asText(it.name) === next);
+  if (!hasExact) {
+    if (items[0]) {
+      await db
+        .update(orderItems)
+        .set({ name: next })
+        .where(eq(orderItems.id, items[0].id));
+    } else {
+      await db.insert(orderItems).values({
+        orderId,
+        name: next,
+        quantity: 1,
+      });
+    }
+  }
+
+  if (!notesLocked) {
+    const notes = asText(order.notes);
+    const shouldReplaceNotes =
+      !notes ||
+      notes === current ||
+      preferFullerProductName(notes, next) === next;
+    if (shouldReplaceNotes && notes !== next) {
+      await db
+        .update(orders)
+        .set({ notes: next, updatedAt: new Date() })
+        .where(eq(orders.id, orderId));
+    }
+  }
+
+  return { updated: true as const, product: next };
+}

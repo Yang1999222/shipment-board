@@ -1,0 +1,16 @@
+{
+  "id": "032",
+  "scenario": "amzjp_tax_refund",
+  "tags": [
+    "amazon.co.jp",
+    "payment",
+    "no_status_overwrite"
+  ],
+  "source": "gmail",
+  "externalId": "syn-032-amzjp_tax_refund",
+  "receivedAt": "2026-10-05T10:00:00+08:00",
+  "subject": "退款通知｜Acme 进口税费退回",
+  "from": "payments@amazon.co.jp",
+  "bodyText": "注文番号: 250-9001001-1001001\n退款 JPY 1106（预收进口税费）\n订单物流状态不变。",
+  "desensitized": true
+}

@@ -1,0 +1,166 @@
+import { useMemo } from "react";
+import type { BoardViewId } from "../lib/boardNav.ts";
+import {
+  formatEventClock,
+  groupRecentUpdatesByDay,
+  recentUpdateTailTag,
+  type RecentUpdateItem,
+} from "../lib/recentUpdates.ts";
+
+function iconTone(item: RecentUpdateItem): "accent" | "amber" | "muted" {
+  if (item.cta.label === "查看检测") return "amber";
+  if (item.cta.label === "查看运单" || item.cta.label === "去核实") return "accent";
+  return "muted";
+}
+
+type IconKind = "doc" | "clock" | "sheet" | "box" | "truck";
+
+function iconKind(item: RecentUpdateItem): IconKind {
+  switch (item.cta.label) {
+    case "查看检测":
+      return "clock";
+    case "去核实":
+      return "sheet";
+    case "查看清单":
+      return (item.title || "").includes("派送") ? "truck" : "box";
+    default:
+      return "doc";
+  }
+}
+
+function RecentEventIcon({
+  kind,
+  tone,
+}: {
+  kind: IconKind;
+  tone: ReturnType<typeof iconTone>;
+}) {
+  const paths: Record<IconKind, string> = {
+    doc: "M8 3h6l4 4v14H8V3zm6 0v4h4",
+    clock: "M12 7v5l3 2",
+    sheet: "M6 4h10v16H6V4zm2 4h6M8 12h6M8 16h4",
+    box: "M4 8l8-4 8 4v10l-8 4-8-4V8zm8 4v10",
+    truck: "M3 14h11v6H3v-6zm11 2h3l2 3v3h-5v-6z",
+  };
+  return (
+    <span className="recent-event-icon" data-tone={tone} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75">
+        {kind === "clock" ? (
+          <>
+            <circle cx="12" cy="12" r="8" />
+            <path d={paths.clock} strokeLinecap="round" />
+          </>
+        ) : (
+          <path d={paths[kind]} strokeLinecap="round" strokeLinejoin="round" />
+        )}
+      </svg>
+    </span>
+  );
+}
+
+function ctaVariant(label: RecentUpdateItem["cta"]["label"]): "accent" | "solid" | "default" {
+  if (label === "去核实") return "solid";
+  if (label === "查看运单" || label === "查看检测") return "accent";
+  return "default";
+}
+
+export function RecentUpdates({
+  items,
+  onSelect,
+  onOpenView,
+}: {
+  items: RecentUpdateItem[];
+  onSelect?: (pageId: string) => void;
+  onOpenView?: (view: BoardViewId) => void;
+}) {
+  const groups = useMemo(() => groupRecentUpdatesByDay(items), [items]);
+
+  return (
+    <section className="section recent-section recent-stitch" aria-labelledby="recent-heading">
+      <h2 id="recent-heading" className="visually-hidden">
+        最近更新
+      </h2>
+      {items.length === 0 ? (
+        <p className="empty">还没有可展示的动态。</p>
+      ) : (
+        <div className="recent-stitch-stack">
+          {groups.map((group) => (
+            <section
+              key={group.key}
+              className="recent-day"
+              aria-label={`${group.label}的更新`}
+            >
+              <header className="recent-day-head">
+                <h3 className="recent-day-title">{group.label}</h3>
+                <span className="recent-day-count tabular-nums">
+                  {group.items.length} 条变更记录
+                </span>
+              </header>
+              <div className="recent-day-card">
+                {group.items.map((item) => {
+                  const tail = recentUpdateTailTag(item);
+                  const tone = iconTone(item);
+                  const subtitle = [item.name, item.platform].filter(Boolean).join(" · ");
+                  return (
+                    <article key={item.pageId} className="recent-event" data-tone={tone}>
+                      <div className="recent-event-main">
+                        <RecentEventIcon kind={iconKind(item)} tone={tone} />
+                        <div className="recent-event-body">
+                          <div className="recent-event-title-row">
+                            <h4 className="recent-event-title">
+                              {item.title || item.latest}
+                            </h4>
+                            {tail ? (
+                              <span className="recent-event-tag tabular-nums">
+                                {tail}
+                              </span>
+                            ) : null}
+                            {item.trackingNo && item.cta.label === "查看运单" ? (
+                              <button
+                                type="button"
+                                className="recent-event-track mono tabular-nums"
+                                onClick={() => onSelect?.(item.pageId)}
+                              >
+                                {item.trackingNo}
+                              </button>
+                            ) : item.trackingNo ? (
+                              <span className="recent-event-track mono tabular-nums">
+                                {item.trackingNo}
+                              </span>
+                            ) : null}
+                          </div>
+                          {subtitle ? (
+                            <p className="recent-event-copy">{subtitle}</p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="recent-event-aside">
+                        <span className="recent-event-clock mono tabular-nums">
+                          {formatEventClock(item.eventAt)}
+                        </span>
+                        <button
+                          type="button"
+                          className="recent-event-cta"
+                          data-variant={ctaVariant(item.cta.label)}
+                          onClick={() => {
+                            if (item.cta.kind === "shipment") {
+                              onSelect?.(item.pageId);
+                              return;
+                            }
+                            onOpenView?.(item.cta.view);
+                          }}
+                        >
+                          {item.cta.label}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

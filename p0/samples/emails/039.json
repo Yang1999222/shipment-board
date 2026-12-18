@@ -1,0 +1,16 @@
+{
+  "id": "039",
+  "scenario": "amzus_delivered",
+  "tags": [
+    "amazon.com",
+    "tracking",
+    "delivered"
+  ],
+  "source": "gmail",
+  "externalId": "syn-039-amzus_delivered",
+  "receivedAt": "2026-10-12T10:00:00+08:00",
+  "subject": "Delivered: order 112-9007007-7007007",
+  "from": "noreply@synthetic.example",
+  "bodyText": "Order #112-9007007-7007007 delivered. Tracking 1Z999CC30123456789",
+  "desensitized": true
+}

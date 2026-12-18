@@ -1,0 +1,250 @@
+import { useEffect, useRef, type MouseEvent } from "react";
+import type { Shipment } from "../types.ts";
+import { HOME_COLUMNS, homeColumnForShipment } from "../lib/homePipeline.ts";
+import { routeLine } from "../lib/routeLine.ts";
+import { isShipmentDone } from "../lib/shipmentDone.ts";
+import { packageStageLabel } from "../lib/syncHealth.ts";
+import { mdTime } from "../lib/detailTimes.ts";
+import { etaShort } from "../lib/homeFocus.ts";
+import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
+import { TagChips } from "./TagChips.tsx";
+
+function productTitle(s: Shipment): string {
+  return (s.item || s.name || "未命名运单").trim();
+}
+
+function stageChip(s: Shipment): string {
+  const col = homeColumnForShipment(s);
+  if (col) return HOME_COLUMNS.find((c) => c.id === col)?.title || String(s.status);
+  if (isShipmentDone(s)) return s.status === "已取消" ? "已取消" : "已签收";
+  const fromStage = packageStageLabel(s.packageStage);
+  if (fromStage && fromStage !== "未知阶段") return fromStage;
+  return String(s.status || "—");
+}
+
+function TrackCell({
+  value,
+  label,
+  verified,
+  onCopy,
+}: {
+  value: string;
+  label: string;
+  verified?: boolean;
+  onCopy: (text: string, what: string) => void;
+}) {
+  if (!value) return <span className="track-pending">待回传</span>;
+  return (
+    <span className="ledger-track">
+      <span className="mono-track" title={value}>
+        {value}
+      </span>
+      <button
+        type="button"
+        className="ledger-copy"
+        aria-label={`复制${label} ${value}`}
+        title={`复制${label}`}
+        onClick={() => onCopy(value, label)}
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>
+      {verified ? <span className="track-verified">已核实</span> : null}
+    </span>
+  );
+}
+
+function HeadCheckbox({
+  state,
+  onToggle,
+}: {
+  state: "none" | "some" | "all";
+  onToggle: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === "some";
+  }, [state]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      className="ledger-check"
+      aria-label="全选当前页"
+      checked={state === "all"}
+      onChange={onToggle}
+    />
+  );
+}
+
+/**
+ * v2.42.0 清单表格：表头和「复选框 + 商品」列固定，其余列在容器里横向滚动。
+ * 点一行打开订单抽屉；点复选框、复制按钮、「查看详情」「完成」不会再触发行点击。
+ */
+export function LedgerTable({
+  shipments,
+  columns,
+  caption,
+  onSelect,
+  onComplete,
+  onUndoComplete,
+  busyKeys,
+  selected,
+  onToggleRow,
+  onToggleAll,
+  onCopy,
+}: {
+  shipments: Shipment[];
+  columns: LedgerColumnId[];
+  caption: string;
+  onSelect?: (shipment: Shipment) => void;
+  onComplete?: (shipment: Shipment) => void | Promise<void>;
+  onUndoComplete?: (shipment: Shipment) => void | Promise<void>;
+  busyKeys?: ReadonlySet<string>;
+  /** 给了就显示复选框列（只管当前页） */
+  selected?: ReadonlySet<string>;
+  onToggleRow?: (anchor: string) => void;
+  onToggleAll?: () => void;
+  onCopy: (text: string, what: string) => void;
+}) {
+  const show = new Set(columns);
+  const selectable = Boolean(selected && onToggleRow);
+  const pageIds = shipments.map(anchorOf);
+  const headState = selected ? pageSelectionState(selected, pageIds) : "none";
+
+  function rowClick(e: MouseEvent<HTMLTableRowElement>, s: Shipment) {
+    const target = e.target as HTMLElement;
+    if (target.closest("button, a, input, label, select, textarea")) return;
+    if (window.getSelection()?.toString()) return; // 在选单号文字
+    // 让抽屉关掉后把焦点还给这一行
+    e.currentTarget.querySelector<HTMLButtonElement>(".summary-link")?.focus();
+    onSelect?.(s);
+  }
+
+  return (
+    <div className="ledger-table-wrap" tabIndex={-1}>
+      <table className="ledger-table">
+        <caption className="visually-hidden">{caption}</caption>
+        <thead>
+          <tr>
+            {selectable ? (
+              <th scope="col" className="ledger-col-check">
+                <HeadCheckbox state={headState} onToggle={() => onToggleAll?.()} />
+              </th>
+            ) : null}
+            <th scope="col" className="ledger-col-name" data-after-check={selectable ? "true" : undefined}>
+              商品与路线
+            </th>
+            {LEDGER_COLUMNS.filter((c) => show.has(c.id)).map((c) => (
+              <th key={c.id} scope="col" className={`ledger-col-${c.id}`}>
+                {c.label}
+              </th>
+            ))}
+            <th scope="col" className="ledger-col-actions">
+              操作
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {shipments.map((shipment) => {
+            const anchor = anchorOf(shipment);
+            const done = isShipmentDone(shipment);
+            const canComplete = !done && shipment.source === "server" && Boolean(onComplete);
+            const canUndo = done && shipment.source === "server" && Boolean(shipment.serverPackageId) && Boolean(onUndoComplete);
+            const busy = busyKeys?.has(anchor) ?? false;
+            const legs = trackLegs(shipment);
+            const isOn = selected?.has(anchor) ?? false;
+            const title = productTitle(shipment);
+            return (
+              <tr
+                key={anchor}
+                data-anchor={anchor}
+                data-tone={shipment.tone}
+                data-selected={isOn ? "true" : undefined}
+                onClick={(e) => rowClick(e, shipment)}
+              >
+                {selectable ? (
+                  <td className="ledger-col-check">
+                    <input
+                      type="checkbox"
+                      className="ledger-check"
+                      aria-label={`选择 ${title}`}
+                      checked={isOn}
+                      onChange={() => onToggleRow?.(anchor)}
+                    />
+                  </td>
+                ) : null}
+                <th scope="row" className="ledger-col-name" data-after-check={selectable ? "true" : undefined}>
+                  <button
+                    type="button"
+                    className="summary-link"
+                    title={[title, routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
+                    onClick={() => onSelect?.(shipment)}
+                  >
+                    <span className="summary-name">{title}</span>
+                    <span className="summary-route">{routeLine(shipment)}</span>
+                  </button>
+                  <TagChips tags={shipment.tags} category={shipment.category} />
+                </th>
+                {show.has("intl") ? (
+                  <td className="ledger-col-intl">
+                    {legs.intl ? (
+                      <TrackCell value={legs.intl} label="国际段单号" onCopy={onCopy} />
+                    ) : (
+                      <span className="track-none">—</span>
+                    )}
+                  </td>
+                ) : null}
+                {show.has("cn") ? (
+                  <td className="ledger-col-cn">
+                    <TrackCell value={legs.domestic} label="国内段单号" verified={legs.domesticVerified} onCopy={onCopy} />
+                  </td>
+                ) : null}
+                {show.has("stage") ? (
+                  <td className="ledger-col-stage">
+                    <span className="stage-chip">{stageChip(shipment)}</span>
+                  </td>
+                ) : null}
+                {show.has("latest") ? (
+                  <td className="ledger-col-latest" title={shipment.latest}>
+                    <span className="ledger-clip">{shipment.latest || "—"}</span>
+                  </td>
+                ) : null}
+                {show.has("eventAt") ? (
+                  <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
+                ) : null}
+                {show.has("eta") ? <td className="ledger-col-eta">{etaShort(shipment.eta) || "—"}</td> : null}
+                {show.has("remark") ? (
+                  <td className="ledger-col-remark" title={shipment.remark || undefined}>
+                    <span className="ledger-clip">{shipment.remark || "—"}</span>
+                  </td>
+                ) : null}
+                <td className="ledger-col-actions">
+                  <div className="summary-actions">
+                    <button type="button" className="summary-detail-link" onClick={() => onSelect?.(shipment)}>
+                      查看详情
+                    </button>
+                    {canComplete || canUndo ? (
+                      <button
+                        type="button"
+                        className="btn-complete"
+                        disabled={busy}
+                        aria-busy={busy || undefined}
+                        title={canComplete ? "手动标记已签收" : "撤销人工完成"}
+                        onClick={() => void (canComplete ? onComplete?.(shipment) : onUndoComplete?.(shipment))}
+                      >
+                        {busy ? <span className="btn-spinner" aria-label="处理中" /> : canComplete ? "完成" : "撤销"}
+                      </button>
+                    ) : null}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

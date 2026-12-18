@@ -1,0 +1,15 @@
+{
+  "id": "020",
+  "scenario": "target_cancel",
+  "tags": [
+    "target",
+    "cancel"
+  ],
+  "source": "gmail",
+  "externalId": "syn-020-target_cancel",
+  "receivedAt": "2026-10-21T10:00:00+08:00",
+  "subject": "Your Target order 102009900799318 was canceled",
+  "from": "orders@target.example",
+  "bodyText": "Order 102009900799318 could not be fulfilled and was canceled. You were not charged.",
+  "desensitized": true
+}

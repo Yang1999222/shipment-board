@@ -1,0 +1,21 @@
+{
+  "id": "016",
+  "scenario": "myus_delivered",
+  "classification": "tracking",
+  "action": "update_events",
+  "match": {
+    "result": "update",
+    "reason": "exact_merge_key"
+  },
+  "extract": {
+    "platform": "MyUS",
+    "orderNo": "SH-9005716",
+    "mergeKey": "MyUS｜SH-9005716",
+    "carrier": "DHL",
+    "trackingNo": "2769001941",
+    "statusHint": "已签收"
+  },
+  "review": null,
+  "orderStatusAfter": "已签收",
+  "tasks": []
+}

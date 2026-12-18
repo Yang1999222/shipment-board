@@ -1,0 +1,21 @@
+{
+  "id": "019",
+  "scenario": "vip_invoice",
+  "classification": "payment",
+  "action": "review",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "唯品会",
+    "orderNo": "26109001001888",
+    "mergeKey": "唯品会｜26109001001888",
+    "statusHint": "待核实"
+  },
+  "review": {
+    "reason": "extract_incomplete",
+    "note": "仅发票，无物流与商品明细，可建订单但标待核实"
+  },
+  "tasks": []
+}

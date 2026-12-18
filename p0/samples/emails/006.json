@@ -1,0 +1,17 @@
+{
+  "id": "006",
+  "scenario": "amzjp_customs_action",
+  "tags": [
+    "amazon.co.jp",
+    "action_required",
+    "customs",
+    "split"
+  ],
+  "source": "gmail",
+  "externalId": "syn-006-amzjp_customs_action",
+  "receivedAt": "2026-10-07T10:00:00+08:00",
+  "subject": "清关资料待提交｜ECMS ESECMJ1090001001",
+  "from": "noreply@ecms-express.example",
+  "bodyText": "订单 250-9001001-1001001 需在 7 天内提交中文姓名/地址信息（身份证仅用于清关，系统不落库）。跟踪号 ESECMJ1090001001。",
+  "desensitized": true
+}

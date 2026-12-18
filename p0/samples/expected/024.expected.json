@@ -1,0 +1,21 @@
+{
+  "id": "024",
+  "scenario": "apple_digital",
+  "classification": "order",
+  "action": "create_or_update_order",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Apple Store",
+    "orderNo": "W1849006261",
+    "mergeKey": "Apple Store｜W1849006261",
+    "statusHint": "已签收",
+    "anomalyFlags": [
+      "digital_goods"
+    ]
+  },
+  "review": null,
+  "tasks": []
+}

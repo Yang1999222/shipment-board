@@ -1,0 +1,16 @@
+{
+  "id": "007",
+  "scenario": "amzjp_partial_delivered",
+  "tags": [
+    "amazon.co.jp",
+    "tracking",
+    "partial_sign"
+  ],
+  "source": "gmail",
+  "externalId": "syn-007-amzjp_partial_delivered",
+  "receivedAt": "2026-10-08T10:00:00+08:00",
+  "subject": "配達完了：ESECMJ1090001001 / ESECMJ1090001002",
+  "from": "shipment-tracking@amazon.co.jp",
+  "bodyText": "注文番号: 250-9001001-1001001\nESECMJ1090001001 配達完了\nESECMJ1090001002 配達完了\n其余 2 票仍在运输中。",
+  "desensitized": true
+}

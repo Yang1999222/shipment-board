@@ -1,0 +1,15 @@
+{
+  "id": "029",
+  "scenario": "hume_shipped",
+  "tags": [
+    "hume",
+    "shipment"
+  ],
+  "source": "gmail",
+  "externalId": "syn-029-hume_shipped",
+  "receivedAt": "2026-10-02T10:00:00+08:00",
+  "subject": "Your Hume Band order SHHUME#1000001 has shipped",
+  "from": "orders@hume.example",
+  "bodyText": "Order SHHUME#1000001\nSF tracking SF0200919006933\nETA 2026-10-29 to 2026-10-31",
+  "desensitized": true
+}

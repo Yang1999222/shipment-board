@@ -1,0 +1,27 @@
+{
+  "id": "047",
+  "scenario": "amzjp_payment_failed",
+  "classification": "action_required",
+  "action": "create_task",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "platform": "Amazon.co.jp",
+    "orderNo": "250-9008008-8008008",
+    "mergeKey": "Amazon.co.jp｜250-9008008-8008008",
+    "carrier": null,
+    "trackingNo": null,
+    "statusHint": "待发货"
+  },
+  "review": null,
+  "tasks": [
+    {
+      "type": "payment",
+      "title": "修改支付方式",
+      "dueInDays": 0,
+      "source": "rule"
+    }
+  ]
+}

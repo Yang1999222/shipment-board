@@ -1,0 +1,16 @@
+{
+  "id": "031",
+  "scenario": "qq_mail_same_order",
+  "tags": [
+    "qq_mail",
+    "dedupe",
+    "source"
+  ],
+  "source": "qq_mail",
+  "externalId": "syn-031-qq_mail_same_order",
+  "receivedAt": "2026-10-04T10:00:00+08:00",
+  "subject": "Amazon.co.jp ご注文の確認（注文番号 250-9001001-1001001）",
+  "from": "auto-confirm@amazon.co.jp",
+  "bodyText": "注文番号: 250-9001001-1001001\n合計: JPY 44000",
+  "desensitized": true
+}

@@ -1,0 +1,24 @@
+{
+  "id": "014",
+  "scenario": "buyship_outbound",
+  "classification": "consolidation",
+  "action": "create_consolidation",
+  "match": {
+    "result": "create",
+    "reason": "no_match"
+  },
+  "extract": {
+    "forwarder": "Buy&Ship",
+    "consolidationNo": "CN-90077",
+    "inboundTrackingNos": [
+      "TBA9001002001",
+      "TBA9001002002"
+    ],
+    "outboundCarrier": "EMS",
+    "outboundTrackingNo": "EX000900001HK",
+    "fee": 85,
+    "currency": "CNY"
+  },
+  "review": null,
+  "tasks": []
+}

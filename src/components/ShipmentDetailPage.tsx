@@ -1,0 +1,508 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { fetchServerOrderDetail, refreshServerPackage } from "../lib/ordersApi.ts";
+import { carrierSite } from "../lib/carrierSite.ts";
+import { formatProviderFailure } from "../lib/providerErrors.ts";
+import {
+  enrichShipmentWithOrderDetail,
+  type ApiTimelineEvent,
+} from "../lib/orderTimeline.ts";
+import { isStaleShipment } from "../lib/homePipeline.ts";
+import { quietHoursSince } from "../lib/relativeTime.ts";
+import type { Shipment } from "../types.ts";
+import { DetailStitchBody, stageBadge } from "./DetailStitchBody.tsx";
+import { CopyButton } from "./CopyButton.tsx";
+import { DetailTimeOverview } from "./DetailTimeOverview.tsx";
+import { DetailFocusCard } from "./DetailFocusCard.tsx";
+import { OrderCategoryPicker } from "./OrderCategoryPicker.tsx";
+import { FieldLockNotes } from "./FieldLockNotes.tsx";
+import { OrderRemark } from "./OrderRemark.tsx";
+import { OrderTagPicker } from "./OrderTagPicker.tsx";
+import { ShipmentDetail } from "./ShipmentDetail.tsx";
+import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
+import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
+import { downloadText, trackCsv, trackFileName } from "../lib/exportTrack.ts";
+
+function canConfirmFulfillment(shipment: Shipment): boolean {
+  if (shipment.source !== "server" || !shipment.serverOrderId) return false;
+  if (shipment.fulfillmentConfirmedAt) return false;
+  const orderStatus = shipment.orderStatus || shipment.status;
+  return orderStatus === "部分签收" || orderStatus === "待核实";
+}
+
+export function ShipmentDetailPage({
+  shipment,
+  onBack,
+  backLabel = "返回看板",
+  backHint,
+  trackProviderName,
+  localPanel,
+  siblingPackages,
+  onSelectSibling,
+  onConfirmFulfillment,
+  onUndoConfirmFulfillment,
+  confirmingFulfillment,
+  onOrdersChanged,
+  onOpenCalendar,
+  onOpenForwarding,
+  onOpenMap,
+  shipments,
+  onOpenWarehouses,
+  onNewWarehouse,
+  onOpenSettingsSection,
+  embedded = false,
+  onDelete,
+  onMarkDelivered,
+  onNotify,
+}: {
+  /** v2.31.0 「⋯」菜单：删除运单（确认框在外面）。 */
+  onDelete?: () => void;
+  /** v2.31.0 「⋯」菜单：标为已签收。 */
+  onMarkDelivered?: () => void;
+  /** 复制 / 导出的结果提示（页面底部提示条）。 */
+  onNotify?: (text: string, tone?: "ok" | "error") => void;
+  shipment: Shipment | null;
+  onBack: () => void;
+  /** e.g. 返回物流动态检测 / 返回主界面 */
+  backLabel?: string;
+  backHint?: string;
+  trackProviderName?: string | null;
+  localPanel?: ReactNode;
+  /** Other packages on the same server order (including current). */
+  siblingPackages?: Shipment[];
+  onSelectSibling?: (pageId: string) => void;
+  onConfirmFulfillment?: () => void | Promise<void>;
+  onUndoConfirmFulfillment?: () => void | Promise<void>;
+  confirmingFulfillment?: boolean;
+  onOrdersChanged?: () => void | Promise<void>;
+  /** v2.19.0 预计送达卡片「在日历中查看」 */
+  onOpenCalendar?: () => void;
+  onOpenForwarding?: () => void;
+  onOpenMap?: (packageId: string) => void;
+  /** v2.52.0 选择仓库：全部包裹、管理 / 新建仓库 */
+  shipments?: Shipment[];
+  onOpenWarehouses?: (warehouseId: string | null) => void;
+  onNewWarehouse?: () => void;
+  /** v2.54.0 AI 解读跳到「设置 · AI 模型 / AI 操作日志」 */
+  onOpenSettingsSection?: (section: "ai" | "ailog") => void;
+  /** When true, shell already shows the page title — keep a compact back row. */
+  embedded?: boolean;
+}) {
+  const [display, setDisplay] = useState<Shipment | null>(shipment);
+  const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
+  // v2.40.0 时间概览：「首条轨迹」= 时间线里最早的一条
+  const [nowMs] = useState(() => Date.now());
+  const firstEventAt = useMemo(() => {
+    let min: number | null = null;
+    let iso: string | null = null;
+    for (const e of events) {
+      const raw = e.occurredAt ? (typeof e.occurredAt === "string" ? e.occurredAt : e.occurredAt.toISOString()) : "";
+      const ms = Date.parse(raw);
+      if (Number.isFinite(ms) && (min === null || ms < min)) {
+        min = ms;
+        iso = raw;
+      }
+    }
+    return iso;
+  }, [events]);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [opsOpen, setOpsOpen] = useState(false);
+  // The editor belongs to the shipment it was opened for; another one closes it.
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  // 「已保存」 of the editor: kept apart from msg, which a re-fetch clears.
+  const [savedNote, setSavedNote] = useState<{ key: string; text: string } | null>(null);
+  const editing = editingKey !== null && editingKey === (shipment?.pageId || shipment?.id || "");
+  const setEditing = (open: boolean | ((v: boolean) => boolean)) =>
+    setEditingKey((cur) => {
+      const key = shipment?.pageId || shipment?.id || "";
+      const was = cur !== null && cur === key;
+      const next = typeof open === "function" ? open(was) : open;
+      return next ? key : null;
+    });
+  const orderId = shipment?.serverOrderId || "";
+  const packageId = shipment?.serverPackageId || "";
+  const pageKey = shipment?.pageId || shipment?.id || "";
+  const latestKey = shipment?.latest || "";
+  const statusKey = shipment?.status || "";
+  const fulfillKey = shipment?.fulfillmentConfirmedAt || "";
+  const lockKey = JSON.stringify(shipment?.fieldLocks || null);
+  const versionKey = shipment?.rowVersion ?? 0;
+  // 备注 edits do not bump rowVersion (no field lock), so key on the text too.
+  const remarkKey = shipment?.remark || "";
+
+  useEffect(() => {
+    setDisplay(shipment);
+    setEvents([]);
+    setMsg("");
+    if (!shipment) return;
+    if (shipment.source !== "server" || !shipment.serverOrderId) return;
+
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const detail = await fetchServerOrderDetail(shipment.serverOrderId!);
+        if (cancelled) return;
+        const next = enrichShipmentWithOrderDetail(shipment, detail);
+        setDisplay(next);
+        const pkgId = shipment.serverPackageId;
+        const group = detail?.packageEvents?.find((g) => g.packageId === pkgId);
+        const list = group?.events?.length
+          ? group.events
+          : detail?.timeline || [];
+        setEvents(list);
+        setMsg("");
+      } catch (err) {
+        if (!cancelled) {
+          setMsg(err instanceof Error ? err.message : String(err));
+          setDisplay(shipment);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Re-fetch on target change or after track refresh updates latest/status.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional keying
+  }, [
+    pageKey,
+    orderId,
+    packageId,
+    latestKey,
+    statusKey,
+    fulfillKey,
+    lockKey,
+    versionKey,
+    remarkKey,
+  ]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" as ScrollBehavior : "auto" });
+    }
+  }, [shipment?.pageId, shipment?.id]);
+
+  const showConfirm =
+    display && onConfirmFulfillment && canConfirmFulfillment(display);
+
+  const [syncing, setSyncing] = useState(false);
+  const syncNow = async () => {
+    const packageId = display?.serverPackageId;
+    if (!packageId || syncing) return;
+    setSyncing(true);
+    setMsg("");
+    try {
+      const data = await refreshServerPackage(packageId, { force: true });
+      if (data.ok) {
+        setMsg(
+          data.skippedProvider || data.cached
+            ? data.message || "已是最新轨迹。"
+            : `已同步：新增 ${data.inserted ?? 0} 条轨迹。`,
+        );
+      } else {
+        setMsg(
+          formatProviderFailure({
+            message: data.message || "查询失败或暂无轨迹；不会判定包裹丢失。",
+            errorClass: data.errorClass,
+            provider: data.provider,
+          }),
+        );
+      }
+      await onOrdersChanged?.();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSyncing(false);
+    }
+  };
+  const site = display ? carrierSite(display.carrier, display.trackingNo) : null;
+
+  const canEdit = Boolean(display?.source === "server" && display.serverOrderId);
+  const stale = display ? isStaleShipment(display) : false;
+  const quietH = display ? quietHoursSince(display.eventAt) : null;
+  const delivered = display ? display.packageStage === "delivered" || /签收/.test(display.status || "") : false;
+  const menuItems: MoreMenuItem[] = display
+    ? [
+        ...(canEdit ? [{ label: "编辑运单信息", icon: "edit" as const, onSelect: () => setEditing(true) }] : []),
+        {
+          label: "复制单号",
+          icon: "copy",
+          disabled: !display.trackingNo,
+          onSelect: () => {
+            void navigator.clipboard?.writeText(display.trackingNo).then(
+              () => onNotify?.(`已复制单号 ${display.trackingNo}`),
+              () => onNotify?.("复制失败：浏览器不允许访问剪贴板", "error"),
+            );
+          },
+        },
+        ...(onMarkDelivered && display.serverPackageId
+          ? [{ label: delivered ? "已签收" : "标为已签收", icon: "check" as const, disabled: delivered, onSelect: onMarkDelivered }]
+          : []),
+        {
+          label: "导出轨迹",
+          icon: "download",
+          disabled: !events.length,
+          onSelect: () => {
+            downloadText(
+              trackFileName(display.trackingNo),
+              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrier }, events),
+            );
+            onNotify?.(`已导出 ${events.length} 条轨迹`);
+          },
+        },
+        ...(onDelete && canEdit ? [{ label: "删除运单", icon: "trash" as const, danger: true, separated: true, onSelect: onDelete }] : []),
+      ]
+    : [];
+
+  return (
+    <section className="section detail-page detail-page-stitch" aria-labelledby="detail-page-heading">
+      <div className="detail-page-bar" data-embedded={embedded ? "true" : undefined}>
+        <button type="button" className="btn-ghost detail-back" onClick={onBack}>
+          ← {backLabel}
+        </button>
+        {embedded ? (
+          <p id="detail-page-heading" className="detail-page-embed-status">
+            {loading
+              ? "正在加载物流动态…"
+              : display
+                ? backHint || "台账下钻"
+                : "未找到该运单"}
+          </p>
+        ) : (
+          <div className="detail-page-title">
+            <h2 id="detail-page-heading">运单详情</h2>
+            <p>
+              {loading
+                ? "正在加载物流动态…"
+                : display
+                  ? display.name
+                  : "未找到该运单"}
+            </p>
+          </div>
+        )}
+        {display ? (
+          <div className="detail-page-actions">
+            {display.serverPackageId && display.trackingNo ? (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={syncing}
+                aria-busy={syncing || undefined}
+                onClick={() => void syncNow()}
+              >
+                {syncing ? "同步中…" : "↻ 立即同步"}
+              </button>
+            ) : null}
+            {site ? (
+              <a
+                className="btn-primary btn-sm"
+                href={site.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`在${site.label}查询 ${display.trackingNo}`}
+              >
+                去{site.label}查询 ↗
+              </a>
+            ) : null}
+            {menuItems.length ? <MoreMenu label="更多运单操作" items={menuItems} className="more-menu-end" /> : null}
+          </div>
+        ) : null}
+      </div>
+
+      {display ? (
+        <header className="detail-stitch-hero detail-stitch-hero-v2">
+          <div className="detail-stitch-hero-main">
+            <div className="detail-stitch-title-row">
+              <h3 className="detail-stitch-title">{display.name}</h3>
+              {canEdit ? (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm detail-edit-toggle"
+                  aria-expanded={editing}
+                  onClick={() => setEditing((v) => !v)}
+                >
+                  {editing ? "收起编辑" : "✎ 编辑"}
+                </button>
+              ) : null}
+            </div>
+            <p className="detail-stitch-meta">
+              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", display.amount]
+                .filter((v) => v && v !== "—")
+                .join(" · ")}
+            </p>
+            <div className="detail-stitch-track-row">
+              <code className="mono-track detail-stitch-track">
+                {display.trackingNo || "待回传"}
+              </code>
+              {display.trackingNo ? <CopyButton text={display.trackingNo} /> : null}
+              <span className="detail-stitch-stage-pill">{stageBadge(display)}</span>
+              {stale && quietH != null ? (
+                <span className="home-kanban-stale-badge">
+                  停更 {quietH < 96 ? `${quietH} 小时` : `${Math.floor(quietH / 24)} 天`}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <DetailTimeOverview
+            key={display.serverPackageId || display.pageId || display.id}
+            shipment={display}
+            firstEventAt={firstEventAt}
+            providerHint={trackProviderName}
+            nowMs={nowMs}
+          />
+        </header>
+      ) : null}
+
+      {editing && display && canEdit ? (
+        <ShipmentEditPanel
+          key={display.pageId || display.id}
+          shipment={display}
+          onClose={() => setEditing(false)}
+          onSaved={async (message) => {
+            setSavedNote({ key: display.pageId || display.id, text: message });
+            await onOrdersChanged?.();
+          }}
+        />
+      ) : null}
+
+      {savedNote && display && savedNote.key === (display.pageId || display.id) ? (
+        <p className="form-msg form-msg-ok detail-edit-saved" role="status">
+          {savedNote.text}
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setSavedNote(null)}>
+            知道了
+          </button>
+        </p>
+      ) : null}
+
+      {msg ? (
+        <p className="form-msg" role="status">
+          {msg}
+        </p>
+      ) : null}
+
+      {siblingPackages && siblingPackages.length > 1 && onSelectSibling ? (
+        <div
+          className="detail-sibling-bar"
+          role="navigation"
+          aria-label="同订单包裹"
+        >
+          <p className="detail-sibling-label">
+            同订单包裹 · {siblingPackages.length} 票
+          </p>
+          <div className="detail-sibling-list">
+            {siblingPackages.map((sib, index) => {
+              const pageId = sib.pageId || sib.id;
+              const active =
+                pageId === (display?.pageId || display?.id || pageKey);
+              const label =
+                sib.trackingNo ||
+                (sib.serverPackageId
+                  ? `包裹 ${sib.serverPackageId.slice(0, 8)}…`
+                  : `第 ${index + 1} 票`);
+              return (
+                <button
+                  key={pageId}
+                  type="button"
+                  className="detail-sibling-chip"
+                  aria-current={active ? "page" : undefined}
+                  disabled={active}
+                  onClick={() => onSelectSibling(pageId)}
+                  title={sib.carrier || label}
+                >
+                  <span className="detail-sibling-index">#{index + 1}</span>
+                  <span className="detail-sibling-track">{label}</span>
+                  <span className="detail-sibling-status">{sib.status}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {display?.fulfillmentConfirmedAt ? (
+        <div className="fulfillment-confirm">
+          <p className="form-msg" role="status">
+            已确认履约覆盖
+            {display.fulfillmentConfirmedBy
+              ? `（${display.fulfillmentConfirmedBy}）`
+              : ""}
+          </p>
+          {onUndoConfirmFulfillment ? (
+            <button
+              type="button"
+              className="btn-complete"
+              disabled={confirmingFulfillment}
+              onClick={() => void onUndoConfirmFulfillment()}
+            >
+              {confirmingFulfillment ? "处理中…" : "撤销履约确认"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showConfirm ? (
+        <div className="fulfillment-confirm">
+          <p>
+            已知包裹已齐，但商品数量覆盖不足或数量未知。确认无更多待发件后，可放行整单签收。
+          </p>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={confirmingFulfillment}
+            onClick={() => void onConfirmFulfillment?.()}
+          >
+            {confirmingFulfillment ? "确认中…" : "确认履约已齐"}
+          </button>
+        </div>
+      ) : null}
+
+      {!display ? (
+        <p className="empty">
+          这条动态对应的运单不在当前列表里。返回看板后试试搜索运单号。
+        </p>
+      ) : (
+        <>
+          {display.serverOrderId ? (
+            <div className="detail-tags">
+              <OrderCategoryPicker orderId={display.serverOrderId} categoryId={display.categoryId} onChanged={onOrdersChanged} />
+              <OrderTagPicker orderId={display.serverOrderId} tagIds={display.tagIds} onChanged={onOrdersChanged} />
+            </div>
+          ) : null}
+          <DetailFocusCard
+            key={`focus-${display.serverPackageId || display.pageId || display.id}`}
+            shipment={display}
+            events={events}
+            stageLabel={stageBadge(display)}
+            nowMs={nowMs}
+            providerHint={trackProviderName}
+            onOpenCalendar={onOpenCalendar}
+            onOpenForwarding={onOpenForwarding}
+          />
+          <DetailStitchBody shipment={display} events={events} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} />
+          <details
+            className="detail-ops-fold"
+            open={opsOpen}
+            onToggle={(e) => setOpsOpen((e.target as HTMLDetailsElement).open)}
+          >
+            <summary>备注、字段锁定与查件运维</summary>
+            <OrderRemark
+              shipment={display}
+              onSaved={async () => {
+                await onOrdersChanged?.();
+              }}
+            />
+            <FieldLockNotes
+              shipment={display}
+              onSaved={async () => {
+                await onOrdersChanged?.();
+              }}
+            />
+            <ShipmentDetail shipment={display} localPanel={localPanel} />
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
