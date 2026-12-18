@@ -21,6 +21,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accessWarnings } from "./lib/startProdAuth.mjs";
+import { staleDependencies } from "./lib/staleDeps.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = new Set(process.argv.slice(2));
@@ -103,6 +104,9 @@ function dependenciesWork() {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     const names = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
     if (names.some((n) => !existsSync(join(root, "node_modules", n, "package.json")))) return false;
+    // v2.66.5 A dependency whose version changed (e.g. a security update after
+    // 升级看板) is present but old: compare with package-lock.json.
+    if (staleDependencies(root, names).length) return false;
   } catch {
     return false;
   }
@@ -186,6 +190,7 @@ async function main() {
   if (!dependenciesWork()) {
     say("第一次在这台电脑上运行，正在安装依赖（几分钟，只需一次）…");
     if (!run("npm", ["install", "--no-audit", "--no-fund"])) fail("安装依赖失败，请检查网络后再试。");
+    restoreLockfile();
     if (!dependenciesWork()) fail("依赖装好了但还是不能运行。请把上面的报错发给开发者。");
   }
 
@@ -262,6 +267,21 @@ async function main() {
     await new Promise((r) => setTimeout(r, 500));
   }
   say(`启动较慢，稍后请手动在浏览器打开 ${url}`);
+}
+
+/**
+ * v2.66.3 npm install on this computer may rewrite package-lock.json with only
+ * metadata; put it back so the folder stays clean and later upgrades are not
+ * stopped by 「改过的文件」. Not a git checkout, or nothing to restore: no-op.
+ */
+function restoreLockfile() {
+  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no", "--", "package-lock.json"], {
+    cwd: root,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (status.status !== 0 || !String(status.stdout || "").trim()) return;
+  spawnSync("git", ["checkout", "--", "package-lock.json"], { cwd: root, stdio: "ignore", windowsHide: true });
 }
 
 /** Last lines of the launcher log, to show in the window when the hidden board failed. */

@@ -5,6 +5,64 @@
 
 ---
 
+## v2.66.5 · 2026-12-18 · 分支 `fix/security-hardening`（#136）
+
+### 136. 安全加固：vite 升级、物流 Key 和 Google 授权加密保存、依赖换版本时会重装
+
+**为什么**：用户 2026-12-18 让做安全审查，选了改进方案 A。审查发现三件事：打包工具 vite 8.3.5 有一个严重级漏洞（开发服务器开放到网络时可被远程执行代码；看板平时不开开发服务器，开发服务器默认也只听本机，实际影响小）；物流查询的 Key（`provider-settings.json`）和 Google 授权（`google.json`，含长期有效的 refresh token）是明文保存的，而邮箱授权码、AI Key 早已加密；加密钥匙 `secret.key` 和这些文件在同一个文件夹，数据放网盘时钥匙也会同步上去。做的时候又发现：启动器只在缺依赖时重装，依赖换了版本（比如这次的 vite）不会重装，用户电脑上会一直是旧版。
+
+**改了什么**
+- **vite 8.3.5 → 8.4.4**（rolldown 跟着 1.2 → 1.5），`npm audit` 0 个漏洞。
+- **启动器发现依赖版本变了会重装**：`dependenciesWork` 对比已装版本和 `package-lock.json`（`scripts/lib/staleDeps.mjs`），不一致就 `npm install`（装完照 v2.66.3 还原 lockfile）。所以这次升级后第一次启动会多花一两分钟装依赖。
+- **物流查询 Key 加密保存**：`provider-settings.json` 里每个值都用 AES-256-GCM 加密，钥匙是和邮箱授权码同一个 `secret.key`。加密实现移到 `scripts/lib/secretBox.mjs`，服务端和查件脚本共用（`server/services/secretBox.ts` 只转发）。
+- **Google 授权加密保存**：`google.json` 里的 client secret、refresh token、access token 加密；账号邮箱、日历设置照旧。
+- **旧的明文自动变密文**：升级后第一次读到旧版本存的明文，照常使用，并立刻改写成加密的。钥匙文件丢了、解不开：当作没设置，页面提示重新填 / 重新连接。
+- **网盘提醒**：数据文件夹选在网盘里时，提醒里加上「加密钥匙也在数据文件夹里，会一起同步上去，等于在网盘上没加密」。
+
+**升级**：不改表，没有新配置。**回到上个版本要注意**：v2.66.4 及以前读不懂加密后的物流 Key 和 Google 授权，回退后物流供应商会显示「未配置」、Google 显示未连接，需要重新填 Key、重新连接 Google（邮箱授权码和 AI Key 不受影响）。
+
+**验证**
+- Linux 全量 255 文件 1337 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint（没有新警告）、`vite build`（vite 8.4.4）通过；`npm audit` 0 个漏洞。
+- 用户 Windows 电脑临时克隆（v2.66.4 起的本地测试，不用 Actions）：`npm run test:windows -- --force` 通过（Windows 专项 47 条 + 发布冒烟）；加跑加密和依赖相关的 4 个文件 42 条，全部通过。
+- 新测试：`tests/staleDeps.test.ts`（3 条：版本不同才算、作用域包、没有 lockfile、本项目装好的都和 lockfile 一致）；`tests/providers.settings.test.ts` 加 2 条（旧明文能用并改写成密文、钥匙丢了算没设置），原来「文件里有明文 Key」的断言改成「文件里没有明文、程序能读到」；`tests/server/providersHttp.test.ts` 同样改；`tests/server/googleCalendar.test.ts` 加 1 条（旧明文 google.json 能用并改写）。
+
+## v2.66.4 · 2026-12-18 · 分支 `ci/local-tests`（#135）
+
+### 135. 自动测试改在本地跑，不再消耗 GitHub Actions 分钟数
+
+**为什么**：用户 2026-12-18 说「一直云端的话，我的使用时间要过期了」，问能不能用本地 Git。私有仓库每月免费 2000 分钟，按 12 月两个仓库 274 次运行的起止时间估算已用约 1800 分钟（Windows 按两倍计）。只有自动测试花分钟数；代码放 GitHub、看板从 GitHub 取版本升级都不花。所以代码和升级照旧走 GitHub，测试搬到本地。
+
+**改了什么**
+- `.github/workflows/ci.yml`、`windows.yml` 只留手动触发（Actions 页 → Run workflow），开 PR、推送都不再自动跑。
+- 新命令 `npm run test:windows`：Windows 专项测试（路径、文件、进程）+ 发布冒烟（`启动看板.bat`、从页面重启、`升级看板.bat`、`回到上个版本.bat`）；手动跑 Windows 工作流时也用它，本地和云端是同一份清单。
+- `AGENTS.md`「版本管理」：合并前的证据从「CI 变绿」改成本地测试——开发机上 Linux 全量；用户电脑上在 `%TEMP%\board-local-ci` 临时克隆里 `npm run test:windows -- --force`（`--force` 是冒烟测试原有的保护：它会切换版本，不在 CI 里时要明确说明是临时克隆；43190 端口、临时数据，不碰正在用的看板和 `data/`）。合并前仍要确认 PR 基于当前 `main`。
+
+**升级**：不改表，没有新配置；看板本身没有变化。
+
+**验证**
+- Linux 全量 254 文件 1331 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint（没有新警告）、`vite build` 通过。
+- 用户 Windows 电脑上按新步骤跑了一遍（临时克隆 v2.66.3，跑完删掉）：`npm ci` 14 秒；Windows 专项 7 个文件 47 条通过（1 条跳过）；发布冒烟全部通过（36 秒：启动、从页面重启、升级前备份、`升级看板 --check`、回到上个版本、数据回到升级前）。第一次没加 `--force`，冒烟按设计拒绝运行，于是把 `--force` 写进了步骤。
+
+## v2.66.3 · 2026-12-18 · 分支 `fix/lockfile-upgrade`（#134）
+
+### 134. npm 改写的 package-lock.json 不再挡住升级
+
+**为什么**：用户 2026-12-18 说「升级好像出了点问题」。设置页「版本更新」显示「项目里有改过的文件，为了不覆盖它们，自动升级先停下」。改过的文件是 `package-lock.json`：启动器装依赖时跑 `npm install`，用户电脑上较新的 npm 往里加了 7 处 `"peer": true`，内容没变，但 git 认为它被改了，之后每次升级都会被挡。当时已在用户电脑上手动还原一次；这一版让它以后不再出现。
+
+（v2.66.2 只在新仓库 `Yang1999222/shipment-board` 里，内容是换仓库时改的更新说明链接；用户决定暂时还从这个仓库升级，所以这里从 v2.66.1 直接到 v2.66.3。）
+
+**改了什么**
+- 新的 `scripts/lib/gitDirty.mjs`：`realEdits` 从 `git status` 里去掉 `package-lock.json`（只认项目根目录这一个，是 npm 生成的，不是用户的改动），`regeneratedEdits` 列出要还原的。
+- 启动器（`scripts/launch.mjs`）装完依赖后，`package-lock.json` 有改动就还原。
+- `升级看板.bat` / `回到上个版本.bat`（`scripts/lib/release.mjs` 的检查）：只有它改了就先还原再继续；其他文件改了照旧停下。
+- 设置页「版本更新」（`server/services/selfUpdate.ts`）：它不算「改过的文件」；点「立即升级」时先还原，再切换版本。
+
+**升级**：不改表，没有新配置。这次从 v2.64.0 等旧版升级时，旧版的检查还是严格的；用户电脑上的 `package-lock.json` 已经手动还原过，可以直接升。
+
+**验证**
+- 全量 254 文件 1331 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint（没有新警告）、`vite build` 通过。
+- 新测试 `tests/gitDirty.test.ts`（根目录的 lockfile 忽略、子目录同名文件和其他改动照旧算、改名到 lockfile 也算 npm 的）；`tests/server/selfUpdate.test.ts` 加一条：只有 lockfile 改了时没有阻止项、可以升级，升级时先还原再切换版本。
+
 ## v2.66.2 · 2026-12-18 · 分支 `chore/new-repo`（#133）
 
 ### 133. 换到新的 GitHub 仓库 shipment-board（不带历史）

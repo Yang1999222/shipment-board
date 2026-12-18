@@ -12,6 +12,10 @@
  * - A field filled in here wins over the matching .env variable; a field left
  *   empty here falls back to .env, so existing .env setups keep working.
  * - Values never leave the server: the API reports only "configured or not".
+ * - v2.66.5 Each value is encrypted on disk (AES-256-GCM, the same secret.key
+ *   as the mail authorization code; scripts/lib/secretBox.mjs). Plain values
+ *   from older versions still work and are rewritten encrypted on first read.
+ *   A value that can no longer be opened (secret.key lost) counts as not set.
  */
 import {
   chmodSync,
@@ -23,6 +27,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { openField, seal, secretKeyPath } from "../lib/secretBox.mjs";
+
+/** The key next to the settings (SECRET_KEY_PATH overrides), shared with the mail code. */
+export function providerKeyPath() {
+  return secretKeyPath(settingsPath());
+}
 
 export function settingsPath() {
   const fromEnv = String(process.env.PROVIDER_SETTINGS_PATH || "").trim();
@@ -33,8 +43,10 @@ function emptySettings() {
   return { active: null, credentials: {}, updatedAt: null };
 }
 
-function sanitize(raw) {
+/** Returns the settings with values opened, and whether any value was still plain text. */
+function sanitize(raw, keyPath = providerKeyPath()) {
   const out = emptySettings();
+  let plain = false;
   if (!raw || typeof raw !== "object") return out;
   if (typeof raw.active === "string" && raw.active.trim()) out.active = raw.active.trim();
   if (raw.credentials && typeof raw.credentials === "object") {
@@ -42,13 +54,15 @@ function sanitize(raw) {
       if (!fields || typeof fields !== "object") continue;
       const clean = {};
       for (const [k, v] of Object.entries(fields)) {
-        if (typeof v === "string" && v.trim()) clean[k] = v.trim();
+        const field = openField(v, keyPath);
+        if (field.plain) plain = true;
+        if (field.text) clean[k] = field.text;
       }
       if (Object.keys(clean).length) out.credentials[id] = clean;
     }
   }
   if (typeof raw.updatedAt === "string") out.updatedAt = raw.updatedAt;
-  return out;
+  return { settings: out, plain };
 }
 
 let cache = { path: "", mtimeMs: -1, value: emptySettings() };
@@ -63,20 +77,40 @@ export function readProviderSettings() {
   const mtimeMs = statSync(path).mtimeMs;
   if (cache.path === path && cache.mtimeMs === mtimeMs) return cache.value;
   let value = emptySettings();
+  let plain = false;
   try {
-    value = sanitize(JSON.parse(readFileSync(path, "utf8")));
+    ({ settings: value, plain } = sanitize(JSON.parse(readFileSync(path, "utf8"))));
   } catch {
     // A damaged file must not take tracking down: behave as "nothing set".
     value = emptySettings();
   }
   cache = { path, mtimeMs, value };
+  if (plain) {
+    // v2.66.5 Saved by an older version in plain text: rewrite it encrypted.
+    try {
+      return writeSettings(value, { keepUpdatedAt: true });
+    } catch {
+      /* read-only folder: keep working with what was read */
+    }
+  }
   return value;
 }
 
-function writeSettings(next) {
+/** Values encrypted for disk. */
+function sealedCredentials(credentials) {
+  const keyPath = providerKeyPath();
+  const out = {};
+  for (const [id, fields] of Object.entries(credentials || {})) {
+    out[id] = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, seal(v, keyPath)]));
+  }
+  return out;
+}
+
+function writeSettings(next, { keepUpdatedAt = false } = {}) {
   const path = settingsPath();
   mkdirSync(dirname(path), { recursive: true });
-  const body = JSON.stringify({ ...next, updatedAt: new Date().toISOString() }, null, 2);
+  const updatedAt = keepUpdatedAt && next.updatedAt ? next.updatedAt : new Date().toISOString();
+  const body = JSON.stringify({ ...next, credentials: sealedCredentials(next.credentials), updatedAt }, null, 2);
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, body, { mode: 0o600 });
   renameSync(tmp, path);

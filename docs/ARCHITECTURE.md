@@ -12,7 +12,7 @@
 
 > **新增订单草稿（v2.25.1）**：`src/lib/addOrderDraft.ts` 把 `AddOrderPanel` 没提交的内容存进 sessionStorage（键 `wuliu-add-order-draft-v1:<headingId>`，有内容才存），`ToolsPage` / `LedgerPage` 用 `hasDraft` 决定回来时是否直接打开录入面板。
 
-> **设置页邮件接入（v2.27.0）**：`server/services/secretBox.ts`（AES-256-GCM，钥匙 `secret.key` 在 app-settings.json 旁边，`SECRET_KEY_PATH` 可改）；`appSettings.ts` 的 `mailbox` 块（provider / user / host / port / 加密的 auth / verifiedAt）、`pageMailbox` / `saveMailbox`，`effectiveMailConfig` 页面优先、`.env` 兜底；`server/routes/mailSettings.ts`（GET / test / PUT 先登录成功才存 / DELETE auth / DELETE，`mail_test` 限流，审计不含授权码）；前端 `src/lib/mailSettingsApi.ts` + `src/components/MailSettingsCard.tsx`（表单 + 说明弹窗），挂在 `DataIntake` 下面；`storageLocation` 搬数据文件夹时带上 `secret.key`。
+> **设置页邮件接入（v2.27.0）**：`server/services/secretBox.ts`（v2.66.5 起实现在 `scripts/lib/secretBox.mjs`，服务端和物流供应商设置共用，多了 `openField`：明文旧值也能读，并告诉调用方要改写成密文；AES-256-GCM，钥匙 `secret.key` 在 app-settings.json 旁边，`SECRET_KEY_PATH` 可改）；`appSettings.ts` 的 `mailbox` 块（provider / user / host / port / 加密的 auth / verifiedAt）、`pageMailbox` / `saveMailbox`，`effectiveMailConfig` 页面优先、`.env` 兜底；`server/routes/mailSettings.ts`（GET / test / PUT 先登录成功才存 / DELETE auth / DELETE，`mail_test` 限流，审计不含授权码）；前端 `src/lib/mailSettingsApi.ts` + `src/components/MailSettingsCard.tsx`（表单 + 说明弹窗），挂在 `DataIntake` 下面；`storageLocation` 搬数据文件夹时带上 `secret.key`。
 
 > **转运标签（v2.44.0）**：规则在 `src/domain/shippingTags.ts`（`SHIPPING_PRESETS`、`parseKeywords`、`matchKeyword`、`shippingConflicts`），页面和服务端共用。表结构：`tags.preset / icon / keywords / auto_tag`，`order_tags.source`（manual / auto / dismissed，迁移 0019）。`server/services/tags.ts`：`tagIdsByOrder` 和计数都排除 dismissed；手动去掉一律记成 dismissed，手动加用 upsert 改回 manual；`autoTagOrders(db, orderIds | "all", onlyTags?)` 按订单明细（没取消的）商品名匹配，有任何行（含 dismissed）就不动，满 `ORDER_TAG_MAX` 不加；`addShippingPresets` 新建或关联同名标签。调用点：`POST /api/orders`、`POST /api/forwarding/add-package` 建好后、每日同步（汇率之后、镜像之前）、保存开启自动识别的规则时、`POST /api/tags/auto-apply`。预设图标以代码为准（`presetOf(preset).icon`）。冲突提示在 `ForwardingPage` 勾选条和 `ConsolidationPreviewPanel`，不影响能不能合箱。
 
@@ -294,7 +294,7 @@ shipment-status/
 | `snapshots.ts` | 备份列表（每日 + `safety/`，标出加密的）、待恢复（`restore-pending.json`，0600，下次启动、开库前执行，先备份当前；加密的备份在选择时就用密码试开，密码不对不做任何事）、上次恢复结果 |
 | `../recovery.ts` | 恢复模式：开库 / 自检 / 升级前备份失败时只提供恢复接口，其余 503 |
 | `../lifecycle.ts` | 从页面重启：启动器 `BOARD_SUPERVISED=1`，退出码 75 时重启；退出码 76（v2.6.0 `UPGRADE_EXIT_CODE`）时启动器改跑新版本的 `scripts/launch.mjs`（装依赖、构建、启动）；`BOOT_ID` 让页面知道重启完成 |
-| `google/googleStore.ts` · `googleApi.ts` · `calendarSync.ts` | v2.7.0 Google 日历同步：`google.json`（凭据、令牌、设置，0600，在 app-settings.json 旁边）+ `google-calendar-state.json`（事项 key → 日程 id / 内容哈希 / 开始时间）；OAuth 桌面客户端 + 本机回调 + PKCE，`calendar.app.created` 只写自建的「物流进度」日历；事项用 `src/lib/calendarItems.ts` 的 `buildCalendarIndex` 在服务端算（和日历页一致），日程 id = `wl` + sha1(key)；双向只回写待办时间；每次 ≤ 250 次写、间隔 150 ms，429 / rateLimitExceeded 停下一分钟后续；`startCalendarSyncScheduler` 15 分钟 + 写入后一分钟；v2.8.0 待办的关联文档：云端硬盘文件作日程 `attachments`（`supportsAttachments=true`），其他链接写进说明 |
+| `google/googleStore.ts` · `googleApi.ts` · `calendarSync.ts` | v2.7.0 Google 日历同步：`google.json`（凭据、令牌、设置；v2.66.5 起 client secret / refresh token / access token 加密，`forDisk` 写、`readGoogleFile` 读到明文就改写，0600，在 app-settings.json 旁边）+ `google-calendar-state.json`（事项 key → 日程 id / 内容哈希 / 开始时间）；OAuth 桌面客户端 + 本机回调 + PKCE，`calendar.app.created` 只写自建的「物流进度」日历；事项用 `src/lib/calendarItems.ts` 的 `buildCalendarIndex` 在服务端算（和日历页一致），日程 id = `wl` + sha1(key)；双向只回写待办时间；每次 ≤ 250 次写、间隔 150 ms，429 / rateLimitExceeded 停下一分钟后续；`startCalendarSyncScheduler` 15 分钟 + 写入后一分钟；v2.8.0 待办的关联文档：云端硬盘文件作日程 `attachments`（`supportsAttachments=true`），其他链接写进说明 |
 | `remoteImage.ts` | v2.14.0 从链接取图：`checkUrl`（http/https、默认端口、无账号）、`isBlockedAddress`（内网 / 本机 / 保留段）、解析后固定连接地址、最多 3 次跳转逐跳检查、10 秒 / 10 MB、`findPageImage`（og:image 等）、只收 JPEG/PNG/WEBP |
 | `tableImport.ts` | v2.14.0 表格导入：按「平台 + 订单号」合单，`createOrder` + `linkPackage`（多单号）+ `setPackageForwarding` + `replaceOrderAllocations`；合并键重复进核实队列；返回每行的订单 / 商品行 / 包裹 id 给浏览器挂图片 |
 | `productReuse.ts` | v2.28.0 复用商品信息：`productHistory`（最近 3000 个商品行按同名合并：次数、最近一次的来源 / 转运商 / 仓库 / 商品图，缺的用更早的补，最多 300 条）、`productReuseView`（常用商品 ≤ 8 + 历史）、`savePreset`（同名更新、超 8 个删最久没用的）、`deletePreset`、`copyProductImage`。表 `product_presets`（迁移 0015，进备份） |
@@ -309,7 +309,7 @@ shipment-status/
 | `warehouses.ts` | v2.18.0 转运仓库：`listWarehouses`、`createWarehouse`、`updateWarehouse`。校验必填、编码格式（字母数字和 `-`，2–32 位，存大写）、服务商（`isForwarderId`）、天数、费用、币种（`WAREHOUSE_CURRENCIES`）；没有删除，停用用 `active`；审计 `warehouse.create / update / disable / enable` |
 | `forwarding.ts` | v2.9.0 认转运商：手动（`package_forwarding`）> 合箱 `consolidations.forwarder` > 文字（承运商、各段承运商、最新物流、订单平台 / 说明、来源邮件标题）；仓库 = 手动 > 合箱 > 第一段目的地；国内段 = 第 2 段起第一个有单号的；整表几条查询，不逐个查 |
 | `google/drive.ts` · `taskLinks.ts` | v2.8.0：`drive.metadata.readonly`（连接时 `{scopes:["drive"]}` 增量授权）搜文件名 / 读单个文件；`task_links` 增删查、认 Docs / Sheets / Slides / Drive 链接取文件 id、同一文件不重复、每个待办 ≤ 20 |
-| `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.2 起仓库是 `Yang1999222/shipment-board`，`REPO_URL` 只用来拼更新说明链接，版本从本机 `origin` 取）：`git fetch --tags` 找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
+| `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.3 起「改过的文件」不算 npm 改写的 `package-lock.json`，升级前先还原，见 `scripts/lib/gitDirty.mjs`；启动器装完依赖也会还原它）：`git fetch --tags` 找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
 | `../logFile.ts` | 日志文件：把 console 输出同时写进 `<数据文件夹>/logs/board-YYYY-MM-DD.log`，打码（`key=value` 类、`Bearer …`、网址里的密码、按形状识别的 Notion / `sk-` / GitHub 令牌）、按天保留、单日上限；写失败不抛错 |
 | `about.ts` | 设置 →「关于与诊断」：版本（package.json）、构建号（`BUILD_COMMIT` 或 git）、数据量、备份、日志位置 |
 | `../storageLocation.ts` | 数据存放位置：指针文件 `data/storage-location.json` → 启动最早期设置 `PGLITE_DATA_DIR` / `APP_SETTINGS_PATH` / `PROVIDER_SETTINGS_PATH` / `BACKUP_DIR`（`.env` 设了的不动）；待搬的数据文件夹在数据库打开前复制（不删旧文件，失败回退） |
@@ -422,7 +422,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 
 ```text
 catalog.mjs   供应商目录：分类、字段（哪个是密钥、对应 .env 变量）、获取方法、测试方法、适配器
-settings.mjs  设置页保存的选择和凭证 → data/provider-settings.json（0600，不进库、不进备份/导出）
+settings.mjs  设置页保存的选择和凭证 → data/provider-settings.json（0600，不进库、不进备份/导出；v2.66.5 起每个值加密，旧明文第一次读到时改写）
 index.mjs     统一入口：resolveProvider / queryWithActiveProvider / providerCatalog / testProvider
 errors.mjs    错误归类 auth / quota / not_found / invalid / network / upstream / empty / carrier_mismatch
 carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（认不出返回 undefined）
@@ -444,6 +444,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 | 区域 | 位置 |
 |------|------|
 | 领域单测 | `tests/domain/*` |
+| 启动器装依赖 | `scripts/launch.mjs` 的 `dependenciesWork`：缺依赖、或 v2.66.5 起已装版本和 `package-lock.json` 不一致（`scripts/lib/staleDeps.mjs`，测试 `tests/staleDeps.test.ts`）就 `npm install`，装完还原 npm 改写的 lockfile（v2.66.3） |
 | 仓库不放真实资料 | `tests/repoHygiene.test.ts`：数据目录 / 快照 / 数据库 / 设置文件不进 git，大文件拦截，邮件样本必须标 `desensitized`；v2.66.1 起再查文字：数字开头的 QQ / 网易邮箱（真账号）和带真实 ID 的 Notion 链接都不许出现（占位 `0000…`、`0123456789abcdef…` 除外）。只认格式，认不出名字和真单号，新增样本仍要用编造的值 |
 | API / 服务 | `tests/server/*` |
 | 前端 lib | `tests/*.test.ts` |
@@ -465,7 +466,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 | 发布冒烟（CI） | `scripts/ci/release-smoke.mjs`：双击启动 → 构建页面 → 从页面重启 → 升级前备份 → 升级检查 → 回到上个版本（Windows 上走 `.bat`）→ 上个版本在回退后的数据上启动。会切换代码版本，只在 CI 或临时克隆（`--force`）里跑 |
 | 强度测试（手动） | `scripts/perf/`：`npm run perf:seed / perf:api / perf:ui / perf:burst / perf:click / perf:page`，方法与基线见 [`PERF.md`](./PERF.md) |
 
-`npm test` 默认最多 2 个并发（`VITEST_MAX_WORKERS` 可调）。CI（私有仓库，分钟数按月计费；2026-12-14 起只在 PR 和手动触发时跑）：`.github/workflows/ci.yml` 的 `check`（Linux：lint、类型检查、构建、全量测试；PR 只改 `docs/**`、`*.md`、`shots/**` 时不跑）；`.github/workflows/windows.yml` 的 `windows`（真 Windows：路径 / 文件 / 进程相关测试 + 发布冒烟；只在 PR 改到 `server/**`、`scripts/**`、`*.bat`、`tests/server/**`、`tests/aboutApi.test.ts`、`vitest.config.ts` 时跑，Windows 分钟数按两倍计）。分支推送、合并后 main 的推送都不跑——PR 那次测的就是合并结果。两个工作流的 `concurrency` 按工作流名分组，互不取消。
+`npm test` 默认最多 2 个并发（`VITEST_MAX_WORKERS` 可调）。CI：v2.66.4 起两个工作流**只能手动触发**（私有仓库免费分钟数快用完）：`.github/workflows/ci.yml` 的 `check`（Linux：lint、类型检查、构建、全量测试）、`.github/workflows/windows.yml` 的 `windows`（`npm run test:windows`：路径 / 文件 / 进程相关测试 + 发布冒烟）。平时合并前在本地跑同样的检查：Linux 全量在开发机，`npm run test:windows -- --force` 在用户 Windows 电脑的临时克隆里（`--force`：冒烟会切换版本，不在 CI 里时只肯在临时克隆跑；`%TEMP%\board-local-ci`，冒烟用 43190 端口和临时数据），步骤见 `AGENTS.md`「版本管理」。
 
 ---
 

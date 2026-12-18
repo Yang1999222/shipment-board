@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
+import { realEdits, regeneratedEdits } from "./gitDirty.mjs";
 
 export function say(text) {
   console.log(`[看板] ${text}`);
@@ -66,9 +67,15 @@ export async function preflight(root) {
   if (!git(root, ["--version"]).ok) fail("没有找到 git。这个功能需要用 git 下载的项目（git clone）。");
   if (!git(root, ["rev-parse", "--is-inside-work-tree"]).ok) fail("这个文件夹不是用 git 下载的，没法自动升级 / 回退。");
   if (await boardRunning()) fail("看板还开着：先关掉看板的黑色窗口，再运行这个。");
-  const dirty = git(root, ["status", "--porcelain", "--untracked-files=no"]).out;
-  if (dirty) {
-    fail(`项目里有改过的文件，为了不覆盖它们先停下：\n${dirty}\n（开发者请自己用 git 处理）`);
+  const status = git(root, ["status", "--porcelain", "--untracked-files=no"]).out;
+  const edits = realEdits(status);
+  if (edits.length) {
+    fail(`项目里有改过的文件，为了不覆盖它们先停下：\n${edits.join("\n")}\n（开发者请自己用 git 处理）`);
+  }
+  // v2.66.3 npm 装依赖时改写的 package-lock.json：不是你的改动，还原后继续。
+  const regenerated = regeneratedEdits(status);
+  if (regenerated.length && !git(root, ["checkout", "--", ...regenerated]).ok) {
+    fail(`还原 ${regenerated.join("、")} 失败，先停下（开发者请自己用 git 处理）。`);
   }
   const branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).out;
   if (branch !== "HEAD" && branch !== "main") {

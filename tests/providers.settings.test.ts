@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -120,8 +120,35 @@ describe("catalog never exposes secrets", () => {
     expect(k100.fields.find((f) => f.key === "customer")).toMatchObject({ source: "env", value: "cust-from-env" });
     expect(k100.configured).toBe(true);
     expect(c.categories.map((x) => x.id)).toEqual(["international", "domestic", "carrier", "demo"]);
-    // The settings file itself holds them (server-side only).
-    expect(readFileSync(process.env.PROVIDER_SETTINGS_PATH!, "utf8")).toContain("TOP-SECRET-KEY");
+    // v2.66.5 The settings file holds them encrypted; only the server can open them.
+    const onDisk = readFileSync(process.env.PROVIDER_SETTINGS_PATH!, "utf8");
+    expect(onDisk).not.toContain("TOP-SECRET-KEY");
+    expect(onDisk).not.toContain("CHECKWORD-SECRET");
+    expect(readProviderSettings().credentials.kuaidi100?.key).toBe("TOP-SECRET-KEY");
+  });
+
+  it("v2.66.5: plain values from an older version keep working and are rewritten encrypted", () => {
+    const file = process.env.PROVIDER_SETTINGS_PATH!;
+    writeFileSync(
+      file,
+      JSON.stringify({ active: "trackingmore", credentials: { trackingmore: { apiKey: "OLD-PLAIN-KEY" } }, updatedAt: "2026-12-01T00:00:00.000Z" }),
+    );
+    expect(readProviderSettings()).toMatchObject({ active: "trackingmore", credentials: { trackingmore: { apiKey: "OLD-PLAIN-KEY" } } });
+    const after = readFileSync(file, "utf8");
+    expect(after).not.toContain("OLD-PLAIN-KEY");
+    expect(JSON.parse(after).updatedAt).toBe("2026-12-01T00:00:00.000Z");
+    expect(existsSync(join(dir, "secret.key"))).toBe(true);
+    expect(credentialsFor(findProvider("trackingmore")!).apiKey).toBe("OLD-PLAIN-KEY");
+  });
+
+  it("v2.66.5: a value that cannot be opened (secret.key lost) counts as not set", () => {
+    saveProviderCredentials("aftership", { apiKey: "KEY-1" });
+    rmSync(join(dir, "secret.key"));
+    // Force a re-read: the cache is keyed by mtime.
+    const file = process.env.PROVIDER_SETTINGS_PATH!;
+    const later = new Date(Date.now() + 5_000);
+    utimesSync(file, later, later);
+    expect(readProviderSettings().credentials.aftership).toBeUndefined();
   });
 });
 
