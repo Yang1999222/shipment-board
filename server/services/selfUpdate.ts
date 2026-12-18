@@ -22,7 +22,7 @@ import { compareVersions } from "./upgradeGuard.ts";
 import { canRestart, scheduleUpgradeRestart } from "../lifecycle.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const REPO_URL = "https://github.com/Yang1999222/shipment-status";
+const REPO_URL = "https://github.com/Yang1999222/shipment-board";
 
 export type ReleaseNote = { version: string; date: string; title: string };
 
