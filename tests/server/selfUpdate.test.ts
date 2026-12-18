@@ -125,6 +125,31 @@ describe("self update", () => {
     expect((await call(db, "POST", "/api/settings/update", { version: next })).json.code).toBe("blocked");
   });
 
+  it("v2.66.3: a package-lock.json rewritten by npm does not block; it is restored before switching", async () => {
+    vi.stubEnv("BOARD_SUPERVISED", "1");
+    setShutdownHandler(() => {});
+    state.dirty = " M package-lock.json";
+    const r = await call(db, "GET", "/api/settings/update?check=1");
+    expect(r.json.update.blockers).toEqual([]);
+    expect(r.json.update.canUpgrade).toBe(true);
+    // Let the version switch itself fail, so nothing restarts and the next test starts clean.
+    setGitRunnerForTests(async (args) => {
+      calls.push(args);
+      if (args[0] === "status") return { ok: true, out: state.dirty, err: "" };
+      if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return { ok: true, out: "HEAD", err: "" };
+      if (args[0] === "tag") return { ok: true, out: `v${current}\nv${next}`, err: "" };
+      if (args[0] === "checkout" && args[1] === "--quiet") return { ok: false, out: "", err: "fake" };
+      return { ok: true, out: "", err: "" };
+    });
+    calls = [];
+    const up = await call(db, "POST", "/api/settings/update", { version: next });
+    expect(up.json.code).toBe("git_failed");
+    const restore = calls.findIndex((c) => c[0] === "checkout" && c[1] === "--" && c[2] === "package-lock.json");
+    const sw = calls.findIndex((c) => c[0] === "checkout" && c[1] === "--quiet");
+    expect(restore).toBeGreaterThanOrEqual(0);
+    expect(sw).toBeGreaterThan(restore);
+  });
+
   it("switches the code and exits for the launcher to upgrade", async () => {
     vi.useFakeTimers();
     try {

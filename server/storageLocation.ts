@@ -388,7 +388,7 @@ export function saveStorageLocation(input: {
         return {
           ok: false,
           code: "cloud",
-          message: "这个文件夹看起来在网盘同步目录里。看板运行时一直在写数据库，网盘边写边同步可能把数据库弄坏。建议数据放本地文件夹，只把「备份文件夹」放网盘。",
+          message: "这个文件夹看起来在网盘同步目录里。看板运行时一直在写数据库，网盘边写边同步可能把数据库弄坏；而且各种 Key、邮箱授权码、Google 授权的加密钥匙（secret.key）也在数据文件夹里，会和加密后的设置一起同步上去，等于在网盘上没加密。建议数据放本地文件夹，只把「备份文件夹」放网盘。",
         };
       }
       target = check.path;

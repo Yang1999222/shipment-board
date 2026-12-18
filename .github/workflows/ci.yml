@@ -1,17 +1,11 @@
 name: CI
 
-# Private repo: every runner minute is billed against the monthly allowance.
-# Each change goes branch → PR → merge, and the pull_request run already tests
-# the merge result, so branch pushes and the push to main after merging are
-# not run again (that was three Linux runs per release, now one). Docs-only
-# PRs skip CI. Run it by hand from the Actions tab (workflow_dispatch) for a
-# branch without a PR or after a direct push to main.
+# Private repo: runner minutes are billed against the monthly allowance, and
+# December 2026 used about 1800 of the 2000 free minutes. Since v2.66.4 this
+# runs only by hand (Actions tab → Run workflow). Every change is still tested
+# before merging, locally: the full suite on Linux and `npm run test:windows`
+# in a temporary clone on the Windows computer (AGENTS.md「版本管理」).
 on:
-  pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "shots/**"
   workflow_dispatch:
 
 permissions:

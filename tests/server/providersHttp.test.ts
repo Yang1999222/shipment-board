@@ -64,8 +64,9 @@ describe("provider settings API over HTTP", () => {
     const audit = await call("GET", "/api/audit?limit=20");
     expect(audit.text).toContain("provider.credentials");
     expect(audit.text).not.toContain(SECRET);
-    // Kept server-side only, owner-readable.
-    expect(readFileSync(settingsFile, "utf8")).toContain(SECRET);
+    // Kept server-side only, owner-readable, and (v2.66.5) encrypted on disk.
+    expect(readFileSync(settingsFile, "utf8")).not.toContain(SECRET);
+    expect(readFileSync(settingsFile, "utf8")).toContain('"v": 1');
     if (process.platform !== "win32") expect(statSync(settingsFile).mode & 0o777).toBe(0o600);
   });
 

@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { appVersion } from "./about.ts";
 import { compareVersions } from "./upgradeGuard.ts";
 import { canRestart, scheduleUpgradeRestart } from "../lifecycle.ts";
+import { realEdits, regeneratedEdits } from "../../scripts/lib/gitDirty.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const REPO_URL = "https://github.com/Yang1999222/shipment-board";
@@ -98,7 +99,8 @@ export async function upgradeBlockers(): Promise<string[]> {
   if (!(await runGit(["rev-parse", "--is-inside-work-tree"], 10_000)).ok) {
     return ["这个文件夹不是用 git 下载的，没法自动升级。"];
   }
-  const dirty = (await runGit(["status", "--porcelain", "--untracked-files=no"], 20_000)).out;
+  // v2.66.3 npm 改写的 package-lock.json 不算（升级前会还原），见 scripts/lib/gitDirty.mjs
+  const dirty = realEdits((await runGit(["status", "--porcelain", "--untracked-files=no"], 20_000)).out).length > 0;
   if (dirty) out.push("项目里有改过的文件，为了不覆盖它们，自动升级先停下（开发者请自己用 git 处理）。");
   const branch = (await runGit(["rev-parse", "--abbrev-ref", "HEAD"], 10_000)).out;
   if (branch !== "HEAD" && branch !== "main") out.push(`现在在开发分支 ${branch} 上，自动升级只用于正式版本。`);
@@ -177,6 +179,14 @@ export async function startUpgrade(target: string): Promise<UpgradeResult> {
   const blockers = await upgradeBlockers();
   if (blockers.length) return { ok: false, code: "blocked", message: blockers.join(" ") };
   upgrading = target;
+  const regenerated = regeneratedEdits((await runGit(["status", "--porcelain", "--untracked-files=no"], 20_000)).out);
+  if (regenerated.length) {
+    const restored = await runGit(["checkout", "--", ...regenerated], 20_000);
+    if (!restored.ok) {
+      upgrading = null;
+      return { ok: false, code: "git_failed", message: `还原 ${regenerated.join("、")} 失败，什么都没改：${restored.err}` };
+    }
+  }
   const co = await runGit(["checkout", "--quiet", `v${target}`], 60_000);
   if (!co.ok) {
     upgrading = null;

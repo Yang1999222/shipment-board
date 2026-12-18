@@ -12,7 +12,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { call, fakeGoogle } from "./googleFake.ts";
 import { authorizeBoardRequest } from "../../server/auth.ts";
 import { setGoogleFetchForTests } from "../../server/services/google/googleApi.ts";
-import { googleFilePath } from "../../server/services/google/googleStore.ts";
+import { googleFilePath, readGoogleFile } from "../../server/services/google/googleStore.ts";
 import { completeTask, createTask, listTasks } from "../../server/services/tasks.ts";
 
 describe("Google 日历同步", () => {
@@ -83,8 +83,26 @@ describe("Google 日历同步", () => {
 
     const st = (await call(db, "GET", "/api/google/status")).json.google;
     expect(st).toMatchObject({ connected: true, email: "ops@example.com", expired: false });
-    expect(readFileSync(googleFilePath(), "utf8")).toContain("rt-1");
+    // v2.66.5 the token is on disk only encrypted; the server can still use it
+    expect(readFileSync(googleFilePath(), "utf8")).not.toContain("rt-1");
+    expect(readGoogleFile().tokens?.refreshToken).toBe("rt-1");
     expect(JSON.stringify(st)).not.toContain("rt-1");
+  });
+
+  it("v2.66.5: a google.json saved in plain text by an older version keeps working and is rewritten encrypted", () => {
+    const before = readFileSync(googleFilePath(), "utf8");
+    try {
+      const f = readGoogleFile();
+      writeFileSync(googleFilePath(), JSON.stringify({ ...f, client: { clientId: "cid-old", clientSecret: "OLD-CLIENT-SECRET" }, tokens: { refreshToken: "OLD-RT", accessToken: "OLD-AT", expiresAt: 1 } }));
+      const read = readGoogleFile();
+      expect(read.client).toEqual({ clientId: "cid-old", clientSecret: "OLD-CLIENT-SECRET" });
+      expect(read.tokens).toMatchObject({ refreshToken: "OLD-RT", accessToken: "OLD-AT" });
+      const disk = readFileSync(googleFilePath(), "utf8");
+      for (const secret of ["OLD-CLIENT-SECRET", "OLD-RT", "OLD-AT"]) expect(disk).not.toContain(secret);
+      expect(disk).toContain("cid-old");
+    } finally {
+      writeFileSync(googleFilePath(), before);
+    }
   });
 
   it("creates the 物流进度 calendar and one event per item; a second sync sends nothing", async () => {

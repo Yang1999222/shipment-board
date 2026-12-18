@@ -65,7 +65,7 @@ export function StorageSettings({
         <dd>
           <code>{st.dataDir.current}</code>
           <small>{SOURCE[st.dataDir.source]}</small>
-          {st.dataDir.cloud ? <small className="form-msg-error">⚠ 在网盘同步目录里，可能损坏数据库</small> : null}
+          {st.dataDir.cloud ? <small className="form-msg-error">⚠ 在网盘同步目录里，可能损坏数据库；加密钥匙也会一起同步上去</small> : null}
         </dd>
         <dt>备份文件夹</dt>
         <dd>

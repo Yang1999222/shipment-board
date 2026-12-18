@@ -1,12 +1,13 @@
 {
   "name": "wuliu-jindu",
   "private": true,
-  "version": "2.66.2",
+  "version": "2.66.5",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"npm run server\"",
     "dev:web": "vite",
     "server": "tsx server/index.ts",
+    "test:windows": "vitest run tests/server/storageLocation.test.ts tests/server/safeData.test.ts tests/server/logFile.test.ts tests/aboutApi.test.ts tests/server/aboutHttp.test.ts tests/server/recoveryHttp.test.ts tests/server/dataIntakeExamples.test.ts && node scripts/ci/release-smoke.mjs",
     "start": "node scripts/start-prod.mjs",
     "launch": "node scripts/launch.mjs",
     "upgrade": "node scripts/upgrade.mjs",
@@ -69,7 +70,7 @@
     "oxlint": "^1.89.0",
     "tsx": "^4.23.15",
     "typescript": "~7.0.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.4",
     "vitest": "^5.1.1"
   },
   "overrides": {

@@ -2,7 +2,7 @@
 
 ## 仓库
 
-2026-12-18 起代码放在新的私有仓库 `Yang1999222/shipment-board`（只有一个起始提交，不带旧历史和个人信息）。旧仓库 `Yang1999222/shipment-status` 先保留不动，不再往里推。台账、CHANGELOG 里 v2.66.1 及以前的 PR 号、合并提交号都是旧仓库的。新仓库的 `v2.66.1` 标签指起始提交（文件和旧仓库的 v2.66.1 一样，发布冒烟测「回到上个版本」要用）；更早的版本没有标签。本机旧克隆里同名标签指旧提交，切到新仓库时要 `git fetch --tags --force` 对齐一次，不然升级时 `git fetch --tags` 会冲突。
+这是干净副本仓库 `Yang1999222/shipment-board`（私有，只有起始提交 `d1f7e45` 以来的历史，不带旧历史和个人信息）。2026-12-18 用户决定**看板暂时还从旧仓库 `Yang1999222/shipment-status` 升级**，所以新版本先发到旧仓库，再同步到这里（同步时代码整体照搬，只保留本仓库特有的：更新说明链接指向本仓库、这一节、CHANGELOG 的 v2.66.2 条目）。PR 号在两个仓库各自从头算；台账、CHANGELOG 里的 PR 号、合并提交号除特别注明外都是旧仓库的。本仓库的标签只有 v2.66.1、v2.66.2 和之后同步时打的版本；同名标签在两个仓库指向不同提交，同一个本地文件夹不要从两个仓库都取标签。
 
 ## 开发台账（必须）
 
@@ -27,7 +27,11 @@ Notion 上的开发台账 2026-12-07 起停用（用户决定），不用再同�
 1. 每批改动升 `package.json` 版本（`npm version <x.y.z> --no-git-tag-version`）：修问题升第三位，加功能升第二位，数据不兼容升第一位。
 2. `docs/CHANGELOG.md` 该条标题以 `v<版本> · 日期` 开头；台账写明版本。
 3. 合进 `main` 后打 `v<版本>` 标签并建 GitHub Release（说明取自 CHANGELOG）。
-   - 合并前确认 PR 的 CI 是基于**当前** `main` 跑的（`gh pr view <N> --json baseRefOid` 和 `git rev-parse origin/main` 一致）；不一致就先把 `main` 合进分支，等 CI 重新跑绿再合并。CI 只在 PR 上跑（v2.36.3 起），合并后 `main` 不再自动测，这一步就是那道检查。只改文档的 PR 没有 CI，本地测试通过即可合并。
+   - **测试在本地跑，不用 GitHub Actions**（v2.66.4 起，用户 2026-12-18 决定：私有仓库每月免费分钟数快用完）。两个工作流只留手动触发。每个 PR 合并前：
+     - Linux（开发机）：全量 `npx vitest run`、`tsc -b`、`tsc -p tsconfig.server.json --noEmit`、oxlint、`vite build`；
+     - Windows（用户电脑上、看板文件夹之外的临时文件夹）：在 `%TEMP%\board-local-ci` 里重新 `git clone`，`git checkout --detach origin/<分支>`，`npm ci`，`npm run test:windows -- --force`（`--force` 告诉冒烟测试这是临时克隆，它会把代码切到上一个版本；Windows 专项测试 + 发布冒烟，端口 43190、临时数据，不碰正在用的看板和 `data/`）。只改前端或文档的 PR 可以不跑 Windows 这步。
+     - 结果写进 PR 说明和台账，代替 CI 证据。
+   - 合并前确认 PR 基于**当前** `main`（`gh pr view <N> --json baseRefOid` 和 `git ls-remote origin refs/heads/main` 一致）；不一致就先把 `main` 合进分支，重新跑上面的本地测试再合并。合并后 `main` 不再自动测，这一步就是那道检查。
 4. 设置页「关于与诊断」显示当前版本和构建号，用来核对用户跑的是哪一版。
 
 ## 仓库不放真实资料（必须）

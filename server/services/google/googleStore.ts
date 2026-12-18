@@ -5,12 +5,16 @@
  * 它可能有几千行，改动也频繁。
  *
  * 凭据和令牌只写不读：接口从不把它们返回给页面。
+ * v2.66.5 client secret、refresh token、access token 在文件里加密（和邮箱授权码同一个
+ * secret.key，见 scripts/lib/secretBox.mjs）；旧版本存的明文照样能用，第一次读到时改写成密文。
+ * 钥匙丢了解不开：当作没连接，页面提示重新连接 Google。
  *
  * .env 的 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET 优先于页面填的。
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appSettingsPath } from "../appSettings.ts";
+import { openField, seal, secretKeyPath } from "../secretBox.ts";
 import type { CalKind } from "../../../src/lib/calendarItems.ts";
 
 export type SyncDirection = "push" | "two_way";
@@ -61,12 +65,21 @@ export function googleStatePath() {
 
 const s = (v: unknown, max = 2048) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 
-function sanitize(raw: unknown): GoogleFile {
+export const googleKeyPath = () => secretKeyPath(appSettingsPath());
+
+/** Secret fields of the file, as text; `plain` notes values still saved unencrypted. */
+function secretOf(v: unknown, plain: { found: boolean }, max: number): string | null {
+  const field = openField(v, googleKeyPath());
+  if (field.plain) plain.found = true;
+  return s(field.text, max);
+}
+
+function sanitize(raw: unknown, plain: { found: boolean } = { found: false }): GoogleFile {
   const out = emptyFile();
   if (!raw || typeof raw !== "object") return out;
   const r = raw as Record<string, any>;
   const id = s(r.client?.clientId);
-  const secret = s(r.client?.clientSecret);
+  const secret = secretOf(r.client?.clientSecret, plain, 2048);
   if (id && secret) out.client = { clientId: id, clientSecret: secret };
   if (r.account && typeof r.account === "object") {
     out.account = {
@@ -75,11 +88,11 @@ function sanitize(raw: unknown): GoogleFile {
       connectedAt: s(r.account.connectedAt, 40) || new Date(0).toISOString(),
     };
   }
-  const refresh = s(r.tokens?.refreshToken, 4096);
+  const refresh = secretOf(r.tokens?.refreshToken, plain, 4096);
   if (refresh) {
     out.tokens = {
       refreshToken: refresh,
-      accessToken: s(r.tokens.accessToken, 4096),
+      accessToken: secretOf(r.tokens.accessToken, plain, 4096),
       expiresAt: Number.isFinite(r.tokens.expiresAt) ? Number(r.tokens.expiresAt) : 0,
     };
   }
@@ -108,20 +121,47 @@ function writeJson(path: string, value: unknown) {
   }
 }
 
+/** The file as stored: secrets encrypted. */
+function forDisk(f: GoogleFile) {
+  const key = googleKeyPath();
+  return {
+    ...f,
+    client: f.client ? { clientId: f.client.clientId, clientSecret: seal(f.client.clientSecret, key) } : null,
+    tokens: f.tokens
+      ? {
+          refreshToken: seal(f.tokens.refreshToken, key),
+          accessToken: f.tokens.accessToken ? seal(f.tokens.accessToken, key) : null,
+          expiresAt: f.tokens.expiresAt,
+        }
+      : null,
+  };
+}
+
 export function readGoogleFile(): GoogleFile {
   const path = googleFilePath();
   if (!existsSync(path)) return emptyFile();
+  let f: GoogleFile;
+  const plain = { found: false };
   try {
-    return sanitize(JSON.parse(readFileSync(path, "utf8")));
+    f = sanitize(JSON.parse(readFileSync(path, "utf8")), plain);
   } catch {
     return emptyFile();
   }
+  if (plain.found) {
+    // v2.66.5 saved by an older version in plain text: rewrite it encrypted.
+    try {
+      writeJson(path, forDisk(f));
+    } catch {
+      /* read-only folder: keep working with what was read */
+    }
+  }
+  return f;
 }
 
 export function updateGoogleFile(fn: (f: GoogleFile) => void): GoogleFile {
   const f = readGoogleFile();
   fn(f);
-  writeJson(googleFilePath(), f);
+  writeJson(googleFilePath(), forDisk(f));
   return f;
 }
 
