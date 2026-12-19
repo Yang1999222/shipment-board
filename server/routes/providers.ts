@@ -90,6 +90,7 @@ export const providerRoutes: Route[] = [
     // Choose the provider every query uses; { provider: null } = back to .env rule.
     method: "PUT",
     pattern: "/api/track/providers/active",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const body = (await readBody(req)) as Record<string, unknown>;
       const id = body.provider;
@@ -113,6 +114,7 @@ export const providerRoutes: Route[] = [
     // Save fields: { values: { field: "..." }, clear?: ["field"] }. Empty values keep what is saved.
     method: "PUT",
     pattern: /^\/api\/track\/providers\/([^/]+)\/credentials$/,
+    role: "admin",
     handle: async ({ req, res, db, match }) => {
       const entry = providerOr404(res, match[1]!);
       if (!entry) return;
@@ -140,6 +142,7 @@ export const providerRoutes: Route[] = [
   {
     method: "DELETE",
     pattern: /^\/api\/track\/providers\/([^/]+)\/credentials$/,
+    role: "admin",
     handle: async ({ res, db, match }) => {
       const entry = providerOr404(res, match[1]!);
       if (!entry) return;
@@ -154,6 +157,7 @@ export const providerRoutes: Route[] = [
     // 测试连接: { values?: unsaved fields, trackingNo?: real waybill to query }.
     method: "POST",
     pattern: /^\/api\/track\/providers\/([^/]+)\/test$/,
+    role: "admin",
     handle: async ({ req, res, match }) => {
       const entry = providerOr404(res, match[1]!);
       if (!entry) return;

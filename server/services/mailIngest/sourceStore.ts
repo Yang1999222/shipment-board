@@ -1,4 +1,5 @@
 /** mailIngest · sourceStore (split from server/services/mailIngest.ts). */
+import { isActionableMailClassification } from "../../../src/domain/classify.ts";
 import { buildDedupeKey } from "../../../src/domain/mergeKey.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
@@ -42,11 +43,19 @@ export async function upsertSourceRecord(
     externalId: string;
     receivedAt: Date;
     subject: string;
+    from?: string;
     rawText: string;
   },
 ) {
   // v2.20.0: one mail with a NUL byte used to fail the whole pull.
-  input = { ...input, externalId: stripNul(input.externalId), subject: stripNul(input.subject || ""), rawText: stripNul(input.rawText || "") };
+  const cleanFrom = input.from ? stripNul(input.from).slice(0, 300) : undefined;
+  input = {
+    ...input,
+    externalId: stripNul(input.externalId),
+    subject: stripNul(input.subject || ""),
+    from: cleanFrom,
+    rawText: stripNul(input.rawText || ""),
+  };
   const dedupeKey = buildDedupeKey(input.source, input.externalId);
   if (!dedupeKey) {
     return { inserted: false as const, reason: "bad_dedupe_key" as const };
@@ -61,6 +70,13 @@ export async function upsertSourceRecord(
     return { inserted: false as const, reason: "duplicate" as const };
   }
 
+  const classification = classifySourceMail({
+    subject: input.subject,
+    from: input.from,
+    bodyText: input.rawText,
+  });
+  const actionable = isActionableMailClassification(classification);
+
   try {
     const [row] = await db
       .insert(sourceRecords)
@@ -69,14 +85,12 @@ export async function upsertSourceRecord(
         externalId: input.externalId,
         receivedAt: input.receivedAt,
         subject: input.subject || null,
-        // Keep enough of HTML emails for later readable extraction
-        rawText: input.rawText.slice(0, 100_000),
+        // Drop body text for non-actionable emails so sensitive/OTP/payment bodies are not persisted.
+        rawText: actionable ? input.rawText.slice(0, 100_000) : null,
         storageUri: `${input.source === "manual" ? "manual" : "imap"}://${input.source}/${input.externalId}`,
-        classification: classifySourceMail({
-          subject: input.subject,
-          bodyText: input.rawText,
-        }),
+        classification,
         processStatus: "pending",
+        ...(input.from ? { processResult: { from: input.from } } : {}),
         dedupeKey,
       })
       .returning();
@@ -94,19 +108,19 @@ export async function listSourceRecords(
   opts?: { limit?: number; status?: string },
 ) {
   const limit = Math.min(Math.max(opts?.limit || 50, 1), 200);
-  if (opts?.status) {
-    return db
-      .select()
-      .from(sourceRecords)
-      .where(eq(sourceRecords.processStatus, opts.status))
-      .orderBy(desc(sourceRecords.receivedAt))
-      .limit(limit);
-  }
-  return db
-    .select()
-    .from(sourceRecords)
-    .orderBy(desc(sourceRecords.receivedAt))
-    .limit(limit);
+  const rows = opts?.status
+    ? await db
+        .select()
+        .from(sourceRecords)
+        .where(eq(sourceRecords.processStatus, opts.status))
+        .orderBy(desc(sourceRecords.receivedAt))
+        .limit(limit)
+    : await db
+        .select()
+        .from(sourceRecords)
+        .orderBy(desc(sourceRecords.receivedAt))
+        .limit(limit);
+  return rows.map((r) => (r.processStatus === "ignored" ? { ...r, rawText: null } : r));
 }
 
 export async function getSourceRecord(db: AppDb, id: string) {
@@ -114,7 +128,8 @@ export async function getSourceRecord(db: AppDb, id: string) {
     .select()
     .from(sourceRecords)
     .where(eq(sourceRecords.id, id));
-  return row || null;
+  if (!row) return null;
+  return row.processStatus === "ignored" ? { ...row, rawText: null } : row;
 }
 
 /** Pending / stuck processing / failed sources eligible for crash recovery sweep. */

@@ -19,12 +19,14 @@
  * next start removes the file).
  */
 import type { PGlite } from "@electric-sql/pglite";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getDataDir } from "../db/client.ts";
 import { restoreSnapshotInto } from "../../scripts/lib/restoreSnapshot.mjs";
 import { BackupPasswordError, readBackupFile } from "../../scripts/lib/backupCrypto.mjs";
+import { mailKeyPath } from "./appSettings.ts";
 import { backupDir, backupPassword, listBackups, runBackup, type BackupFile } from "./autoBackup.ts";
+import { openField, seal } from "./secretBox.ts";
 
 export const SAFETY_KEEP = 10;
 
@@ -100,15 +102,26 @@ export function listSnapshots(): Snapshot[] {
 
 const ID = /^(auto|safety)\/(pglite-[0-9A-Za-z._-]+\.tar\.gz(?:\.enc)?)$/;
 
-/** A listed snapshot's file, or null (unknown id, path tricks, deleted). */
+/** A listed snapshot's file, or null (unknown id, path tricks, symlink, deleted). */
 export function snapshotFile(id: unknown): { snapshot: Snapshot; file: string } | null {
   if (typeof id !== "string") return null;
   const m = ID.exec(id);
   if (!m) return null;
   const snapshot = listSnapshots().find((s) => s.id === id);
   if (!snapshot) return null;
-  const file = join(m[1] === "auto" ? backupDir() : safetyDir(), m[2]!);
-  return existsSync(file) ? { snapshot, file } : null;
+  const dir = m[1] === "auto" ? backupDir() : safetyDir();
+  const file = join(dir, m[2]!);
+  try {
+    const st = lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    const realDir = realpathSync(dir);
+    const realFile = realpathSync(file);
+    const rel = relative(realDir, realFile);
+    if (!rel || rel === ".." || rel.startsWith("..\\") || rel.startsWith("../") || isAbsolute(rel)) return null;
+    return { snapshot, file };
+  } catch {
+    return null;
+  }
 }
 
 function readJson<T>(path: string): T | null {
@@ -131,8 +144,19 @@ function writeJson(path: string, value: unknown) {
 }
 
 export function pendingRestore(): PendingRestore | null {
-  const p = readJson<PendingRestore>(pendingPath());
-  return p && typeof p.file === "string" && typeof p.id === "string" ? p : null;
+  const raw = readJson<Record<string, unknown>>(pendingPath());
+  if (!raw || typeof raw.file !== "string" || typeof raw.id !== "string") return null;
+  const out: PendingRestore = {
+    id: raw.id,
+    file: raw.file,
+    requestedAt: typeof raw.requestedAt === "string" ? raw.requestedAt : "",
+    safety: typeof raw.safety === "string" ? raw.safety : null,
+  };
+  if (raw.password !== undefined) {
+    const opened = openField(raw.password, mailKeyPath());
+    if (opened.text) out.password = opened.text;
+  }
+  return out;
 }
 
 export function lastRestore(): RestoreRecord | null {
@@ -182,16 +206,18 @@ export async function requestRestore(client: PGlite | null, id: unknown, typed?:
     }
     safety = r.file.name;
   }
-  const pending: PendingRestore = {
+  const shown: PendingRestore = {
     id: found.snapshot.id,
     file: found.file,
     requestedAt: new Date().toISOString(),
     safety,
-    ...(password ? { password } : {}),
   };
-  writeJson(pendingPath(), pending);
-  // The typed password stays in the file only; never in what goes back to the page.
-  const { password: _typed, ...shown } = pending;
+  const pendingDisk = {
+    ...shown,
+    ...(password ? { password: seal(password, mailKeyPath()) } : {}),
+  };
+  writeJson(pendingPath(), pendingDisk);
+  // The typed password stays sealed in the file only; never in what goes back to the page.
   return { ok: true, pending: shown, snapshot: found.snapshot };
 }
 

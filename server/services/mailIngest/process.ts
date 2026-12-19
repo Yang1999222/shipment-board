@@ -133,11 +133,16 @@ export async function processSourceRecord(db: AppDb, id: string) {
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const priorFrom =
+      row.processResult && typeof row.processResult === "object"
+        ? (row.processResult as Record<string, unknown>).from
+        : undefined;
     await db
       .update(sourceRecords)
       .set({
         processStatus: "failed",
         processResult: {
+          ...(typeof priorFrom === "string" ? { from: priorFrom } : {}),
           action: "failed",
           error: message.slice(0, 500),
           failedAt: new Date().toISOString(),
@@ -150,41 +155,77 @@ export async function processSourceRecord(db: AppDb, id: string) {
 
 type SourceRow = NonNullable<Awaited<ReturnType<typeof getSourceRecord>>>;
 
+function trustedSenders(): string[] {
+  return String(process.env.MAIL_TRUSTED_SENDERS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function extractSenderAddress(from?: string | null): string {
+  if (!from) return "";
+  const angle = /<([^>]+)>/.exec(from);
+  return (angle ? angle[1]! : from).trim().toLowerCase();
+}
+
+function isTrustedSender(from?: string | null): boolean {
+  const allow = trustedSenders();
+  if (!allow.length) return true;
+  const addr = extractSenderAddress(from);
+  if (!addr) return false;
+  const at = addr.lastIndexOf("@");
+  const domain = at >= 0 ? addr.slice(at + 1) : "";
+  return allow.some((entry) => {
+    if (entry.includes("@")) return addr === entry;
+    const clean = entry.replace(/^@/, "").replace(/^\./, "");
+    return domain === clean || domain.endsWith(`.${clean}`);
+  });
+}
+
 async function applySourceRecord(db: AppDb, row: SourceRow) {
   const id = row.id;
+  const priorResult =
+    row.processResult && typeof row.processResult === "object"
+      ? (row.processResult as Record<string, unknown>)
+      : null;
+  const from = typeof priorResult?.from === "string" ? priorResult.from : undefined;
   const classified =
     (row.classification as MailClassification | null) ||
     classifySourceMail({
       subject: row.subject,
+      from,
       bodyText: row.rawText,
     });
   const actionable = isActionableMailClassification(classified);
-  const extracted = extractMail({
-    subject: row.subject,
-    bodyText: row.rawText,
-  });
-  const hasKeys = extractHasKeys(extracted);
 
-  // Payment / marketing / unknown → ignore (do not pollute 核实队列)
+  // Payment / marketing / unknown → ignore before running extraction (do not pollute 核实队列 or retain body)
   if (!actionable) {
     await db
       .update(sourceRecords)
       .set({
         processStatus: "ignored",
+        rawText: null,
         processResult: {
           reason:
             classified === "payment"
               ? "payment_not_logistics"
               : "non_actionable_classification",
           classification: classified,
-          warnings: extracted.warnings,
-          extractEngine: extracted.engine,
+          warnings: [],
+          extractEngine: "skipped",
         },
         classification: classified,
       })
       .where(eq(sourceRecords.id, id));
     return { ok: true as const, action: "ignored" as const };
   }
+
+  const extracted = extractMail({
+    subject: row.subject,
+    from,
+    bodyText: row.rawText,
+  });
+  const hasKeys = extractHasKeys(extracted);
 
   const proposed = {
     platform: extracted.platform || "邮件导入",
@@ -272,6 +313,42 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     trackingNo: extracted.trackingNo,
     existing: matchExisting,
   });
+
+  if (
+    (decision.result === "update" || decision.result === "create") &&
+    !isTrustedSender(from)
+  ) {
+    const review = await createReviewItem(db, {
+      reason: "untrusted_sender",
+      candidates: decision.targetId
+        ? [{ id: decision.targetId }]
+        : (decision.candidateIds || []).map((oid) => ({ id: oid })),
+      proposed,
+      sourceRecordId: row.id,
+      actor: "mail_job",
+    });
+    await db
+      .update(sourceRecords)
+      .set({
+        processStatus: "processed",
+        processResult: {
+          action: "review_enqueued",
+          reviewItemId: review.id,
+          reason: "untrusted_sender",
+          classification: classified,
+          extractEngine: extracted.engine,
+          merchant: extracted.merchant,
+        },
+        classification: classified,
+      })
+      .where(eq(sourceRecords.id, id));
+    return {
+      ok: true as const,
+      action: "review_enqueued" as const,
+      reviewItemId: review.id,
+      matchReason: "untrusted_sender",
+    };
+  }
 
   if (decision.result === "update" && decision.targetId) {
     const updated = await applyMailExtractUpdate(db, decision.targetId, {

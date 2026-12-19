@@ -36,7 +36,7 @@ export class DataDirLockError extends Error {
 
 export function lockPathForDataDir(dataDir: string): string {
   // Sibling file: data/pglite → data/pglite.lock.json
-  return `${dataDir.replace(/\/+$/, "")}.lock.json`;
+  return `${dataDir.replace(/[\\/]+$/, "")}.lock.json`;
 }
 
 function pidAlive(pid: number): boolean {
@@ -71,7 +71,7 @@ export function readDataDirLock(dataDir: string): DataDirLockInfo | null {
 function writeLockAtomic(path: string, info: DataDirLockInfo) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(info, null, 2));
+  writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });
   renameSync(tmp, path);
 }
 

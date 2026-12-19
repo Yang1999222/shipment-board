@@ -181,11 +181,26 @@ export function AiAnalysisPage({
   function exportSession() {
     if (!session?.messages.length) return;
     const blob = new Blob([sessionMarkdown(session)], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const stripped = Array.from(session.title)
+      .map((ch) => {
+        const code = ch.charCodeAt(0);
+        return code <= 0x1f || code === 0x7f ? " " : ch;
+      })
+      .join("");
+    const safeTitle =
+      stripped
+        .replace(/[\\/:*?"<>|]+/g, " ")
+        .replace(/\.{2,}/g, " ")
+        .trim()
+        .replace(/^\.+|\.+$/g, "")
+        .slice(0, 40)
+        .trim() || "session";
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `AI 分析 · ${session.title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 40)}.md`;
+    a.href = url;
+    a.download = `AI 分析 · ${safeTitle}.md`;
     a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function setModel(ref: string) {

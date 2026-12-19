@@ -11,6 +11,20 @@ export type NormalizedTrackWebhook = {
   trackerId?: string;
 };
 
+const MAX_WEBHOOK_TRACKINGS = 50;
+const MAX_WEBHOOK_EVENTS = 100;
+const MAX_TRACKING_NO_LEN = 64;
+const MAX_CARRIER_LEN = 40;
+const MAX_STATUS_LEN = 80;
+const MAX_EVENT_TEXT_LEN = 500;
+const MAX_TIME_LEN = 80;
+const MAX_TRACKER_ID_LEN = 120;
+
+function trimCap(v: unknown, max: number): string {
+  if (v === undefined || v === null) return "";
+  return String(v).trim().slice(0, max);
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -20,18 +34,17 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 function mapShip24Events(raw: unknown) {
   if (!Array.isArray(raw)) return [];
   return raw
+    .slice(0, MAX_WEBHOOK_EVENTS)
     .map((item) => {
       const e = asRecord(item);
       if (!e) return null;
-      const description = String(e.status || e.statusMilestone || "").trim();
-      const time = String(
-        e.occurrenceDatetime || e.datetime || "",
-      ).trim();
+      const description = trimCap(e.status || e.statusMilestone || "", MAX_EVENT_TEXT_LEN);
+      const time = trimCap(e.occurrenceDatetime || e.datetime || "", MAX_TIME_LEN);
       if (!description) return null;
       return {
         time: time || undefined,
         description,
-        location: e.location ? String(e.location) : undefined,
+        location: e.location ? trimCap(e.location, MAX_EVENT_TEXT_LEN) || undefined : undefined,
       };
     })
     .filter(Boolean) as {
@@ -44,15 +57,16 @@ function mapShip24Events(raw: unknown) {
 function mapGenericEvents(raw: unknown) {
   if (!Array.isArray(raw)) return [];
   return raw
+    .slice(0, MAX_WEBHOOK_EVENTS)
     .map((item) => {
       const e = asRecord(item);
       if (!e) return null;
-      const description = String(e.description || e.status || "").trim();
+      const description = trimCap(e.description || e.status || "", MAX_EVENT_TEXT_LEN);
       if (!description) return null;
       return {
-        time: e.time ? String(e.time) : undefined,
+        time: e.time ? trimCap(e.time, MAX_TIME_LEN) || undefined : undefined,
         description,
-        location: e.location ? String(e.location) : undefined,
+        location: e.location ? trimCap(e.location, MAX_EVENT_TEXT_LEN) || undefined : undefined,
       };
     })
     .filter(Boolean) as {
@@ -67,47 +81,48 @@ function fromShip24Tracking(
 ): NormalizedTrackWebhook | null {
   const tracker = asRecord(tracking.tracker);
   const shipment = asRecord(tracking.shipment);
-  const trackingNo = String(
+  const trackingNo = trimCap(
     tracker?.trackingNumber ||
       (Array.isArray(shipment?.trackingNumbers)
         ? asRecord(shipment?.trackingNumbers?.[0] as unknown)?.tn
         : "") ||
       "",
-  ).trim();
+    MAX_TRACKING_NO_LEN,
+  );
   if (!trackingNo) return null;
 
   const events = mapShip24Events(tracking.events);
-  const carrierFromEvent = events.length
-    ? undefined
-    : undefined;
   const firstEvent = Array.isArray(tracking.events)
     ? asRecord(tracking.events[0])
     : null;
-  const carrier = String(
+  const carrier = trimCap(
     firstEvent?.courierCode || tracker?.courierCode || "",
-  ).trim();
+    MAX_CARRIER_LEN,
+  );
 
   return {
     trackingNo,
-    carrier: carrier || carrierFromEvent || undefined,
-    status: String(
-      shipment?.statusMilestone || shipment?.statusCode || "",
-    ).trim() || undefined,
+    carrier: carrier || undefined,
+    status:
+      trimCap(shipment?.statusMilestone || shipment?.statusCode || "", MAX_STATUS_LEN) ||
+      undefined,
     events,
     source: "ship24",
     trackerId: tracker?.trackerId
-      ? String(tracker.trackerId)
+      ? trimCap(tracker.trackerId, MAX_TRACKER_ID_LEN) || undefined
       : undefined,
   };
 }
 
 /** Expand a raw POST body into zero or more normalized track payloads. */
 export function normalizeTrackWebhookBody(
-  body: Record<string, unknown>,
+  body: unknown,
 ): NormalizedTrackWebhook[] {
-  if (Array.isArray(body.trackings)) {
+  const rec = asRecord(body);
+  if (!rec) return [];
+  if (Array.isArray(rec.trackings)) {
     const out: NormalizedTrackWebhook[] = [];
-    for (const raw of body.trackings) {
+    for (const raw of rec.trackings.slice(0, MAX_WEBHOOK_TRACKINGS)) {
       const tracking = asRecord(raw);
       if (!tracking) continue;
       const mapped = fromShip24Tracking(tracking);
@@ -116,14 +131,14 @@ export function normalizeTrackWebhookBody(
     return out;
   }
 
-  const trackingNo = String(body.trackingNo || body.no || "").trim();
+  const trackingNo = trimCap(rec.trackingNo || rec.no || "", MAX_TRACKING_NO_LEN);
   if (!trackingNo) return [];
   return [
     {
       trackingNo,
-      carrier: body.carrier ? String(body.carrier) : undefined,
-      status: body.status ? String(body.status) : undefined,
-      events: mapGenericEvents(body.events),
+      carrier: rec.carrier ? trimCap(rec.carrier, MAX_CARRIER_LEN) || undefined : undefined,
+      status: rec.status ? trimCap(rec.status, MAX_STATUS_LEN) || undefined : undefined,
+      events: mapGenericEvents(rec.events),
       source: "generic",
     },
   ];

@@ -31,7 +31,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { checkSyncSchedule, type SyncScheduleConfig } from "./syncSchedule.ts";
-import { isSealedBox, open, seal, secretKeyPath, type SealedBox } from "./secretBox.ts";
+import { isSealedBox, open, openField, seal, secretKeyPath, type SealedBox } from "./secretBox.ts";
 
 /** v2.27.0 设置页填的邮箱（授权码加密保存） */
 export type PageMailbox = {
@@ -84,7 +84,7 @@ function str(v: unknown, max = 512) {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
 }
 
-function sanitize(raw: unknown): AppSettings {
+function sanitize(raw: unknown, plain: { found: boolean } = { found: false }): AppSettings {
   const out = emptySettings();
   if (!raw || typeof raw !== "object") return out;
   const r = raw as Record<string, unknown>;
@@ -100,7 +100,9 @@ function sanitize(raw: unknown): AppSettings {
   out.setupDone = r.setupDone === true;
   out.mailAuto = r.mailAuto !== false;
   const b = (r.backup && typeof r.backup === "object" ? r.backup : {}) as Record<string, unknown>;
-  const pw = str(b.password, 256);
+  const pwField = openField(b.password, mailKeyPath());
+  if (pwField.plain) plain.found = true;
+  const pw = str(pwField.text, 256);
   if (pw) out.backup = { password: pw };
   const m = (r.mailbox && typeof r.mailbox === "object" ? r.mailbox : null) as Record<string, unknown> | null;
   if (m) {
@@ -130,8 +132,7 @@ let cache: { path: string; mtimeMs: number; value: AppSettings } = {
   value: emptySettings(),
 };
 
-/** Current settings; re-read only when the file changed. */
-export function readAppSettings(): AppSettings {
+function readAppSettingsInternal(allowReseal: boolean): AppSettings {
   const path = appSettingsPath();
   if (!existsSync(path)) {
     cache = { path, mtimeMs: -1, value: emptySettings() };
@@ -140,20 +141,40 @@ export function readAppSettings(): AppSettings {
   const mtimeMs = statSync(path).mtimeMs;
   if (cache.path === path && cache.mtimeMs === mtimeMs) return cache.value;
   let value = emptySettings();
+  let needsReseal = false;
   try {
-    value = sanitize(JSON.parse(readFileSync(path, "utf8")));
+    const plain = { found: false };
+    value = sanitize(JSON.parse(readFileSync(path, "utf8")), plain);
+    needsReseal = plain.found;
   } catch {
     // A damaged file must not take the board down: behave as "nothing set".
     value = emptySettings();
   }
   cache = { path, mtimeMs, value };
+  if (allowReseal && needsReseal) {
+    try {
+      return writeAppSettings(value);
+    } catch {
+      // Best effort: keep decrypted settings in memory if reseal fails.
+    }
+  }
   return value;
+}
+
+/** Current settings; re-read only when the file changed. */
+export function readAppSettings(): AppSettings {
+  return readAppSettingsInternal(true);
 }
 
 function writeAppSettings(next: AppSettings): AppSettings {
   const path = appSettingsPath();
   mkdirSync(dirname(path), { recursive: true });
-  const body = JSON.stringify({ ...next, updatedAt: new Date().toISOString() }, null, 2);
+  const disk = {
+    ...next,
+    backup: next.backup.password ? { password: seal(next.backup.password, mailKeyPath()) } : {},
+    updatedAt: new Date().toISOString(),
+  };
+  const body = JSON.stringify(disk, null, 2);
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, body, { mode: 0o600 });
   renameSync(tmp, path);
@@ -163,7 +184,7 @@ function writeAppSettings(next: AppSettings): AppSettings {
     /* not supported on some filesystems (e.g. Windows) */
   }
   cache = { path: "", mtimeMs: -1, value: emptySettings() };
-  return readAppSettings();
+  return readAppSettingsInternal(false);
 }
 
 /**

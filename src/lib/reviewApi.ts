@@ -73,7 +73,7 @@ export async function resolveReviewItem(
     note?: string;
   },
 ): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult }> {
-  const res = await boardFetch(`/api/review-items/${id}/resolve`, {
+  const res = await boardFetch(`/api/review-items/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),

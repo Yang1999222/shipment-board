@@ -1,6 +1,9 @@
 /** mailIngest · imapSync (split from server/services/mailIngest.ts). */
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs } from "../../db/schema.ts";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { isBlockedAddress } from "../remoteImage.ts";
 import { incrementalBatchMax, loadMailCheckpoint, mailboxKey, planMailFetch, saveMailCheckpoint } from "../mailCheckpoint.ts";
 import { deriveRunStatus, finishSyncRun, startSyncRun, withSyncLock } from "../syncRuns.ts";
 import { ImapFlow } from "imapflow";
@@ -28,6 +31,27 @@ export const MAIL_PULL_RANGES: MailPullRange[] = ["since_last", "7d", "30d", "wi
 
 /** One IMAP FETCH asks for this many mails; progress and 「停止拉取」 move per batch. */
 const FETCH_CHUNK = 10;
+const MAX_MAIL_BYTES = 10 * 1024 * 1024;
+const MAIL_HOST_BLOCKED_MSG =
+  "不允许连接本机或内网邮件服务器（内网自建邮箱请在 .env 设置 MAIL_ALLOW_PRIVATE_HOST=1）";
+
+async function checkMailHostAllowed(host: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (process.env.MAIL_ALLOW_PRIVATE_HOST === "1") return { ok: true };
+  const bare = host.trim().replace(/^\[|\]$/g, "");
+  if (!bare) return { ok: false, message: MAIL_HOST_BLOCKED_MSG };
+  if (isIP(bare)) {
+    return isBlockedAddress(bare) ? { ok: false, message: MAIL_HOST_BLOCKED_MSG } : { ok: true };
+  }
+  try {
+    const addrs = await dnsLookup(bare, { all: true, verbatim: true });
+    if (addrs.some((a) => isBlockedAddress(a.address))) {
+      return { ok: false, message: MAIL_HOST_BLOCKED_MSG };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
 
 type ProcessTally = { recognized: number; review: number; ignored: number };
 
@@ -92,6 +116,25 @@ export async function syncMailInbox(
     const source =
       status.provider === "qq" ? "qq_mail" : status.provider || "mail";
 
+    const hostCheck = await checkMailHostAllowed(host);
+    if (!hostCheck.ok) {
+      await finishSyncRun(db, run.id, {
+        status: "failed",
+        error: hostCheck.message,
+      });
+      return {
+        ok: false as const,
+        runId: run.id,
+        runStatus: "failed" as const,
+        fetched: 0,
+        inserted: 0,
+        duplicates: 0,
+        processed: 0,
+        source,
+        message: hostCheck.message,
+      };
+    }
+
     const client = new ImapFlow({
       host,
       port,
@@ -132,19 +175,29 @@ export async function syncMailInbox(
 
           const ingest = async (msg: {
             uid: number;
+            size?: number;
             source?: Buffer;
             envelope?: { messageId?: string; subject?: string };
             internalDate?: Date | string;
           }) => {
             tickMailLive();
+            if (!win && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
+            if (
+              (typeof msg.size === "number" && msg.size > MAX_MAIL_BYTES) ||
+              (msg.source && msg.source.length > MAX_MAIL_BYTES)
+            ) {
+              return;
+            }
             const parsed = await simpleParser(msg.source || Buffer.alloc(0));
             const messageId =
               (parsed.messageId || msg.envelope?.messageId || `uid-${msg.uid}`)
                 .toString()
-                .replace(/[<>\s]/g, "");
+                .replace(/[<>\s]/g, "")
+                .slice(0, 256);
             const subject = String(
               parsed.subject || msg.envelope?.subject || "",
             );
+            const from = parsed.from?.text?.slice(0, 300) || undefined;
             const text = String(
               parsed.text ||
                 (typeof parsed.html === "string"
@@ -157,7 +210,6 @@ export async function syncMailInbox(
               (msg.internalDate ? new Date(msg.internalDate) : new Date());
             // A chosen window leaves 「自上次拉取以来」 where it was: mails between
             // the last pull and this window must still come next time.
-            if (!win && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
             if (win?.ok) {
               // IMAP searches by whole days; cut to the minute here.
               const t = receivedAt.getTime();
@@ -173,6 +225,7 @@ export async function syncMailInbox(
               externalId: messageId || `uid-${msg.uid}`,
               receivedAt,
               subject,
+              from,
               rawText: text,
             });
             if (write.inserted) {
@@ -185,6 +238,7 @@ export async function syncMailInbox(
 
           const query = {
             uid: true,
+            size: true,
             envelope: true,
             source: true,
             internalDate: true,
@@ -201,7 +255,28 @@ export async function syncMailInbox(
                 stopped = true;
                 break;
               }
-              const chunk = uids.slice(i, i + FETCH_CHUNK);
+              let chunk = uids.slice(i, i + FETCH_CHUNK);
+              const fetchAll = (
+                client as unknown as {
+                  fetchAll?: (
+                    range: number[],
+                    q: { uid: true; size: true },
+                    opts: { uid: true },
+                  ) => Promise<{ uid: number; size?: number }[]>;
+                }
+              ).fetchAll;
+              if (typeof fetchAll === "function") {
+                const metas = await fetchAll.call(client, chunk, { uid: true, size: true }, { uid: true });
+                const oversized = new Set<number>();
+                for (const m of metas) {
+                  if (typeof m.size === "number" && m.size > MAX_MAIL_BYTES) {
+                    oversized.add(m.uid);
+                    if (!win && m.uid > maxUidSeen) maxUidSeen = m.uid;
+                  }
+                }
+                if (oversized.size) chunk = chunk.filter((u) => !oversized.has(u));
+                if (!chunk.length) continue;
+              }
               for await (const msg of client.fetch(chunk, query, { uid: true })) {
                 await ingest(msg as Parameters<typeof ingest>[0]);
               }
@@ -372,7 +447,7 @@ export async function syncMailInbox(
       };
     } catch (err) {
       // Never store or return the authorization code, even inside a server message.
-      let message = explainMailError(err, pass);
+      let message = explainMailError(err, pass, user);
       if (connected && mailErrorKind(message) === "other") {
         // Logged in fine; something broke while reading or saving mail.
         message = `拉取失败：${message.replace(/^连接失败：/, "")}`;
@@ -415,6 +490,8 @@ export async function testMailLogin(input: {
   port: number;
   timeoutMs?: number;
 }): Promise<{ ok: boolean; message: string; total?: number; ms: number }> {
+  const hostCheck = await checkMailHostAllowed(input.host);
+  if (!hostCheck.ok) return { ok: false, message: hostCheck.message, ms: 0 };
   const started = Date.now();
   const client = new ImapFlow({
     host: input.host,
@@ -439,7 +516,7 @@ export async function testMailLogin(input: {
     } catch {
       /* already closed */
     }
-    return { ok: false, message: explainMailError(err, input.authCode), ms: Date.now() - started };
+    return { ok: false, message: explainMailError(err, input.authCode, input.user), ms: Date.now() - started };
   }
 }
 
@@ -461,6 +538,8 @@ export async function countMailWindow(input: {
   const status = mailPublicStatus();
   if (!status.configured) return { ok: false, message: "还没设置邮箱" };
   const cfg = effectiveMailConfig();
+  const hostCheck = await checkMailHostAllowed(cfg.host!);
+  if (!hostCheck.ok) return { ok: false, message: hostCheck.message };
   const key = `${cfg.host}|${cfg.user}|${input.window.from}|${input.window.to}|${input.unreadOnly ? 1 : 0}`;
   const hit = countCache.get(key);
   const now = Date.now();
@@ -502,7 +581,7 @@ export async function countMailWindow(input: {
     } catch {
       /* already closed */
     }
-    return { ok: false, message: explainMailError(err, cfg.authCode ?? undefined) };
+    return { ok: false, message: explainMailError(err, cfg.authCode ?? undefined, cfg.user ?? undefined) };
   }
 }
 
@@ -510,11 +589,31 @@ export function resetMailCountCache() {
   countCache.clear();
 }
 
+function redactToken(text: string, value: string): string {
+  if (!value || value.length < 4) return text;
+  return text.split(value).join("***");
+}
+
 /** Turn an IMAP / network error into a hint the user can act on. */
-export function explainMailError(err: unknown, secret?: string) {
+export function explainMailError(err: unknown, secret?: string, user?: string) {
   const e = err as { message?: string; code?: string; authenticationFailed?: boolean; responseText?: string };
   let raw = String(e?.responseText || e?.message || err || "");
-  if (secret) raw = raw.split(secret).join("***");
+  if (secret) {
+    raw = raw.split(secret).join("***");
+    const forms = [
+      Buffer.from(secret, "utf8").toString("base64"),
+      ...(user
+        ? [
+            Buffer.from(`\0${user}\0${secret}`, "utf8").toString("base64"),
+            Buffer.from(`${user}\0${user}\0${secret}`, "utf8").toString("base64"),
+          ]
+        : []),
+    ];
+    for (const f of forms) {
+      raw = redactToken(raw, f);
+      raw = redactToken(raw, f.replace(/=+$/, ""));
+    }
+  }
   raw = raw.slice(0, 200);
   if (e?.authenticationFailed || /auth|login|password|LOGIN|invalid credentials/i.test(raw)) {
     return `登录失败：邮箱或授权码不对（注意要填授权码，不是邮箱登录密码），并确认邮箱已开启 IMAP。${raw ? `（${raw}）` : ""}`;

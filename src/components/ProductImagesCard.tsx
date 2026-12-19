@@ -66,6 +66,22 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
     }
   }
 
+  function confirmRemoteImageUrls(urls: string[]): boolean {
+    const hosts = [
+      ...new Set(
+        urls.map((raw) => {
+          try {
+            const u = new URL(raw);
+            return u.protocol === "http:" || u.protocol === "https:" ? u.hostname : raw;
+          } catch {
+            return raw;
+          }
+        }),
+      ),
+    ];
+    return window.confirm(`将从以下外部域名获取 ${urls.length} 张图片：\n${hosts.join("、")}\n\n确定继续吗？`);
+  }
+
   // 整页 Ctrl+V：焦点不在输入框、没开别的对话框时，剪贴板里有图片 / 图片链接就打开添加对话框。
   useEffect(() => {
     if (adding || viewing) return;
@@ -74,6 +90,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
       const got = extractImages(e.clipboardData);
       if (!got.files.length && !got.urls.length) return;
       e.preventDefault();
+      if (!got.files.length && got.urls.length && !confirmRemoteImageUrls(got.urls)) return;
       setAdding({ got, source: "paste" });
     };
     document.addEventListener("paste", onPaste);
@@ -91,6 +108,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
     const got = extractImages(e.dataTransfer);
     if (!got.files.length && !got.urls.length) return;
     e.preventDefault();
+    if (!got.files.length && got.urls.length && !confirmRemoteImageUrls(got.urls)) return;
     setAdding({ got, source: "upload" });
   }
 

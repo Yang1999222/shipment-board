@@ -8,7 +8,7 @@
  *   node scripts/backup-pglite.mjs --out backups/pglite-manual
  *   node scripts/backup-pglite.mjs --force
  */
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardBackupPassword, boardPgliteDir } from "./lib/storageHome.mjs";
@@ -45,8 +45,13 @@ try {
 }
 
 try {
-  mkdirSync(dirname(dest), { recursive: true });
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
   cpSync(src, dest, { recursive: true });
+  try {
+    chmodSync(dest, 0o700);
+  } catch {
+    /* Windows */
+  }
   writeFileSync(
     join(dest, "BACKUP_META.json"),
     JSON.stringify(
@@ -59,6 +64,7 @@ try {
       null,
       2,
     ),
+    { mode: 0o600 },
   );
   console.log(`PGlite 已备份到 ${dest}`);
   if (boardBackupPassword(root)) {

@@ -6,6 +6,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AppDb } from "../db/client.ts";
+import { currentIdentity, requireAdmin } from "../identity.ts";
 import { isResponding } from "./respond.ts";
 
 export type RouteContext = {
@@ -21,6 +22,7 @@ export type RouteContext = {
 export type Route = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   pattern: string | RegExp;
+  role?: "admin";
   handle: (ctx: RouteContext) => Promise<void>;
 };
 
@@ -45,6 +47,10 @@ export async function dispatch(
   for (const route of routes) {
     const match = matchRoute(route, method, ctx.path);
     if (!match) continue;
+    if (route.role === "admin" && currentIdentity().role !== "admin") {
+      requireAdmin(ctx.res);
+      return true;
+    }
     await route.handle({ ...ctx, match });
     if (ctx.res.headersSent || ctx.res.writableEnded || isResponding(ctx.res)) return true;
   }

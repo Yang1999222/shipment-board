@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currencyInfo } from "../lib/fxCalc.ts";
 import { fetchImageFromUrl, prepareImage, uploadImage, type PreparedImage } from "../lib/imagesApi.ts";
+import { safeExternalUrl } from "../lib/safeUrl.ts";
 import {
   postTableImport,
   readTableFile,
@@ -12,6 +13,7 @@ import {
 
 type ImgState =
   | { status: "none" }
+  | { status: "pending" }
   | { status: "fetching" }
   | { status: "ready"; preview: string; prepared: PreparedImage; fileName: string }
   | { status: "failed"; message: string }
@@ -26,6 +28,18 @@ type Phase =
 
 /** 同时下几张图（太多会被限流）。 */
 const FETCH_CONCURRENCY = 3;
+/** 单次确认批量自动抓取的外部图片上限。 */
+const MAX_AUTO_FETCH = 100;
+
+function hostOf(raw: string): string | null {
+  const safe = safeExternalUrl(raw);
+  if (!safe) return null;
+  try {
+    return new URL(safe).hostname;
+  } catch {
+    return null;
+  }
+}
 
 function money(r: ParsedRow): string {
   const cur = r.currency ? `${r.currency} ` : "";
@@ -42,7 +56,7 @@ function money(r: ParsedRow): string {
 
 /**
  * 批量表格导入预览（v2.14.0，Stitch「录入与运维 · 导入图片预览」）。
- * 读表 → 预览（每行先把「图片链接」下载好，失败的可跳过）→ 确认后建单，再把图片挂到对应商品行。
+ * 读表 → 预览（外部图片需确认后再抓取，失败的可跳过）→ 确认后建单，再把图片挂到对应商品行。
  */
 export function TableImportDialog({
   file,
@@ -89,7 +103,7 @@ export function TableImportDialog({
     [setImg],
   );
 
-  // 读表 + 并发下载图片。
+  // 读表（不自动发起外部图片抓取，等用户点确认）。
   useEffect(() => {
     live.current = true;
     void (async () => {
@@ -111,21 +125,15 @@ export function TableImportDialog({
       }
       setTable(parsed);
       const init: Record<number, ImgState> = {};
-      for (const r of parsed.rows) init[r.row] = r.imageUrl && !r.problem ? { status: "fetching" } : { status: "none" };
+      for (const r of parsed.rows) init[r.row] = r.imageUrl && !r.problem ? { status: "pending" } : { status: "none" };
       setImgs(init);
       setPhase({ step: "preview" });
-      const queue = parsed.rows.filter((r) => r.imageUrl && !r.problem);
-      await Promise.all(
-        Array.from({ length: FETCH_CONCURRENCY }, async () => {
-          while (queue.length && live.current) await fetchOne(queue.shift()!);
-        }),
-      );
     })();
     return () => {
       live.current = false;
       for (const s of Object.values(imgsRef.current)) if (s.status === "ready") URL.revokeObjectURL(s.preview);
     };
-  }, [file, fetchOne]);
+  }, [file]);
 
   // Esc 关闭（导入中不关）；焦点放到 ×。
   useEffect(() => {
@@ -148,9 +156,26 @@ export function TableImportDialog({
   const good = rows.filter((r) => !r.problem);
   const withImage = rows.filter((r) => r.imageUrl).length;
   const states = good.map((r) => imgs[r.row]?.status || "none");
+  const pendingRows = good.filter((r) => imgs[r.row]?.status === "pending");
+  const pendingHosts = [...new Set(pendingRows.map((r) => hostOf(r.imageUrl)).filter((h): h is string => Boolean(h)))];
   const fetching = states.filter((s) => s === "fetching").length;
   const failedRows = good.filter((r) => imgs[r.row]?.status === "failed");
   const readyCount = states.filter((s) => s === "ready").length;
+
+  async function fetchPending() {
+    const queue = pendingRows.slice(0, MAX_AUTO_FETCH);
+    if (!queue.length) return;
+    setImgs((m) => {
+      const next = { ...m };
+      for (const r of queue) next[r.row] = { status: "fetching" };
+      return next;
+    });
+    await Promise.all(
+      Array.from({ length: FETCH_CONCURRENCY }, async () => {
+        while (queue.length && live.current) await fetchOne(queue.shift()!);
+      }),
+    );
+  }
 
   async function confirm() {
     if (!good.length) return;
@@ -243,6 +268,36 @@ export function TableImportDialog({
           </p>
         ) : null}
 
+        {phase.step === "preview" && pendingRows.length > 0 ? (
+          <div className="form-msg" role="region" aria-label="外部图片抓取确认">
+            <span>
+              表格包含 {pendingRows.length} 个外部图片链接（目标域名：
+              {pendingHosts.slice(0, 6).join("、")}
+              {pendingHosts.length > 6 ? ` 等 ${pendingHosts.length} 个域名` : ""}
+              ）
+              {pendingRows.length > MAX_AUTO_FETCH
+                ? `；单次批量最多抓取前 ${MAX_AUTO_FETCH} 张。`
+                : "。确认后才会向这些域名发起请求。"}
+            </span>{" "}
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={busy || fetching > 0}
+              onClick={() => void fetchPending()}
+            >
+              抓取图片（{Math.min(pendingRows.length, MAX_AUTO_FETCH)}）
+            </button>{" "}
+            <button
+              type="button"
+              className="od-link"
+              disabled={busy}
+              onClick={() => pendingRows.forEach((r) => setImg(r.row, { status: "skipped" }))}
+            >
+              跳过全部图片
+            </button>
+          </div>
+        ) : null}
+
         {phase.step === "preview" || phase.step === "importing" ? (
           <div className="ti-table-wrap">
             <table className="ti-table">
@@ -292,6 +347,16 @@ export function TableImportDialog({
                           <span className="ti-bad">这一行不导入：{r.problem}</span>
                         ) : st.status === "ready" ? (
                           <span className="ti-ok">✓ 已下载</span>
+                        ) : st.status === "pending" ? (
+                          <span className="ti-failed">
+                            <span className="od-muted">待确认</span>
+                            <button type="button" className="od-link" disabled={busy} onClick={() => void fetchOne(r)}>
+                              抓取
+                            </button>
+                            <button type="button" className="od-link" disabled={busy} onClick={() => setImg(r.row, { status: "skipped" })}>
+                              跳过
+                            </button>
+                          </span>
                         ) : st.status === "fetching" ? (
                           <span className="od-muted">抓取中…</span>
                         ) : st.status === "failed" ? (
@@ -344,9 +409,11 @@ export function TableImportDialog({
                 ? `还有 ${fetching} 张图片在抓取…`
                 : failedRows.length
                   ? `${failedRows.length} 张图片抓不到：点「跳过」就不带图片导入，或「重试」。`
-                  : readyCount
-                    ? `${readyCount} 张商品图片都已就绪，导入后自动写入对应订单与转运追踪。`
-                    : "导入后自动写入对应订单与转运追踪。"}
+                  : pendingRows.length
+                    ? `${pendingRows.length} 张外部图片待确认抓取；也可直接确认导入（不带这些图片）。`
+                    : readyCount
+                      ? `${readyCount} 张商品图片都已就绪，导入后自动写入对应订单与转运追踪。`
+                      : "导入后自动写入对应订单与转运追踪。"}
               {failedRows.length && !fetching ? (
                 <button type="button" className="od-link" onClick={() => failedRows.forEach((r) => setImg(r.row, { status: "skipped" }))}>
                   全部跳过

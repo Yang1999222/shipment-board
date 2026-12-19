@@ -3,6 +3,7 @@
  * File-backed so CLI and API share the same freeze state.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -20,7 +21,7 @@ export type WriteFreezeState = {
 };
 
 export function writeFreezePath(dataDir = getDataDir()): string {
-  return `${dataDir.replace(/\/+$/, "")}.write-freeze.json`;
+  return `${dataDir.replace(/[\\/]+$/, "")}.write-freeze.json`;
 }
 
 export function readWriteFreeze(
@@ -58,7 +59,12 @@ export function freezeWrites(
   };
   const path = writeFreezePath(dataDir);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(state, null, 2));
+  writeFileSync(path, JSON.stringify(state, null, 2), { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {
+    /* not supported on some filesystems (e.g. Windows) */
+  }
   return state;
 }
 

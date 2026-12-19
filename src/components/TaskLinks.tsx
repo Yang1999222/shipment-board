@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { startGoogleConnect, type GoogleStatus } from "../lib/googleApi.ts";
+import { openBlankPopup, safeExternalUrl } from "../lib/safeUrl.ts";
 import {
   addTaskLinks,
   linkKind,
@@ -12,6 +13,7 @@ import {
 } from "../lib/taskLinksApi.ts";
 
 const SEARCH_DEBOUNCE_MS = 300;
+const GOOGLE_OAUTH_HOSTS = ["accounts.google.com"] as const;
 
 /**
  * 待办的「关联文档」（v2.8.0，Stitch「日历 · 事项关联文档」）：已关联的列表 +
@@ -49,6 +51,7 @@ export function TaskLinks({
           <ul>
             {links.map((l) => {
               const k = linkKind(l.mimeType, l.url);
+              const href = safeExternalUrl(l.url);
               return (
                 <li key={l.id}>
                   <span className="task-link-icon" aria-hidden="true">
@@ -61,9 +64,15 @@ export function TaskLinks({
                       {l.modifiedAt ? ` ${formatRelativeZh(l.modifiedAt)}修改` : ""}
                     </small>
                   </span>
-                  <a href={l.url} target="_blank" rel="noreferrer noopener">
-                    打开
-                  </a>
+                  {href ? (
+                    <a href={href} target="_blank" rel="noreferrer noopener">
+                      打开
+                    </a>
+                  ) : (
+                    <span className="field-hint" title="链接协议不安全，已禁止打开">
+                      无效链接
+                    </span>
+                  )}
                   <button type="button" className="task-link-x" aria-label={`取消关联 ${l.title}`} onClick={() => void unlink(l)}>
                     ×
                   </button>
@@ -154,14 +163,15 @@ function LinkPicker({
   }
 
   async function allowDrive() {
-    const win = window.open("", "_blank");
+    const win = openBlankPopup();
     const r = await startGoogleConnect(["drive"]);
-    if (r.ok && r.url) {
-      if (win) win.location.href = r.url;
+    const safeUrl = r.ok && r.url ? safeExternalUrl(r.url, GOOGLE_OAUTH_HOSTS) : null;
+    if (safeUrl) {
+      if (win) win.location.href = safeUrl;
       setMsg("在打开的 Google 页面上同意后，回到这里重新点「关联 Google 文档」。");
     } else {
       win?.close();
-      setMsg(r.message || "没能开始授权");
+      setMsg(r.ok && r.url ? "授权地址异常，已阻止跳转" : r.message || "没能开始授权");
     }
   }
 

@@ -15,7 +15,7 @@
  * password saved on the settings page; for another (older) password set
  * BACKUP_PASSWORD for this one run.
  */
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardBackupPassword, boardPgliteDir } from "./lib/storageHome.mjs";
@@ -56,7 +56,7 @@ try {
 }
 
 try {
-  mkdirSync(dirname(dest), { recursive: true });
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
   if (src.endsWith(".tar.gz") || src.endsWith(".tgz") || src.endsWith(".tar.gz.enc")) {
     // Unpacked and opened beside the current one first; the old folder is
     // kept as <pglite>.before-restore.
@@ -69,10 +69,35 @@ try {
       console.log(`快照已解开，订单 ${r.orders} 条${r.previous ? `；原来的数据保留在 ${r.previous}` : ""}`);
     }
   } else {
-    if (existsSync(dest)) {
-      rmSync(dest, { recursive: true, force: true });
+    const cleanDest = dest.replace(/[\\/]+$/, "");
+    const staging = `${cleanDest}.restoring`;
+    const previous = `${cleanDest}.before-restore`;
+    const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+    rmSync(staging, RM);
+    try {
+      cpSync(src, staging, { recursive: true });
+      try {
+        chmodSync(staging, 0o700);
+      } catch {
+        /* Windows */
+      }
+    } catch (err) {
+      rmSync(staging, RM);
+      throw err;
     }
-    cpSync(src, dest, { recursive: true });
+    let kept = false;
+    if (existsSync(cleanDest)) {
+      rmSync(previous, RM);
+      renameSync(cleanDest, previous);
+      kept = true;
+    }
+    try {
+      renameSync(staging, cleanDest);
+    } catch (err) {
+      if (kept) renameSync(previous, cleanDest);
+      rmSync(staging, RM);
+      throw err;
+    }
   }
   if (!process.exitCode) console.log(`已从 ${src} 恢复到 ${dest}`);
   console.log(

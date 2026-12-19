@@ -5,6 +5,33 @@
 
 ---
 
+## v2.66.6 · 2026-12-19 · 分支 `fix/security-audit-hardening`（#137）
+
+### 137. 全面安全审计加固：管理员权限边界、防凭据外泄与 SSRF、邮件正则防卡死、备份密码加密等
+
+**为什么**：在 v2.66.5 之后对全仓做了一轮系统性安全审计（范围、定级校准与完整清单见 `docs/SECURITY_AUDIT_2026-12-19.md`）。复核确认 6 项高危与 14 项中危问题：普通成员可越权调用设置、凭据、备份与运维接口；AI 服务商 `baseUrl` 和自定义 IMAP 主机在未重填凭据时可能把只写 Key / 授权码发往错误地址；`GET /api/session` 绕过限流；外部邮件可直接触发 `detectAmount` 三次方正则回溯卡死进程；自更新缺少 `refs/tags/` 限定与并发锁；备份密码仍为明文落盘；以及 IPv6 SSRF 绕过、静态文件符号链接逃逸、XLSX 解析无界、自动拉取外链无确认、退出登录未清理本地敏感缓存等。
+
+**改了什么**
+- **管理员权限边界（RBAC）与失败封闭身份**：`server/identity.ts` 新增 `ANONYMOUS_IDENTITY`（`resolveIdentity` 默认失败封闭）和 `requireAdmin`（`403 admin_only`）；`server/http/router.ts` 支持 `role: "admin"` 统一拦截。设置、物流凭据、备份与重启、运维冻结、全库导出与强制导入、清空全部回收站、邮箱配置、批量原始邮件列表、AI 服务商配置与日志导出、Google 凭据与日历配置等均限管理员访问；`GET /api/settings/update?check=1` 同样限管理员并限流。
+- **防凭据外泄与 SSRF**：AI `cleanUrl` 拒绝查询/片段、尾点及常规云元数据/链路本地地址，变更 `baseUrl` 源站须重填 Key，`fetchModelList` 跨源不复用已存 Key，出网禁止重定向并限制 4 MB 响应与脱敏错误；IMAP 复用已存授权码须同时匹配 `user`/`host`/`port`，默认拦截本机/内网/元数据地址，并脱敏 base64/SASL 错误；`server/services/remoteImage.ts` 补齐完整 128 位 IPv6 映射/NAT64/6to4/ULA/链路本地过滤、绝对墙钟超时与 `end` 收尾。
+- **登录限流、容器网段与高成本接口限流**：`GET /api/session` 改为优先认 Cookie，请求头令牌接入 `board_token` 限流与告警，超长登录密码跳过哈希比对；新增 `API_TRUSTED_CIDRS` 收窄容器私网免令牌信任（未收窄且无令牌时启动告警）；`server/rateLimit.ts` 增加 `ai_call`、`mail_count`、`track_query`、`webhook_ingest` 默认桶、定期清理与 4096 桶上限；物流 Webhook 增加空体防护、扇出上限和可选 HMAC-SHA256 验签。
+- **邮件解析防卡死与发件人约束**：修复 `src/lib/pasteParse.ts` `detectAmount`、`src/lib/ocrFields.ts` `MONEY` 与 `src/lib/aiCatalog.ts` `EMAIL_RE` 回溯（`fromHeuristic` 与 `parsePasteHeuristic` 入口均截断至 20 KB）；`mailIngest/process.ts` 先判定 `actionable` 再解析；非物流 / `ignored` 邮件不再留存或回传 `rawText`；IMAP 增加 10 MB 体积上限、`messageId` 截断并保留 `from`（异常重试保留 `priorFrom`），支持 `MAIL_TRUSTED_SENDERS` 将未信任发件人转入复核。
+- **备份加密、文件权限、自更新与存储校验**：`app-settings.json` 中的备份密码和 `restore-pending.json` 密码改用 `secretBox` 密封（`backupCrypto.mjs` 兼容旧明文并支持传入独立 `env`）；`secretBox.mjs` / `backupCrypto.mjs` 严格校验 IV/tag 长度并传入 `authTagLength: 16`；备份、导出、锁文件与日志显式收紧为 `0o700`/`0o600`（`restore-pglite.mjs` 改为暂存目录原子切换，`logFile.ts` 补 Cookie/会话脱敏）；自更新改用 `refs/tags/v...`、同步加并发锁、支持 `UPDATE_VERIFY_TAG=1` 验签；`storageLocation.ts` 补齐符号链接真实路径校验、随机 `wx` 写探针和对称目录重叠校验；`staticServe.ts` 修复畸形编码、符号链接逃逸、流异常崩溃并补 SVG CSP；`observation-cleanup.mjs` 去掉 `shell: true`；补齐 `.dockerignore` / `.gitignore` / `tests/repoHygiene.test.ts` 规则。
+- **前端与外部集成纵深**：XLSX 解析增加文件/解压/条目/行列上限与流式解压，去掉动态正则并线性化 XML 扫描；表格导入与粘贴纯外链改为确认目标域名后再抓取；`dataUrlToFile` 拒绝 SVG，仅接受位图 MIME；退出登录调用 `clearSensitiveClientStorage()` 清理本地会话、分析、原文缓存与草稿；新增 `src/lib/safeUrl.ts`（`safeExternalUrl` / `openBlankPopup` 置空 `win.opener`）；AI 提示词用 `<untrusted_data>` 界定并绑定 `PendingAction` 至当前操作者；Google 与 Notion 补超时、防跨账号复用 refresh token、`Object.hasOwn` 与 URL 编码；`boardFetch` 固定 `credentials: "same-origin"`；7 个 API 客户端补齐路径/参数编码。
+- **行为变化与新环境变量**：
+  - 普通成员（`role: "member"`）不再能调用管理员/设置/凭据/备份/全库导出/批量原始邮件列表等接口（返回 `403 admin_only`）。
+  - 自建本机或局域网 IMAP 邮箱需在 `.env` 设置 `MAIL_ALLOW_PRIVATE_HOST=1`。
+  - `dataUrlToFile` 不再接受 `image/svg+xml`。
+  - 非物流邮件（以及已忽略记录）不再保留或返回 `rawText`。
+  - 其他可选环境变量：`API_TRUSTED_CIDRS`、`MAIL_TRUSTED_SENDERS`、`TRACK_WEBHOOK_SECRET`、`UPDATE_VERIFY_TAG`。
+  - 完整说明见 `docs/SECURITY_AUDIT_2026-12-19.md`。
+
+**升级**：不改数据库表结构；旧版明文 `backup.password` 读取时会自动加密回写。新环境变量均为可选，无 `MAIL_ALLOW_PRIVATE_HOST=1` 时默认拦截私网 IMAP 地址。**回到上个版本要注意**：v2.66.5 及以前读不懂加密后的 `backup.password`，回退后如启用了备份密码需重新设置。
+
+**验证**
+- 本沙箱（离线无 `node_modules`，Node `v22.23.5`）：全部改动与新增文件通过 `stripTypeScriptTypes` 语法检查与导入/导出静态核验（0 错误）；离线运行时回归脚本 `13/13` 组通过（含 `pasteParse` / `extractMail` / `ocrFields` / `tableImport` / `aiCatalog` / `sourceOriginal` 毫秒级线性耗时确认）；`tests/repoHygiene.test.ts` 四条规则在全仓跟踪与新增文件上复核通过；同步更新 `tests/clipboardImages.test.ts`、`tests/server/mailState.test.ts`、`tests/server/selfUpdate.test.ts` 与 `scripts/lib/secretBox.d.mts`，新增 4 个测试文件（`tests/securityFrontendDomain.test.ts`、`tests/server/securityAuthRbac.test.ts`、`tests/server/securityCryptoOps.test.ts`、`tests/server/securityIntegrations.test.ts`）。
+- **待合入前本地补跑**（沙箱离线无 `node_modules`，未执行）：Linux 开发机 `npx vitest run`、`tsc -b`、`tsc -p tsconfig.server.json --noEmit`、oxlint、`vite build`、`npm audit`；Windows 临时克隆 `%TEMP%\board-local-ci` 的 `npm run test:windows -- --force`。
+
 ## v2.66.5 · 2026-12-18 · 分支 `fix/security-hardening`（#136）
 
 ### 136. 安全加固：vite 升级、物流 Key 和 Google 授权加密保存、依赖换版本时会重装

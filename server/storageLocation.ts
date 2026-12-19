@@ -22,20 +22,24 @@
  * Environment variables (.env) always win: PGLITE_DATA_DIR, APP_SETTINGS_PATH,
  * PROVIDER_SETTINGS_PATH, BACKUP_DIR. The page shows those as 「由 .env 设定」.
  */
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -184,7 +188,17 @@ export function performMove(from: string, to: string): MoveRecord {
       const tmp = `${dst.pglite}.moving`;
       rmSync(tmp, { recursive: true, force: true });
       cpSync(src.pglite, tmp, { recursive: true });
+      try {
+        chmodSync(tmp, 0o700);
+      } catch {
+        /* Windows */
+      }
       renameSync(tmp, dst.pglite);
+      try {
+        chmodSync(dst.pglite, 0o700);
+      } catch {
+        /* Windows */
+      }
       copied.push("数据库");
     }
     for (const [file, label] of [
@@ -225,6 +239,11 @@ export function performMove(from: string, to: string): MoveRecord {
     const version = join(from, "data-version.json");
     if (copied.includes("数据库") && existsSync(version) && !existsSync(join(to, "data-version.json"))) {
       cpSync(version, join(to, "data-version.json"));
+      try {
+        chmodSync(join(to, "data-version.json"), 0o600);
+      } catch {
+        /* Windows */
+      }
     }
     if (copied.length) {
       try {
@@ -314,6 +333,40 @@ export type FolderCheck =
   | { ok: true; path: string; cloud: boolean }
   | { ok: false; message: string };
 
+function resolveReal(target: string, depth = 0): string {
+  const abs = resolve(target);
+  if (depth > 40) throw new Error("路径符号链接层级过多");
+  const missing: string[] = [];
+  let cur = abs;
+  while (true) {
+    try {
+      const real = realpathSync(cur);
+      return missing.length ? join(real, ...missing.reverse()) : real;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ELOOP") throw err;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        // Resolve dangling symlinks so links targeting forbidden paths are rejected before mkdirSync.
+        try {
+          if (lstatSync(cur).isSymbolicLink()) {
+            const linkTarget = resolve(dirname(cur), readlinkSync(cur));
+            const resolvedLink = resolveReal(linkTarget, depth + 1);
+            return missing.length ? join(resolvedLink, ...missing.reverse()) : resolvedLink;
+          }
+        } catch (linkErr) {
+          if ((linkErr as NodeJS.ErrnoException).code !== "ENOENT") throw linkErr;
+        }
+        const parent = dirname(cur);
+        if (parent === cur) return abs;
+        missing.push(basename(cur));
+        cur = parent;
+        continue;
+      }
+      return abs;
+    }
+  }
+}
+
 /** Absolute, outside the project code, not a drive root or system folder, writable. */
 export function checkFolder(raw: unknown, label: string): FolderCheck {
   if (typeof raw !== "string") return { ok: false, message: `${label}格式不对` };
@@ -322,17 +375,27 @@ export function checkFolder(raw: unknown, label: string): FolderCheck {
   if (text.length > 400 || CONTROL.test(text)) return { ok: false, message: `${label}含有不允许的字符` };
   if (!isAbsolute(text)) return { ok: false, message: `${label}要写完整路径，比如 D:\\物流看板数据` };
   const path = resolve(text);
-  if (parse(path).root === path) return { ok: false, message: `${label}不能是整个磁盘的根目录，请在里面建一个文件夹` };
-  if (SYSTEM.some((re) => re.test(path))) return { ok: false, message: `${label}不能放在系统文件夹里` };
-  const rel = relative(ROOT, path);
-  const insideProject = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-  if (insideProject) {
+  let realPath: string;
+  let realRoot: string;
+  try {
+    realPath = resolveReal(path);
+    realRoot = resolveReal(ROOT);
+  } catch {
+    return { ok: false, message: `${label}无法解析符号链接，请换一个文件夹` };
+  }
+  if (parse(path).root === path || parse(realPath).root === realPath) {
+    return { ok: false, message: `${label}不能是整个磁盘的根目录，请在里面建一个文件夹` };
+  }
+  if (SYSTEM.some((re) => re.test(path) || re.test(realPath))) {
+    return { ok: false, message: `${label}不能放在系统文件夹里` };
+  }
+  if (isInside(path, ROOT) || isInside(realPath, realRoot)) {
     return { ok: false, message: `${label}请选项目文件夹以外的位置（想用项目里的位置就点「恢复默认」）` };
   }
   try {
     mkdirSync(path, { recursive: true });
-    const probe = join(path, `.board-write-test-${process.pid}`);
-    writeFileSync(probe, "ok");
+    const probe = join(path, `.board-write-test-${process.pid}-${randomBytes(6).toString("hex")}`);
+    writeFileSync(probe, "ok", { flag: "wx", mode: 0o600 });
     unlinkSync(probe);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
@@ -344,7 +407,7 @@ export function checkFolder(raw: unknown, label: string): FolderCheck {
           : `${label}无法使用：${code || (err instanceof Error ? err.message : String(err))}`,
     };
   }
-  return { ok: true, path, cloud: looksLikeCloudFolder(path) };
+  return { ok: true, path, cloud: looksLikeCloudFolder(path) || looksLikeCloudFolder(realPath) };
 }
 
 function samePath(a: string, b: string) {
@@ -353,8 +416,9 @@ function samePath(a: string, b: string) {
 }
 
 function isInside(child: string, parent: string) {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const rel = relative(norm(parent), norm(child));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith("../") && !isAbsolute(rel));
 }
 
 export type StorageSaveResult =
@@ -435,12 +499,28 @@ export function saveStorageLocation(input: {
     } else {
       const check = checkFolder(input.backupDir, "备份文件夹");
       if (!check.ok) return check;
-      const dataHome = next.pendingMove?.to || next.dataDir || DEFAULT_HOME;
-      if (isInside(check.path, homePaths(dataHome).pglite)) {
-        return { ok: false, message: "备份文件夹不能放在数据库文件夹里面" };
-      }
       next.backupDir = check.path;
       if (check.cloud) notes.push("备份文件夹在网盘里，备份会自动同步到云端");
+    }
+  }
+
+  const dataHome = next.pendingMove?.to || next.dataDir || DEFAULT_HOME;
+  if (next.backupDir) {
+    let realBackup: string;
+    let realDataHome: string;
+    let realPglite: string;
+    try {
+      realBackup = resolveReal(next.backupDir);
+      realDataHome = resolveReal(dataHome);
+      realPglite = resolveReal(homePaths(dataHome).pglite);
+    } catch {
+      return { ok: false, message: "路径无法解析符号链接，请换一个文件夹" };
+    }
+    if (isInside(realBackup, realPglite)) {
+      return { ok: false, message: "备份文件夹不能放在数据库文件夹里面" };
+    }
+    if (isInside(realDataHome, realBackup)) {
+      return { ok: false, message: "数据文件夹不能放在备份文件夹里面" };
     }
   }
 

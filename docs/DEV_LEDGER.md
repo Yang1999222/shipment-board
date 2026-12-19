@@ -32,6 +32,7 @@
 | 维护开发台账（持续） | 决策 | 只维护本文件（Notion 台账 2026-12-07 起停用） |
 | 安全加固（v2.66.5） | 维护 | 分支 `fix/security-hardening` · CHANGELOG #136；vite 8.4.4、物流 Key 和 Google 授权加密、启动器依赖换版本重装、网盘提醒 |
 | 同步到干净副本仓库 shipment-board（v2.66.5） | 维护 | 本仓库分支 `sync/v2.66.5`：v2.66.3–v2.66.5 整体照搬，保留本仓库的更新链接、AGENTS.md「仓库」、CHANGELOG v2.66.2；顺带记录：2026-12-18 两个仓库都打开了 Dependabot 漏洞提醒（自动修复 PR 没开，免得占 Actions 分钟数） |
+| 全面安全审计加固（v2.66.6） | 安全 | 分支 `fix/security-audit-hardening` · CHANGELOG #137 · 详情见 `docs/SECURITY_AUDIT_2026-12-19.md`；管理员权限边界、AI/IMAP 凭据防外泄与 SSRF、会话限流、邮件正则防卡死、备份密码加密、权限与自更新加固、前端解析与外链防护；Node 22 静态/运行时（13/13）/repoHygiene 通过，待开发机补跑全量 Vitest / tsc / oxlint / build / `npm audit` 与 Windows `test:windows -- --force` 后合入 |
 
 ## 已完成
 

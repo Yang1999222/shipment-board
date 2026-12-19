@@ -231,3 +231,42 @@ export function sessionRefs(s: ChatSession | null): { refs: Extract<ChatMessage,
   }
   return { refs, sources: [...sources] };
 }
+
+const ANALYSIS_SESSIONS_KEY = "wuliu-ai-analysis";
+const ANALYSIS_PINS_KEY = "wuliu-ai-analysis-pins";
+/** Matches PREFIX in src/lib/addOrderDraft.ts. */
+const ADD_ORDER_DRAFT_PREFIX = "wuliu-add-order-draft-v1:";
+/** Matches STORAGE_KEY in src/lib/sourceRecords.ts. */
+const SOURCE_RECORDS_KEY = "wuliu-source-records-v1";
+
+/** 退出登录时清理浏览器里缓存的敏感内容（AI 对话/分析/固定、新增订单草稿、粘贴原文）。 */
+export function clearSensitiveClientStorage() {
+  cache = null;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(SESSIONS_KEY);
+      localStorage.removeItem(CURRENT_KEY);
+      localStorage.removeItem(ANALYSIS_SESSIONS_KEY);
+      localStorage.removeItem(ANALYSIS_PINS_KEY);
+      localStorage.removeItem(SOURCE_RECORDS_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(OLD_CURRENT);
+      sessionStorage.removeItem(OLD_HISTORY);
+      if (typeof sessionStorage.length === "number" && typeof sessionStorage.key === "function") {
+        const draftKeys: string[] = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith(ADD_ORDER_DRAFT_PREFIX)) draftKeys.push(k);
+        }
+        for (const k of draftKeys) sessionStorage.removeItem(k);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}

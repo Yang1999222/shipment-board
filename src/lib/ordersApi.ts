@@ -202,7 +202,7 @@ export async function refreshServerPackage(
   packageId: string,
   opts?: { force?: boolean },
 ): Promise<RefreshPackageResult> {
-  const res = await boardFetch(`/api/packages/${packageId}/refresh`, {
+  const res = await boardFetch(`/api/packages/${encodeURIComponent(packageId)}/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ force: Boolean(opts?.force) }),
@@ -361,7 +361,7 @@ export async function fetchPackageTrackMeta(
 export async function completeServerPackage(
   packageId: string,
 ): Promise<CompletePackageResult> {
-  const res = await boardFetch(`/api/packages/${packageId}/complete`, {
+  const res = await boardFetch(`/api/packages/${encodeURIComponent(packageId)}/complete`, {
     method: "POST",
   });
   let data: CompletePackageResult = { ok: false };

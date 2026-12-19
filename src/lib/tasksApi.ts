@@ -101,13 +101,13 @@ export async function createTask(input: {
 }
 
 export async function completeTask(id: string) {
-  const res = await boardFetch(`/api/tasks/${id}/complete`, { method: "POST" });
+  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" });
   return (await res.json()) as { ok: boolean; message?: string };
 }
 
 /** 已完成的取消勾选 = 恢复成待完成（v2.10.0）。 */
 export async function reopenTask(id: string) {
-  const res = await boardFetch(`/api/tasks/${id}/reopen`, { method: "POST" });
+  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/reopen`, { method: "POST" });
   return (await res.json().catch(() => ({ ok: false, message: `服务端返回 ${res.status}` }))) as {
     ok: boolean;
     message?: string;
@@ -115,12 +115,12 @@ export async function reopenTask(id: string) {
 }
 
 export async function ignoreTask(id: string) {
-  const res = await boardFetch(`/api/tasks/${id}/ignore`, { method: "POST" });
+  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/ignore`, { method: "POST" });
   return (await res.json()) as { ok: boolean; message?: string };
 }
 
 export async function setTaskDue(id: string, dueAt: string | null) {
-  const res = await boardFetch(`/api/tasks/${id}/due`, {
+  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/due`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ dueAt }),

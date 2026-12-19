@@ -143,23 +143,31 @@ export function citeSegments(text: string, trackingNos: string[]): ({ text: stri
   return out.filter((s) => "cite" in s || s.text);
 }
 
+function escMdInline(raw: string): string {
+  return raw
+    .replace(/\r\n|\r|\n/g, " ")
+    .replace(/\|/g, "\\|")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 /** 导出一个会话为 Markdown（问题、回答、表格、引用单号） */
 export function sessionMarkdown(s: AnalysisSession): string {
-  const lines = [`# ${s.title}`, "", `导出于 ${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}（北京时间）· 只读分析`, ""];
+  const lines = [`# ${escMdInline(s.title)}`, "", `导出于 ${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}（北京时间）· 只读分析`, ""];
   for (const m of s.messages) {
     if (m.role === "user") {
-      lines.push(`## 问：${m.content}`, "");
+      lines.push(`## 问：${escMdInline(m.content)}`, "");
       continue;
     }
     const d = s.data[m.id];
     if (d) {
       const money = d.amounts;
-      lines.push(`| ${GROUP_LABEL[d.groupBy]} | 单数 | 包裹 |${money ? " 金额 CNY |" : ""}`, `| --- | --- | --- |${money ? " --- |" : ""}`);
-      for (const r of d.rows) lines.push(`| ${r.label} | ${r.orders} | ${r.packages} |${money ? ` ${r.cny === null ? "—" : cnyInt(r.cny)} |` : ""}`);
+      lines.push(`| ${escMdInline(GROUP_LABEL[d.groupBy])} | 单数 | 包裹 |${money ? " 金额 CNY |" : ""}`, `| --- | --- | --- |${money ? " --- |" : ""}`);
+      for (const r of d.rows) lines.push(`| ${escMdInline(r.label)} | ${r.orders} | ${r.packages} |${money ? ` ${r.cny === null ? "—" : cnyInt(r.cny)} |` : ""}`);
       lines.push(`| 合计 | ${d.total.orders} | ${d.total.packages} |${money ? ` ${d.total.cny === null ? "—" : cnyInt(d.total.cny)} |` : ""}`, "");
     }
     lines.push(m.content, "");
-    if (m.refs.length) lines.push(`引用运单：${m.refs.map((r, i) => `[${i + 1}] ${r.trackingNo}`).join("、")}`, "");
+    if (m.refs.length) lines.push(`引用运单：${m.refs.map((r, i) => `[${i + 1}] ${escMdInline(r.trackingNo)}`).join("、")}`, "");
   }
   return lines.join("\n");
 }

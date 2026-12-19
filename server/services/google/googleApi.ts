@@ -79,6 +79,7 @@ async function postForm(url: string, form: Record<string, string>) {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(form),
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new GoogleError("连不上 Google，检查网络（需要能访问 Google）后再试", "network");
@@ -118,13 +119,21 @@ export async function finishAuth(code: string, state: string): Promise<{ email: 
     throw new GoogleError(`Google 没有完成授权（${String(json.error_description || json.error || res.status)}）`, "http", res.status);
   }
   const prev = readGoogleFile();
-  const refresh = typeof json.refresh_token === "string" ? json.refresh_token : prev.tokens?.refreshToken;
-  if (!refresh) throw new GoogleError("Google 没有给长期授权，请在 Google 账号里移除本应用的权限后重新连接", "http", 400);
   const email = emailFromIdToken(json.id_token);
+  const sameAccount = Boolean(
+    prev.account?.email && email && prev.account.email.toLowerCase() === email.toLowerCase(),
+  );
+  const refresh =
+    typeof json.refresh_token === "string"
+      ? json.refresh_token
+      : sameAccount
+        ? prev.tokens?.refreshToken
+        : undefined;
+  if (!refresh) throw new GoogleError("Google 没有给长期授权，请在 Google 账号里移除本应用的权限后重新连接", "http", 400);
   const scopes = typeof json.scope === "string" ? json.scope.split(/\s+/).filter(Boolean) : BASE_SCOPES;
   updateGoogleFile((f) => {
     // 换了账号：旧账号里的日历和对应表都不能再用。
-    if (f.account?.email && email && f.account.email !== email) f.calendarId = null;
+    if (f.account?.email && email && f.account.email.toLowerCase() !== email.toLowerCase()) f.calendarId = null;
     f.tokens = {
       refreshToken: refresh,
       accessToken: json.access_token as string,
@@ -214,6 +223,7 @@ export async function googleJson<T = Record<string, unknown>>(
           ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
         },
         body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        signal: AbortSignal.timeout(15_000),
       });
     } catch {
       throw new GoogleError("连不上 Google，检查网络后再试", "network");

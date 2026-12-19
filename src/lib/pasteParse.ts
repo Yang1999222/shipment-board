@@ -106,21 +106,31 @@ export function detectCurrency(text: string): string | undefined {
   return undefined;
 }
 
+const MAX_PASTE_PARSE_CHARS = 20_000;
+
 function detectAmount(text: string): { amount?: number; pending?: boolean } {
-  const m = text.match(
-    /(?:合計|合计|Total|总额|金额|Declared value)[:：\s]*([A-Z]{0,3})?\s*[¥$€£]?\s*([0-9]+(?:\.[0-9]+)?)/i,
-  );
-  if (!m) {
-    // Only accept known currency codes — avoid ESECMJ911… → amount=911…
-    const loose = text.match(
-      /\b(JPY|USD|CNY|EUR|HKD|GBP)\s*([0-9]+(?:\.[0-9]+)?)\b/i,
-    );
-    if (!loose) return {};
-    const amount = Number(loose[2]);
+  const labelRe = /(?:合計|合计|Total|总额|金额|Declared value)/gi;
+  let lab: RegExpExecArray | null;
+  while ((lab = labelRe.exec(text)) !== null) {
+    const start = lab.index + lab[0].length;
+    let rest = text.slice(start, start + 64).replace(/^[:：\s]+/, "");
+    const curCode = /^[A-Z]{1,3}/i.exec(rest);
+    if (curCode) rest = rest.slice(curCode[0].length).replace(/^\s+/, "");
+    if (rest.length > 0 && "¥$€£".includes(rest[0]!)) {
+      rest = rest.slice(1).replace(/^\s+/, "");
+    }
+    const num = /^([0-9]+(?:\.[0-9]+)?)/.exec(rest);
+    if (!num) continue;
+    const amount = Number(num[1]);
     if (!Number.isFinite(amount)) return { pending: true };
     return { amount };
   }
-  const amount = Number(m[2] ?? m[1]);
+  // Only accept known currency codes — avoid ESECMJ911… → amount=911…
+  const loose = text.match(
+    /\b(JPY|USD|CNY|EUR|HKD|GBP)\s*([0-9]+(?:\.[0-9]+)?)\b/i,
+  );
+  if (!loose) return {};
+  const amount = Number(loose[2]);
   if (!Number.isFinite(amount)) return { pending: true };
   return { amount };
 }
@@ -264,7 +274,7 @@ function buildCandidate(
  * One paste may yield multiple candidates (orders × tracking numbers).
  */
 export function parsePasteHeuristic(raw: string): PasteParseResult {
-  const text = raw.trim();
+  const text = raw.slice(0, MAX_PASTE_PARSE_CHARS).trim();
   const warnings: string[] = [];
   if (!text) {
     return { engine: "heuristic", candidates: [], warnings: ["粘贴内容为空"] };

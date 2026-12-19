@@ -15,9 +15,19 @@ import { dirname, resolve } from "node:path";
 
 /** @typedef {{ v: 1, iv: string, tag: string, data: string }} SealedBox */
 
-export function secretKeyPath(settingsPath) {
-  const fromEnv = String(process.env.SECRET_KEY_PATH || "").trim();
+export function secretKeyPath(settingsPath, env = process.env) {
+  const fromEnv = String(env?.SECRET_KEY_PATH || "").trim();
   return resolve(fromEnv || resolve(dirname(settingsPath), "secret.key"));
+}
+
+const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function decodeBase64Strict(value) {
+  if (typeof value !== "string" || value.length % 4 !== 0 || !STRICT_BASE64_RE.test(value)) {
+    return null;
+  }
+  const buf = Buffer.from(value, "base64");
+  return buf.toString("base64") === value ? buf : null;
 }
 
 function readKey(path) {
@@ -64,10 +74,14 @@ export function open(box, keyPath) {
   if (!isSealedBox(box)) return null;
   const key = keyFor(keyPath, false);
   if (!key) return null;
+  const iv = decodeBase64Strict(box.iv);
+  const tag = decodeBase64Strict(box.tag);
+  const data = decodeBase64Strict(box.data);
+  if (!iv || !tag || !data || iv.length !== 12 || tag.length !== 16) return null;
   try {
-    const d = createDecipheriv("aes-256-gcm", key, Buffer.from(box.iv, "base64"));
-    d.setAuthTag(Buffer.from(box.tag, "base64"));
-    return Buffer.concat([d.update(Buffer.from(box.data, "base64")), d.final()]).toString("utf8");
+    const d = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+    d.setAuthTag(tag);
+    return Buffer.concat([d.update(data), d.final()]).toString("utf8");
   } catch {
     return null;
   }

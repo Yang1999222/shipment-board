@@ -45,28 +45,122 @@ const V4_BLOCKED: [string, number][] = [
   ["240.0.0.0", 4],
 ];
 
+const V4_META_BLOCKED: [string, number][] = [
+  ["0.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["224.0.0.0", 4],
+];
+
+function matchV4Ranges(ip: string, ranges: [string, number][]): boolean {
+  const n = ipv4ToInt(ip);
+  return ranges.some(([base, bits]) => {
+    const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+    return (n & mask) === (ipv4ToInt(base) & mask);
+  });
+}
+
+function v4FromWords(hi: number, lo: number): string {
+  return `${(hi >>> 8) & 0xff}.${hi & 0xff}.${(lo >>> 8) & 0xff}.${lo & 0xff}`;
+}
+
+function parseIpv6Part(part: string): number[] | null {
+  if (!part) return [];
+  const tokens = part.split(":");
+  const words: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok.includes(".")) {
+      if (i !== tokens.length - 1 || isIP(tok) !== 4) return null;
+      const b = tok.split(".").map(Number);
+      words.push(((b[0]! << 8) | b[1]!) >>> 0, ((b[2]! << 8) | b[3]!) >>> 0);
+    } else {
+      if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+      words.push(parseInt(tok, 16));
+    }
+  }
+  return words;
+}
+
+/** Parse full, compressed (::), or trailing dotted-quad IPv6 into 8 16-bit words. */
+export function parseIpv6Hextets(ip: string): Uint16Array | null {
+  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!clean || clean.includes("%")) return null;
+  const dbl = clean.split("::");
+  if (dbl.length > 2) return null;
+  if (dbl.length === 2) {
+    const left = parseIpv6Part(dbl[0]!);
+    const right = parseIpv6Part(dbl[1]!);
+    if (!left || !right) return null;
+    // Dotted-quad is only valid at the end of the address (never before ::).
+    if (dbl[0]!.includes(".")) return null;
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    return Uint16Array.from([...left, ...new Array<number>(missing).fill(0), ...right]);
+  }
+  const full = parseIpv6Part(clean);
+  if (!full || full.length !== 8) return null;
+  return Uint16Array.from(full);
+}
+
+function isBlockedIpv6(ip: string, v4Check: (v4: string) => boolean, includePrivate: boolean): boolean {
+  const w = parseIpv6Hextets(ip);
+  if (!w) return true;
+  const isZero = (end: number) => {
+    for (let i = 0; i < end; i++) if (w[i] !== 0) return false;
+    return true;
+  };
+  // ::/128 unspecified
+  if (isZero(8)) return true;
+  // ::1/128 loopback
+  if (isZero(7) && w[7] === 1) return includePrivate;
+  // ::/96 IPv4-compatible (low 32 bits != 0 and != 1)
+  if (isZero(6)) return v4Check(v4FromWords(w[6]!, w[7]!));
+  // ::ffff:0:0/96 IPv4-mapped
+  if (isZero(5) && w[5] === 0xffff) return v4Check(v4FromWords(w[6]!, w[7]!));
+  // ::ffff:0:0:0/96 IPv4-translated
+  if (isZero(4) && w[4] === 0xffff && w[5] === 0) return v4Check(v4FromWords(w[6]!, w[7]!));
+  // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+  if (w[0] === 0x0064 && w[1] === 0xff9b) {
+    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) return v4Check(v4FromWords(w[6]!, w[7]!));
+    if (w[2] === 0x0001) return includePrivate ? true : v4Check(v4FromWords(w[6]!, w[7]!));
+  }
+  // 6to4 2002::/16 (embedded IPv4 in words 1 & 2)
+  if (w[0] === 0x2002 && v4Check(v4FromWords(w[1]!, w[2]!))) return true;
+  // fe80::/10 link-local
+  if ((w[0]! & 0xffc0) === 0xfe80) return true;
+  // ff00::/8 multicast
+  if ((w[0]! & 0xff00) === 0xff00) return true;
+  if (!includePrivate) return false;
+  // 0100::/64 discard
+  if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true;
+  // 2001:0000::/32 Teredo
+  if (w[0] === 0x2001 && w[1] === 0x0000) return true;
+  // 2001:0002::/48 benchmarking
+  if (w[0] === 0x2001 && w[1] === 0x0002 && w[2] === 0x0000) return true;
+  // 2001:0db8::/32 documentation
+  if (w[0] === 0x2001 && w[1] === 0x0db8) return true;
+  // fc00::/7 ULA
+  if ((w[0]! & 0xfe00) === 0xfc00) return true;
+  // fec0::/10 site-local
+  if ((w[0]! & 0xffc0) === 0xfec0) return true;
+  return false;
+}
+
+/** 元数据、链路本地、未指定、组播地址（不含本机回环和常规内网，供 AI Base URL 校验复用）。 */
+export function isMetadataOrLinkLocalAddress(ip: string): boolean {
+  const clean = ip.trim().replace(/^\[|\]$/g, "");
+  const kind = isIP(clean);
+  if (kind === 4) return matchV4Ranges(clean, V4_META_BLOCKED);
+  if (kind === 6) return isBlockedIpv6(clean, (v4) => matchV4Ranges(v4, V4_META_BLOCKED), false);
+  return true;
+}
+
 /** 内网、本机、链路本地、保留、组播地址：不许连。 */
 export function isBlockedAddress(ip: string): boolean {
-  const kind = isIP(ip);
-  if (kind === 4) {
-    const n = ipv4ToInt(ip);
-    return V4_BLOCKED.some(([base, bits]) => {
-      const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-      return (n & mask) === (ipv4ToInt(base) & mask);
-    });
-  }
-  if (kind === 6) {
-    const v = ip.toLowerCase().replace(/^\[|\]$/g, "");
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-    if (mapped) return isBlockedAddress(mapped[1]!);
-    if (v === "::" || v === "::1") return true;
-    const first = parseInt(v.split(":")[0] || "0", 16);
-    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 内网
-    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 链路本地
-    if ((first & 0xff00) === 0xff00) return true; // 组播
-    if (v.startsWith("64:ff9b:") || v.startsWith("2001:db8:")) return true;
-    return false;
-  }
+  const clean = ip.trim().replace(/^\[|\]$/g, "");
+  const kind = isIP(clean);
+  if (kind === 4) return matchV4Ranges(clean, V4_BLOCKED);
+  if (kind === 6) return isBlockedIpv6(clean, (v4) => matchV4Ranges(v4, V4_BLOCKED), true);
   return true;
 }
 
@@ -111,7 +205,17 @@ function request(url: URL, address: string, limit: number, deadline: number): Pr
     else cb(null, address, family);
   };
   const mod = url.protocol === "https:" ? https : http;
+  const totalMs = Math.max(100, deadline - Date.now());
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let ended = false;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      fn();
+    };
     const req = mod.request(
       url,
       {
@@ -121,7 +225,7 @@ function request(url: URL, address: string, limit: number, deadline: number): Pr
           "User-Agent": "Mozilla/5.0 (compatible; board-image-fetch/1.0)",
           Accept: "image/avif,image/webp,image/png,image/jpeg,text/html;q=0.8,*/*;q=0.5",
         },
-        timeout: Math.max(1000, deadline - Date.now()),
+        timeout: totalMs,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -131,7 +235,7 @@ function request(url: URL, address: string, limit: number, deadline: number): Pr
         if (declared > limit) {
           tooLarge = true;
           res.destroy();
-          resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.alloc(0), tooLarge });
+          finish(() => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.alloc(0), tooLarge }));
           return;
         }
         res.on("data", (c: Buffer) => {
@@ -139,16 +243,35 @@ function request(url: URL, address: string, limit: number, deadline: number): Pr
           if (size > limit) {
             tooLarge = true;
             res.destroy();
+            finish(() => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.alloc(0), tooLarge }));
             return;
           }
           chunks.push(c);
         });
-        res.on("close", () => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks), tooLarge }));
-        res.on("error", reject);
+        res.on("end", () => {
+          ended = true;
+          finish(() => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks), tooLarge }));
+        });
+        res.on("close", () => {
+          if (tooLarge) {
+            finish(() => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.alloc(0), tooLarge }));
+          } else if (!ended) {
+            finish(() => reject(new Error("premature_close")));
+          }
+        });
+        res.on("error", (err) => finish(() => reject(err)));
       },
     );
-    req.on("timeout", () => req.destroy(new Error("timeout")));
-    req.on("error", reject);
+    timer = setTimeout(() => {
+      req.destroy(new Error("timeout"));
+      finish(() => reject(new Error("timeout")));
+    }, totalMs);
+    timer.unref?.();
+    req.on("timeout", () => {
+      req.destroy(new Error("timeout"));
+      finish(() => reject(new Error("timeout")));
+    });
+    req.on("error", (err) => finish(() => reject(err)));
     req.end();
   });
 }
@@ -177,7 +300,11 @@ async function get(raw: string, limit: number, opts: FetchOptions, deadline: num
       return { ok: false, code: (e as Error).message === "timeout" ? "timeout" : "unreachable", message: (e as Error).message === "timeout" ? "图片链接超时" : "图片链接无法访问" };
     }
     if (got.status >= 300 && got.status < 400 && got.headers.location) {
-      current = new URL(String(got.headers.location), url).href;
+      try {
+        current = new URL(String(got.headers.location), url).href;
+      } catch {
+        return { ok: false, code: "bad_url", message: "跳转链接看不懂" };
+      }
       continue;
     }
     if (got.tooLarge) return { ok: false, code: "too_large", message: "图片超过 10 MB" };
@@ -226,7 +353,14 @@ export function findPageImage(html: string, base: string): string | null {
 }
 
 function nameFrom(url: URL, mime: string): string {
-  const last = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "").replace(/[\p{Cc}]/gu, "");
+  const seg = url.pathname.split("/").filter(Boolean).pop() || "";
+  let decoded = seg;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    /* keep raw segment on malformed percent-encoding */
+  }
+  const last = decoded.replace(/[\p{Cc}]/gu, "");
   const ext = mime === "image/jpeg" ? "jpg" : mime.split("/")[1]!;
   const base = (last || url.hostname).slice(0, 120);
   return /\.(jpe?g|png|webp)$/i.test(base) ? base : `${base}.${ext}`;

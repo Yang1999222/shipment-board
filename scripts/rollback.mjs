@@ -103,7 +103,7 @@ async function main() {
     if (!r.ok) fail(`${r.message}\n代码没有回退。`);
     say(`数据已回到升级前（订单 ${r.orders} 条）。`);
   }
-  const co = git(root, ["checkout", "--quiet", `v${target}`]);
+  const co = git(root, ["checkout", "--quiet", `refs/tags/v${target}`]);
   if (!co.ok) {
     fail(
       `切换代码到 v${target} 失败：${co.err}\n` +

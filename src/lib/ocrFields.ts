@@ -76,7 +76,7 @@ function lineOf(lines: Line[], value: string): Line | undefined {
 
 const AMOUNT_LABEL =
   /(ご請求額|請求額|注文合計|お支払い金額|合計|合计|实付款?|实付金额|订单总额|应付|总额|总计|金额|Order\s*total|Grand\s*total|Total)/i;
-const MONEY = /(JPY|USD|CNY|RMB|EUR|GBP|HKD|US\$|JP¥|[¥$€£])?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(\.[0-9]{1,2})?\s*(円|元)?/;
+const MONEY = /(?:(JPY|USD|CNY|RMB|EUR|GBP|HKD|US\$|JP¥|[¥$€£])\s*)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(\.[0-9]{1,2})?(?:\s*(円|元))?/;
 const TRACK_LABEL = /(配送伝票番号|お問い合わせ伝票番号|伝票番号|お問い合わせ番号|追跡番号|运单号|快递单号|物流单号|Tracking\s*(?:number|no\.?|#)?)/i;
 const ITEM_LABEL = /(?:商品名称|商品名|商品|品名|物品名称|Item)\s*[:：]\s*(.{2,80})/i;
 /** 不是商品名的行：标签、日期、店铺 / 数量说明等 */
@@ -98,7 +98,7 @@ function currencyOf(token: string | undefined, text: string): string | undefined
 
 function findAmount(lines: Line[], text: string): OcrField | null {
   const pick = (l: Line, from: string): OcrField | null => {
-    const m = from.match(MONEY);
+    const m = from.slice(0, 80).match(MONEY);
     if (!m || !m[2]) return null;
     const cur = m[1] || m[4];
     const value = `${m[2].replace(/,/g, "")}${m[3] ?? ""}`;
@@ -109,12 +109,13 @@ function findAmount(lines: Line[], text: string): OcrField | null {
     const l = lines[i]!;
     const lab = l.clean.match(AMOUNT_LABEL);
     if (!lab) continue;
-    const after = l.clean.slice((lab.index ?? 0) + lab[0].length);
+    const start = (lab.index ?? 0) + lab[0].length;
+    const after = l.clean.slice(start, start + 80);
     const same = pick(l, after);
     if (same) return same;
     const next = lines[i + 1];
     if (next) {
-      const f = pick(next, next.clean);
+      const f = pick(next, next.clean.slice(0, 80));
       if (f) return f;
     }
   }
@@ -122,7 +123,8 @@ function findAmount(lines: Line[], text: string): OcrField | null {
   for (const l of lines) {
     const m = l.clean.match(/(JPY|USD|CNY|RMB|EUR|GBP|HKD|US\$|JP¥|[¥$€£])\s*[0-9]|[0-9]\s*(円|元)/);
     if (!m) continue;
-    const f = pick(l, l.clean.slice(Math.max(0, (m.index ?? 0))));
+    const start = Math.max(0, m.index ?? 0);
+    const f = pick(l, l.clean.slice(start, start + 80));
     if (f) return { ...f, conf: f.conf === "high" ? "medium" : f.conf };
   }
   return null;

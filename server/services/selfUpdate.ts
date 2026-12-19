@@ -49,8 +49,12 @@ type Git = { ok: boolean; out: string; err: string };
 /** Overridable in tests. */
 export let runGit = (args: string[], timeoutMs = 60_000): Promise<Git> =>
   new Promise((done) => {
-    execFile("git", args, { cwd: ROOT, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) =>
-      done({ ok: !err, out: String(stdout || "").trim(), err: String(stderr || (err as Error | null)?.message || "").trim() }),
+    execFile(
+      "git",
+      args,
+      { cwd: ROOT, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      (err, stdout, stderr) =>
+        done({ ok: !err, out: String(stdout || "").trim(), err: String(stderr || (err as Error | null)?.message || "").trim() }),
     );
   });
 
@@ -147,10 +151,10 @@ export function checkForUpdate(): Promise<UpdateStatus> {
       status.available = Boolean(latest && compareVersions(latest, status.current) > 0);
       if (status.available && latest) {
         status.notesUrl = `${REPO_URL}/releases/tag/v${latest}`;
-        const log = await runGit(["show", `v${latest}:docs/CHANGELOG.md`], 20_000);
+        const log = await runGit(["show", `refs/tags/v${latest}:docs/CHANGELOG.md`], 20_000);
         if (log.ok) status.notes = notesBetween(log.out, status.current);
       }
-      status.canUpgrade = status.available && status.blockers.length === 0;
+      status.canUpgrade = fetched.ok && status.available && status.blockers.length === 0;
       status.checkedAt = new Date().toISOString();
     } catch (err) {
       status.error = err instanceof Error ? err.message : String(err);
@@ -174,26 +178,44 @@ export async function startUpgrade(target: string): Promise<UpgradeResult> {
   if (!/^\d+\.\d+\.\d+$/.test(target) || compareVersions(target, current) <= 0) {
     return { ok: false, code: "not_available", message: `v${target} 不比现在的 v${current} 新。` };
   }
-  const tags = releaseVersions((await runGit(["tag", "-l", "v*"], 10_000)).out);
-  if (!tags.includes(target)) return { ok: false, code: "not_available", message: `没有找到 v${target}，先点「检查更新」。` };
-  const blockers = await upgradeBlockers();
-  if (blockers.length) return { ok: false, code: "blocked", message: blockers.join(" ") };
   upgrading = target;
-  const regenerated = regeneratedEdits((await runGit(["status", "--porcelain", "--untracked-files=no"], 20_000)).out);
-  if (regenerated.length) {
-    const restored = await runGit(["checkout", "--", ...regenerated], 20_000);
-    if (!restored.ok) {
+  try {
+    const tags = releaseVersions((await runGit(["tag", "-l", "v*"], 10_000)).out);
+    if (!tags.includes(target)) {
       upgrading = null;
-      return { ok: false, code: "git_failed", message: `还原 ${regenerated.join("、")} 失败，什么都没改：${restored.err}` };
+      return { ok: false, code: "not_available", message: `没有找到 v${target}，先点「检查更新」。` };
     }
-  }
-  const co = await runGit(["checkout", "--quiet", `v${target}`], 60_000);
-  if (!co.ok) {
+    const blockers = await upgradeBlockers();
+    if (blockers.length) {
+      upgrading = null;
+      return { ok: false, code: "blocked", message: blockers.join(" ") };
+    }
+    if (process.env.UPDATE_VERIFY_TAG === "1") {
+      const verified = await runGit(["verify-tag", `refs/tags/v${target}`], 15_000);
+      if (!verified.ok) {
+        upgrading = null;
+        return { ok: false, code: "git_failed", message: `v${target} 标签签名校验未通过，什么都没改：${verified.err || "未签名或签名无效"}` };
+      }
+    }
+    const regenerated = regeneratedEdits((await runGit(["status", "--porcelain", "--untracked-files=no"], 20_000)).out);
+    if (regenerated.length) {
+      const restored = await runGit(["checkout", "--", ...regenerated], 20_000);
+      if (!restored.ok) {
+        upgrading = null;
+        return { ok: false, code: "git_failed", message: `还原 ${regenerated.join("、")} 失败，什么都没改：${restored.err}` };
+      }
+    }
+    const co = await runGit(["checkout", "--quiet", `refs/tags/v${target}`], 60_000);
+    if (!co.ok) {
+      upgrading = null;
+      return { ok: false, code: "git_failed", message: `切换到 v${target} 失败，什么都没改：${co.err}` };
+    }
+    scheduleUpgradeRestart(`升级到 v${target}`);
+    return { ok: true, from: current, to: target };
+  } catch (err) {
     upgrading = null;
-    return { ok: false, code: "git_failed", message: `切换到 v${target} 失败，什么都没改：${co.err}` };
+    return { ok: false, code: "git_failed", message: `切换到 v${target} 失败，什么都没改：${err instanceof Error ? err.message : String(err)}` };
   }
-  scheduleUpgradeRestart(`升级到 v${target}`);
-  return { ok: true, from: current, to: target };
 }
 
 /** Check quietly once after start and then twice a day (UPDATE_CHECK=0 turns it off). */

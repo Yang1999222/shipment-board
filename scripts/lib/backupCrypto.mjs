@@ -12,6 +12,7 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { openField, secretKeyPath } from "./secretBox.mjs";
 
 export const ENC_SUFFIX = ".enc";
 export const MIN_PASSWORD = 8;
@@ -54,7 +55,7 @@ export function decryptBackup(data, password) {
   const iv = data.subarray(o, (o += 12));
   const tag = data.subarray(o, (o += 16));
   try {
-    const d = createDecipheriv("aes-256-gcm", key(password, salt), iv);
+    const d = createDecipheriv("aes-256-gcm", key(password, salt), iv, { authTagLength: 16 });
     d.setAAD(MAGIC);
     d.setAuthTag(tag);
     return Buffer.concat([d.update(data.subarray(o)), d.final()]);
@@ -76,7 +77,8 @@ export function backupPasswordFrom(env, settingsPath) {
   if (!settingsPath || !existsSync(settingsPath)) return null;
   try {
     const pw = JSON.parse(readFileSync(settingsPath, "utf8"))?.backup?.password;
-    return typeof pw === "string" && pw.trim() ? pw.trim() : null;
+    const text = openField(pw, secretKeyPath(settingsPath, env)).text;
+    return text && text.trim() ? text.trim() : null;
   } catch {
     return null;
   }
