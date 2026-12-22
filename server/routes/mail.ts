@@ -170,7 +170,8 @@ export const mailRoutes: Route[] = [
           : typeof body.text === "string"
             ? body.text
             : "";
-      const extract = extractMail({ subject, from, bodyText });
+      const linkHosts = typeof body.linkHosts === "string" ? body.linkHosts : undefined;
+      const extract = extractMail({ subject, from, linkHosts, bodyText });
       send(res, 200, { ok: true, extract });
       return;
     },

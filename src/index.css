@@ -26024,3 +26024,15 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     height: 80vh;
   }
 }
+
+/* v3 待核实：亚马逊站点待定时的选择行 */
+.review-site-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.review-site-pick .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}

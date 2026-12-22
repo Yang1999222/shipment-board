@@ -87,6 +87,7 @@ export const reviewRoutes: Route[] = [
         action,
         targetOrderId: body.targetOrderId as string | undefined,
         note: body.note as string | undefined,
+        platform: typeof body.platform === "string" ? body.platform : undefined,
         actor: currentActor(),
         expectedVersion:
           typeof body.expectedVersion === "number"

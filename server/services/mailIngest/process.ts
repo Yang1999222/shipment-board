@@ -161,8 +161,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const actionable = isActionableMailClassification(classified);
   const extracted = extractMail({
     subject: row.subject,
+    from: row.sender,
+    linkHosts: row.linkHosts,
     bodyText: row.rawText,
   });
+  // 是亚马逊邮件但判断不了哪个站：可以更新已有订单，不能新建。
+  const unknownSite = extracted.merchant === "amazon_unknown";
   const hasKeys = extractHasKeys(extracted);
 
   // Payment / marketing / unknown → ignore (do not pollute 核实队列)
@@ -187,7 +191,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   }
 
   const proposed = {
-    platform: extracted.platform || "邮件导入",
+    platform: unknownSite ? "" : extracted.platform || "邮件导入",
+    siteSource: extracted.siteSource,
     orderNo: extracted.orderNo,
     orderedAt: extracted.orderedAt,
     currency: extracted.currency,
@@ -323,8 +328,9 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     };
   }
 
-  if (decision.result === "create") {
+  if (decision.result === "create" && !unknownSite) {
     const created = await createOrder(db, {
+      siteSource: extracted.siteSource,
       platform: extracted.platform || proposed.platform,
       orderNo: extracted.orderNo,
       orderedAt: extracted.orderedAt,
@@ -403,9 +409,11 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     };
   }
 
-  // decision.result === "review" (missing_keys / ambiguous_*)
+  // decision.result === "review" (missing_keys / ambiguous_*)，或站点待定
+  const reviewReason =
+    unknownSite && !decision.reason.startsWith("ambiguous") ? "unknown_site" : mapMatchReviewReason(decision.reason);
   const review = await createReviewItem(db, {
-    reason: mapMatchReviewReason(decision.reason),
+    reason: reviewReason,
     candidates: (decision.candidateIds || []).map((oid) => ({ id: oid })),
     proposed,
     sourceRecordId: row.id,

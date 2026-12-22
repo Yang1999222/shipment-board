@@ -11,8 +11,14 @@ import {
 import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
 import { reviewProposedHasTracking } from "../lib/reviewProposed.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
 
 const PAGE_SIZE = 12;
+
+function reviewNeedsSite(item: { reason: string; proposed?: unknown }): boolean {
+  const extract = (item.proposed as { extract?: { merchant?: string } } | null | undefined)?.extract;
+  return item.reason === "unknown_site" || extract?.merchant === "amazon_unknown";
+}
 
 export function ReviewQueue({
   items,
@@ -33,6 +39,7 @@ export function ReviewQueue({
   const [cleaning, setCleaning] = useState(false);
   const [confirmingTrack, setConfirmingTrack] = useState(false);
   const [msg, setMsg] = useState("");
+  const [sitePick, setSitePick] = useState<Record<string, string>>({});
   const [linkTarget, setLinkTarget] = useState<Record<string, string>>({});
   const [reasonFilter, setReasonFilter] = useState("all");
   const [facet, setFacet] = useState<
@@ -141,6 +148,11 @@ export function ReviewQueue({
       : shown[0]?.item.id || null;
   const active = shown.find((r) => r.item.id === activeId) || null;
 
+  // 亚马逊邮件认不出是哪个站：建单前要选
+  const needsSite = active ? reviewNeedsSite(active.item) : false;
+  const pickedSite = active ? sitePick[active.item.id] : undefined;
+  const createBlocked = needsSite && !pickedSite;
+
   async function run(
     id: string,
     action: "ignore" | "link_existing" | "confirm_create" | "split",
@@ -158,6 +170,7 @@ export function ReviewQueue({
       }
       const result = await resolveReviewItem(id, {
         action,
+        platform: action === "confirm_create" || action === "split" ? sitePick[id] : undefined,
         targetOrderId:
           action === "link_existing"
             ? targetOrderId ||
@@ -575,6 +588,24 @@ export function ReviewQueue({
                   </div>
                 </div>
 
+                {needsSite ? (
+                  <div className="review-site-pick" role="group" aria-label="亚马逊站点">
+                    <span className="field-hint">这封邮件认不出是哪个亚马逊站，建单前请选：</span>
+                    {AMAZON_SITE_LIST.map((site) => (
+                      <button
+                        key={site.site}
+                        type="button"
+                        className={pickedSite === site.platform ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                        aria-pressed={pickedSite === site.platform}
+                        disabled={busyId === active.item.id}
+                        onClick={() => setSitePick((prev) => ({ ...prev, [active.item.id]: site.platform }))}
+                      >
+                        {site.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
                 <div className="review-detail-actions review-detail-actions-stitch">
                   <button
                     type="button"
@@ -587,7 +618,7 @@ export function ReviewQueue({
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={busyId === active.item.id}
+                    disabled={busyId === active.item.id || createBlocked}
                     onClick={() => void run(active.item.id, "confirm_create")}
                   >
                     确认采用该值 ✓
@@ -623,7 +654,7 @@ export function ReviewQueue({
                         <button
                           type="button"
                           className="btn-secondary btn-sm"
-                          disabled={busyId === active.item.id}
+                          disabled={busyId === active.item.id || createBlocked}
                           onClick={() => void run(active.item.id, "split")}
                         >
                           拆分新建

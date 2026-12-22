@@ -469,6 +469,16 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`ALTER TABLE ai_calls ADD COLUMN IF NOT EXISTS feedback text`);
     },
   },
+  {
+    id: "0025_mail_sender_site_source",
+    description: "source_records.sender / link_hosts、orders.site_source: 亚马逊四站识别（v3）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE source_records ADD COLUMN IF NOT EXISTS sender text`);
+      await db.execute(sql`ALTER TABLE source_records ADD COLUMN IF NOT EXISTS link_hosts text`);
+      await db.execute(sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS site_source text`);
+    },
+  },
 ];
 
 /**

@@ -2,7 +2,7 @@
 
 个人跨境购物 / 转运进度看板。前端 Vite + React，后端 Node HTTP API + PGlite（Postgres 兼容），领域规则集中在 `src/domain`，外部对接邮件 / Notion / 物流聚合商。
 
-> 目标设计与实施阶段见 [`ARCHITECTURE_PLAN_v1.md`](./ARCHITECTURE_PLAN_v1.md)；G0 核查见 [`G0_BASELINE.md`](./G0_BASELINE.md)；每次改动见 [`CHANGELOG.md`](./CHANGELOG.md)。
+> **总图先看 [`REQUIREMENTS_ARCHITECTURE_v3.md`](./REQUIREMENTS_ARCHITECTURE_v3.md)**（v3.0.0-alpha.1：总架构图、功能总表、转卖进销存需求与口径、14 个模块与关系、数据模型、开发阶段；每次讨论新功能先更新那张图）；本文是逐版累积的实现细节手册。v1 阶段的目标设计见 [`ARCHITECTURE_PLAN_v1.md`](./ARCHITECTURE_PLAN_v1.md)（已大部分落地）；G0 核查见 [`G0_BASELINE.md`](./G0_BASELINE.md)；每次改动见 [`CHANGELOG.md`](./CHANGELOG.md)。
 
 ---
 
@@ -102,6 +102,7 @@ shipment-status/
 │   ├── components/          # 面板与小组件
 │   ├── lib/                 # API 客户端、展示策略
 │   └── domain/              # 纯领域逻辑（前后端共用）
+├── shared/                  # v3 起前后端共用的纯逻辑：domain/amazonSite（亚马逊站点识别）· domain/money（金额解析）
 ├── server/                  # 后端
 │   ├── index.ts             # 进程装配：安全头 → 防护 → 登录 → 鉴权 → 停写 → 路由表 → 静态 → 轮询
 │   ├── requestGuard.ts      # Host 白名单（本机名 / IP 地址 / API_ALLOWED_HOSTS）/ 跨站写拦截 / 请求体上限
@@ -122,7 +123,7 @@ shipment-status/
 ├── p0/                      # 邮件样本与期望抽取（评测集）
 ├── docs/                    # 文档
 ├── vite.config.ts           # 端口、单条 /api 代理、allowedHosts、请求防护
-├── .github/workflows/ci.yml # lint · tsc -b · vite build · vitest
+├── .github/workflows/       # ci.yml（Linux：lint · tsc -b · vite build · vitest）· windows.yml（test:windows + 发布冒烟）；v2.66.4 起都只手动触发
 └── package.json
 ```
 
@@ -212,8 +213,8 @@ shipment-status/
 | 文件 | 职责 |
 |------|------|
 | `classify.ts` | 邮件是否物流相关、分类 |
-| `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等 |
-| `match.ts` | update / create / review 决策 |
+| `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空 |
+| `match.ts` | update / create / review 决策；亚马逊订单号全站唯一，记错站的老订单按订单号更新 |
 | `mergeKey.ts` | 合并键、运单键、去重键 |
 | `fields.ts` | 字段合并补丁 |
 | `events.ts` | 轨迹事件是否可写入 / 取最新 |
@@ -349,7 +350,7 @@ order_list_changes（触发器记下哪些订单变了，看板列表只重查�
 
 **账单缓存与同步状态（v2.2.1）**：`orderDataVersion` 取 `order_list_changes` 序列的当前值当作订单数据版本（只增不减）；`server/services/bill.ts` 的 `cachedBill` 按「版本 + 年份 + 当天」缓存账单（每库最多 6 个年份），同时来的相同请求共用一次计算，算失败不留缓存。`GET /api/sync/notion` 用 `notionMirrorAttention` 在库里按状态计数，只取失败 / 重试 / 待确认的镜像行。
 
-**迁移**：`server/db/migrate.ts` 的 `MIGRATIONS` 按编号执行一次并写入 `schema_migrations`。`0001_baseline` 是冻结的历史幂等 DDL，`0002` 断点表，`0003` 列表索引，`0004` 订单备注列 `orders.remark`，`0005` 汇率表 `fx_rates`，`0006` 成员表 `board_members`，`0007` 订单列表变动记录 `order_list_changes` 及 orders / order_items / order_packages / packages / events / fx_rates 上的触发器，`0008` 待办关联文档 `task_links`（跟着待办级联删除，进 JSON 备份），`0009` 手动指定的转运商 `package_forwarding`（跟着包裹级联删除，进 JSON 备份）；`0010` 图片 `media_images`（字节存 bytea，跟订单 / 商品行 / 包裹级联删除，JSON 备份里写 base64）；`0011` 订单积分 4 列 `orders.points_used / points_earned / points_status / pre_discount_amount`（v2.17.0，只加列）；`0012` 转运仓库 `forwarding_warehouses`（v2.18.0，编码唯一索引，进 JSON 备份）；`0013` `orders.system_eta`（v2.19.0，系统给的预计送达，只加列并回填没锁定的）；之后每次改表在末尾追加新编号（如 `0004_xxx`），不得修改已执行条目。`tests/server/schemaDrift.test.ts` 校验 `schema.ts` 的表与列在迁移后都存在。
+**迁移**：`server/db/migrate.ts` 的 `MIGRATIONS` 按编号执行一次并写入 `schema_migrations`。`0001_baseline` 是冻结的历史幂等 DDL，`0002` 断点表，`0003` 列表索引，`0004` 订单备注列 `orders.remark`，`0005` 汇率表 `fx_rates`，`0006` 成员表 `board_members`，`0007` 订单列表变动记录 `order_list_changes` 及 orders / order_items / order_packages / packages / events / fx_rates 上的触发器，`0008` 待办关联文档 `task_links`（跟着待办级联删除，进 JSON 备份），`0009` 手动指定的转运商 `package_forwarding`（跟着包裹级联删除，进 JSON 备份）；`0010` 图片 `media_images`（字节存 bytea，跟订单 / 商品行 / 包裹级联删除，JSON 备份里写 base64）；`0011` 订单积分 4 列 `orders.points_used / points_earned / points_status / pre_discount_amount`（v2.17.0，只加列）；`0012` 转运仓库 `forwarding_warehouses`（v2.18.0，编码唯一索引，进 JSON 备份）；`0013` `orders.system_eta`（v2.19.0，系统给的预计送达，只加列并回填没锁定的）；`0025` 发件人 / 链接域名（`source_records`）和站点判断来源 `orders.site_source`（v3，只加列；0014–0024 见 `migrate.ts` 里的说明）；之后每次改表在末尾追加新编号（如 `0004_xxx`），不得修改已执行条目。`tests/server/schemaDrift.test.ts` 校验 `schema.ts` 的表与列在迁移后都存在。
 
 ---
 
@@ -364,6 +365,7 @@ IMAP / 手动粘贴
   → match
        ├─ 键齐 → 建/更新 order + package
        ├─ 缺键但有运单 → review_items（可一键确认）
+       ├─ 亚马逊站点认不出且是新单 → review_items（unknown_site，选站后建单）
        └─ 非物流 / 模糊 → review 或忽略
   → 必要时生成 tasks（今日待办）
 ```

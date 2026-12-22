@@ -27,6 +27,8 @@ export const orders = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     platform: text("platform").notNull(),
+    /** 亚马逊站点怎么判断出来的（shared/domain/amazonSite.ts 的 SiteSource） */
+    siteSource: text("site_source"),
     accountKey: text("account_key"),
     orderNo: text("order_no"),
     mergeKey: text("merge_key"),
@@ -259,6 +261,8 @@ export const sourceRecords = pgTable(
     externalId: text("external_id").notNull(),
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
     subject: text("subject"),
+    sender: text("sender"),
+    linkHosts: text("link_hosts"),
     storageUri: text("storage_uri"),
     rawText: text("raw_text"),
     classification: text("classification"),

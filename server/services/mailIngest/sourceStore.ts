@@ -43,6 +43,10 @@ export async function upsertSourceRecord(
     receivedAt: Date;
     subject: string;
     rawText: string;
+    /** 发件人（亚马逊站点识别要用域名） */
+    sender?: string;
+    /** HTML 邮件里链接的域名 */
+    linkHosts?: string;
   },
 ) {
   // v2.20.0: one mail with a NUL byte used to fail the whole pull.
@@ -69,6 +73,8 @@ export async function upsertSourceRecord(
         externalId: input.externalId,
         receivedAt: input.receivedAt,
         subject: input.subject || null,
+        sender: stripNul(input.sender || "").slice(0, 300) || null,
+        linkHosts: stripNul(input.linkHosts || "") || null,
         // Keep enough of HTML emails for later readable extraction
         rawText: input.rawText.slice(0, 100_000),
         storageUri: `${input.source === "manual" ? "manual" : "imap"}://${input.source}/${input.externalId}`,

@@ -2,15 +2,28 @@ import { isPlausibleItemName } from "../lib/displayName.ts";
 import { parsePasteHeuristic } from "../lib/pasteParse.ts";
 import { normalizeTrackingNo } from "../lib/tracking.ts";
 import { UPS_USPS_CARRIER, findUspsImpb, isUspsImpb } from "./uspsImpb.ts";
+import {
+  detectAmazonSite,
+  findAmazonOrderNo,
+  looksAmazon,
+  mentionsSiteCurrency,
+  siteFromHosts,
+  type SiteSource,
+} from "../../shared/domain/amazonSite.ts";
+import { findTotalAmount } from "../../shared/domain/money.ts";
 
 export type MailExtractInput = {
   subject?: string | null;
   from?: string | null;
   bodyText?: string | null;
+  /** HTML 邮件里链接的域名（去标签后正文看不到），空格分隔 */
+  linkHosts?: string | null;
 };
 
 export type MailExtract = {
   platform?: string;
+  /** 亚马逊站点是怎么判断出来的 */
+  siteSource?: SiteSource;
   orderNo?: string;
   trackingNo?: string;
   carrier?: string;
@@ -22,7 +35,7 @@ export type MailExtract = {
   orderedAt?: string;
   eta?: string;
   engine: "merchant" | "heuristic" | "merged";
-  merchant?: "amazon_jp" | "amazon_us" | "buyship" | "generic";
+  merchant?: "amazon_jp" | "amazon_de" | "amazon_uk" | "amazon_us" | "amazon_unknown" | "buyship" | "generic";
   warnings: string[];
 };
 
@@ -30,25 +43,18 @@ type PartialExtract = Omit<MailExtract, "engine" | "warnings"> & {
   merchant?: MailExtract["merchant"];
 };
 
-const AMAZON_JP_ORDER = /\b((?:250|249|248)-[0-9]{7}-[0-9]{7})\b/;
-const AMAZON_US_ORDER = /\b(1[0-9]{2}-[0-9]{7}-[0-9]{7})\b/;
-/** Amazon EU / .de style order ids (e.g. 305-…). */
-const AMAZON_EU_ORDER = /\b(3[0-9]{2}-[0-9]{7}-[0-9]{7})\b/;
-const AMAZON_ANY_ORDER = /\b([0-9]{3}-[0-9]{7}-[0-9]{7})\b/;
 const TBA = /\b(TBA[0-9]{10,})\b/i;
 const ECMS = /\b(ESECMJ[0-9]+)\b/i;
 const UPS = /\b(1Z[0-9A-Z]{16})\b/i;
 
-function blob(input: MailExtractInput): {
-  subject: string;
-  from: string;
-  body: string;
-  full: string;
-} {
+type MailParts = { subject: string; from: string; linkHosts: string; body: string; full: string };
+
+function blob(input: MailExtractInput): MailParts {
   const subject = String(input.subject || "");
   const from = String(input.from || "");
   const body = String(input.bodyText || "").slice(0, 20_000);
-  return { subject, from, body, full: [subject, from, body].join("\n") };
+  const linkHosts = String(input.linkHosts || "");
+  return { subject, from, linkHosts, body, full: [subject, from, body].join("\n") };
 }
 
 const PRODUCT_CAPTURE = "{2,240}";
@@ -139,150 +145,96 @@ function quotedItem(subject: string, body: string): string | undefined {
   return best;
 }
 
-function extractAmazonJp(
-  input: ReturnType<typeof blob>,
-): PartialExtract | null {
-  const hasJpOrder = AMAZON_JP_ORDER.test(input.full);
-  const hasJpSignals =
-    /amazon\.co\.jp|アマゾン|亚马逊|注文番号|ご注文|発送|已发货|已订购|订单编号/i.test(
-      input.full,
-    );
-  if (!hasJpOrder && !hasJpSignals) return null;
-  if (
-    /amazon\.com/i.test(input.full) &&
-    AMAZON_US_ORDER.test(input.full) &&
-    !hasJpOrder
-  ) {
-    return null;
+/** 和亚马逊有关的订单 / 发货邮件（站点另行判断）。 */
+function isAmazonMail(input: MailParts): boolean {
+  const all = [input.from, input.linkHosts, input.full].join("\n");
+  const fromAmazon = /@[a-z0-9.-]*amazon\./i.test(input.from);
+  if (!fromAmazon && !findAmazonOrderNo(input.full)) {
+    // Buy&Ship 的通知里常带亚马逊字样和链接，发件人不是亚马逊就算转运通知。
+    if (/buyandship|Buy\s*&\s*Ship/i.test(all)) return false;
+    // 承运商通知会写「您在 Amazon 购买的…」，但链接没有一个指向亚马逊。
+    const hosts = [
+      ...String(input.linkHosts ?? "").split(/\s+/),
+      ...Array.from(input.full.matchAll(/https?:\/\/([a-z0-9.-]+)/gi), (m) => m[1]!),
+    ].filter(Boolean);
+    if (hosts.length && !hosts.some((h) => /amazon|amzn|^a\.co$/i.test(h))) return false;
   }
-
-  const orderNo =
-    input.full.match(
-      /注文番号[:：\s（(]*([0-9]{3}-[0-9]{7}-[0-9]{7})/,
-    )?.[1] ||
-    input.full.match(/订单编号[:：\s]*([0-9]{3}-[0-9]{7}-[0-9]{7})/)?.[1] ||
-    input.full.match(AMAZON_JP_ORDER)?.[1];
-
-  const trackingNo =
-    input.full.match(/追跡番号[:：\s]*([A-Z0-9-]+)/i)?.[1] ||
-    input.full.match(ECMS)?.[1] ||
-    input.full.match(/运单号[:：\s]*([A-Z0-9-]+)/i)?.[1];
-
-  const carrier =
-    input.full
-      .match(/(?:配送業者|承运商|Carrier)[:：\s]*([^\n，。]{2,20})/i)?.[1]
-      ?.trim() ||
-    (trackingNo && ECMS.test(trackingNo) ? "ECMS" : undefined);
-
-  let statusHint: string | undefined;
-  if (/已签收|配達完了|Delivered/i.test(input.full)) statusHint = "已签收";
-  else if (/已发货|発送|出荷|Shipped|配送途中|运输中/i.test(input.full))
-    statusHint = "运输中";
-  else if (/已订购|ご注文の確認|订单确认/i.test(input.full))
-    statusHint = "待发货";
-  else if (/已取消|canceled/i.test(input.full)) statusHint = "已取消";
-
-  const amountMatch = input.full.match(
-    /(?:合計|合计|Total)[:：\s]*JPY\s*([0-9]+(?:\.[0-9]+)?)/i,
-  );
-  const qtyMatch = input.full.match(/[×x]\s*([0-9]{1,3})/i);
-
-  return {
-    platform: "Amazon.co.jp",
-    orderNo: orderNo || undefined,
-    trackingNo: trackingNo ? normalizeTrackingNo(trackingNo) : undefined,
-    carrier,
-    itemName: quotedItem(input.subject, input.body),
-    quantity: qtyMatch ? Number(qtyMatch[1]) : undefined,
-    amount: amountMatch ? Number(amountMatch[1]) : undefined,
-    currency: amountMatch
-      ? "JPY"
-      : /JPY|円/.test(input.full)
-        ? "JPY"
-        : undefined,
-    statusHint,
-    merchant: "amazon_jp",
-  };
+  if (siteFromHosts(all) || /Ordered:|delivery attempted|Your Amazon/i.test(input.full)) return true;
+  const shipping = /amazon|shipped|order|delivery|dispatch|注文|発送|出荷|已发货|已订购|订单|订单编号|配送/i;
+  return looksAmazon(all) && shipping.test(input.full);
 }
 
-function extractAmazonUs(
-  input: ReturnType<typeof blob>,
-): PartialExtract | null {
-  const hit =
-    /amazon\.com|amazon\.de|Your Amazon\.com order|Ordered:|delivery attempted/i.test(
-      input.full,
-    ) ||
-    ((AMAZON_US_ORDER.test(input.full) || AMAZON_EU_ORDER.test(input.full)) &&
-      /amazon|shipped|order #|delivery attempted/i.test(input.full));
-  if (!hit) return null;
-  if (
-    AMAZON_JP_ORDER.test(input.full) &&
-    /amazon\.co\.jp|アマゾン|亚马逊/i.test(input.full)
-  ) {
-    return null;
-  }
+function extractAmazon(input: MailParts): PartialExtract | null {
+  if (!isAmazonMail(input)) return null;
+  const full = input.full;
 
   const orderNo =
-    input.full.match(/Order\s*#?\s*([0-9]{3}-[0-9]{7}-[0-9]{7})/i)?.[1] ||
-    input.full.match(
-      /Your Amazon\.com order\s+([0-9]{3}-[0-9]{7}-[0-9]{7})/i,
-    )?.[1] ||
-    input.full.match(AMAZON_US_ORDER)?.[1] ||
-    input.full.match(AMAZON_EU_ORDER)?.[1] ||
-    input.full.match(AMAZON_ANY_ORDER)?.[1];
+    full.match(/(?:注文番号|订单编号)[:：\s（(]*([0-9]{3}-[0-9]{7}-[0-9]{7})/)?.[1] ||
+    full.match(/Order\s*#?\s*:?\s*([0-9]{3}-[0-9]{7}-[0-9]{7})/i)?.[1] ||
+    findAmazonOrderNo(full);
 
-  const labeled = input.full.match(/Tracking[:：\s#]*([A-Z0-9-]+)/i)?.[1];
-  const impb = findUspsImpb(input.full)[0];
+  const site = detectAmazonSite({ from: input.from, linkHosts: input.linkHosts, text: full, orderNo });
+
+  const labeled =
+    full.match(/追跡番号[:：\s]*([A-Z0-9-]+)/i)?.[1] ||
+    full.match(/运单号[:：\s]*([A-Z0-9-]+)/i)?.[1] ||
+    full.match(/Tracking[:：\s#]*([A-Z0-9-]+)/i)?.[1];
+  const impb = findUspsImpb(full)[0];
   // 「Tracking number: 9300 1000 …」: the label catches a word or the first
   // group only; the whole USPS barcode number wins then.
   const labeledWeak = !labeled || !/\d/.test(labeled) || Boolean(impb && impb.startsWith(labeled));
   const trackingNo =
     (labeledWeak ? undefined : labeled) ||
-    input.full.match(UPS)?.[1] ||
+    full.match(ECMS)?.[1] ||
+    full.match(UPS)?.[1] ||
     impb ||
-    labeled ||
-    input.full.match(TBA)?.[1];
+    (labeled && /\d/.test(labeled) ? labeled : undefined) ||
+    full.match(TBA)?.[1];
 
   const carrier =
-    input.full
-      .match(/(?:via|Carrier)[:：\s]*([A-Za-z][A-Za-z0-9 &]{1,20})/i)?.[1]
-      ?.trim() ||
-    (trackingNo && UPS.test(trackingNo) ? "UPS" : trackingNo && isUspsImpb(trackingNo) ? UPS_USPS_CARRIER : undefined);
+    full.match(/(?:配送業者|承运商|Carrier|\bvia)[:：\s]*([A-Za-z\u4e00-\u9fff\u3040-\u30ff][^\n，。,.]{1,20})/i)?.[1]?.trim() ||
+    (trackingNo && ECMS.test(trackingNo)
+      ? "ECMS"
+      : trackingNo && UPS.test(trackingNo)
+        ? "UPS"
+        : trackingNo && isUspsImpb(trackingNo)
+          ? UPS_USPS_CARRIER
+          : undefined);
 
   let statusHint: string | undefined;
-  if (/Delivered/i.test(input.full)) statusHint = "已签收";
-  else if (/Shipped|has shipped|Ordered:/i.test(input.full))
-    statusHint = "运输中";
-  else if (/order confirmation|Your Amazon\.com order/i.test(input.full))
-    statusHint = "待发货";
-  else if (/canceled|cancelled/i.test(input.full)) statusHint = "已取消";
+  if (/已签收|配達完了|\bDelivered\b/i.test(full)) statusHint = "已签收";
+  else if (/已发货|発送|出荷|\bShipped\b|\bdispatched\b|Ordered:|配送途中|运输中/i.test(full)) statusHint = "运输中";
+  else if (/已订购|ご注文の確認|订单确认|order confirmation|Your Amazon\.[a-z.]+ order/i.test(full)) statusHint = "待发货";
+  else if (/已取消|cancell?ed/i.test(full)) statusHint = "已取消";
 
-  const amountMatch = input.full.match(
-    /(?:Total|合计)[:：\s]*USD\s*([0-9]+(?:\.[0-9]+)?)/i,
-  );
+  const money = findTotalAmount(full);
+  const currency = money?.currency ?? (site && mentionsSiteCurrency(full, site.site) ? site.currency : undefined);
+
+  const qty =
+    full.match(/(?:数量|Quantity|Qty|Menge|×)\s*[:：]?\s*([0-9]{1,3})\b/i) ||
+    full.match(/×\s*([0-9]{1,3})/);
 
   return {
-    platform: "Amazon.com",
+    // 站点判断不了就留空，交给核实队列，不猜。
+    platform: site?.platform,
+    siteSource: site?.source,
     orderNo: orderNo || undefined,
     trackingNo: trackingNo ? normalizeTrackingNo(trackingNo) : undefined,
     carrier,
     itemName:
       quotedItem(input.subject, input.body) ||
-      cleanCandidate(
-        input.subject.match(/Ordered:\s*[「"']?([^」"'\n]{2,240})/i)?.[1],
-      ) ||
-      cleanCandidate(
-        input.full.match(/Item[:：\s]*([^\n]{2,240})/i)?.[1],
-      ),
-    amount: amountMatch ? Number(amountMatch[1]) : undefined,
-    currency: amountMatch || /USD|\$/.test(input.full) ? "USD" : undefined,
+      cleanCandidate(input.subject.match(/Ordered:\s*[「"']?([^」"'\n]{2,240})/i)?.[1]) ||
+      cleanCandidate(full.match(/Item[:：\s]*([^\n]{2,240})/i)?.[1]),
+    quantity: qty ? Number(qty[1]) : undefined,
+    amount: money?.amount,
+    currency,
     statusHint,
-    merchant: "amazon_us",
+    merchant: site ? (`amazon_${site.site}` as const) : "amazon_unknown",
   };
 }
 
 function extractBuyShip(
-  input: ReturnType<typeof blob>,
+  input: MailParts,
 ): PartialExtract | null {
   const hasBuyShip =
     /Buy\s*&\s*Ship|BuyandShip|buyandship|集运|合箱|未申报货件|海外仓库|香港仓库|货件可进行集运|货件已到达/i.test(
@@ -350,8 +302,7 @@ export function extractMail(input: MailExtractInput): MailExtract {
   const parts = blob(input);
   const warnings: string[] = [];
 
-  const merchant =
-    extractAmazonJp(parts) || extractAmazonUs(parts) || extractBuyShip(parts);
+  const merchant = extractAmazon(parts) || extractBuyShip(parts);
   const heuristic = fromHeuristic(input);
 
   const bodyBullet = amazonBodyBulletProducts(parts.body)[0];
@@ -359,27 +310,6 @@ export function extractMail(input: MailExtractInput): MailExtract {
   if (!merchant) {
     if (!heuristic.orderNo && !heuristic.trackingNo) {
       warnings.push("未能抽出订单号或运单号");
-    }
-    if (
-      !heuristic.platform &&
-      heuristic.orderNo &&
-      AMAZON_JP_ORDER.test(heuristic.orderNo)
-    ) {
-      heuristic.platform = "Amazon.co.jp";
-    }
-    if (
-      !heuristic.platform &&
-      heuristic.orderNo &&
-      AMAZON_US_ORDER.test(heuristic.orderNo)
-    ) {
-      heuristic.platform = "Amazon.com";
-    }
-    if (
-      !heuristic.platform &&
-      heuristic.orderNo &&
-      AMAZON_EU_ORDER.test(heuristic.orderNo)
-    ) {
-      heuristic.platform = "Amazon.com";
     }
     if (
       !heuristic.platform &&
@@ -397,8 +327,12 @@ export function extractMail(input: MailExtractInput): MailExtract {
     };
   }
 
+  const isAmazon = merchant.merchant?.startsWith("amazon");
+  if (merchant.merchant === "amazon_unknown") warnings.push("亚马逊站点判断不了，请手动选");
   const merged: MailExtract = {
-    platform: prefer(merchant.platform, heuristic.platform),
+    // 亚马逊的站点只认四站识别的结果
+    platform: isAmazon ? merchant.platform : prefer(merchant.platform, heuristic.platform),
+    siteSource: merchant.siteSource,
     orderNo: prefer(merchant.orderNo, heuristic.orderNo),
     trackingNo: prefer(merchant.trackingNo, heuristic.trackingNo),
     carrier: prefer(merchant.carrier, heuristic.carrier),

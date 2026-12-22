@@ -5,6 +5,7 @@
  * 只认截图里真有的内容；购物平台没写出来时可以按订单号格式和币种「推断」，并明说是推断的。
  */
 import { collectOrderNos, collectTrackingNos, detectCurrency, detectPlatform } from "./pasteParse.ts";
+import { detectAmazonSite, isAmazonOrderNo } from "../../shared/domain/amazonSite.ts";
 import { normalizeTrackingNo } from "./tracking.ts";
 
 export type OcrBox = { x: number; y: number; w: number; h: number };
@@ -194,11 +195,9 @@ export function extractOcrFields(raw: OcrLine[]): OcrExtract {
   if (platform) {
     const l = lines.find((x) => detectPlatform(x.clean) === platform);
     fields.push(field("platform", platform, l));
-  } else if (orderNo && /^\d{3}-\d{7}-\d{7}$/.test(orderNo)) {
-    // 亚马逊的订单号格式；按币种 / 日文判断是哪个站
-    const jp = amount?.currency === "JPY" || /注文|円|税込/.test(text);
-    const us = amount?.currency === "USD";
-    const guess = jp ? "Amazon.co.jp" : us ? "Amazon.com" : null;
+  } else if (isAmazonOrderNo(orderNo)) {
+    // 亚马逊的订单号格式；按四站规则猜，猜不出就让用户选
+    const guess = detectAmazonSite({ text, orderNo, currency: amount?.currency })?.platform;
     if (guess) fields.push({ key: "platform", label: OCR_FIELD_LABELS.platform, value: guess, conf: "low", inferred: true });
   }
 
