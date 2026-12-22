@@ -6,6 +6,7 @@
  * 两页都传 full={false}：不画出库、补成本、利润汇总这些帮手用不了的东西。
  */
 import { lazy, type ComponentType } from "react";
+import { SalesImportButton } from "../components/SalesImportButton.tsx";
 
 export type HelperPageProps = {
   /** 底部的结果提示，和看板的 actions.notify 用法一样 */
@@ -27,7 +28,7 @@ function HelperStock({ onNotify }: HelperPageProps) {
 }
 
 function HelperSales({ onNotify }: HelperPageProps) {
-  return <SalesPage apiOnline notify={onNotify} full={false} />;
+  return <SalesPage importButton={<SalesImportButton />} apiOnline notify={onNotify} full={false} />;
 }
 
 export const HELPER_PAGES: HelperPage[] = [

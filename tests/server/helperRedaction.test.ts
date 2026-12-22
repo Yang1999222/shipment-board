@@ -69,6 +69,24 @@ const CASES: Record<string, (w: World) => Req[] | Promise<Req[]>> = {
     const body = { unitIds, channelId: w.channelId, price: "19002", platformFee: "12" };
     return [{ path: "/api/sales", body }, { path: "/api/sales", body, status: 409 }, { path: "/api/sales", body: { ...body, price: "-1" }, status: 400 }];
   },
+  "POST /api/sales/import/preview": async (w) => {
+    await w.unit("5113.24");
+    const rows = [{ row: 2, externalOrderNo: "900000000001", price: "9100", title: "DEMO" }];
+    return [
+      { path: "/api/sales/import/preview", body: { channelId: w.channelId, rows } },
+      { path: "/api/sales/import/preview", body: { channelId: ID, rows }, status: 400 },
+    ];
+  },
+  "POST /api/sales/import/commit": async (w) => {
+    const sold = await w.unit("5115.26");
+    await w.sell(sold);
+    const row = (no: string) => [{ row: 2, externalOrderNo: no, price: "9100", title: "DEMO" }];
+    const body = { channelId: w.channelId, returns: [] };
+    return [
+      { path: "/api/sales/import/commit", body: { ...body, rows: row("900000000002"), choices: { "900000000002": [await w.unit("5114.25")] } } },
+      { path: "/api/sales/import/commit", body: { ...body, rows: row("900000000003"), choices: { "900000000003": [sold] } }, status: 409 },
+    ];
+  },
   "GET /api/sales/:id": async (w) => [{ path: `/api/sales/${(await w.sell(await w.unit("5112.23"))).id}` }, { path: `/api/sales/${ID}`, status: 404 }],
   "PATCH /api/sales/:id": async (w) => {
     const s = await w.sell(await w.unit("5106.16"));
