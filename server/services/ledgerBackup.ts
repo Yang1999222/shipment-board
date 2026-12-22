@@ -2,7 +2,8 @@
  * Consistency export / import of the formal ledger (orders, packages, events…).
  * Used for restore drills independent of copying the raw PGlite directory.
  */
-import { eq, gte, or } from "drizzle-orm";
+import { eq, getTableColumns, gte, or } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -33,7 +34,36 @@ import {
   productPresets,
   mediaImages,
   deletedShipments,
+  aiSummaries,
+  brands,
+  listings,
+  marketPrices,
+  saleLines,
+  sales,
+  salesChannels,
+  salesImportBatches,
+  stockMoves,
+  stockSettings,
+  stockUnits,
 } from "../db/schema.ts";
+
+/** v3.1 进销存（迁移 0028）的表，按插回去的顺序（被引用的在前）。旧备份没有 `stock` 这一节。 */
+const STOCK_TABLES = {
+  stockSettings,
+  brands,
+  salesChannels,
+  listings,
+  stockUnits,
+  stockMoves,
+  salesImportBatches,
+  sales,
+  saleLines,
+  marketPrices,
+  aiSummaries,
+} as const satisfies Record<string, PgTable>;
+type StockTables = typeof STOCK_TABLES;
+type StockPayload = { [K in keyof StockTables]?: StockTables[K]["$inferSelect"][] };
+const INSERT_CHUNK = 500;
 
 export const LEDGER_BACKUP_VERSION = 1 as const;
 
@@ -73,6 +103,8 @@ export type LedgerBackupPayload = {
   consolidationPackages: (typeof consolidationPackages.$inferSelect)[];
   /** v3 费用；旧备份没有 */
   costEntries?: (typeof costEntries.$inferSelect)[];
+  /** v3.1 进销存；旧备份没有 */
+  stock?: StockPayload;
   notionMirrors: (typeof notionMirrors.$inferSelect)[];
   notionImportRows: (typeof notionImportRows.$inferSelect)[];
   syncRuns: (typeof syncRuns.$inferSelect)[];
@@ -82,6 +114,23 @@ export type LedgerBackupPayload = {
 type BackupImage = Omit<typeof mediaImages.$inferSelect, "data" | "thumb"> & { data: string; thumb: string | null };
 
 const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
+
+async function exportStock(db: AppDb): Promise<StockPayload> {
+  const out: Record<string, unknown[]> = {};
+  for (const [key, table] of Object.entries(STOCK_TABLES)) out[key] = await db.select().from(table as PgTable);
+  return out as StockPayload;
+}
+
+async function importStock(db: AppDb, stock: StockPayload) {
+  // 新库自带的设置和渠道（闲鱼、淘宝、京东）换成备份里的，编号要对得上
+  if (stock.stockSettings?.length) await db.delete(stockSettings);
+  if (stock.salesChannels?.length) await db.delete(salesChannels);
+  for (const [key, table] of Object.entries(STOCK_TABLES) as [keyof StockTables, PgTable][]) {
+    const times = Object.entries(getTableColumns(table)).filter(([, c]) => c.getSQLType().startsWith("timestamp")).map(([k]) => k);
+    const rows = ((stock[key] ?? []) as Record<string, unknown>[]).map((row) => ({ ...row, ...Object.fromEntries(times.map((k) => [k, asDate(row[k])])) }));
+    for (let i = 0; i < rows.length; i += INSERT_CHUNK) await db.insert(table).values(rows.slice(i, i + INSERT_CHUNK) as never);
+  }
+}
 
 export async function exportLedgerBackup(
   db: AppDb,
@@ -145,6 +194,7 @@ export async function exportLedgerBackup(
     db.select().from(syncRuns),
     db.select().from(auditLogs),
   ]);
+  const stock = await exportStock(db);
 
   return {
     version: LEDGER_BACKUP_VERSION,
@@ -173,6 +223,7 @@ export async function exportLedgerBackup(
     consolidations: consolidationRows,
     consolidationPackages: consolidationLinkRows,
     costEntries: costRows,
+    stock,
     notionMirrors: mirrorRows,
     notionImportRows: importRows,
     syncRuns: runRows,
@@ -267,6 +318,7 @@ export async function importLedgerBackup(
       })),
     );
   }
+  if (payload.stock) await importStock(db, payload.stock);
   if (payload.sourceRecords.length) {
     await db.insert(sourceRecords).values(
       payload.sourceRecords.map((row) => ({
