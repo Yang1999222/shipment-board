@@ -37,7 +37,7 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
-| 安全审计加固（v3.0.1） | 维护 | 2026-12-22 | CHANGELOG #147 · 分支 `fix/security-hardening-3`（取代 PR #4）· 标签 `v3.0.1` · Release。@@VERIFY@@ |
+| 安全审计加固（v3.0.1） | 维护 | 2026-12-22 | CHANGELOG #147 · 分支 `fix/security-hardening-3`（取代 PR #4）· 标签 `v3.0.1` · Release。Linux 全量 269 文件 1447 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过，`npm audit` 0 个漏洞；Windows 专项测试和发布冒烟（升级、升级前备份、回退）全部通过 |
 | 项目搬到 shipment-board（同步到 v2.67.0） | 维护 | 2026-12-22 | 用户 2026-12-22 决定：以后在 shipment-board 开发和发版，旧仓库 shipment-status 改成私有、只留存档。PR #5 · 合并 `84fc7b8` · 标签 `v2.67.0` · Release；`v3` 接在后面（`118dae1`）。Linux 全量 1341 条、Windows 专项 47 条 + 发布冒烟通过；本机文件夹的 `origin` 已换过来，检查更新正常 |
 | **第一阶段正式版 v3.0.0** | v3 P1 | 2026-12-22 | CHANGELOG #146 · 分支 `release/v3.0.0` → `main` · 标签 `v3.0.0` · Release。Linux 全量 1394 条、Windows 专项和发布冒烟、升级回退演练通过 |
 | 真合箱、补税记账、运单号规则合成一份；脱敏邮件样本、异地加密备份、撤下 Notion（v3.0.0-alpha.6） | v3 P1 | 2026-12-22 | CHANGELOG #144、#145 · PR #9 · 合并 `d1f2fa8` · 分支 `feature/v3-consolidation` → `v3`。Linux 全量、Windows 专项和发布冒烟、真实备份副本上的升级 / 只退代码 / 完整回退都通过（细节见 CHANGELOG #144） |

@@ -29,7 +29,9 @@
 **升级**：不改表。新的可选配置：`MAIL_ALLOW_PRIVATE_HOST=1`（邮箱服务器在内网时要设）、`MAIL_TRUSTED_SENDERS`、`API_TRUSTED_CIDRS`、`TRACK_WEBHOOK_SECRET`、`UPDATE_VERIFY_TAG`。**回到上个版本要注意**：v3.0.0 及以前读不懂加密后的备份密码，设过备份密码的话，回退后要重新设置，否则之后的备份不加密。
 
 **验证**
-- @@VERIFY@@
+- Linux 全量 269 文件 1447 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过，`npm audit` 0 个漏洞；Windows 专项测试和发布冒烟（升级、升级前备份、回退）全部通过（GitHub Actions 手动触发；流程里补了 `git checkout --detach`，否则停在分支上不能测升级）。
+- 真实备份的临时副本演练 v3.0.0 → v3.0.1 → 只退代码：39 张表里只有审计记录增加，其余内容不变。
+- PR #4 自带的测试改了 3 处：毫秒级计时放宽、控制台输出的截取方式、远端列的预期；新增异地备份设置保留、fake-ip、邮件正文保留、邮件样本权限的测试
 
 ## v3.0.0 · 2026-12-22 · 分支 `v3` → `main`
 
