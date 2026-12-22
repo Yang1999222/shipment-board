@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzip, gzipSync } from "node:zlib";
 import { readJsonBody } from "../requestGuard.ts";
 import type { PreparedJson } from "./readCache.ts";
+import { jsonForRole, jsonTextForRole } from "./roleView.ts";
 
 export type Json =
   | Record<string, unknown>
@@ -41,12 +42,16 @@ export function isResponding(res: ServerResponse): boolean {
 export function send(res: ServerResponse, status: number, body: unknown) {
   // 已经回应过（或正在压缩）：不再回第二次（比如处理函数回应后又抛错）。
   if (responding.has(res) || res.writableEnded) return;
-  sendJsonText(res, status, JSON.stringify(body));
+  sendText(res, status, jsonForRole(body));
 }
 
 /** 和 send 一样，只是 JSON 已经拼好了（比如 stringifyInSlices 分段拼的）。 */
 export function sendJsonText(res: ServerResponse, status: number, json: string) {
   if (responding.has(res) || res.writableEnded) return;
+  sendText(res, status, jsonTextForRole(json));
+}
+
+function sendText(res: ServerResponse, status: number, json: string) {
   // The full order list is ~1.3 KB per order (2.6 MB at 2000 orders);
   // gzip cuts that to roughly a tenth on the wire.
   if (json.length >= GZIP_MIN_BYTES && acceptsGzip(res)) {
