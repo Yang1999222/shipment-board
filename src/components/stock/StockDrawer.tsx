@@ -4,6 +4,7 @@ import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
 import { checkUnits, fetchUnit, receivePackages, restoreUnits, unitKey, unlistUnits } from "../../lib/stockApi.ts";
+import { BrandPicker } from "../BrandPicker.tsx";
 import type { TradeActions } from "./useTrade.tsx";
 import { DateTag, Drawer, Profit, StatusChip, Thumb, yuan } from "./parts.tsx";
 
@@ -40,7 +41,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
         <Thumb src={u.thumb} name={u.name} />
         <dl className="trade-facts">
           <div><dt>第几件</dt><dd>{u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "只有一件"}</dd></div>
-          <div><dt>品牌</dt><dd>{u.brand?.name ?? "没认出来"}</dd></div>
+          <div><dt>品牌</dt><dd>{trade.full ? <BrandPicker unitIds={[u.id]} brand={u.brand} onSaved={trade.changed} /> : (u.brand?.name ?? "没认出来")}</dd></div>
           <div><dt>分类</dt><dd>{u.category ? [u.category.parentName, u.category.name].filter(Boolean).join(" › ") : "没分类"}</dd></div>
           <div><dt>商家编码</dt><dd>{u.sku ? <code>{u.sku}</code> : "上架时生成"}</dd></div>
           <div><dt>挂牌价</dt><dd>{yuan(u.listPrice)}{u.listedDays != null ? `，上架 ${u.listedDays} 天` : ""}</dd></div>

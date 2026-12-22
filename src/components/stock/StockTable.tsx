@@ -1,3 +1,4 @@
+import { categoryBrandPath } from "../../../shared/domain/brand.ts";
 import type { MouseEvent } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
@@ -74,7 +75,7 @@ function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll
                     <Thumb src={u.thumb} name={u.name} />
                     <span>
                       <strong title={u.name}>{u.name}</strong>
-                      <small>{[u.platform, u.brand?.name, u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "", u.sku].filter(Boolean).join(" · ")}</small>
+                      <small>{[u.platform, kindOf(u), u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "", u.sku].filter(Boolean).join(" · ")}</small>
                     </span>
                   </button>
                 </td>
@@ -99,6 +100,9 @@ function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll
   );
 }
 
+/** 分类 › 品牌（分类只写最细的一级，完整的在详情里） */
+const kindOf = (u: StockUnitView) => categoryBrandPath(u.category && { name: u.category.name, parentName: null }, u.brand);
+
 function Cards({ units, caption, onOpen, onStep, selected, onToggle }: StockTableProps) {
   return (
     <ul className="trade-cards" aria-label={caption}>
@@ -112,7 +116,7 @@ function Cards({ units, caption, onOpen, onStep, selected, onToggle }: StockTabl
               <Thumb src={u.thumb} name={u.name} />
               <span>
                 <strong>{u.name}</strong>
-                <small>{[u.platform, u.brand?.name, u.of > 1 ? `${u.seq}/${u.of}` : "", ROUTE_LABEL[u.route]].filter(Boolean).join(" · ")}</small>
+                <small>{[u.platform, kindOf(u), u.of > 1 ? `${u.seq}/${u.of}` : "", ROUTE_LABEL[u.route]].filter(Boolean).join(" · ")}</small>
                 <StatusChip unit={u} />
                 <span className="trade-card-line">
                   {u.dates.map((d) => <DateTag key={d.kind} date={d} label />)}

@@ -31,6 +31,7 @@ import { aiRoutes } from "./ai.ts";
 import { stockRoutes } from "./stock.ts";
 import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
+import { brandRoutes } from "./brands.ts";
 
 /**
  * Every API route. Patterns are disjoint per method, so order only matters
@@ -69,4 +70,5 @@ export const ROUTES: readonly Route[] = [
   ...stockRoutes,
   ...salesChannelRoutes,
   ...salesImportRoutes,
+  ...brandRoutes,
 ];

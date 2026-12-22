@@ -7,6 +7,7 @@ import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
 } from "../../../shared/contracts/stock.ts";
+import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
@@ -54,6 +55,8 @@ export async function loadStock(db: AppDb): Promise<StockData> {
 
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const orNull = (d: Date | null) => (d ? shanghaiDay(d) : null);
+
+const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
 
 async function build(db: AppDb, day: string): Promise<StockData> {
   const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inboundRows, fwd, stats] = await Promise.all([
@@ -125,7 +128,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     const saleState = u.saleState as SaleState;
     const route = (u.packageId && routes[u.packageId]?.route) || "direct";
     const f = u.packageId ? fwd.get(u.packageId) : undefined;
-    const limit = brand?.unsoldDays ?? cat?.unsoldDays ?? parent?.unsoldDays ?? globalUnsold;
+    const limit = unsoldDaysFor({ brand: brand?.unsoldDays, category: cat?.unsoldDays, parent: parent?.unsoldDays, global: globalUnsold });
     const listedDays = saleState === "listed" && u.listedAt ? dayDiff(shanghaiDay(u.listedAt), day) : null;
     const sale = saleOf.get(activeSale.get(u.id) ?? "");
     const item = toCents(u.itemCostCny);
@@ -161,7 +164,6 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     };
   });
   units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq));
-  const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
   const facets = { sites: [...new Set(units.map((u) => u.platform))].filter(Boolean).sort(), brands: uniq(units.map((u) => u.brand)), categories: uniq(units.map((u) => u.category)) };
   return { day, facets, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, lastEvent, unsoldDays: globalUnsold };
 }
@@ -231,7 +233,9 @@ export function queryStock(data: StockData, q: StockQuery): StockPage {
   else if (q.sort === "listed") list.sort((a, b) => (b.listedDays ?? -1) - (a.listedDays ?? -1));
   const size = Math.min(200, Math.max(1, Math.floor(q.size ?? 50) || 50));
   const page = Math.min(Math.max(1, Math.ceil(list.length / size)), Math.max(1, Math.floor(q.page ?? 1) || 1));
-  return { ok: true, units: list.slice((page - 1) * size, page * size), total: list.length, page, size, counts, facets: data.facets, ...capitalOf(base) };
+  // 分类 › 品牌：选了分类，品牌只列这个分类里有的
+  const facets = q.category ? { ...data.facets, brands: uniq(data.units.filter((u) => (q.category === "none" ? !u.category : u.category?.id === q.category)).map((u) => u.brand)) } : data.facets;
+  return { ok: true, units: list.slice((page - 1) * size, page * size), total: list.length, page, size, counts, facets, ...capitalOf(base) };
 }
 
 export function saleViewOf(data: StockData, s: SaleRow): SaleView {
