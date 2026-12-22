@@ -40,7 +40,7 @@ export async function getDb(opts?: {
     singleton = { db, client, dataDir };
     return db;
   } catch (err) {
-    releaseDataDirLock(dataDir, { force: true });
+    releaseDataDirLock(dataDir);
     throw err;
   }
 }
@@ -56,7 +56,7 @@ export async function closeDb(): Promise<void> {
   await client.close();
   singleton = null;
   try {
-    releaseDataDirLock(dataDir, { force: true });
+    releaseDataDirLock(dataDir); // 只放自己的：不能把别的看板的锁删了
   } catch {
     // ignore unlock races on shutdown
   }

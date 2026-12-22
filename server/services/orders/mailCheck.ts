@@ -14,8 +14,8 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orders, sourceRecords } from "../../db/schema.ts";
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { currentActor } from "../../identity.ts";
-import { asFieldLocks } from "../orders/writes.ts";
-import { fail, type Done, type StockFail } from "./actions.ts";
+import { fail, type Done, type StockFail } from "../actionResult.ts";
+import { asFieldLocks } from "./writes.ts";
 
 const KEEP = "order.mail_keep";
 type Read = { confirmed: boolean; items: MailLine[]; amount: number | null; currency: string | null };

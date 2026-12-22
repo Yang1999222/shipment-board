@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -40,8 +41,12 @@ const here = dirname(fileURLToPath(import.meta.url));
  * （连 /api/health）卡约 4 s。现在 PGlite 只导出不压缩的 tar，再按块流过 Node 的
  * zlib（压缩在线程池里做）；也不再整块 `arrayBuffer()`（137 MB 要同步拷 1 s）。
  * 剩下卡的只有 PGlite 自己拼 tar 那一段（约 0.6–2 s，绕不开）。
+ *
+ * 先 CHECKPOINT 再导出：备份里就带着一个刚落盘的完整状态，不用靠前面的日志补；
+ * 日志有损坏时（两个看板同时写过），不落盘的备份会打不开。
  */
 export async function snapshotGzip(client: PGlite): Promise<Buffer> {
+  await client.query("CHECKPOINT");
   const tar = await client.dumpDataDir("none");
   const chunks: Buffer[] = [];
   await pipeline(
@@ -63,6 +68,28 @@ export function backupPassword(): string | null {
 
 export function backupPasswordFromEnv(): boolean {
   return Boolean(String(process.env.BACKUP_PASSWORD || "").trim());
+}
+
+const CHECK_SCRIPT = join(here, "../../scripts/check-backup.mjs");
+const CHECK_TIMEOUT_MS = 120_000;
+
+/**
+ * 试着打开刚写好的备份，单独一个进程做。返回打不开的原因，能打开是 null。
+ * 检查本身没跑成（超时、起不了进程）只记日志，不算备份失败。
+ */
+export function checkBackupFile(file: string, password: string | null): Promise<string | null> {
+  return new Promise((done) => {
+    const env = { ...process.env, BACKUP_PASSWORD: password ?? "" };
+    execFile(process.execPath, ["--no-warnings", CHECK_SCRIPT, file], { env, timeout: CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: 1 << 20 }, (err, stdout) => {
+      try {
+        const last = JSON.parse(String(stdout).trim().split("\n").at(-1)!) as { ok: boolean; message?: string };
+        done(last.ok ? null : last.message || "打不开");
+      } catch {
+        console.warn("[backup] 没能检查这份备份：", err ? err.message.split("\n")[0] : "没有结果");
+        done(null);
+      }
+    });
+  });
 }
 
 export type BackupFile = { name: string; bytes: number; at: string };
@@ -140,9 +167,15 @@ export function runBackup(
       const data = password ? encryptBackup(plain, password) : plain;
       const name = `pglite-${label ? `${label}-` : ""}${new Date().toISOString().replace(/[:.]/g, "-")}.tar.gz${password ? ENC_SUFFIX : ""}`;
       // write then rename: a crash mid-write never leaves a file that looks complete
-      const tmp = join(dir, `.${name}.tmp`);
+      const tmp = join(dir, `.tmp-${name}`);
       const finalPath = join(dir, name);
       await writeFile(tmp, data, { mode: 0o600 });
+      // 打不开的备份等于没有备份：当场试一次，不行就不留，也不删旧的
+      const broken = await checkBackupFile(tmp, password);
+      if (broken) {
+        rmSync(tmp, { force: true });
+        return { ok: false, message: `刚做的备份打不开，没有保留（${broken}）` };
+      }
       renameSync(tmp, finalPath);
       try {
         chmodSync(finalPath, 0o600);
@@ -200,6 +233,11 @@ export function backupSchedule(): BackupSchedule {
   return { ...schedule, dir: backupDir(), keep: backupKeep() };
 }
 
+/** 要在主界面说的事：自动备份上次没成功。成功了就没有。 */
+export function autoBackupProblem(): string | null {
+  return schedule.lastError ? `自动备份没成功：${schedule.lastError.replace(/[。.]+$/, "")}。` : null;
+}
+
 /** 有人用过之后安静多久才备份。 */
 export const BACKUP_IDLE_MS = 3 * 60_000;
 /** 最多为了等安静推迟多久，过了照样备份（备份不能一直不做）。 */
@@ -246,7 +284,8 @@ export function startBackupScheduler(client: PGlite) {
     dueAt = 0;
     const newest = listBackups()[0];
     const lastMs = newest ? Date.parse(newest.at) : 0;
-    const delay = Math.min(Math.max(lastMs + everyMs - Date.now(), 60_000), everyMs);
+    // 上次没成的半小时后再试，不要一分钟一次地重复
+    const delay = Math.min(Math.max(lastMs + everyMs - Date.now(), schedule.lastError ? 30 * 60_000 : 60_000), everyMs);
     schedule = {
       ...schedule,
       enabled: true,
