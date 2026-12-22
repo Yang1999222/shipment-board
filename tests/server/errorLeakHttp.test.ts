@@ -21,7 +21,7 @@ describe("API error bodies and remark validation over HTTP", () => {
   }
 
   beforeAll(async () => {
-    server = await startTestServer({ name: "errleak", portBase: 43300 });
+    server = await startTestServer({ name: "errleak" });
     base = server.base;
     const created = await call("POST", "/api/orders", { platform: "本地录入", notes: "错误测试" });
     if (created.status !== 201) throw new Error(`setup failed: ${created.status} ${created.text}`);

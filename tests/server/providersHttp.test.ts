@@ -35,7 +35,7 @@ describe("provider settings API over HTTP", () => {
     for (const k of ["TRACKINGMORE_API_KEY", "AFTERSHIP_API_KEY", "SHIP24_API_KEY", "KUAIDI100_KEY", "KDNIAO_API_KEY", "SF_CHECK_WORD"]) {
       env[k] = undefined;
     }
-    server = await startTestServer({ name: "prov-http", portBase: 43400, env });
+    server = await startTestServer({ name: "prov-http", env });
     base = server.base;
     settingsFile = join(server.home, "provider-settings.json");
   }, 90_000);

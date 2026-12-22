@@ -25,7 +25,7 @@ describe("关于与诊断 / 日志 over HTTP", () => {
   let port = 0;
 
   beforeAll(async () => {
-    server = await startTestServer({ name: "about-http", portBase: 43600, env: { TRACK_PROVIDER: "mock" } });
+    server = await startTestServer({ name: "about-http", env: { TRACK_PROVIDER: "mock" } });
     dir = server.home;
     base = server.base;
     port = Number(new URL(base).port);

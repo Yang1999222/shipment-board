@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectRoot, spawnTestServer, startTestServer, stopProcessTree, testServerEnv } from "./helpers/testServer.ts";
+import { freePort, projectRoot, spawnTestServer, startTestServer, stopProcessTree, testServerEnv } from "./helpers/testServer.ts";
 
 async function healthy(base: string): Promise<boolean> {
   try {
@@ -31,7 +31,7 @@ const post = (base: string, path: string) =>
 
 describe("关闭看板 over HTTP", () => {
   it("is refused when nobody started it through the launcher", async () => {
-    const server = await startTestServer({ name: "stop-plain", portBase: 43700, env: { TRACK_PROVIDER: "mock" } });
+    const server = await startTestServer({ name: "stop-plain", env: { TRACK_PROVIDER: "mock" } });
     try {
       const r = await post(server.base, "/api/shutdown");
       expect(r.status).toBe(409);
@@ -46,7 +46,7 @@ describe("关闭看板 over HTTP", () => {
 
   it("stops a supervised board with exit code 0", async () => {
     const home = mkdtempSync(join(tmpdir(), "wuliu-stop-sup-"));
-    const port = 43780 + Math.floor(Math.random() * 40);
+    const port = await freePort();
     const base = `http://127.0.0.1:${port}`;
     const child = spawnTestServer(testServerEnv(home, port, { BOARD_SUPERVISED: "1", BOARD_BACKGROUND: "1", TRACK_PROVIDER: "mock" }));
     const exited = new Promise<number | null>((r) => child.once("exit", (code) => r(code)));
@@ -65,9 +65,10 @@ describe("关闭看板 over HTTP", () => {
   }, 90_000);
 });
 
+const launcherPort = await freePort();
 describe("launch.mjs --background", () => {
   const home = mkdtempSync(join(tmpdir(), "wuliu-bg-"));
-  const port = 43820 + Math.floor(Math.random() * 40);
+  const port = launcherPort;
   const base = `http://127.0.0.1:${port}`;
   const log = join(home, "launcher.log");
 

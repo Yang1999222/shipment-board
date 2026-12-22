@@ -13,8 +13,7 @@ describe("T14 board auth over HTTP", () => {
   beforeAll(async () => {
     server = await startTestServer({
       name: "t14",
-      portBase: 43210,
-      timeoutMs: 25_000,
+      
       env: {
         BOARD_API_TOKEN: TOKEN,
         TRACK_WEBHOOK_TOKEN: HOOK,
@@ -30,7 +29,7 @@ describe("T14 board auth over HTTP", () => {
       },
     });
     base = server.base;
-  }, 30_000);
+  });
 
   afterAll(async () => {
     await server?.stop();
@@ -151,7 +150,7 @@ describe("T14 board auth over HTTP", () => {
       user: { kind: "admin", name: "管理员", role: "admin" },
     });
     const settings = (await (await fetch(`${base}/api/settings`, { headers: { cookie } })).json()) as { access: unknown };
-    expect(settings.access).toEqual({ authRequired: true, lan: false, urls: [], weakPassword: false });
+    expect(settings.access).toEqual({ authRequired: true, lan: false, urls: [], weakPassword: false, remote: { port: expect.any(Number), anyHost: false, hosts: [], lastVisit: null } });
 
     // A changed cookie is a login_required 401, like no cookie at all.
     const tampered = cookie.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
