@@ -176,7 +176,7 @@ export function BackupSettings() {
           </ul>
           <p className="field-hint">
             代码也要回到上个版本时：关掉看板，双击项目文件夹里的 <b>回到上个版本.bat</b>（或 <code>npm run rollback</code>），
-            会把代码和数据一起回到升级前。升级用 <b>升级看板.bat</b>（<code>npm run upgrade</code>）。
+            窗口里可以选只退代码（数据不变），或者代码和数据一起回到升级前。升级用 <b>升级看板.bat</b>（<code>npm run upgrade</code>）。
           </p>
         </div>
       ) : null}

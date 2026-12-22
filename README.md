@@ -420,7 +420,7 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 
 ## 版本与日志
 
-- 升级 / 回退：`npm run upgrade`（`--check` 只看有没有新版本）· `npm run rollback`（`--to 1.1.0`、`--code-only`）。都要求看板已关闭、没有改过的文件、在 `main` 或某个正式版本上。
+- 升级 / 回退：`npm run upgrade`（`--check` 只看有没有新版本）· `npm run rollback`（会问只退代码还是连数据一起退；`--to 1.1.0`、`--code-only`、`--with-data`）。都要求看板已关闭、没有改过的文件、在 `main` 或某个正式版本上。
 - 升级前备份、恢复前备份放在 `<备份文件夹>/safety/`（保留 10 份）；数据文件夹里的 `data-version.json` 记着这份数据上次由哪个版本使用。
 
 - 版本号在 `package.json`，语义化版本：修问题升第三位，加功能升第二位，数据不兼容才升第一位；合进 `main` 时打 `v<版本>` 标签，`docs/CHANGELOG.md` 的标题写同样的版本号。设置页「关于与诊断」显示当前版本和构建号。
