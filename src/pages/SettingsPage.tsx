@@ -15,6 +15,7 @@ import { TrashSettings } from "../components/TrashSettings.tsx";
 import { TagSettings } from "../components/TagSettings.tsx";
 import { AiModelSettings } from "../components/AiModelSettings.tsx";
 import { AiLogSettings } from "../components/AiLogSettings.tsx";
+import { SalesChannelsSettings } from "../components/SalesChannelsSettings.tsx";
 import { PAGE_VERSION } from "../lib/aboutApi.ts";
 import { pollLabel, type BoardSettings, fetchSettings } from "../lib/settingsApi.ts";
 import { takeSettingsSection } from "../lib/settingsNav.ts";
@@ -33,7 +34,8 @@ type SettingsSectionId =
   | "update"
   | "about"
   | "ai"
-  | "ailog";
+  | "ailog"
+  | "channels";
 
 const SETTINGS_DIR: {
   id: SettingsSectionId;
@@ -161,6 +163,13 @@ const SETTINGS_DIR: {
     title: "AI 操作日志",
     blurb: () => "AI 每次调用的摘要、模型、用量和费用，保存 90 天，不存对话原文。",
     cta: () => "查看日志",
+  },
+  {
+    id: "channels",
+    index: 13,
+    title: "销售渠道",
+    blurb: () => "闲鱼、淘宝、京东等卖货的渠道：手续费率、有没有商家编码、导入表格的列对应。",
+    cta: () => "管理渠道",
   },
 ];
 
@@ -349,6 +358,7 @@ export function SettingsPage({
                       />
                     ) : null}
                     {item.id === "ailog" ? <AiLogSettings /> : null}
+                    {item.id === "channels" ? <SalesChannelsSettings /> : null}
                     {item.id === "tags" ? (
                       <>
                         <h4 className="catset-section-h">货物分类（是什么）</h4>
