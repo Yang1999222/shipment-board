@@ -8,6 +8,8 @@ export type ApiTask = {
   title: string;
   objectType: string | null;
   objectId: string | null;
+  /** v3.1 手动选的类别；空的按挂的对象判断 */
+  kind?: "work" | "goods" | null;
   dueAt: string | null;
   status: string;
   source: string;
@@ -79,6 +81,7 @@ export async function createTask(input: {
   objectId?: string;
   /** v2.10.0「关联单号」：服务端按单号找包裹，找不到返回 400 */
   trackingNo?: string;
+  kind?: "work" | "goods";
 }): Promise<{ ok: boolean; task?: ApiTask; message?: string }> {
   const res = await boardFetch("/api/tasks", {
     method: "POST",
@@ -90,6 +93,7 @@ export async function createTask(input: {
       objectType: input.objectType,
       objectId: input.objectId,
       trackingNo: input.trackingNo || undefined,
+      kind: input.kind,
       source: "manual",
     }),
   });
@@ -102,6 +106,11 @@ export async function createTask(input: {
 
 export async function completeTask(id: string) {
   const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" });
+  return (await res.json()) as { ok: boolean; message?: string };
+}
+
+export async function setTaskKind(id: string, kind: "work" | "goods") {
+  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/kind`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) });
   return (await res.json()) as { ok: boolean; message?: string };
 }
 
