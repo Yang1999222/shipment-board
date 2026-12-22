@@ -1,0 +1,35 @@
+/** 后来发生的费用（转运费、补税…）：页面和服务端共用的名称和校验（v3 R1.4 / R1.5）。 */
+
+export type CostKind = "forwarding_fee" | "import_tax" | "other";
+export type CostScope = "consolidation" | "package";
+
+export const COST_KIND_LABEL: Record<CostKind, string> = {
+  forwarding_fee: "转运费",
+  import_tax: "进口税",
+  other: "其他费用",
+};
+
+export function isCostKind(v: unknown): v is CostKind {
+  return typeof v === "string" && Object.hasOwn(COST_KIND_LABEL, v);
+}
+
+/** 金额：去掉千分位和空格，要大于 0，最多 4 位小数。不合规返回说明。 */
+export function parseCostAmount(raw: unknown): { value: string } | { error: string } {
+  const s = String(raw ?? "").replace(/[,\s]/g, "");
+  if (!s) return { error: "请填写金额" };
+  if (!/^\d{1,12}(\.\d{1,4})?$/.test(s) || Number(s) <= 0) return { error: "金额要是大于 0 的数字，最多 4 位小数" };
+  return { value: s };
+}
+
+export type CostView = {
+  id: string;
+  kind: CostKind;
+  scopeType: CostScope;
+  scopeId: string;
+  amount: string;
+  currency: string;
+  /** 折合人民币；没有那天的汇率时为 null */
+  cny: string | null;
+  paidDay: string;
+  note: string | null;
+};

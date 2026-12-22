@@ -4,6 +4,7 @@ import { copyText } from "../lib/aboutApi.ts";
 import { mailPullSummary, mailStateKey, pullMail } from "../lib/mailApi.ts";
 import { saveMailAuto, type BoardSettings } from "../lib/settingsApi.ts";
 import { intakeExamples } from "../lib/dataIntake.ts";
+import { MailSampleCard } from "./MailSampleCard.tsx";
 import { MailSettingsCard } from "./MailSettingsCard.tsx";
 
 /**
@@ -173,6 +174,8 @@ export function DataIntake({
       <MailSettingsCard onChanged={onMailChanged} />
 
       <p className="field-hint">认得出的直接建单或更新，拿不准的进「核实队列」等你确认；同一封内容只收一次。</p>
+
+      <MailSampleCard />
 
       <details className="data-intake-dev">
         <summary>脚本推送的接口说明</summary>

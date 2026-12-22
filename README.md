@@ -1,6 +1,6 @@
 # 物流进度
 
-个人跨境购物 / 转运进度看板。主看板读**服务端正式台账**（PGlite / Postgres）；Notion 为可选镜像与导入工具；看板只读写服务端；以前存在浏览器 `localStorage` 里的本机草稿是只读存档，在「录入与运维 → 试导入对照」一次性入库。API 离线时不能录入，台账也读不到。
+个人跨境购物 / 转运进度看板。主看板读**服务端正式台账**（PGlite / Postgres）；看板只读写服务端；很早的版本存在浏览器里的草稿，还有没入库的会在「录入与运维」里提示，一键补进台账。API 离线时不能录入，台账也读不到。
 
 进度百分比按订单状态估算，不是承运商官方比例。
 
@@ -123,7 +123,7 @@
 
 **v2.36.0 容错搜索**：顶栏、清单、我的转运的搜索都更宽容了：全角半角不分（「ＳＦ１２３」= 「SF123」）；几个词用空格隔开就都要对上（「耳机 日本」）；打错一两个字、单号抄错一位或两位颠倒、O 和 0 看错，也能找到「相近」的结果，会标出来提醒你。
 
-**v2.35.0 我的转运 · 合箱预览**：在「我的转运」勾选几票包裹，点「合箱预览」：核对是不是同一转运商、同一仓库、都已入仓（至少 2 票），看重量合计和最早到期的免费存放日（剩 3 天内标黄）。入仓重量、入仓日期可以在表里直接填（不填日期就按轨迹算）。「确认模拟合箱」只在本地生成一张预览单，不下单、不调用转运商接口；「复制合箱清单」可以把明细贴给转运商客服。
+**v2.35.0 我的转运 · 合箱预览**：在「我的转运」勾选几票包裹，点「合箱预览」：核对是不是同一转运商、同一仓库、都已入仓（至少 2 票），看重量合计和最早到期的免费存放日（剩 3 天内标黄）。入仓重量、入仓日期可以在表里直接填（不填日期就按轨迹算）。「复制合箱清单」可以把明细贴给转运商客服。v3 起点「合箱」就真的合成一箱：填一次下一段单号和转运费，箱里每票都换成新单号（单号可以之后在「合好的箱子」里填）；看板不会替你向转运商下单。
 
 **v2.34.1**：UPS Ground Saver（USPS 派送）的 22 位数字单号（92–95 开头）能认出来了，承运商显示「UPS（USPS 派送）」；添加包裹、新增订单、邮件和粘贴识别都认，按 USPS 校验位核对，不会把别的长数字当成单号。
 
@@ -274,7 +274,7 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 |------|--------------|
 | 你的邮箱（IMAP，强制 TLS） | 登录并读取邮件 |
 | 查件服务商（17track、快递100 等） | 单号、快递公司 |
-| Notion | 订单字段（单向镜像） |
+| 异地备份的文件夹（网盘、NAS） | 整库的加密备份，没有备份密码打不开（v3） |
 | 汇率接口 | 只请求汇率，不带你的数据 |
 | AI 模型服务商（Claude、DeepSeek、Gemini、OpenAI 兼容接口） | 你点了或问了才发：「测试连接」只发一句固定的话；「生成 AI 解读」（v2.54.0）发这票的单号、承运商、阶段、轨迹和预计送达；AI 助手（v2.55.0）发你的问题、这次对话的前文和 AI 用工具查到的包裹、轨迹、待办（账单金额只有允许时才发）。商品名、金额、详细地址按「设置 · AI 模型 · 隐私与脱敏」决定（默认不发金额和详细地址），电话和邮箱一律打码。本机 Ollama 不出这台电脑 |
 
@@ -295,6 +295,13 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 - **忘了密码，加密的备份就打不开**，谁也找不回来：请记在密码管理器之类的地方。
 - 恢复加密的备份：用现在的备份密码自动打开；改过密码时，页面会请你输入当时的备份密码（只用这一次）。命令行恢复（`npm run db:restore`）用 `BACKUP_PASSWORD` 或页面保存的密码。
 - `npm run db:backup` 是不加密的文件夹拷贝，不要放到网盘。
+
+**异地备份（v3，可选）**
+- 备份默认只在这台电脑上。设置 →「备份」→「异地备份」可以再放一份到别处：网盘的同步文件夹（OneDrive、Google Drive、坚果云等）、NAS 或另一台电脑的共享文件夹，最多两处。
+- 要先设置备份密码。开启时把密码再输一遍，看板会马上备份一份过去，再用这个密码试着恢复一次（不动现在的数据），打得开才算开启。文件夹要先建好；和看板在同一块硬盘、又不是网盘的话，硬盘坏了两份会一起丢，页面会提醒。
+- 之后每次备份都自动复制过去并核对。对方没开机、网盘没启动时，页面会写明原因，每半小时再试一次，不影响本机备份。
+- 文件放在所选文件夹里的 `shipment-board-backup`，保留份数和本机一样；停用后以前放过去的文件不删。
+- **电脑坏了怎么找回**：新电脑装好看板，关着看板运行 `npm run db:restore -- --from <异地文件夹>/shipment-board-backup/<最新的文件>.tar.gz.enc`，用 `.env` 里的 `BACKUP_PASSWORD` 填当时的备份密码。
 
 ## 数据接入
 
@@ -380,16 +387,18 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 - `GET /api/track/providers/catalog`（供应商目录与配置状态，不含密钥）· `PUT /api/track/providers/active`（`{ "provider": "<编号>" | null }`）· `PUT|DELETE /api/track/providers/:id/credentials` · `POST /api/track/providers/:id/test`（测试连接）
 - `POST /api/orders/:id/remark`（`{ "remark": "..." }` 设置订单备注，空字符串或 `null` 清空，其他类型回 400；自动同步不会改它）
 - 出错时：编号格式不对回 404；数据库 / 系统错误只回「服务端内部错误」，详情在 API 进程日志里
-- `POST /api/consolidations` · `POST /api/consolidations/split` · `GET /api/consolidations/:id`（合箱 / 拆箱）
+- `GET|POST /api/consolidations` · `PUT|DELETE /api/consolidations/:id` · `POST /api/consolidations/:id/costs` · `POST /api/consolidations/split`（合箱 / 填单号 / 拆开 / 转运费 / 拆箱）
+- `GET|POST /api/packages/:id/costs` · `DELETE /api/costs/:id`（进口税、转运费）
 - `GET|PUT /api/orders/:id/allocations`（商品数量分配到包裹）
 - `GET|POST /api/packages/:id/legs`（运输段列表 / 开启下一段）· v2.58.0 `POST /api/packages/:id/legs/followup`（`{ trackingNo, carrier? }`，手动加入后续单号，查重、去空格转大写）· `DELETE /api/packages/:id/legs/:legId`（删掉最后一段、恢复上一段单号）
 - `POST /api/packages/:id/events` · `refresh` · `complete` · `GET …/track-meta`
 - `GET/POST /api/tasks` · `GET/POST /api/review-items`
 - `GET/POST /api/mail/*`（`/api/mail/sync` 只在 `.env` 配了邮箱时读邮件，可带 `range`、`unreadOnly`；`GET /api/mail/state` 卡片状态；`POST /api/mail/sync/stop` 停止拉取）· `POST /api/source-records`（推送邮件 / 文字，见「数据接入」）
-- `GET/POST /api/sync/notion` · `GET /api/sync/status` · `GET /api/sync/runs` · `POST /api/sync/daily`（立刻跑一次日同步）
+- `GET /api/sync/status` · `GET /api/sync/runs` · `POST /api/sync/daily`（立刻跑一次日同步）
 - `GET /api/ledger/export` · `GET /api/ledger/trial`（v2.60.1 起没有 Notion 快照时回 200 + `ok: false`，不再 404）
 - `GET /api/settings/about`（版本、构建号、数据量、备份、日志位置；不含密钥）· `POST /api/client-error`（页面出错时写进日志，限流）
 - `GET /api/backups`（备份列表、自检、版本记录、是否加密）· `POST /api/backups/restore`（`{ id, password? }`，先备份当前数据，下次启动时恢复；加密的备份密码不对时回 400 `password_needed` / `wrong_password`）· `DELETE /api/backups/restore`（取消）· `PUT /api/backups/password`（`{ password }`，之后的备份加密）· `DELETE /api/backups/password`（取消加密）· `POST /api/restart`（只在用启动器打开时可用）· 恢复模式：`GET /api/recovery`、`POST /api/recovery/restore`
+- `POST /api/backups/offsite`（`{ dir, password }` 开启一处异地备份，试恢复通过才算开启）· `DELETE /api/backups/offsite`（`{ dir }` 停用，文件不删）；只有管理员能用
 - `PUT /api/settings/storage`（`{ dataDir?, backupDir? }` 改数据 / 备份文件夹，`null` 恢复默认；数据文件夹下次启动时搬）
 - AI 助手（v2.55.0）：`POST /api/ai/chat`（`{ question, history?, packageId?, useFallback?, model?, mode? }`；v2.60.0 `mode: "analysis"` = AI 分析页：只读工具 + `purchase_summary` 统计，回答多 `analysis`（表格和趋势的数字），日志来源「AI 分析」，回 `reply`、`refs`（包裹，v2.56.0 带 `eta`、`staleHours`）、`actions`（确认卡）、`tools`；v2.56.0 加 `calls`（查询明细）、`durationMs`、`sources`（出处）、`breakdown`（按阶段分布））· `POST /api/ai/chat/actions/:id/confirm` · `POST /api/ai/chat/actions/:id/cancel` · v2.56.0 `POST /api/ai/logs/:id/feedback`（`{ value: "up" | "down" | null }`，回答的有用 / 没用）
 - AI 解读（v2.54.0）：`GET|POST /api/ai/explain/:packageId`（读存着的 / 生成，`{ useFallback? }`）· `POST /api/ai/explain/:packageId/task`（`{ title, dueAt }` 采纳建议的待办）· `POST /api/ai/explain/:packageId/dismiss` · `POST /api/ai/logs/:id/undo`（7 天内撤销 AI 的写操作）
@@ -408,15 +417,12 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 
 ## Notion
 
-可选。`.env` 里写 `NOTION_TOKEN` 和 `NOTION_DATABASE_ID`（你的「购物物流订单」数据库，没有默认值）后才启用。
-
-- 快照拉取：`npm run sync:notion` 写到 `data/orders-snapshot.json`（不进 git；服务端导入用，不参与主看板实时合并）。仓库里不放任何快照或真实订单。
-- 单向镜像：配置 token 后页面「推送全部订单」或 `POST /api/sync/notion`
+v3 起不再使用：同步时不再写 Notion，页面里的 Notion 和试导入入口已撤下。原来 `.env` 里的 `NOTION_*` 可以删掉，留着也没有影响。以前从 Notion 导进来的订单都在本机台账里，不受影响。
 
 ## 看板用法摘要
 
 1. **今日待办 / 待核实 / 运单台账** — 正式数据来自服务端；清单右上「＋ 手动录入」可直接录一单并写备注  
 2. **详情** — 备注（随时编辑，邮件同步不会覆盖）；时间线；运输段 · 最近物流事件 · 上次拉轨迹  
-3. **工具区** — 邮件同步、手动导入、Notion、试导入、新增订单、台账导出、供应商与审计  
+3. **工具区** — 邮件同步、手动导入、新增订单、台账导出、供应商与审计  
 
 筛选「需关注」含待核实，以及在途超过约 7 天无新物流事件的票（待集运不因安静自动升档）。

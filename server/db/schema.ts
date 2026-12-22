@@ -141,6 +141,8 @@ export const packageLegs = pgTable(
     origin: text("origin"),
     destination: text("destination"),
     latestSummary: text("latest_summary"),
+    /** v3 合箱发出开的段：哪一箱（不设外键：箱子拆开时这一段会一起删掉） */
+    consolidationId: uuid("consolidation_id"),
     closedAt: timestamp("closed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -201,11 +203,41 @@ export const consolidations = pgTable("consolidations", {
   fee: numeric("fee", { precision: 18, scale: 4 }),
   currency: text("currency"),
   shippedAt: timestamp("shipped_at", { withTimezone: true }),
+  /** open / split = 旧做法（另建出库包裹）；packed = 已合箱待填单号；shipped = 已填单号发出（v3） */
   status: text("status").default("open"),
+  /** v3 这一箱的下一段单号，箱里每个包裹的新运输段都用它 */
+  carrier: text("carrier"),
+  trackingNo: text("tracking_no"),
+  note: text("note"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
 });
+
+/**
+ * v3 后来发生的费用：转运费、补税等，挂在一箱或一个包裹上。
+ * scope_id 不设外键（指向两张表）：删包裹、拆箱时由服务一起处理。
+ */
+export const costEntries = pgTable(
+  "cost_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    kind: text("kind").notNull(), // forwarding_fee | import_tax | other
+    scopeType: text("scope_type").notNull(), // consolidation | package
+    scopeId: uuid("scope_id").notNull(),
+    amount: numeric("amount", { precision: 18, scale: 4 }).notNull(),
+    currency: text("currency").notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }).notNull(),
+    /** 手动锁定的「1 单位原币 = ? 人民币」；空 = 按付款那天的汇率 */
+    fxRate: numeric("fx_rate", { precision: 18, scale: 8 }),
+    note: text("note"),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("cost_entries_scope_idx").on(t.scopeType, t.scopeId)],
+);
 
 export const consolidationPackages = pgTable(
   "consolidation_packages",

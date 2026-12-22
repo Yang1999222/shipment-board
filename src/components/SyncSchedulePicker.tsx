@@ -41,7 +41,7 @@ function shanghaiNowInput(nowMs = Date.now()) {
 
 /**
  * 设置 → 同步时间 (v2.4.0): when the server runs the system sync (mail →
- * 查件 → 汇率 → 镜像). Saved with one button; the server re-plans at once.
+ * 查件 → 汇率). Saved with one button; the server re-plans at once.
  */
 export function SyncSchedulePicker({
   settings,

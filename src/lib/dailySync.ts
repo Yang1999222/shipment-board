@@ -13,12 +13,12 @@ export type TrackPollResult = {
 
 export type DailyStep = "ok" | "failed" | "skipped";
 
-/** POST /api/sync/daily — mail, track poll and due Notion jobs, run by the server. */
+/** POST /api/sync/daily — mail and track poll, run by the server. */
 export type DailySyncResult = {
   ok: boolean;
   runId?: string;
   runStatus?: "ok" | "partial" | "failed";
-  steps?: { mail: DailyStep; track: DailyStep; notion: DailyStep };
+  steps?: { mail: DailyStep; track: DailyStep };
   summary: string;
   message?: string;
 };

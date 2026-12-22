@@ -57,6 +57,8 @@ export type Bill = {
   byPlatform: { platform: string; cny: string; count: number }[];
   byCurrency: { currency: string; cny: string; count: number; amount: string }[];
   orders: BillOrder[];
+  /** v3 这一年付的转运费、税费（按付款日）；不在上面的合计里 */
+  fees?: { cny: string; count: number; uncounted: number };
 };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {

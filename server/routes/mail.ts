@@ -26,6 +26,8 @@ import {
   MAIL_PULL_RANGES,
   type MailPullRange,
 } from "../services/mailIngest.ts";
+import { listMailForSample, mailSample } from "../services/mailSample.ts";
+import { isUuid } from "../services/trash.ts";
 import { checkWindow } from "../../src/domain/mailWindow.ts";
 import {
   isWriteFrozen,
@@ -47,6 +49,26 @@ export const mailRoutes: Route[] = [
     handle: async ({ res, db }) => {
       send(res, 200, await mailState(db));
       return;
+    },
+  },
+  {
+    // v3 复制脱敏样本：选邮件
+    method: "GET",
+    pattern: "/api/mail/samples",
+    handle: async ({ res, db, url }) => {
+      send(res, 200, { ok: true, mails: await listMailForSample(db, url.searchParams.get("q") || "") });
+    },
+  },
+  {
+    // 只读；要替换的词放正文里，不进地址栏和访问日志
+    method: "POST",
+    pattern: /^\/api\/mail\/samples\/([^/]+)$/,
+    handle: async ({ req, res, db, match }) => {
+      const body = (await readBody(req)) as { extra?: unknown };
+      const extra = Array.isArray(body?.extra) ? body.extra.filter((x): x is string => typeof x === "string") : [];
+      const sample = isUuid(match[1]) ? await mailSample(db, match[1], extra) : null;
+      if (!sample) return send(res, 404, { ok: false, message: "找不到这封邮件，可能已经清理了" });
+      send(res, 200, { ok: true, ...sample });
     },
   },
   {

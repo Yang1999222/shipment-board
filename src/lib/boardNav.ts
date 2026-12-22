@@ -106,7 +106,7 @@ export const MORE_NAV_ITEMS: BoardNavItem[] = [
   {
     id: "tools",
     label: "录入与运维",
-    hint: "邮件、导入、合箱、导出",
+    hint: "邮件、导入、拆箱、导出",
   },
   {
     id: "providers",

@@ -2,7 +2,7 @@ import { carrierMismatch, isMismatchDismissed } from "../lib/carrierCheck.ts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { pollActiveTracks } from "../lib/dailySync.ts";
-import { fetchNotionSyncStatus } from "../lib/notionSyncApi.ts";
+import { fetchSyncStatus } from "../lib/syncStatusApi.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import {
@@ -120,7 +120,7 @@ export function TrackWatchBoard({
   const restored = useRef(false);
   const { data: syncStatus } = useQuery({
     queryKey: boardKeys.syncStatus,
-    queryFn: fetchNotionSyncStatus,
+    queryFn: fetchSyncStatus,
     enabled: apiOnline,
     staleTime: 60_000,
   });

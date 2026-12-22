@@ -2,7 +2,7 @@
  * Old browser-only drafts (localStorage "wuliu-local-packages-v1").
  *
  * Since 方案 13 the board writes only to the server ledger. Drafts made before
- * that are a read-only archive: 「试导入对照」 imports them into the server
+ * that are a read-only archive: LocalDraftsBar (录入与运维) imports them into the server
  * once and marks them imported here. Nothing creates or edits drafts anymore.
  */
 import type { FilterTag, Tone } from "../types.ts";

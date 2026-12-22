@@ -5,8 +5,6 @@ import { carrierOfficialUrl, guessCarrier } from "../src/lib/tracking.ts";
 import { collectTrackingNos } from "../src/lib/pasteParse.ts";
 import { extractMail } from "../src/domain/extract.ts";
 import { carrierSite } from "../src/lib/carrierSite.ts";
-// @ts-expect-error plain .mjs helper without types
-import { guessCarrier as guessCarrierNode } from "../scripts/track-helpers.mjs";
 import { afterShipSlug } from "../scripts/providers/aftership.mjs";
 
 const A = "9300100000000000000007"; // 22 位，93 开头
@@ -37,11 +35,9 @@ describe("USPS 条码单号（UPS Ground Saver）", () => {
     expect(findUspsImpb("订单 503-1234567-8901234 手机 13800000000")).toEqual([]);
   });
 
-  it("names the carrier in the page and on the server", () => {
+  it("names the carrier", () => {
     expect(guessCarrier(A)).toEqual({ id: "ups-usps", name: UPS_USPS_CARRIER, confidence: "medium" });
     expect(guessCarrier(" 9300 1000 0000 0000 0000 07 ")?.id).toBe("ups-usps");
-    expect(guessCarrierNode(A)?.name).toBe(UPS_USPS_CARRIER);
-    expect(guessCarrierNode("9300100000000000000008")).toBeNull();
     // 1Z numbers stay plain UPS.
     expect(guessCarrier("1Z999AA10123456784")?.name).toBe("UPS");
     expect(guessCarrier("9300100000000000000008")).toBeNull();

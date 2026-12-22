@@ -182,55 +182,22 @@ export async function refreshPackageTrack(
     .where(eq(packages.id, packageId));
   const stale = Boolean(current) && current!.trackingNo !== pkg.trackingNo;
   const events = !stale && Array.isArray(result.events) ? result.events : [];
-  let inserted = 0;
-  let skipped = 0;
 
   // Older events first so chronological insert + latestSummary ends newest.
   const ordered = [...events].sort((a, b) => {
     return eventTimeMs(a.time) - eventTimeMs(b.time);
   });
 
-  for (const ev of ordered) {
-    const summary = eventSummary(ev);
-    if (!summary || !ev.time) {
-      skipped += 1;
-      continue;
-    }
-    const write = await appendPackageEvent(db, packageId, {
-      occurredAt: ev.time,
-      summary,
-      eventType: "track_poll",
-      rawText: ev.description,
-      isUserConfirmed: false,
-    });
-    if (write.inserted) inserted += 1;
-    else skipped += 1;
-  }
-
-  const last = ordered[ordered.length - 1];
-  if (current && !stale) {
-    await applyStageAndSummary(db, packageId, current, {
-      status: result.status,
-      carrier: result.carrier,
-      latestSummary: last ? eventSummary(last) || undefined : undefined,
-    });
-  }
-
-  await db.insert(auditLogs).values({
-    actor: opts?.actor || "system",
-    action: "package.track_refresh",
-    objectType: "package",
-    objectId: packageId,
-    summary: `轨迹刷新 inserted=${inserted} skipped=${skipped} provider=${result.provider || "?"}${stale ? " 查询期间运单号已改，结果作废" : ""}`,
-    diff: {
-      ok: result.ok,
-      message: result.message,
-      provider: result.provider,
-      status: result.status,
-      inserted,
-      skipped,
-    },
-  });
+  const write = (target: typeof packages.$inferSelect | null, id: string, note = "") =>
+    writeProviderResult(db, target, id, result, ordered, { actor: opts?.actor, note });
+  const { inserted, skipped } = await write(
+    current && !stale ? current : null,
+    packageId,
+    stale ? " 查询期间运单号已改，结果作废" : "",
+  );
+  // v3 合箱：箱里每个包裹都是这个单号，查一次写给每个，不重复用查件额度。
+  const siblings = stale ? [] : await sameNumberPackages(db, pkg);
+  for (const s of siblings) await write(s, s.id, " 同单号一起更新");
 
   const [fresh] = await db
     .select()
@@ -263,7 +230,82 @@ export async function refreshPackageTrack(
     lastTrackedAt: new Date().toISOString(),
     stage: fresh?.stage || pkg.stage,
     errorClass,
+    /** v3 同单号一起更新了的其他包裹 */
+    siblingIds: siblings.map((s) => s.id),
   };
+}
+
+/** 单号相同、承运商不矛盾、还没签收的其他包裹（合箱后一箱几个包裹同一个单号）。 */
+async function sameNumberPackages(db: AppDb, pkg: typeof packages.$inferSelect) {
+  const rows = await db
+    .select()
+    .from(packages)
+    .where(
+      and(
+        eq(packages.trackingNo, pkg.trackingNo!),
+        ne(packages.id, pkg.id),
+        ne(packages.stage, "delivered"),
+        ne(packages.stage, "cancelled"),
+      ),
+    );
+  const carrier = (v: string | null) => (v || "").trim().toLowerCase();
+  const own = carrier(pkg.carrier);
+  return rows.filter((r) => !own || !carrier(r.carrier) || carrier(r.carrier) === own);
+}
+
+/** 把查到的结果写进一个包裹：新事件、阶段、操作记录。target = null 时只记这次查过。 */
+async function writeProviderResult(
+  db: AppDb,
+  target: typeof packages.$inferSelect | null,
+  packageId: string,
+  result: ProviderQueryResult,
+  ordered: ProviderTrackEvent[],
+  opts: { actor?: string; note: string },
+) {
+  let inserted = 0;
+  let skipped = 0;
+  for (const ev of target ? ordered : []) {
+    const summary = eventSummary(ev);
+    if (!summary || !ev.time) {
+      skipped += 1;
+      continue;
+    }
+    const write = await appendPackageEvent(db, packageId, {
+      occurredAt: ev.time,
+      summary,
+      eventType: "track_poll",
+      rawText: ev.description,
+      isUserConfirmed: false,
+    });
+    if (write.inserted) inserted += 1;
+    else skipped += 1;
+  }
+
+  const last = ordered[ordered.length - 1];
+  if (target) {
+    await applyStageAndSummary(db, packageId, target, {
+      status: result.status,
+      carrier: result.carrier,
+      latestSummary: last ? eventSummary(last) || undefined : undefined,
+    });
+  }
+
+  await db.insert(auditLogs).values({
+    actor: opts.actor || "system",
+    action: "package.track_refresh",
+    objectType: "package",
+    objectId: packageId,
+    summary: `轨迹刷新 inserted=${inserted} skipped=${skipped} provider=${result.provider || "?"}${opts.note}`,
+    diff: {
+      ok: result.ok,
+      message: result.message,
+      provider: result.provider,
+      status: result.status,
+      inserted,
+      skipped,
+    },
+  });
+  return { inserted, skipped };
 }
 
 /** Read last provider pull time + last logistics event without refreshing. */
@@ -375,7 +417,7 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
   };
 }
 
-/** 一轮最多查这么多个，省查件额度。 */
+/** 一轮最多查这么多个单号，省查件额度。 */
 export const TRACK_POLL_BATCH = 50;
 
 export async function pollActivePackages(
@@ -395,9 +437,8 @@ export async function pollActivePackages(
         .where(and(eq(auditLogs.objectType, "package"), eq(auditLogs.action, "package.track_refresh")))
         .groupBy(auditLogs.objectId)
         .as("lc");
-      const rows = (
-        await db
-          .select({ pkg: packages })
+      const rows = await db
+          .select({ id: packages.id })
           .from(packages)
           .leftJoin(lastCheck, eq(lastCheck.id, packages.id))
           .where(
@@ -407,16 +448,18 @@ export async function pollActivePackages(
               ne(packages.stage, "cancelled"),
             ),
           )
-          .orderBy(sql`${lastCheck.at} ASC NULLS FIRST`, desc(packages.updatedAt))
-          .limit(TRACK_POLL_BATCH)
-      ).map((r) => r.pkg);
+          .orderBy(sql`${lastCheck.at} ASC NULLS FIRST`, desc(packages.updatedAt));
 
       const results = [];
+      const done = new Set<string>();
       for (const pkg of rows) {
-        if (!pkg.trackingNo) continue;
+        if (results.length >= TRACK_POLL_BATCH) break;
+        if (done.has(pkg.id)) continue;
         // v2.22.1：一票出错只记这一票失败，不再让整轮停下、后面的包裹都没查。
         try {
-          results.push(await refreshPackageTrack(db, pkg.id, { actor }));
+          const r = await refreshPackageTrack(db, pkg.id, { actor });
+          results.push(r);
+          for (const id of ("siblingIds" in r && r.siblingIds) || []) done.add(id);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           console.warn(`[track] package ${pkg.id} failed: ${message}`);

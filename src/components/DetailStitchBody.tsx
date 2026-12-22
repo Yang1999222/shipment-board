@@ -5,6 +5,7 @@ import { removeLastLeg } from "../lib/legsApi.ts";
 import { DetailWarehousePicker } from "./DetailWarehousePicker.tsx";
 import { AiExplainCard } from "./AiExplainCard.tsx";
 import { EtaCard } from "./EtaCard.tsx";
+import { PackageCostsCard } from "./PackageCostsCard.tsx";
 import { ProductImagesCard } from "./ProductImagesCard.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -32,6 +33,8 @@ type LegRow = {
   destination: string | null;
   latestSummary: string | null;
   closedAt: string | null;
+  /** v3 合箱发出的那一段 */
+  consolidationId?: string | null;
 };
 
 function stageBadge(shipment: Shipment): string {
@@ -331,7 +334,9 @@ export function DetailStitchBody({
                     {[leg.carrier, leg.latestSummary].filter(Boolean).join(" · ") ||
                       "—"}
                   </p>
-                  {packageId && legs.length > 1 && leg.id === legs.at(-1)?.id ? (
+                  {leg.consolidationId ? (
+                    <p className="field-hint">合箱发出。改单号或拆开，在「我的转运」的「合好的箱子」里。</p>
+                  ) : packageId && legs.length > 1 && leg.id === legs.at(-1)?.id ? (
                     <button type="button" className="detail-leg-remove" onClick={() => void removeLeg(leg)}>
                       删除这一段
                     </button>
@@ -372,6 +377,8 @@ export function DetailStitchBody({
             )
           ) : null}
         </section>
+
+        {packageId ? <PackageCostsCard packageId={packageId} onNotify={onNotify} /> : null}
 
         <section className="detail-stitch-route" aria-labelledby="detail-route-h">
           <header className="detail-stitch-panel-head">
