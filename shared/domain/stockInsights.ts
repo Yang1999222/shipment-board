@@ -382,6 +382,7 @@ export function unsoldAdvice(data: InsightData, adviceOf: (u: InsightUnit) => Pr
       let target: number | null = null;
       if (be == null) reasons.push("没填成本，先补上成本才能给价");
       else {
+        if (!costs.length) reasons.push(`${list.length > 1 ? "这几件" : "这件"}没填成本，按同款填过的成本 ${yuan(advice.cost!)} 算`);
         const off = now == null ? null : roundPrice((now * (clear ? 80 : 90)) / 100);
         const ref = clear ? advice.low : advice.high;
         target = ref != null && off != null ? Math.min(ref, off) : (ref ?? off);

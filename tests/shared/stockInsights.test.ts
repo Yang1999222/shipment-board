@@ -129,6 +129,16 @@ describe("压货", () => {
     expect(by("DEMO 降")).toMatchObject({ action: "cut", target: 18_000, belowBreakEven: false });
     expect(by("DEMO 底")).toMatchObject({ target: 19_500, belowBreakEven: false });
   });
+  it("自己没填成本、同款填过：能给价，但写明用的是同款的成本；都没填才给不出", () => {
+    const units = [u("甲", 40, null, "100.00", { name: "DEMO 同款" }), unit("乙", "DEMO 同款", "50.00", { saleState: "unlisted" }), u("丙", 40, null, "100.00")];
+    const d = data(units, []);
+    const rows = unsoldAdvice(d, (x) => adviceForProduct(d, units.filter((y) => y.name === x.name), { market: [], rates: new Map([["x", 0]]), today: "2026-12-20" }));
+    const [same, none] = [rows.find((r) => r.name === "DEMO 同款")!, rows.find((r) => r.name === "DEMO 丙")!];
+    expect([same.cost, same.breakEven, same.target]).toEqual([null, 5_000, 9_000]);
+    expect(same.reasons.join()).toContain("这件没填成本，按同款填过的成本 ¥50.00 算");
+    expect([none.breakEven, none.target]).toEqual([null, null]);
+    expect(none.reasons.join()).toContain("没填成本，先补上成本才能给价");
+  });
   it("没填成本给不出价；同一个商家编码合成一条", () => {
     expect(run([u("无", 40, null, "10.00")])[0]).toMatchObject({ target: null, cost: null });
     const r = run([u("甲", 40, "10.00", "90.00", { listingId: "L" }), u("乙", 50, "12.00", "90.00", { listingId: "L" })]);
