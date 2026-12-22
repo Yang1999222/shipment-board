@@ -46,7 +46,7 @@ export function SalesPage({ apiOnline, notify, onOpenShipment, onOrdersChanged, 
       <header className="fwd-head">
         <div>
           <h1>卖出</h1>
-          <p>成交先记预计利润，交易成功后算已实现。</p>
+          <p>{trade.full ? "成交先记预计利润，交易成功后算已实现。" : "卖出了在这里记一笔，发货后记上运费。"}</p>
         </div>
         <div className="fwd-head-actions">
           {importButton}

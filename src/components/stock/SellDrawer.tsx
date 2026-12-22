@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { SaleView, SellBody, StockUnitView } from "../../../shared/contracts/stock.ts";
 import { centsText, feeFromRate, saleProfit, toCents } from "../../../shared/domain/costing.ts";
 import { CHANNELS_KEY, fetchChannels, sellUnits } from "../../lib/stockApi.ts";
+import { defaultChannel } from "../../lib/sellChannel.ts";
 import { todayBeijing } from "../../lib/costText.ts";
 import { Drawer, Profit, Thumb, yuan } from "./parts.tsx";
 import { UnitPicker } from "./UnitPicker.tsx";
@@ -22,8 +23,8 @@ export function SellDrawer({ units: initial, onClose, onDone }: { units: StockUn
   const [picking, setPicking] = useState(!initial.length);
   const channels = useQuery({ queryKey: CHANNELS_KEY, queryFn: fetchChannels, staleTime: 60_000 });
   const usable = (channels.data ?? []).filter((c) => !c.disabled);
-  const [picked, setPicked] = useState(remembered);
-  const channel = usable.find((c) => c.id === picked) ?? usable.find((c) => initial[0]?.channelIds.includes(c.id)) ?? usable[0];
+  const [picked, setPicked] = useState("");
+  const channel = usable.find((c) => c.id === picked) ?? defaultChannel(usable, units, remembered());
   const listed = initial.length && initial.every((u) => u.listPrice) ? centsText(initial.reduce((a, u) => a + toCents(u.listPrice)!, 0))! : "";
   const [price, setPrice] = useState(listed);
   const [fee, setFee] = useState<string | null>(null);

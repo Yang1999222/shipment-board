@@ -23,7 +23,7 @@ const STEP_SUBTITLE: Record<(typeof STEPS)[number], string> = {
 /**
  * 初始设置向导: first open or from 设置.
  * Stitch _17 full-page GateChrome; step 1 matches workspace / currency / password chrome.
- * Access password itself stays in .env (ACCESS_PASSWORD); the field is a reminder only.
+ * Access password itself stays in .env (BOARD_API_TOKEN); the field is a reminder only.
  */
 export function SetupWizard({
   settings,
@@ -147,7 +147,7 @@ export function SetupWizard({
                   type="password"
                   value={passHint}
                   onChange={(e) => setPassHint(e.target.value)}
-                  placeholder="提醒：真实口令在 .env 的 ACCESS_PASSWORD"
+                  placeholder="提醒：真实口令在 .env 的 BOARD_API_TOKEN"
                   autoComplete="new-password"
                 />
               </label>
