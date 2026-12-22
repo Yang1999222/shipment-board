@@ -1,25 +1,6 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import type { MailWindow } from "../domain/mailWindow.ts";
-import { windowShort } from "../domain/mailWindow.ts";
 import { MailRangePicker } from "./MailRangePicker.tsx";
-import {
-  fetchMailState,
-  mailPullButtonLabel,
-  mailLastLine,
-  mailPill,
-  mailProgress,
-  mailPullSummary,
-  mailShortTime,
-  mailStateKey,
-  prefsWindow,
-  pullMail,
-  readMailPullPrefs,
-  stopMailSync,
-  writeMailPullPrefs,
-  type MailPullPrefs,
-  type MailPullResult,
-} from "../lib/mailApi.ts";
+import { mailPullButtonLabel, mailLastLine, mailPill, mailProgress, mailShortTime } from "../lib/mailApi.ts";
+import { useMailPull } from "../lib/useMailPull.ts";
 
 const COPY = "自动抓取转运商通知邮件，提取国际段或国内段回传单号与清关变更。";
 
@@ -38,82 +19,19 @@ export function MailIntakeCard({
   onSynced?: () => void | Promise<void>;
   onOpenSettings?: () => void;
 }) {
-  const qc = useQueryClient();
-  const [pulling, setPulling] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [prefs, setPrefs] = useState(readMailPullPrefs);
-  const { data: view, error } = useQuery({
-    queryKey: mailStateKey,
-    queryFn: fetchMailState,
+  const { view, error, running, pulling, busy, prefs, savePrefs, msg, pull, stop } = useMailPull({
     enabled: apiOnline,
-    refetchInterval: (q) => (pulling || q.state.data?.running ? 1000 : 30_000),
+    remember: true,
+    onSynced,
   });
 
   const state = !apiOnline ? "offline" : view?.state ?? "idle";
   const pill = mailPill(state, view?.lastRun?.errorKind);
-  const running = view?.running ?? null;
-  const busy = pulling || Boolean(running);
   const configured = Boolean(view?.mail.configured);
   const progress = mailProgress(running);
   const lastRun = view?.lastRun;
   const sinceLast = view?.lastSuccess ? mailShortTime(view.lastSuccess.finishedAt || view.lastSuccess.startedAt) : "";
   const controlsOff = !apiOnline || !configured || busy;
-
-  function savePrefs(next: MailPullPrefs) {
-    setPrefs(next);
-    writeMailPullPrefs(next);
-  }
-
-  async function pull(windows?: MailWindow[]) {
-    setPulling(true);
-    setMsg("");
-    // Let the poll see the run start.
-    setTimeout(() => void qc.invalidateQueries({ queryKey: mailStateKey }), 300);
-    try {
-      if (windows && windows.length > 1) {
-        // v2.34.0 分两次拉取: one window after another, oldest first.
-        const sum = { fetched: 0, inserted: 0, duplicates: 0, recognized: 0, review: 0 };
-        let done = 0;
-        let last: MailPullResult | null = null;
-        for (const w of windows) {
-          setMsg(`分 ${windows.length} 次拉取：正在拉第 ${done + 1} 次（${windowShort(w)}）…`);
-          last = await pullMail({ window: w, unreadOnly: prefs.unreadOnly });
-          if (!last.ok || last.deferred) break;
-          done += 1;
-          sum.fetched += last.fetched ?? 0;
-          sum.inserted += last.inserted ?? 0;
-          sum.duplicates += last.duplicates ?? 0;
-          sum.recognized += last.recognized ?? 0;
-          sum.review += last.review ?? 0;
-          await qc.invalidateQueries({ queryKey: mailStateKey });
-          if (last.stopped) break;
-        }
-        const whole = done === windows.length && !last?.stopped;
-        const tail = mailPullSummary({ ok: true, ...sum }).replace(/^拉取完成：/, "");
-        setMsg(
-          whole
-            ? `分 ${windows.length} 次拉取完成：${tail}`
-            : `拉了 ${done} / ${windows.length} 次${last && !last.ok ? `，第 ${done + 1} 次失败：${last.message || "拉取失败"}` : last?.deferred ? `，${last.message || "其余已排队"}` : "，已停止"}${done ? `（${tail}）` : ""}`,
-        );
-        if (done) await onSynced?.();
-        return;
-      }
-      const r = await pullMail({ window: windows?.[0] ?? prefsWindow(prefs), unreadOnly: prefs.unreadOnly });
-      setMsg(r.ok ? mailPullSummary(r) : r.message || "");
-      if (r.ok) await onSynced?.();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPulling(false);
-      await qc.invalidateQueries({ queryKey: mailStateKey });
-    }
-  }
-
-  async function stop() {
-    const r = await stopMailSync().catch(() => null);
-    if (r && !r.stopping) setMsg(r.message);
-    await qc.invalidateQueries({ queryKey: mailStateKey });
-  }
 
   return (
     <article className="tools-intake-card mail-card" data-state={state} aria-labelledby="mail-card-title">
@@ -190,7 +108,7 @@ export function MailIntakeCard({
           apiOnline={apiOnline}
           lastPullAt={view?.lastSuccess ? view.lastSuccess.finishedAt || view.lastSuccess.startedAt : null}
           onApply={(next) => savePrefs({ ...prefs, ...next })}
-          onSplitPull={(windows) => void pull(windows)}
+          onSplitPull={(windows) => void pull({ windows })}
         />
         <label className="mail-unread">
           <input

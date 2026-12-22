@@ -19,7 +19,7 @@ import {
   type MailPreset,
   type MailWindow,
 } from "../domain/mailWindow.ts";
-import { countMailWindow, fetchMailDays, mailShortTime, prefsWindow, type MailPullPrefs } from "../lib/mailApi.ts";
+import { countMailWindow, fetchMailDays, mailPullButtonLabel, mailShortTime, prefsWindow, type MailPullPrefs } from "../lib/mailApi.ts";
 
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -47,6 +47,9 @@ export function MailRangePicker({
   apiOnline,
   onApply,
   onSplitPull,
+  direct = false,
+  busy = false,
+  onUnreadOnly,
 }: {
   prefs: MailPullPrefs;
   disabled: boolean;
@@ -54,6 +57,11 @@ export function MailRangePicker({
   apiOnline: boolean;
   onApply: (next: Pick<MailPullPrefs, "preset" | "window">) => void;
   onSplitPull: (windows: MailWindow[]) => void;
+  /** v3 主界面：按钮是「按日期拉邮件」，选好直接拉，不用先「应用」。 */
+  direct?: boolean;
+  busy?: boolean;
+  /** 给了就在弹窗里显示「仅未读邮件」。 */
+  onUnreadOnly?: (v: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -101,7 +109,8 @@ export function MailRangePicker({
   useLayoutEffect(() => {
     if (!open || !popRef.current) return;
     const r = popRef.current.getBoundingClientRect();
-    const over = r.right - shift - (window.innerWidth - 12);
+    // clientWidth 不含滚动条，不然右边会多出十几像素、冒出横向滚动条。
+    const over = r.right - shift - (document.documentElement.clientWidth - 12);
     setShift(over > 0 ? -Math.min(over, r.left - shift - 12) : 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -223,10 +232,15 @@ export function MailRangePicker({
   function month(y: number, m: number, side: "left" | "right") {
     const canNext = `${shiftMonth(y, m, 1).year}-${String(shiftMonth(y, m, 1).month).padStart(2, "0")}` <= today.slice(0, 7);
     return (
-      <div className="mrp-month">
+      <div className="mrp-month" data-side={side}>
         <div className="mrp-month-head">
-          {side === "left" ? (
-            <button type="button" className="mrp-nav" aria-label="上个月" onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}>
+          {side === "left" || direct ? (
+            <button
+              type="button"
+              className={side === "left" ? "mrp-nav" : "mrp-nav mrp-nav-narrow"}
+              aria-label="上个月"
+              onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}
+            >
               ‹
             </button>
           ) : (
@@ -264,18 +278,24 @@ export function MailRangePicker({
   const nowLocal = `${today}T23:59`;
 
   return (
-    <div className="mrp" ref={rootRef}>
+    <div className={direct ? "mrp mrp-direct" : "mrp"} ref={rootRef}>
       <button
         type="button"
-        className="mail-range mrp-trigger"
+        className={direct ? "btn-secondary mrp-direct-trigger" : "mail-range mrp-trigger"}
         disabled={disabled}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={summary}
+        title={direct ? "选一段日期，把这段时间的邮件拉进来" : summary}
         onClick={() => (open ? setOpen(false) : openPicker())}
       >
-        <span>拉取范围</span>
-        <b className="mrp-summary">{summary}</b>
+        {direct ? (
+          busy ? "拉取中…" : "按日期拉邮件"
+        ) : (
+          <>
+            <span>拉取范围</span>
+            <b className="mrp-summary">{summary}</b>
+          </>
+        )}
         <i className="mrp-caret" aria-hidden="true">
           {open ? "▴" : "▾"}
         </i>
@@ -285,7 +305,7 @@ export function MailRangePicker({
         <div className="mrp-pop" role="dialog" aria-label="选择拉取范围" ref={popRef} style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
           <div className="mrp-body">
             <ul className="mrp-presets" role="listbox" aria-label="快捷范围">
-              {MAIL_PRESETS.map((p) => (
+              {MAIL_PRESETS.filter((p) => !direct || p !== "since_last").map((p) => (
                 <li key={p}>
                   <button type="button" role="option" aria-selected={draft.preset === p} data-on={draft.preset === p || undefined} onClick={() => pickPreset(p)}>
                     <span>{MAIL_PRESET_LABEL[p]}</span>
@@ -365,11 +385,17 @@ export function MailRangePicker({
               {estLine}
             </span>
             <span className="mrp-actions">
+              {onUnreadOnly ? (
+                <label className="mail-unread">
+                  <input type="checkbox" checked={prefs.unreadOnly} onChange={(e) => onUnreadOnly(e.target.checked)} />
+                  仅未读邮件
+                </label>
+              ) : null}
               <button type="button" className="btn-secondary btn-sm" onClick={() => setOpen(false)}>
                 取消
               </button>
               <button type="button" className="btn-primary btn-sm" disabled={!canApply} onClick={apply}>
-                应用
+                {!direct ? "应用" : win ? mailPullButtonLabel({ preset: "custom", window: win }) : "拉取"}
               </button>
             </span>
           </footer>

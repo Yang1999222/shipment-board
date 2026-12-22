@@ -15,7 +15,9 @@ import {
   formatSyncClock,
 } from "../lib/syncHealth.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { useMailPull } from "../lib/useMailPull.ts";
 import { boardKeys } from "../queries/boardData.ts";
+import { HomeMailPullButton, HomeMailPullStatus } from "./HomeMailPull.tsx";
 
 function formatEvery(minutes: number): string {
   if (minutes % 60 === 0) return `${minutes / 60} 小时`;
@@ -26,11 +28,14 @@ export function DailySyncBar({
   apiOnline,
   onSynced,
   compact = false,
+  onOpenMailSettings,
 }: {
   apiOnline: boolean;
   onSynced?: () => void | Promise<void>;
   /** Stitch home strip: last sync + primary action only. */
   compact?: boolean;
+  /** 打开「设置 → 数据接入」（邮箱没接、登录失败时用）。 */
+  onOpenMailSettings?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
@@ -39,6 +44,8 @@ export function DailySyncBar({
   // watches: every 2 min while the tab is visible, and when it becomes
   // visible again (refetchOnWindowFocus listens to visibilitychange).
   const qc = useQueryClient();
+  // v3 按日期拉邮件，只在主界面的同步栏上
+  const mail = useMailPull({ enabled: apiOnline && compact, remember: false, onSynced });
   const { data } = useQuery({
     queryKey: boardKeys.syncStatus,
     queryFn: fetchNotionSyncStatus,
@@ -160,16 +167,18 @@ export function DailySyncBar({
             </p>
           </div>
           <div className="daily-sync-actions">
+            <HomeMailPullButton mail={mail} disabled={busy} onOpenSettings={onOpenMailSettings} />
             <button
               type="button"
               className="btn-primary"
-              disabled={busy}
+              disabled={busy || mail.busy}
               onClick={() => void run()}
             >
               {busy ? "同步中…" : "立即同步"}
             </button>
           </div>
         </div>
+        <HomeMailPullStatus mail={mail} onOpenSettings={onOpenMailSettings} />
         {msg ? (
           <p className="form-msg" role="status">
             {msg}

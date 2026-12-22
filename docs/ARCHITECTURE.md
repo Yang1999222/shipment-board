@@ -178,7 +178,8 @@ shipment-status/
 | `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层 |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
 | `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
-| `NotionSyncBar` / `DailySyncBar` | 同步工具条 |
+| `NotionSyncBar` / `DailySyncBar` | 同步工具条；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、登录失败、结果） |
+| `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月 |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
 | `RecentUpdates` | 最近动态（v2.67.0 起行首显示商品主图，取图同 `fetchMainThumbs`；没有主图显示类型图标） |
 | `pages/ProvidersPage` | 侧栏「物流供应商」：按分类列出供应商卡片，填密钥（密码框，保存后不回显）、测试连接、选用、清除 |
