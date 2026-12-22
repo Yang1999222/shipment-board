@@ -7,7 +7,13 @@ import { useId, useState } from "react";
 import { BRAND_NAME_MAX } from "../../shared/domain/brand.ts";
 import { refreshBrands, setProductBrand, useBrands } from "../lib/brandsApi.ts";
 
-export function BrandPicker({ unitIds, brand, onSaved }: { unitIds: string[]; brand: { name: string; source: "auto" | "manual" } | null; onSaved?: (message: string) => void }) {
+export function BrandPicker({ unitIds, brand, label, onSaved }: {
+  unitIds: string[];
+  brand: { name: string; source: "auto" | "manual" } | null;
+  /** 批量改时只显示这个按钮，不显示现在的品牌 */
+  label?: string;
+  onSaved?: (message: string) => void;
+}) {
   const qc = useQueryClient();
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -33,16 +39,16 @@ export function BrandPicker({ unitIds, brand, onSaved }: { unitIds: string[]; br
   if (!open) {
     return (
       <span className="brandpick">
-        {brand?.name ?? "没认出来"}
+        {label ? null : (brand?.name ?? "没认出来")}
         <button
           type="button"
-          className="tm-link"
+          className={label ? "btn-ghost btn-sm" : "tm-link"}
           onClick={() => {
             setName(brand?.name ?? "");
             setOpen(true);
           }}
         >
-          {brand ? "改" : "填品牌"}
+          {label ?? (brand ? "改" : "填品牌")}
         </button>
       </span>
     );
@@ -68,7 +74,7 @@ export function BrandPicker({ unitIds, brand, onSaved }: { unitIds: string[]; br
       <button type="button" className="tm-link" disabled={busy} onClick={() => void save({ brandId: null })}>
         不标品牌
       </button>
-      {brand?.source === "manual" ? (
+      {brand?.source === "manual" || label ? (
         <button type="button" className="tm-link" disabled={busy} onClick={() => void save({ auto: true })}>
           改回自动
         </button>

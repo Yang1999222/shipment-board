@@ -180,8 +180,8 @@ flowchart LR
 | 日历（月 / 周 / 列表）、Google 日历同步 | M6 / M10 | ✅ | — |
 | 最近更新、全局搜索（拼音、容错） | M6 | ✅ | — |
 | 标签、转运标签 | M8 | ✅ | — |
-| 分类（两级）+ 压货天数 | M8 | ◐ | P4 |
-| 品牌自动识别、「分类 › 品牌」、品牌压货天数 | M8 | ✚ | P4 |
+| 分类（两级）+ 压货天数（二级没设看一级，一级没设看默认） | M8 | ✅ alpha.3 | P4 |
+| 品牌：按商品名自动认、手动改按商品名记住、别名、合并、「这不是品牌」、批量改；「分类 › 品牌」；品牌压货天数 | M8 | ✅ alpha.3 | P4 |
 | 商品 / 入库 / 签收 / 单据图片 | M8 | ✅ | — |
 | 汇率（下单日；费用按付款日）、汇率计算器 | M7 | ◐ | P2 |
 | 账单（改读进销存的成本和利润）、积分 | M7 | ◐ | P2 |
@@ -547,7 +547,8 @@ flowchart LR
 | `sale_lines` | 卖出包含哪几件 | `sale_id`、`stock_unit_id`、`revenue_share_cny`（按成本比例，只用于统计） |
 | `cost_entries` | 后来发生的费用 | `id`、`kind`（forwarding_fee / import_tax / deposit_refund / other）、`scope_type`（consolidation / package / unit）、`scope_id`、`amount`、`currency`、`paid_at`、`fx_rate`、`note`。alpha.6 已建（迁移 0027），先用 forwarding_fee / import_tax / other 和 consolidation / package；`fx_rate` 先空着，折算按付款日汇率现算，P2 分摊时再写死 |
 | `stock_moves` | 库存状态变化记录 | `id`、`stock_unit_id`、`from`、`to`、`reason`（入库 / 上架 / 卖出 / 退货 / 手动出库…）、`actor`、`at` |
-| `brands` | 品牌 | `id`、`name`、`name_key`、`aliases`、`unsold_days` |
+| `brands` | 品牌（全局一份） | `id`、`name`、`name_key`、`aliases`、`unsold_days`、`source`（manual / common 常见品牌表 / guessed 商品名第一个词）、`ignored`（用户说「这不是品牌」） |
+| `product_brands` | 手动定过的商品品牌，同名商品以后沿用 | `name_key`（商品名）、`name`、`brand_id`（空 = 不标品牌）。只有 M8 的 `services/brands.ts` 写 |
 | `market_prices` | 半手动记录的市场价 | `id`、`listing_id` 或 `asin`、`source`（amazon / xianyu / taobao / jd …）、`price`、`currency`、`url`、`observed_at` |
 | `ai_summaries` | AI 小结 | `id`、`kind`（daily / weekly）、`period`、`content`、`model`、`created_at` |
 | `sales_import_batches` | 卖出表格导入批次 | `id`、`channel_id`、`file_name`、`rows`、`matched`、`unmatched`、`committed_at` |
@@ -586,6 +587,7 @@ erDiagram
   packages ||--o{ cost_entries : 费用
   stock_units ||--o{ stock_moves : 状态变化
   brands ||--o{ stock_units : 品牌
+  brands ||--o{ product_brands : 手动定过的商品
   listings ||--o{ market_prices : 市场价
 ```
 
@@ -780,6 +782,7 @@ P2 会加进销存的表和旧货展开成件，发 v3.1.0 前必须重新演练
 | 2026-12-22 | 以架构师角度复审整份方案，结论见 §11，改动已写回各节 |
 | 2026-12-22 | 看板文件夹和开发文件夹分开，看板文件夹只停在正式版本 |
 | 2026-12-22 | 升级沿用原数据，不需要导入；发正式版前必须用真实备份副本演练升级和回退（§9.4） |
+| 2026-12-22 | 品牌（R4.2–R4.4）：认的顺序是手动定过的商品 → 商品名开头或前半截里的已有品牌和常见品牌 → 第一个英文词；「for / 対応 / 用」后面的是适用机型，不算。认不准就空着，不乱填。手动改一件 = 改这个商品，同名的一起变，以后买的也沿用。改名、合并时旧名字留作别名，免得又冒出一个。品牌写入归 M8，M14 对账完调它，`stock_units.brand_id` 只由它写 |
 | 2026-12-22 | P1 做完先发正式版，不等 P2、P3；版本号由用户定为 **v3.0.0**（取代原来「v2.68.0，v3.0.0 留给 P2、P3」的打算）；P2、P3 做完发 v3.1.0 |
 
 ---

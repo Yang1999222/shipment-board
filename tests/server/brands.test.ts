@@ -137,3 +137,17 @@ describe("品牌", () => {
     expect((await call(db, "PUT", `/api/categories/${kid.category.id}`, { unsoldDays: 1000 })).status).toBe(400);
   });
 });
+
+describe("分类 › 品牌", () => {
+  it("选了分类，品牌筛选只列这个分类里有的", async () => {
+    const a = await buy("Zorbix Desk Lamp");
+    await buy("Lumora Mug 350 ml");
+    const top = (await call(db, "POST", "/api/categories", { name: "家居" })).json as { category: { id: string } };
+    const kid = (await call(db, "POST", "/api/categories", { name: "灯具", parentId: top.category.id })).json as { category: { id: string } };
+    await db.insert(orderCategories).values({ orderId: a, categoryId: kid.category.id });
+    const names = async (q: string) => ((await call(db, "GET", `/api/stock?${q}`)).json as StockPage).facets.brands.map((b) => b.name);
+    expect(await names("")).toEqual(["Lumora", "Zorbix"]);
+    expect(await names(`category=${kid.category.id}`)).toEqual(["Zorbix"]);
+    expect(await names("category=none")).toEqual(["Lumora"]);
+  });
+});
