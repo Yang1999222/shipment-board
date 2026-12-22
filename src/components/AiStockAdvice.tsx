@@ -55,7 +55,7 @@ export function ProfitTable({ d }: { d: StockInsights }) {
   ].filter(Boolean);
   return (
     <>
-      <div className="ledger-table-wrap" tabIndex={0} role="region" aria-label="什么好卖">
+      <div className="ledger-table-wrap ai-advice-table" tabIndex={0} role="region" aria-label="什么好卖">
         <table className="ledger-table aib-table">
           <caption className="visually-hidden">按{PROFIT_DIM_LABEL[d.dim]}看卖出利润</caption>
           <thead><tr><th scope="col">{PROFIT_DIM_LABEL[d.dim]}</th><th scope="col" className="aib-num">利润</th><th scope="col" className="aib-num">利润率</th><th scope="col" className="aib-num">收入</th><th scope="col" className="aib-num">卖出</th><th scope="col" className="aib-num">平均几天卖出</th></tr></thead>

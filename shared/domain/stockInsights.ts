@@ -248,7 +248,7 @@ export function priceAdvice(q: PriceInput): PriceAdvice {
   else {
     if (known.length < q.costs.length) missing.push(`另有 ${q.costs.length - known.length} 件没填成本，没算进来`);
     if (q.feeRate == null) missing.push("渠道没设手续费率，保本价里没算手续费");
-    if (q.shipping == null) missing.push("还没有发货记录，保本价里没算运费");
+    if (q.shipping == null) missing.push("还没记过发给买家的运费，保本价里没算运费");
     breakEven = breakEvenPrice(cost, q.feeRate ?? 0, q.shipping ?? 0);
     if (breakEven == null) missing.push("手续费率不对，算不出保本价");
     else reasons.push(`保本价 ${yuan(breakEven)}：成本 ${yuan(cost)}${Math.min(...known) < cost ? "（几件里最高的）" : ""}${q.feeRate != null ? `，手续费 ${q.feeRate}%` : ""}${q.shipping != null ? `，预估运费 ${yuan(q.shipping)}` : ""}`);
@@ -307,9 +307,9 @@ export function feeRateFor(channelIds: readonly string[], rates: ReadonlyMap<str
 
 const live = (s: InsightSale) => s.status !== "cancelled" && s.status !== "returned";
 
-/** 预估运费：同款单件发过货的中间价；没有就用所有单件发货的中间价。 */
+/** 预估运费：同款单件发过货的中间价；没有就用所有单件发货的中间价。导入的订单没有运费，存成 0，不能当成不花钱。 */
 export function shippingFor(data: InsightData, ids: ReadonlySet<string>): number | null {
-  const single = data.sales.filter((s) => live(s) && s.shipped && s.unitIds.length === 1);
+  const single = data.sales.filter((s) => live(s) && s.shipped && s.shippingFee > 0 && s.unitIds.length === 1);
   return median(single.filter((s) => ids.has(s.unitIds[0]!)).map((s) => s.shippingFee)) ?? median(single.map((s) => s.shippingFee));
 }
 

@@ -28107,3 +28107,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     max-width: 150px;
   }
 }
+
+.ledger-table-wrap.ai-advice-table {
+  min-height: 0;
+}

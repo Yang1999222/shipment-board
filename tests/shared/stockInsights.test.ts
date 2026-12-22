@@ -71,6 +71,15 @@ describe("定价", () => {
     expect(median([])).toBeNull();
   });
 
+  it("没填运费的卖出（导入的存成 0）不当成不花钱；有填过的才拿来预估", () => {
+    const us = [unit("o1", "DEMO 杯", "40.00"), unit("o2", "DEMO 杯", "40.00"), unit("o3", "DEMO 杯", "40.00", { saleState: "listed" })];
+    const opts = { market: [], rates: new Map([["x", 0]]), today: "2026-12-20" };
+    const none = adviceForProduct(data(us, [sale("t1", ["o1"], 9_000)]), us, opts);
+    expect([none.shipping, none.missing.join().includes("没算运费")]).toEqual([null, true]);
+    const some = adviceForProduct(data(us, [sale("t1", ["o1"], 9_000), sale("t2", ["o2"], 9_000, { shippingFee: 800 })]), us, opts);
+    expect([some.shipping, some.breakEven]).toEqual([800, 4_800]);
+  });
+
   it("没成本或没参考：给不出，写明为什么", () => {
     expect(priceAdvice({ ...base, costs: [null], history: [{ saleId: "s", price: 1, day: "2026-12-01" }] })).toMatchObject({ low: null, high: null, breakEven: null, missing: ["没填成本，算不出保本价，也给不出建议价"] });
     const no = priceAdvice(base);
