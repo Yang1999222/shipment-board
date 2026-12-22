@@ -37,7 +37,7 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
-| 进销存、新首页和手机页面、帮手、表格导入、品牌、按邮件核对（v3.1.0-alpha.2） | v3 P2–P4 | 2026-12-22 | CHANGELOG #150–#152 · 分支 `feature/p2-stock` → `v3`。@@RESULT@@ |
+| 进销存、新首页和手机页面、帮手、表格导入、品牌、按邮件核对（v3.1.0-alpha.2） | v3 P2–P4 | 2026-12-22 | CHANGELOG #150–#153 · 分支 `feature/p2-stock` → `v3`。@@RESULT@@ |
 | 异地备份停了要提醒、NAS 没开机不卡（v3.0.2） | 维护 | 2026-12-22 | CHANGELOG #148 · 分支 `fix/offsite-silent-stop` · 标签 `v3.0.2` · Release。Linux 全量 271 文件 1455 条通过、1 条跳过（其中 `membersHttp` 在四组并行时启动超时，单独重跑通过）；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过；Windows 专项测试和发布冒烟通过。Windows 上指向一个连不上的共享实测：后台查了 41 秒，看板最长停顿 64 毫秒，设置页 2.5 秒返回。真实备份的临时副本 v3.0.1 → v3.0.2 → 只退代码，39 张表内容不变 |
 | 回退窗口可选只退代码（3.1.0-alpha.1） | 维护 | 2026-12-22 | CHANGELOG #149 · 分支 `feature/rollback-choice`。Linux 全量四组并行，当时电脑上还有别的测试在跑，16 个文件等待超时，负载降下来后重跑全部通过；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过；终端窗口里试过直接回车和选 1；Windows 上新测试 7 条、专项测试 48 条通过（1 条跳过）。双击 .bat 的窗口没有单独试 |
 | 安全审计加固（v3.0.1） | 维护 | 2026-12-22 | CHANGELOG #147 · 分支 `fix/security-hardening-3`（取代 PR #4）· 标签 `v3.0.1` · Release。Linux 全量 269 文件 1447 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过，`npm audit` 0 个漏洞；Windows 专项测试和发布冒烟（升级、升级前备份、回退）全部通过 |
