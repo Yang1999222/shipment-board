@@ -6641,6 +6641,7 @@ h3,
     height: 22px;
     border-radius: 4px;
     background: transparent;
+    color: var(--sidebar-muted);
   }
 
   .board-nav-item[aria-current="page"] {
