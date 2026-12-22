@@ -14,12 +14,11 @@ describe("成员 over HTTP", () => {
   beforeAll(async () => {
     server = await startTestServer({
       name: "members",
-      portBase: 43800,
-      timeoutMs: 25_000,
+      
       env: { BOARD_API_TOKEN: TOKEN },
     });
     base = server.base;
-  }, 30_000);
+  });
   afterAll(async () => {
     await server?.stop();
   }, 15_000);
@@ -110,8 +109,8 @@ describe("成员 over HTTP", () => {
 describe("成员 without an access password", () => {
   let server: TestServer | null = null;
   beforeAll(async () => {
-    server = await startTestServer({ name: "members-local", portBase: 43880, timeoutMs: 25_000, env: {} });
-  }, 30_000);
+    server = await startTestServer({ name: "members-local", env: {} });
+  });
   afterAll(async () => {
     await server?.stop();
   }, 15_000);

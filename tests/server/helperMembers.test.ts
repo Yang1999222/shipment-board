@@ -193,8 +193,8 @@ describe("帮手账号", () => {
 describe("帮手 over HTTP", () => {
   let server: TestServer | null = null;
   beforeAll(async () => {
-    server = await startTestServer({ name: "helper", portBase: 44000, timeoutMs: 25_000, env: { BOARD_API_TOKEN: SECRET } });
-  }, 30_000);
+    server = await startTestServer({ name: "helper", env: { BOARD_API_TOKEN: SECRET } });
+  });
   afterAll(async () => {
     await server?.stop();
   }, 15_000);

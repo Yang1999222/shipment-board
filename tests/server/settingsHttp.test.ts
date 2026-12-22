@@ -37,7 +37,6 @@ describe("settings API and 数据接入 over HTTP", () => {
     for (const k of ["MAIL_PROVIDER", "MAIL_USER", "MAIL_AUTH_CODE", "MAIL_IMAP_HOST", "MAIL_IMAP_PORT"]) env[k] = undefined;
     server = await startTestServer({
       name: "settings-http",
-      portBase: 43500,
       env,
       // Saved on the page by an older version.
       prepare: (home) =>

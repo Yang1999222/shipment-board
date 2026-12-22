@@ -7,10 +7,10 @@ export default defineConfig({
     // machines out of memory. Override with VITEST_MAX_WORKERS.
     maxWorkers: Number(process.env.VITEST_MAX_WORKERS || 2),
     // PGlite boot + migrations can exceed 10s on a loaded machine.
-    hookTimeout: 30_000,
+    hookTimeout: 60_000,
     // Same for a test body that opens / copies a database: 5 s (the default)
     // timed out on a busy 2-core CI runner while the same commit passed alone.
-    testTimeout: 30_000,
+    testTimeout: 60_000,
     // Tests must not pick up provider keys or the mail account saved on this
     // machine's settings pages (data/provider-settings.json,
     // data/app-settings.json). These paths do not exist.
