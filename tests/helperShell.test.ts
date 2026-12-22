@@ -28,21 +28,21 @@ describe("打开时显示哪一屏", () => {
 });
 
 describe("外壳", () => {
-  it("顶栏有页名、配色、退出，下面三个标签，第一个选中", () => {
+  it("顶栏有页名、配色、退出，下面几个标签，第一个选中", () => {
     const html = renderToStaticMarkup(h(HelperShell, {}));
-    expect(html).toMatch(/<h1[^>]*>库存<\/h1>/);
+    expect(html).toMatch(/<h1[^>]*>今天要处理<\/h1>/);
     expect(html).toContain("配色");
     expect(html).toContain("退出");
     const tabs = [...html.matchAll(/aria-selected="(true|false)"[^>]*>([^<]+)</g)].map((m) => [m[2], m[1]]);
-    expect(tabs).toEqual([["库存", "true"], ["卖出", "false"], ["我的账号", "false"]]);
+    expect(tabs).toEqual([["今天要处理", "true"], ["库存", "false"], ["卖出", "false"], ["我的账号", "false"]]);
   });
 
   it("登记了的页面显示出来，页面里知道现在是帮手；没登记的写「这个页面还在做」", () => {
     const Probe = () => h("p", null, useIsHelper() ? "帮手在用" : "老板在用");
     expect(renderToStaticMarkup(h(Probe))).toContain("老板在用");
-    expect(renderToStaticMarkup(h(HelperShell, { pages: [{ id: "stock", label: "库存", View: Probe }] }))).toContain("帮手在用");
-    expect(renderToStaticMarkup(h(HelperShell, { pages: [{ id: "stock", label: "库存", View: null }] }))).toContain("这个页面还在做");
-    expect(HELPER_PAGES.map((p) => p.id)).toEqual(["stock", "sales"]);
+    expect(renderToStaticMarkup(h(HelperShell, { pages: [{ id: "today", label: "今天要处理", View: Probe }] }))).toContain("帮手在用");
+    expect(renderToStaticMarkup(h(HelperShell, { pages: [{ id: "today", label: "今天要处理", View: null }] }))).toContain("这个页面还在做");
+    expect(HELPER_PAGES.map((p) => p.id)).toEqual(["today", "stock", "sales"]);
   });
 });
 
