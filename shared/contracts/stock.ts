@@ -106,6 +106,10 @@ export type StockPage = {
 export type CostLine = { label: string; /** 原币写法和汇率，如 "¥12,800 日元 × 0.0482" */ detail: string; cny: string | null };
 export type StockMove = { at: string; from: string | null; to: string; reason: string; note: string | null; actor: string };
 
+/** 件数、商品、金额和邮件里写的对不上的一单。 */
+export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null };
+export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string } | null };
+
 export type StockUnitDetail = {
   ok: true;
   unit: StockUnitView;

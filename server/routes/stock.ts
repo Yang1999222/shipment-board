@@ -10,6 +10,8 @@
  *   POST /api/stock/unlist | /check | /write-off | /restore
  *   POST /api/stock/receive              {packageIds} 这些包裹全部到手（走原来的「完成」）
  *   POST /api/stock/order-cost           {items: [{orderId, amount, currency}]} 补填没登记的金额
+ *   GET  /api/stock/mail-check           件数、商品、金额和邮件对不上的订单
+ *   POST /api/stock/mail-check           {apply?: orderIds, keep?: orderIds} 按邮件改 / 不用改
  *   GET|PUT /api/stock/settings          {realizeDays, unsoldDays}
  *   GET  /api/sales?status&q&channel&month&page&size
  *   GET  /api/sales/summary?year
@@ -32,8 +34,9 @@ import { addCost } from "../services/costs.ts";
 import { completePackage } from "../services/orders.ts";
 import { cancelSale, createSale, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
 import { fillOrderCosts, listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
-import { ensureStock } from "../services/stock/reconcile.ts";
-import { projectForRole } from "../services/stock/redact.ts";
+import { COST_MOVE, ensureStock } from "../services/stock/reconcile.ts";
+import { applyMailFixes, keepAsIs, mailFixes } from "../services/stock/mailCheck.ts";
+import { projectForRole, seesMoney } from "../services/stock/redact.ts";
 import { boardToday, loadStock, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
 import { isUuid } from "../services/trash.ts";
 
@@ -44,10 +47,12 @@ const reply = (ctx: RouteContext, r: { ok: boolean; status?: number }) => send(c
 function stockQuery(p: URLSearchParams): StockQuery {
   const s = (k: string) => p.get(k) || undefined;
   const todo = s("todo");
+  const money = seesMoney(); // 帮手按成本排序、筛「没填成本」，能推出成本高低
+  const sort = s("sort") as StockQuery["sort"];
   return {
     q: s("q")?.slice(0, 200), status: s("status") as StockQuery["status"], todo: todo && Object.hasOwn(TODO_LABEL, todo) ? (todo as TodoKind) : undefined,
     site: s("site"), brand: s("brand"), category: s("category"), channel: s("channel"), route: s("route") as StockQuery["route"],
-    uncosted: p.get("uncosted") === "1", hideOld: p.get("hideOld") === "1", sort: s("sort") as StockQuery["sort"], page: Number(p.get("page")) || 1, size: Number(p.get("size")) || 50,
+    uncosted: money && p.get("uncosted") === "1", hideOld: p.get("hideOld") === "1", sort: !money && sort === "cost" ? undefined : sort, page: Number(p.get("page")) || 1, size: Number(p.get("size")) || 50,
   };
 }
 
@@ -85,14 +90,20 @@ const dayCount = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (
 
 export const stockRoutes: Route[] = [
   { method: "GET", pattern: "/api/stock", helper: true, handle: async (ctx) => reply(ctx, queryStock(await loadStock(ctx.db), stockQuery(ctx.url.searchParams))) },
-  { method: "GET", pattern: "/api/board/today", helper: true, handle: async (ctx) => reply(ctx, await boardToday(ctx.db)) },
+  { method: "GET", pattern: "/api/board/today", helper: true, handle: async (ctx) => {
+    const d = await boardToday(ctx.db);
+    // AI 小结是整段文字，会写到占用资金和利润
+    reply(ctx, seesMoney() ? d : { ...d, summary: null });
+  } },
   {
     method: "GET",
     pattern: /^\/api\/stock\/units\/([^/]+)$/,
     helper: true,
     handle: async (ctx) => {
       const d = isUuid(ctx.match[1]) ? await stockUnitDetail(ctx.db, ctx.match[1]) : null;
-      reply(ctx, d ?? ({ ok: false, status: 404, message: "这件货不在库存里了" } as { ok: boolean; status: number }));
+      // 「成本变动」的前后值就是成本
+      const shown = d && !seesMoney() ? { ...d, moves: d.moves.filter((m) => m.reason !== COST_MOVE) } : d;
+      reply(ctx, shown ?? ({ ok: false, status: 404, message: "这件货不在库存里了" } as { ok: boolean; status: number }));
     },
   },
   {
@@ -142,6 +153,17 @@ export const stockRoutes: Route[] = [
     },
     true,
   ),
+  { method: "GET", pattern: "/api/stock/mail-check", handle: async (ctx) => reply(ctx, { ok: true, fixes: await mailFixes(ctx.db) } as { ok: boolean }) },
+  {
+    method: "POST",
+    pattern: "/api/stock/mail-check",
+    handle: async (ctx) => {
+      const b = await bodyOf(ctx);
+      const r = b.keep ? await keepAsIs(ctx.db, b.keep) : await applyMailFixes(ctx.db, b.apply);
+      if (r.ok) await ensureStock(ctx.db);
+      reply(ctx, r);
+    },
+  },
   {
     method: "GET",
     pattern: "/api/stock/settings",

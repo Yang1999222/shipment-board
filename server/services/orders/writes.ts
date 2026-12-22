@@ -7,6 +7,7 @@ import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { mapOrderStatusToStage } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
+import { sameItem } from "../../../shared/domain/mailItems.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
@@ -195,7 +196,9 @@ export type MailExtractUpdateInput = {
   orderedAt?: string;
   expectedDeliveryDate?: string;
   latestSummary?: string;
-  items?: { name: string; quantity?: number }[];
+  items?: { name: string; quantity?: number; unitPrice?: number }[];
+  /** 发货、签收邮件里的合计可能只是这一个包裹的：只在订单还没金额时用 */
+  amountIfEmpty?: boolean;
   package?: {
     carrier?: string;
     trackingNo?: string;
@@ -224,6 +227,7 @@ export async function applyMailExtractUpdate(
   }
 
   const locks = asFieldLocks(existing.fieldLocks);
+  const keepAmount = Boolean(input.amountIfEmpty) && existing.amount != null;
   const fullerNotes =
     preferFullerProductName(existing.notes, input.notes) ||
     input.notes ||
@@ -244,9 +248,9 @@ export async function applyMailExtractUpdate(
     {
       status: input.status,
       notes: fullerNotes,
-      currency: input.currency,
+      currency: keepAmount ? undefined : input.currency,
       amount:
-        input.amount !== undefined && input.amount !== null
+        input.amount !== undefined && input.amount !== null && !keepAmount
           ? String(input.amount)
           : undefined,
       expectedDeliveryDate: input.expectedDeliveryDate,
@@ -281,29 +285,22 @@ export async function applyMailExtractUpdate(
       .select()
       .from(orderItems)
       .where(eq(orderItems.orderId, orderId));
+    const used = new Set<string>();
     for (const it of input.items) {
-      const qty = it.quantity ?? 1;
-      const primary = currentItems[0];
-      const fuller =
-        preferFullerProductName(primary?.name, it.name) || it.name;
-      // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
-      if (primary && primary.name !== fuller && !locks.itemName?.locked) {
-        await db
-          .update(orderItems)
-          .set({ name: fuller })
-          .where(eq(orderItems.id, primary.id));
-        primary.name = fuller;
+      const only = currentItems.length === 1 && input.items.length === 1 ? currentItems[0] : undefined;
+      const hit = currentItems.find((c) => !used.has(c.id) && sameItem(c.name, it.name)) ?? only;
+      if (hit) {
+        used.add(hit.id);
+        // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
+        const fuller = locks.itemName?.locked ? hit.name : preferFullerProductName(hit.name, it.name) || hit.name;
+        // 标价只补空的。数量对不上不在这里改，也不多插一行（多一行就多算一份货），由「按邮件核对」列出来让人定
+        const unitPrice = hit.unitPrice == null && it.unitPrice != null ? String(it.unitPrice) : hit.unitPrice;
+        if (fuller !== hit.name || unitPrice !== hit.unitPrice) await db.update(orderItems).set({ name: fuller, unitPrice }).where(eq(orderItems.id, hit.id));
         continue;
       }
-      const exists = currentItems.some(
-        (c) => c.name === fuller && c.quantity === qty,
-      );
-      if (exists) continue;
-      await db.insert(orderItems).values({
-        orderId,
-        name: fuller,
-        quantity: qty,
-      });
+      // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
+      if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
+      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity ?? 1, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
     }
   }
 

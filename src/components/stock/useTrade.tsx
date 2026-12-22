@@ -6,6 +6,7 @@ import { ListDrawer } from "./ListDrawer.tsx";
 import { SaleDrawer } from "./SaleDrawer.tsx";
 import { SellDrawer } from "./SellDrawer.tsx";
 import { ShipDrawer } from "./ShipDrawer.tsx";
+import { MailCheckDrawer } from "./MailCheck.tsx";
 import { FillCostDrawer, WriteOffDrawer } from "./SmallDrawers.tsx";
 import { StockDrawer } from "./StockDrawer.tsx";
 
@@ -13,6 +14,7 @@ export type TradePanel =
   | { kind: "unit"; id: string }
   | { kind: "sell" | "list" | "writeoff" | "cost"; units: StockUnitView[] }
   | { kind: "ship"; sales: SaleView[] }
+  | { kind: "mail" }
   | { kind: "sale"; sale: SaleView };
 
 export type TradeActions = {
@@ -77,5 +79,6 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
   else if (panel?.kind === "cost") node = <FillCostDrawer units={panel.units} onClose={close} onDone={(n) => finish(`已补 ${n} 单的金额`)} />;
   else if (panel?.kind === "ship") node = <ShipDrawer sales={panel.sales} onClose={close} onDone={(n) => finish(n > 1 ? `已记 ${n} 笔发货` : "已记发货")} />;
   else if (panel?.kind === "sale") node = <SaleDrawer key={panel.sale.id} sale={panel.sale} trade={actions} onClose={close} />;
+  else if (panel?.kind === "mail") node = <MailCheckDrawer onClose={close} onDone={finish} />;
   return { ...actions, panel: node };
 }

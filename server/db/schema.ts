@@ -967,10 +967,22 @@ export const brands = pgTable(
     nameKey: text("name_key").notNull(),
     aliases: text("aliases").array().$type<string[]>().notNull().default([]),
     unsoldDays: integer("unsold_days"),
+    /** 迁移 0040：manual 用户建的或改过的 · common 常见品牌表认出来的 · guessed 按商品名第一个词加的 */
+    source: text("source").notNull().default("manual"),
+    /** 迁移 0040：用户说过「这不是品牌」，以后不再认 */
+    ignored: boolean("ignored").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("brands_name_key_uidx").on(t.nameKey)],
 );
+
+/** 迁移 0040：手动给商品定过的品牌，同名商品以后都沿用。brand_id 为空 = 用户说这个商品不标品牌。 */
+export const productBrands = pgTable("product_brands", {
+  nameKey: text("name_key").primaryKey(),
+  name: text("name").notNull(),
+  brandId: uuid("brand_id").references(() => brands.id, { onDelete: "cascade" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const salesChannels = pgTable(
   "sales_channels",

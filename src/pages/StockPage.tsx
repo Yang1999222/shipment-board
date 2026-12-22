@@ -1,8 +1,10 @@
+import { BrandPicker } from "../components/BrandPicker.tsx";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
 import type { StockQuery, StockUnitView } from "../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL, TODO_LABEL, type StockStatus } from "../../shared/domain/stock.ts";
 import { CapitalBar } from "../components/stock/CapitalBar.tsx";
+import { MailCheckNotice } from "../components/stock/MailCheck.tsx";
 import { yuan } from "../components/stock/parts.tsx";
 import { StockTable } from "../components/stock/StockTable.tsx";
 import { useTrade } from "../components/stock/useTrade.tsx";
@@ -64,6 +66,8 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
         </div>
       ) : null}
 
+      <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
+
       <div className="wh-filters trade-filters">
         <div className="wh-seg trade-tabs" role="group" aria-label="库存状态">
           {TABS.map((t) => <button key={t} type="button" aria-pressed={query.status === t} onClick={() => set({ status: t, todo: undefined })}>{TAB_LABEL[t]}{d ? <small>{d.counts[t]}</small> : null}</button>)}
@@ -77,7 +81,7 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
         <div className="trade-selects">
           <Select label="站点" value={query.site} onChange={(site) => set({ site })} options={(d?.facets.sites ?? []).map((s) => [s, s])} />
           <Select label="品牌" value={query.brand} onChange={(brand) => set({ brand })} options={[...(d?.facets.brands ?? []).map((b): [string, string] => [b.id, b.name]), ["none", "没认出来"]]} />
-          <Select label="分类" value={query.category} onChange={(category) => set({ category })} options={[...(d?.facets.categories ?? []).map((c): [string, string] => [c.id, c.name]), ["none", "没分类"]]} />
+          <Select label="分类" value={query.category} onChange={(category) => set({ category, brand: undefined })} options={[...(d?.facets.categories ?? []).map((c): [string, string] => [c.id, c.name]), ["none", "没分类"]]} />
           <Select label="渠道" value={query.channel} onChange={(channel) => set({ channel })} options={(channels.data ?? []).map((c) => [c.id, c.name])} />
           <Select label="路线" value={query.route} onChange={(route) => set({ route: route as StockQuery["route"] })} options={[["direct", "直邮"], ["forwarding", "转运"]]} />
           <label className="field"><span>排序</span>
@@ -100,6 +104,7 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
           {chosen.some((u) => u.needsCheck) ? <button type="button" className="btn-secondary btn-sm" onClick={() => void trade.act(() => checkUnits(chosen.filter((u) => u.needsCheck).map((u) => u.id), "done"), "验好了").then((ok) => ok && setPicked(new Map()))}>验好了</button> : null}
           {chosen.some((u) => u.saleState === "listed") && sellable ? <button type="button" className="btn-ghost btn-sm" onClick={() => void trade.act(() => unlistUnits(chosen.map((u) => u.id)), "已下架").then((ok) => ok && setPicked(new Map()))}>下架</button> : null}
           {full && sellable ? <button type="button" className="btn-ghost btn-sm" onClick={() => trade.open({ kind: "writeoff", units: chosen })}>手动出库</button> : null}
+          {full ? <BrandPicker unitIds={chosen.map((u) => u.id)} brand={null} label="改品牌" onSaved={(m) => { setPicked(new Map()); trade.changed(m); }} /> : null}
           {full && chosen.some((u) => u.cost?.total == null) ? <button type="button" className="btn-ghost btn-sm" onClick={() => trade.open({ kind: "cost", units: chosen })}>补填金额</button> : null}
           <button type="button" className="od-link" onClick={() => setPicked(new Map())}>取消选择</button>
         </div>

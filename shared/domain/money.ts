@@ -31,8 +31,8 @@ export function parseMoneyNumber(raw: string): number | null {
 
 const CUR = "(?:JP¥|US\\$|HK\\$|JPY|EUR|GBP|USD|CNY|RMB|HKD|[€£$¥￥])";
 const NUM = "(\\d[\\d.,]*\\d|\\d)";
-const STRONG = "(?:Order Total|Grand Total|Total for this order|Gesamtbetrag|Gesamtsumme|注文合計|ご請求額|订单总计|订单总额)";
-const WEAK = "(?:(?<![A-Za-z-])Total|Summe|合計|合计|総額|总额|总计)";
+const STRONG = "(?:Order Total|Grand Total|Total for this order|Gesamtbetrag|Gesamtsumme|注文合計|ご請求額|订单总计|订单总额|订单总价)";
+const WEAK = "(?:(?<![A-Za-z-])Total|Summe|合計|合计|総額|总额|总计|总价)";
 
 /** 找「合计」后面的金额。必须带币种标记；「Subtotal」「Total before tax」不算。 */
 export function findTotalAmount(text: string): ParsedMoney | null {
@@ -46,4 +46,15 @@ export function findTotalAmount(text: string): ParsedMoney | null {
     }
   }
   return null;
+}
+
+const LINE = new RegExp(`^(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))$`, "i");
+
+/** 整行就是一个带币种的金额。 */
+export function readMoneyLine(line: string): ParsedMoney | null {
+  const m = LINE.exec(line.trim());
+  if (!m) return null;
+  const amount = parseMoneyNumber((m[2] ?? m[3])!);
+  const currency = SYMBOL_CURRENCY[(m[1] ?? m[4])!.toUpperCase()];
+  return amount !== null && currency ? { amount, currency } : null;
 }

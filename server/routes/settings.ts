@@ -173,6 +173,7 @@ export const settingsRoutes: Route[] = [
     // The page's error boundary reports crashes here so they land in the log file.
     method: "POST",
     pattern: "/api/client-error",
+    helper: true, // 只写日志，不返回数据
     handle: async ({ req, res }) => {
       const limited = checkRateLimit("client_error");
       if (!limited.ok) {

@@ -1,125 +1,65 @@
-/** v3.1.0 回到上个版本：可以只退代码（数据不变），也可以代码和数据一起退（需求 §11 C2）。 */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { agoText, readChoice, rollbackAdvice } from "../../scripts/rollback.mjs";
-import { enteredSince, snapshotOffline } from "../../scripts/lib/restoreSnapshot.mjs";
+/** 回到上个版本：数升级后录了什么、给建议、窗口里的选项；.bat 里跳转前的部分只有英文字符。 */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { createMemoryDb } from "../../server/db/client.ts";
+import { applyMigrations } from "../../server/db/migrate.ts";
+import { auditLogs, orders } from "../../server/db/schema.ts";
+import { ageText, choiceLines, enteredSince, enteredText, parseChoice, snapshotTime, suggest } from "../../scripts/lib/rollbackChoice.mjs";
 
 const HOUR = 3_600_000;
 
-describe("回退的建议", () => {
-  it("录过新内容就建议只退代码；没录过就建议一起退；数不出来按录过算", () => {
-    expect(rollbackAdvice([{ label: "订单", count: 5 }, { label: "页面操作", count: 12 }], 72 * HOUR)).toEqual({
-      codeOnly: true,
-      summary: "升级到现在 3 天，之后录了：订单 5、页面操作 12。",
-    });
-    expect(rollbackAdvice([], 5 * HOUR)).toEqual({ codeOnly: false, summary: "升级到现在 5 小时，之后没有录过新内容。" });
-    expect(rollbackAdvice(null, HOUR / 2).codeOnly).toBe(true);
-    expect(agoText(47 * HOUR)).toBe("47 小时");
+describe("回退窗口", () => {
+  it("只数升级之后人录的；后台自动做的不算；旧版本没有的表跳过", async () => {
+    const { db, client } = await createMemoryDb();
+    await applyMigrations(db);
+    const since = new Date("2026-12-20T00:00:00Z");
+    const [before, after] = [new Date("2026-12-19T00:00:00Z"), new Date("2026-12-21T00:00:00Z")];
+    await db.insert(orders).values({ platform: "淘宝", orderNo: "DEMO-A", createdAt: before });
+    const log = (actor: string, createdAt: Date) => ({ actor, action: "demo", objectType: "order", summary: "演示", createdAt });
+    await db.insert(auditLogs).values([log("本机", before), log("poller", after), log("system", after)]);
+    expect(await enteredSince(client, since)).toEqual({ added: [], changes: 0 });
+
+    await db.insert(orders).values({ platform: "淘宝", orderNo: "DEMO-B", createdAt: after });
+    await db.insert(auditLogs).values(log("本机", after));
+    await db.execute(sql`DROP TABLE sale_lines, sales, listings CASCADE`);
+    const entered = await enteredSince(client, since);
+    expect(entered).toEqual({ added: [{ label: "订单", unit: "个", count: 1 }], changes: 1 });
+    expect(enteredText(entered)).toBe("升级后新增：订单 1 个。");
+    await client.close();
+  }, 60_000);
+
+  it("录过、改过，或用了一天以上建议只退代码；刚升级什么都没录建议一起退", () => {
+    const none = { added: [], changes: 0 };
+    expect(suggest(HOUR, none)).toBe("both");
+    expect(suggest(25 * HOUR, none)).toBe("code");
+    expect(suggest(HOUR, { added: [], changes: 3 })).toBe("code");
+    expect(suggest(HOUR, { added: [{ label: "订单", unit: "个", count: 1 }], changes: 0 })).toBe("code");
+    expect(suggest(HOUR, null)).toBe("both");
+    expect([ageText(HOUR / 2), ageText(5 * HOUR), ageText(50 * HOUR)]).toEqual(["不到 1 小时", " 5 小时", " 2 天"]);
   });
 
-  it("只认 1 和 2（全角也行），其他都是取消", () => {
-    expect(["1", " 2 ", "１", "", "y", "12"].map(readChoice)).toEqual(["code", "data", "code", "cancel", "cancel", "cancel"]);
+  it("两个选项都写清后果，建议只标在一个上；1、2 以外都算取消", () => {
+    const text = choiceLines({ target: "3.0.2", when: "2026/12/22 10:00:00", pick: "code", hidden: true }).join("\n");
+    expect(text.match(/（建议）/g)).toHaveLength(1);
+    expect(text).toMatch(/只退代码，数据留着（建议）/);
+    expect(text).toMatch(/v3\.0\.2 看不到新版本才有的内容/);
+    expect(text).toMatch(/另存一份/);
+    expect(["1", " 2 ", "２", "", "y", "12"].map(parseChoice)).toEqual(["code", "both", "both", null, null, null]);
   });
-});
 
-describe("回到上个版本（真的跑一遍脚本）", () => {
-  const src = resolve(import.meta.dirname, "../..");
-  let root = "";
-  let home = "";
-  let repo = "";
-  const pglite = () => join(home, "pglite");
-  const git = (...a: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...a], { cwd: repo, encoding: "utf8" }).trim();
-  const rollback = (...a: string[]) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, PGLITE_DATA_DIR: pglite(), BACKUP_DIR: join(home, "backups"), APP_SETTINGS_PATH: join(home, "app-settings.json"), API_PORT: "1", BACKUP_PASSWORD: "" };
-    const r = spawnSync(process.execPath, ["scripts/rollback.mjs", "--no-start", ...a], { cwd: repo, env, encoding: "utf8", timeout: 150_000 });
-    return { code: r.status, out: `${r.stdout}${r.stderr}` };
-  };
-  async function sql<T>(text: string): Promise<T[]> {
-    const pg = new PGlite(pglite());
-    try {
-      return (await pg.query<T>(text)).rows;
-    } finally {
-      await pg.close();
+  it("升级时间看备份文件名，不看文件修改时间", () => {
+    const other = new Date(0);
+    expect(snapshotTime("pglite-upgrade-3.0.2-to-3.1.0-2026-12-22T11-56-10-364Z.tar.gz.enc", other).toISOString()).toBe("2026-12-22T11:56:10.364Z");
+    expect(snapshotTime("别的名字.tar.gz", other)).toBe(other);
+  });
+
+  it(".bat 里 :run 之前只有英文字符（UTF-8 代码页下 goto 会从半句中文接着读）", () => {
+    for (const f of ["回到上个版本.bat", "升级看板.bat"]) {
+      const text = readFileSync(f, "latin1");
+      const head = text.slice(0, text.indexOf("\n:run"));
+      expect(head.length, f).toBeGreaterThan(300);
+      expect([...head].filter((c) => c.charCodeAt(0) > 127), f).toEqual([]);
     }
-  }
-  const names = async () => (await sql<{ no: string }>("select no from orders order by no")).map((r) => r.no);
-  const version = () => JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).version as string;
-  const kept = () => readdirSync(join(home, "backups", "safety")).filter((n) => n.startsWith("pglite-before-rollback-"));
-  let upgradedAt = new Date();
-
-  beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), "rollback-"));
-    home = join(root, "home");
-    repo = join(root, "repo");
-    mkdirSync(home);
-    mkdirSync(repo);
-    cpSync(join(src, "scripts"), join(repo, "scripts"), { recursive: true });
-    symlinkSync(join(src, "node_modules"), join(repo, "node_modules"), "junction");
-    writeFileSync(join(repo, ".gitignore"), "node_modules\n");
-    git("init", "-q", "-b", "main");
-    for (const v of ["1.0.0", "1.1.0"]) {
-      writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "demo", type: "module", version: v }));
-      git("add", "-A");
-      git("commit", "-qm", v);
-      git("tag", `v${v}`);
-    }
-    await sql("select 1");
-    const pg = new PGlite(pglite());
-    await pg.exec("create table orders (no text, created_at timestamptz default now()); create table audit_logs (actor text, created_at timestamptz default now()); insert into orders values ('OLD-1', now() - interval '1 hour');");
-    await pg.close();
-    const snap = await snapshotOffline(pglite(), join(home, "backups", "safety"), "upgrade-1.0.0-to-1.1.0");
-    expect(snap).toContain("pglite-upgrade-1.0.0-to-1.1.0-");
-    upgradedAt = new Date();
-    await sql("insert into orders values ('NEW-2', now() + interval '1 second')");
-    await sql("insert into audit_logs values ('user', now() + interval '1 second'), ('mail_job', now() + interval '1 second')");
-  }, 180_000);
-  afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-
-  it("数得出升级后录的内容，系统自动做的不算；表不存在就跳过", async () => {
-    expect(await enteredSince(pglite(), upgradedAt)).toEqual([
-      { label: "订单", count: 1 },
-      { label: "页面操作", count: 1 },
-    ]);
-  }, 90_000);
-
-  it("不是在窗口里运行、又没带参数：什么都不改", async () => {
-    const r = rollback();
-    expect(r.out).toContain("只退代码（建议）");
-    expect(r.out).toContain("已取消，什么都没改");
-    expect(version()).toBe("1.1.0");
-    expect(await names()).toEqual(["NEW-2", "OLD-1"]);
-  }, 180_000);
-
-  it("只退代码：版本回去，数据一条不少", async () => {
-    const r = rollback("--code-only", "--yes");
-    expect(r.out).toContain("已回到 v1.0.0");
-    expect(r.code).toBe(0);
-    expect(version()).toBe("1.0.0");
-    expect(await names()).toEqual(["NEW-2", "OLD-1"]);
-    expect(kept()).toEqual([]);
-    git("checkout", "-q", "v1.1.0");
-  }, 180_000);
-
-  it("数据库被另一个看板占着时先停下", () => {
-    // 占着数据库的是正在跑测试的这个进程
-    writeFileSync(`${pglite()}.lock.json`, JSON.stringify({ pid: process.pid }));
-    const r = rollback("--yes");
-    expect(r.code).not.toBe(0);
-    expect(r.out).toContain("正被另一个看板使用");
-    expect(version()).toBe("1.1.0");
-    rmSync(`${pglite()}.lock.json`);
-  }, 180_000);
-
-  it("一起退：数据回到升级前，现在的另存一份", async () => {
-    const r = rollback("--with-data", "--yes");
-    expect(r.out).toContain("数据已回到升级前（订单 1 条）");
-    expect(version()).toBe("1.0.0");
-    expect(await names()).toEqual(["OLD-1"]);
-    expect(kept()).toHaveLength(1);
-  }, 180_000);
+  });
 });

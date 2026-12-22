@@ -5,7 +5,8 @@
  * never built into the page, and never kept where page scripts can read it.
  *
  * GET    → { authRequired, loggedIn, user }; answers without a login.
- *        user = { kind: "local" | "admin" | "member", name, role } when logged in.
+ *        user = { kind: "local" | "admin" | "member", name, role } when logged in;
+ *        role "helper" (v3.1 帮手) makes the page open the 帮手外壳 instead of the board.
  * POST   { password, remember } → 管理员 (the shared access password).
  *        { name, password, remember } → that member (v1.7.0, 设置 → 成员).
  *        - A wrong password gets 401, a little slowly.
