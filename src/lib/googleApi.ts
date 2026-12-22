@@ -53,7 +53,7 @@ export async function saveGoogleClient(clientId: string, clientSecret: string): 
   return (await readJson(res)) as Result;
 }
 
-export async function startGoogleConnect(scopes: "drive"[] = []): Promise<{ ok: boolean; url?: string; message?: string }> {
+export async function startGoogleConnect(scopes: ("drive" | "tasks")[] = []): Promise<{ ok: boolean; url?: string; message?: string }> {
   const res = await boardFetch("/api/google/connect", {
     method: "POST",
     headers: { "content-type": "application/json" },

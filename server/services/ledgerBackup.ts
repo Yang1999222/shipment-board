@@ -23,6 +23,7 @@ import {
   syncRuns,
   tasks,
   taskLinks,
+  taskExternals,
   packageForwarding,
   packageInbound,
   tags,
@@ -51,6 +52,8 @@ export type LedgerBackupPayload = {
   tasks: (typeof tasks.$inferSelect)[];
   /** v2.8.0；旧备份没有 */
   taskLinks?: (typeof taskLinks.$inferSelect)[];
+  /** 待办对接的对应表；旧备份没有 */
+  taskExternals?: (typeof taskExternals.$inferSelect)[];
   /** v2.9.0；旧备份没有 */
   packageForwarding?: (typeof packageForwarding.$inferSelect)[];
   packageInbound?: (typeof packageInbound.$inferSelect)[];
@@ -148,6 +151,7 @@ export async function exportLedgerBackup(
 
   return {
     version: LEDGER_BACKUP_VERSION,
+    taskExternals: await db.select().from(taskExternals),
     exportedAt: new Date().toISOString(),
     orders: orderRows,
     orderItems: itemRows,
@@ -301,6 +305,11 @@ export async function importLedgerBackup(
         modifiedAt: asDate(row.modifiedAt),
         createdAt: asDate(row.createdAt) || new Date(),
       })),
+    );
+  }
+  if (payload.taskExternals?.length) {
+    await db.insert(taskExternals).values(
+      payload.taskExternals.map((row) => ({ ...row, boardDueAt: asDate(row.boardDueAt), createdAt: asDate(row.createdAt) || new Date() })),
     );
   }
   if (payload.packageForwarding?.length) {

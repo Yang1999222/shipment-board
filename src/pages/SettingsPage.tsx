@@ -12,6 +12,7 @@ import { StorageSettings } from "../components/StorageSettings.tsx";
 import { ThemePicker } from "../components/ThemePicker.tsx";
 import { TrackPollPicker } from "../components/TrackPollPicker.tsx";
 import { TrashSettings } from "../components/TrashSettings.tsx";
+import { TaskSyncSettings } from "../components/TaskSyncSettings.tsx";
 import { TagSettings } from "../components/TagSettings.tsx";
 import { AiModelSettings } from "../components/AiModelSettings.tsx";
 import { AiLogSettings } from "../components/AiLogSettings.tsx";
@@ -33,7 +34,8 @@ type SettingsSectionId =
   | "update"
   | "about"
   | "ai"
-  | "ailog";
+  | "ailog"
+  | "tasksync";
 
 const SETTINGS_DIR: {
   id: SettingsSectionId;
@@ -161,6 +163,13 @@ const SETTINGS_DIR: {
     title: "AI 操作日志",
     blurb: () => "AI 每次调用的摘要、模型、用量和费用，保存 90 天，不存对话原文。",
     cta: () => "查看日志",
+  },
+  {
+    id: "tasksync",
+    index: 13,
+    title: "待办对接",
+    blurb: () => "把飞书、Notion、Google Tasks 里没完成的待办拉进看板，完成和截止两边同步。",
+    cta: () => "管理对接",
   },
 ];
 
@@ -349,6 +358,7 @@ export function SettingsPage({
                       />
                     ) : null}
                     {item.id === "ailog" ? <AiLogSettings /> : null}
+                    {item.id === "tasksync" ? <TaskSyncSettings onChanged={onOrdersChanged} /> : null}
                     {item.id === "tags" ? (
                       <>
                         <h4 className="catset-section-h">货物分类（是什么）</h4>

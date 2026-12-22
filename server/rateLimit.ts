@@ -82,6 +82,8 @@ function maxHits(kind: string): number {
     login: 10,
     // Wrong X-Board-Token / Bearer headers per minute and address (v2.36.1).
     board_token: 10,
+    // All wrong tries through a proxy on this computer together (外网访问).
+    proxied_guess: 60,
     // Wrong 查件推送 tokens per minute and address (v2.36.1).
     webhook_token: 10,
   };

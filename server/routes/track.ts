@@ -7,8 +7,8 @@ import type { Route } from "../http/router.ts";
 import { publicProviderStatus, queryWithActiveProvider } from "../../scripts/providers/index.mjs";
 import { carrierOfficialUrl, guessCarrier, seventeenTrackUrl } from "../../shared/domain/tracking.ts";
 import { readBody, send } from "../http/respond.ts";
-import { remoteKey, tokensMatch } from "../auth.ts";
-import { checkRateLimit, peekRateLimit, recordRateLimitHit } from "../rateLimit.ts";
+import { peekGuess, recordGuess, remoteKey, tokensMatch } from "../auth.ts";
+import { checkRateLimit } from "../rateLimit.ts";
 import { HttpError, maxBodyBytes } from "../requestGuard.ts";
 import {
   enqueueDeferredInbound,
@@ -229,7 +229,7 @@ export const trackRoutes: Route[] = [
       }
       // v2.36.1 猜推送令牌限流：每分钟每地址错 10 次后先不答（对的也一样），只有错的算一次。
       const key = remoteKey(req);
-      const locked = peekRateLimit("webhook_token", key);
+      const locked = peekGuess("webhook_token", req);
       if (!locked.ok) {
         res.setHeader("Retry-After", String(locked.retryAfterSec));
         send(res, 429, { ok: false, code: "rate_limited", message: `推送令牌试错太多次，请 ${locked.retryAfterSec} 秒后再试` });
@@ -242,14 +242,14 @@ export const trackRoutes: Route[] = [
         return;
       }
       if (!tokensMatch(presented, token)) {
-        recordRateLimitHit("webhook_token", key);
+        recordGuess("webhook_token", req);
         send(res, 401, { ok: false, message: "推送来源校验失败" });
         return;
       }
       const raw = await readRawBody(req);
       const secret = String(process.env.TRACK_WEBHOOK_SECRET || "").trim();
       if (secret && !verifyWebhookSignature(raw, req.headers as Record<string, unknown>, secret)) {
-        recordRateLimitHit("webhook_token", key);
+        recordGuess("webhook_token", req);
         send(res, 401, { ok: false, message: "推送签名校验失败" });
         return;
       }

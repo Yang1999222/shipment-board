@@ -25,6 +25,7 @@ import { imageRoutes } from "./images.ts";
 import { tableImportRoutes } from "./tableImport.ts";
 import { syncRoutes } from "./sync.ts";
 import { tasksRoutes } from "./tasks.ts";
+import { taskSyncRoutes } from "./taskSync.ts";
 import { trackRoutes } from "./track.ts";
 import { trashRoutes } from "./trash.ts";
 import { aiRoutes } from "./ai.ts";
@@ -61,6 +62,7 @@ export const ROUTES: readonly Route[] = [
   ...ordersRoutes,
   ...packagesRoutes,
   ...tasksRoutes,
+  ...taskSyncRoutes,
   ...reviewRoutes,
   ...ledgerRoutes,
   ...syncRoutes,

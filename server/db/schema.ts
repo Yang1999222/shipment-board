@@ -330,6 +330,31 @@ export const tasks = pgTable(
   (t) => [index("tasks_status_due_idx").on(t.status, t.dueAt)],
 );
 
+/** v3.5 从飞书、Notion、Google Tasks 拉来的待办：对应外面哪一条，和上次两边一致时的样子。 */
+export const taskExternals = pgTable(
+  "task_externals",
+  {
+    taskId: uuid("task_id")
+      .primaryKey()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    /** feishu | notion | google_tasks */
+    provider: text("provider").notNull(),
+    externalId: text("external_id").notNull(),
+    /** Google Tasks 的清单编号 */
+    container: text("container"),
+    /** 上次一致时完成了没有 */
+    done: boolean("done").notNull().default(false),
+    /** 上次看到的外面的截止：日期（2026-12-25）或时间 */
+    remoteDue: text("remote_due"),
+    /** 上次一致时看板上的截止 */
+    boardDueAt: timestamp("board_due_at", { withTimezone: true }),
+    /** 外面删了、或不再分给我了：看板上收起，再出现时恢复 */
+    gone: boolean("gone").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("task_externals_provider_uidx").on(t.provider, t.externalId)],
+);
+
 /** 待办关联的文档（v2.8.0）：Google 云端硬盘文件或任意 https 链接。 */
 export const taskLinks = pgTable(
   "task_links",

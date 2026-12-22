@@ -123,7 +123,8 @@ export async function boardCalendarItems(db: AppDb, nowMs = Date.now()): Promise
 async function boardCalendar(db: AppDb, nowMs: number): Promise<{ items: CalItem[]; links: Map<string, LinkLite[]> }> {
   const [ordersJson, taskRows, reviewRows] = await Promise.all([
     boardOrderListJson(db),
-    listTasks(db, { status: "open" }),
+    // Google Tasks 拉来的，Google 日历自己会显示，不再写一份
+    listTasks(db, { status: "open" }).then((rows) => rows.filter((t) => t.source !== "google_tasks")),
     listReviewItems(db, { status: "open" }),
   ]);
   const orders = (JSON.parse(ordersJson) as { orders: ApiOrder[] }).orders;

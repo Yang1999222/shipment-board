@@ -552,6 +552,15 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_summaries_kind_period_uidx ON ai_summaries (kind, period)`);
     },
   },
+  {
+    id: "0030_task_externals",
+    description: "待办对接：飞书、Notion、Google Tasks 的待办对应表",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS task_externals (task_id uuid PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, provider text NOT NULL, external_id text NOT NULL, container text, done boolean NOT NULL DEFAULT false, remote_due text, board_due_at timestamptz, gone boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS task_externals_provider_uidx ON task_externals (provider, external_id)`);
+    },
+  },
 ];
 
 /**

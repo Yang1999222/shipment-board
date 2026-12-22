@@ -17,12 +17,11 @@
  * works in 恢复模式 (no database).
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { configuredBoardToken, extractBoardToken, tokensMatch } from "./auth.ts";
+import { checkGuess, configuredBoardToken, extractBoardToken, insecureRemote, peekGuess, recordGuess, remoteKey as remote, tokensMatch } from "./auth.ts";
 import type { AppDb } from "./db/client.ts";
 import { resolveIdentity } from "./identity.ts";
 import { verifyMemberLogin } from "./services/members.ts";
 import { readBody, send } from "./http/respond.ts";
-import { checkRateLimit, peekRateLimit, recordRateLimitHit } from "./rateLimit.ts";
 import {
   clearedSessionCookie,
   hasValidSession,
@@ -34,10 +33,6 @@ import {
 
 const WRONG_PASSWORD_DELAY_MS = 400;
 const MAX_MEMBER_PASSWORD_LEN = 256;
-
-function remote(req: IncomingMessage): string {
-  return String(req.socket.remoteAddress || "?").replace(/^::ffff:/, "");
-}
 
 /** Valid session cookie, or no access password set (header tokens are rate-limited in handleSession/authorizeBoardRequest). */
 export function isLoggedIn(req: IncomingMessage): boolean {
@@ -58,6 +53,11 @@ export async function handleSession(
 ): Promise<void> {
   const method = (req.method || "GET").toUpperCase();
   const password = configuredBoardToken();
+  const insecure = insecureRemote(req);
+  if (insecure && !insecure.ok) {
+    send(res, insecure.status, { ok: false, code: insecure.code, message: insecure.message });
+    return;
+  }
 
   if (method === "GET") {
     let loggedIn = !password || hasValidSession(req, password);
@@ -65,7 +65,7 @@ export async function handleSession(
       const got = extractBoardToken(req);
       if (got) {
         const key = remote(req);
-        const locked = peekRateLimit("board_token", key);
+        const locked = peekGuess("board_token", req);
         if (!locked.ok) {
           res.setHeader("Retry-After", String(locked.retryAfterSec));
           send(res, 429, {
@@ -78,7 +78,7 @@ export async function handleSession(
         if (tokensMatch(got, password)) {
           loggedIn = true;
         } else {
-          recordRateLimitHit("board_token", key);
+          recordGuess("board_token", req);
           console.warn(`[访问] 来自 ${key} 的请求带了错误的访问密码（X-Board-Token / Bearer）`);
         }
       }
@@ -104,7 +104,7 @@ export async function handleSession(
     send(res, 400, { ok: false, code: "no_password", message: "这台看板没有设置访问密码，不需要登录" });
     return;
   }
-  const limited = checkRateLimit("login", remote(req));
+  const limited = checkGuess("login", req);
   if (!limited.ok) {
     res.setHeader("Retry-After", String(limited.retryAfterSec));
     send(res, 429, {
