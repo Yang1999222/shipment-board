@@ -38,7 +38,7 @@
 
 > **待办对接（v3.2.0）**：`services/taskSync/`：`types.ts` 是每家都要做的四件事（列没完成的、看一条、改完成、改截止），`feishu.ts`、`notion.ts`、`googleTasks.ts` 各一份；`sync.ts` 用 `task_externals`（迁移 `0030`）里上次两边一致的样子判断是谁改的，先读外面、一个事务写看板、最后写外面，每写成一条记一条。密钥和授权在数据文件夹的 `task-sync.json`，用 `secret.key` 加密。定时间隔 `TASK_SYNC_MINUTES`（默认 10，0 关闭），看板改动后 10 秒写出去。
 
-> **数据库占用和备份检查（v3.1.0）**：`server/db/dataDirLock.ts`（和 `scripts/lib/dataDirLock.mjs` 同一套）用硬链接建锁，已有文件就失败；锁过期时先改名挪走再重新抢。`snapshotGzip` 先 `CHECKPOINT` 再导出。`runBackup` 写好临时文件后用 `scripts/check-backup.mjs`（单独进程）在内存里打开、逐表读一遍，通过才改成正式名字、清旧备份；失败的原因进 `autoBackupProblem()`，和异地备份的提醒共用主界面那一条。
+> **数据库占用和备份检查（v3.1.0）**：`server/db/dataDirLock.ts`（和 `scripts/lib/dataDirLock.mjs` 同一套）用硬链接建锁，已有文件就失败；锁过期时先建一个由旧锁内容决定名字的 `.claim` 文件抢到清理资格，核对内容没变才删，再重新抢（v3.1.1）。`snapshotGzip` 先 `CHECKPOINT` 再导出。`runBackup` 写好临时文件后用 `scripts/check-backup.mjs`（单独进程）在内存里打开、逐表读一遍，通过才改成正式名字、清旧备份；失败的原因进 `autoBackupProblem()`，和异地备份的提醒共用主界面那一条。
 
 > **进销存（v3.1.0）**：表在迁移 `0028`，只有 `server/services/stock/` 和 `services/sales/` 写。`stock/reconcile.ts` 的 `ensureStock` 在读写库存前对账（按 `writeEpoch` + 北京日期判断要不要跑，排队执行，不能在事务里调）：生成 / 去掉件，投影位置、包裹和成本，把发货满 N 天的卖出转已实现。`stock/view.ts` 的 `loadStock` 把全部件读进内存并按同样的键缓存，`queryStock`、`boardToday`、`salesSummary`、`orderCostsOf` 都从它算；利润不入库，用 `shared/domain/costing.ts` 的 `saleProfit` 现算。动作在 `stock/actions.ts` 和 `sales/sales.ts`，导入在 `sales/import.ts`（规则 `shared/domain/salesImport.ts`）。改订单的「补填金额」「按邮件改」在 `services/orders/fillAmounts.ts`、`orders/mailCheck.ts`。前端 `src/pages/StockPage.tsx`、`SalesPage.tsx`、`components/HomeToday.tsx`，抽屉都由 `components/stock/useTrade.tsx` 打开，接口在 `src/lib/stockApi.ts`（写完让 `TRADE_KEY` 失效）。
 
