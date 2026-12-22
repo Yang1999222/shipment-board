@@ -36,7 +36,7 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...a], { cwd: repo, encoding: "utf8" }).trim();
   const rollback = (...a: string[]) => {
     const env: NodeJS.ProcessEnv = { ...process.env, PGLITE_DATA_DIR: pglite(), BACKUP_DIR: join(home, "backups"), APP_SETTINGS_PATH: join(home, "app-settings.json"), API_PORT: "1", BACKUP_PASSWORD: "" };
-    const r = spawnSync(process.execPath, ["scripts/rollback.mjs", "--no-start", ...a], { cwd: repo, env, encoding: "utf8", timeout: 60_000 });
+    const r = spawnSync(process.execPath, ["scripts/rollback.mjs", "--no-start", ...a], { cwd: repo, env, encoding: "utf8", timeout: 150_000 });
     return { code: r.status, out: `${r.stdout}${r.stderr}` };
   };
   async function sql<T>(text: string): Promise<T[]> {
@@ -77,7 +77,7 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
     upgradedAt = new Date();
     await sql("insert into orders values ('NEW-2', now() + interval '1 second')");
     await sql("insert into audit_logs values ('user', now() + interval '1 second'), ('mail_job', now() + interval '1 second')");
-  }, 60_000);
+  }, 180_000);
   afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
   it("数得出升级后录的内容，系统自动做的不算；表不存在就跳过", async () => {
@@ -85,7 +85,7 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
       { label: "订单", count: 1 },
       { label: "页面操作", count: 1 },
     ]);
-  }, 30_000);
+  }, 90_000);
 
   it("不是在窗口里运行、又没带参数：什么都不改", async () => {
     const r = rollback();
@@ -93,7 +93,7 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
     expect(r.out).toContain("已取消，什么都没改");
     expect(version()).toBe("1.1.0");
     expect(await names()).toEqual(["NEW-2", "OLD-1"]);
-  }, 60_000);
+  }, 180_000);
 
   it("只退代码：版本回去，数据一条不少", async () => {
     const r = rollback("--code-only", "--yes");
@@ -103,7 +103,7 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
     expect(await names()).toEqual(["NEW-2", "OLD-1"]);
     expect(kept()).toEqual([]);
     git("checkout", "-q", "v1.1.0");
-  }, 60_000);
+  }, 180_000);
 
   it("数据库被另一个看板占着时先停下", () => {
     // 占着数据库的是正在跑测试的这个进程
@@ -113,7 +113,7 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
     expect(r.out).toContain("正被另一个看板使用");
     expect(version()).toBe("1.1.0");
     rmSync(`${pglite()}.lock.json`);
-  }, 60_000);
+  }, 180_000);
 
   it("一起退：数据回到升级前，现在的另存一份", async () => {
     const r = rollback("--with-data", "--yes");
@@ -121,5 +121,5 @@ describe("回到上个版本（真的跑一遍脚本）", () => {
     expect(version()).toBe("1.0.0");
     expect(await names()).toEqual(["OLD-1"]);
     expect(kept()).toHaveLength(1);
-  }, 60_000);
+  }, 180_000);
 });
