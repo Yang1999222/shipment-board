@@ -1,7 +1,7 @@
 {
   "name": "wuliu-jindu",
   "private": true,
-  "version": "3.0.2",
+  "version": "3.1.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"npm run server\"",

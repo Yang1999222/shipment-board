@@ -1,3 +1,4 @@
+import { BrandSettings } from "../components/BrandSettings.tsx";
 import { CategorySettings } from "../components/CategorySettings.tsx";
 import { useEffect, useId, useState } from "react";
 import { UpdatePanel } from "../components/UpdatePanel.tsx";
@@ -15,6 +16,7 @@ import { TrashSettings } from "../components/TrashSettings.tsx";
 import { TagSettings } from "../components/TagSettings.tsx";
 import { AiModelSettings } from "../components/AiModelSettings.tsx";
 import { AiLogSettings } from "../components/AiLogSettings.tsx";
+import { SalesChannelsSettings } from "../components/SalesChannelsSettings.tsx";
 import { PAGE_VERSION } from "../lib/aboutApi.ts";
 import { pollLabel, type BoardSettings, fetchSettings } from "../lib/settingsApi.ts";
 import { takeSettingsSection } from "../lib/settingsNav.ts";
@@ -33,7 +35,8 @@ type SettingsSectionId =
   | "update"
   | "about"
   | "ai"
-  | "ailog";
+  | "ailog"
+  | "channels";
 
 const SETTINGS_DIR: {
   id: SettingsSectionId;
@@ -96,7 +99,7 @@ const SETTINGS_DIR: {
     index: 0,
     title: "标签与分类",
     blurb: () =>
-      "货物分类（两级，是什么）和转运标签（带电、易碎、液体…，怎么运）：都能手动设或按关键词自动识别；清单可按分类和标签筛选，合箱时提示冲突。",
+      "货物分类（两级，是什么）、品牌（按商品名自动认）、压货天数，和转运标签（带电、易碎、液体…，怎么运）。清单可按分类和标签筛选，合箱时提示冲突。",
     cta: () => "管理标签",
   },
   {
@@ -161,6 +164,13 @@ const SETTINGS_DIR: {
     title: "AI 操作日志",
     blurb: () => "AI 每次调用的摘要、模型、用量和费用，保存 90 天，不存对话原文。",
     cta: () => "查看日志",
+  },
+  {
+    id: "channels",
+    index: 13,
+    title: "销售渠道",
+    blurb: () => "闲鱼、淘宝、京东等卖货的渠道：手续费率、有没有商家编码、导入表格的列对应。",
+    cta: () => "管理渠道",
   },
 ];
 
@@ -349,10 +359,13 @@ export function SettingsPage({
                       />
                     ) : null}
                     {item.id === "ailog" ? <AiLogSettings /> : null}
+                    {item.id === "channels" ? <SalesChannelsSettings /> : null}
                     {item.id === "tags" ? (
                       <>
                         <h4 className="catset-section-h">货物分类（是什么）</h4>
                         <CategorySettings onChanged={onOrdersChanged} onOpenUncategorized={onOpenUncategorized} />
+                        <h4 className="catset-section-h">品牌和压货天数</h4>
+                        <BrandSettings />
                         <h4 className="catset-section-h">转运标签（怎么运）</h4>
                         <TagSettings onChanged={onOrdersChanged} />
                       </>

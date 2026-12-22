@@ -1,8 +1,9 @@
 /** mailIngest · process (split from server/services/mailIngest.ts). */
 import { isActionableMailClassification } from "../../../src/domain/classify.ts";
-import { extractHasKeys, extractMail } from "../../../src/domain/extract.ts";
+import { extractHasKeys, extractMail, preferFullerProductName, type MailExtract } from "../../../src/domain/extract.ts";
 import { decideMatch } from "../../../src/domain/match.ts";
 import type { MailClassification } from "../../../src/domain/types.ts";
+import { isOrderConfirmation } from "../../../shared/domain/mailItems.ts";
 import type { AppDb } from "../../db/client.ts";
 import { sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates } from "../orders.ts";
@@ -16,6 +17,13 @@ function mapMatchReviewReason(
 ): string {
   if (reason === "ambiguous_duplicates") return "ambiguous_merge_key";
   return reason;
+}
+
+/** 邮件里逐件列出的商品；没逐件列就用识别出来的那一个名字。 */
+export function itemsOf(e: MailExtract): { name: string; quantity: number; unitPrice?: number }[] | undefined {
+  if (!e.items?.length) return e.itemName ? [{ name: e.itemName, quantity: e.quantity || 1 }] : undefined;
+  const one = e.items.length === 1;
+  return e.items.map((l) => ({ name: (one && preferFullerProductName(l.name, e.itemName)) || l.name, quantity: l.quantity, unitPrice: l.unitPrice }));
 }
 
 /**
@@ -229,9 +237,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     notes: extracted.itemName || row.subject || undefined,
     status: extracted.statusHint,
     expectedDeliveryDate: extracted.eta,
-    items: extracted.itemName
-      ? [{ name: extracted.itemName, quantity: extracted.quantity || 1 }]
-      : undefined,
+    items: itemsOf(extracted),
     package:
       extracted.trackingNo || extracted.carrier
         ? {
@@ -357,7 +363,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         extracted.itemName ||
         row.subject ||
         undefined,
-      items: proposed.items as { name: string; quantity?: number }[] | undefined,
+      items: proposed.items,
+      amountIfEmpty: !isOrderConfirmation(row.subject),
       package: proposed.package as
         | {
             carrier?: string;
@@ -404,9 +411,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       notes: proposed.notes as string | undefined,
       status: extracted.statusHint,
       expectedDeliveryDate: extracted.eta,
-      items: proposed.items as
-        | { name: string; quantity?: number }[]
-        | undefined,
+      items: proposed.items,
       package: proposed.package as
         | {
             carrier?: string;

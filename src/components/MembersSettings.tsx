@@ -1,24 +1,29 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   addMember,
   changeMember,
-  changeMyPassword,
   fetchMe,
   fetchMembers,
-  renameMe,
   type Me,
   type Member,
   type MemberRole,
 } from "../lib/membersApi.ts";
+import { MIN_PASSWORD, MyAccount } from "./MyAccount.tsx";
 
-const MIN_PASSWORD = 8;
-const ROLE_LABEL: Record<MemberRole, string> = { admin: "管理员", member: "成员" };
+const ROLE_LABEL: Record<MemberRole, string> = { admin: "管理员", member: "成员", helper: "帮手" };
+/** 选角色时的说明 */
+const ROLE_OPTIONS: { role: MemberRole; label: string }[] = [
+  { role: "member", label: "成员（能看全部内容）" },
+  { role: "helper", label: "帮手（能管库存和卖出，看不到成本和利润）" },
+  { role: "admin", label: "管理员（还能管理成员）" },
+];
 
 /**
  * 设置 → 成员 (v1.7.0).
  * - 管理员 (the shared access password, or a member set to 管理员): add
  *   members, rename them, reset their password, make them 管理员, disable.
  * - 成员: their own name and password.
+ * - 帮手 (v3.1): opens src/helper/HelperShell.tsx instead of the board; what they may read is decided on the server.
  * Members exist only on a board with an access password (BOARD_API_TOKEN).
  */
 export function MembersSettings({ authRequired }: { authRequired: boolean }) {
@@ -46,107 +51,6 @@ export function MembersSettings({ authRequired }: { authRequired: boolean }) {
       {me.kind === "member" ? <MyAccount me={me} onRenamed={setMe} /> : null}
       {me.role === "admin" ? <MemberList myId={me.id} /> : null}
     </>
-  );
-}
-
-function MyAccount({ me, onRenamed }: { me: Me; onRenamed: (me: Me) => void }) {
-  const [name, setName] = useState(me.name);
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [again, setAgain] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const rename = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    const r = await renameMe(name);
-    setBusy(false);
-    if (r.ok) {
-      onRenamed(r.user);
-      setMsg({ ok: true, text: "名字已改。" });
-    } else setMsg({ ok: false, text: r.message });
-  };
-
-  const tooShort = next.length > 0 && next.length < MIN_PASSWORD;
-  const mismatch = again.length > 0 && next !== again;
-
-  const changePassword = async (e: FormEvent) => {
-    e.preventDefault();
-    if (tooShort || mismatch || !current || !next) return;
-    setBusy(true);
-    const r = await changeMyPassword(current, next);
-    setBusy(false);
-    if (r.ok) {
-      // The old session is signed with the old password: log in again.
-      window.location.reload();
-      return;
-    }
-    setMsg({ ok: false, text: r.message });
-  };
-
-  return (
-    <div className="members-me">
-      <h4>我的账号</h4>
-      <form className="members-inline" onSubmit={(e) => void rename(e)}>
-        <label className="field">
-          <span>我的名字</span>
-          <input id="members-my-name" value={name} maxLength={32} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <button type="submit" className="btn-secondary btn-sm" disabled={busy || !name.trim() || name.trim() === me.name}>
-          保存名字
-        </button>
-      </form>
-      <form className="members-password" onSubmit={(e) => void changePassword(e)}>
-        <label className="field">
-          <span>当前密码</span>
-          <input
-            id="members-current-password"
-            type="password"
-            autoComplete="current-password"
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>新密码（至少 {MIN_PASSWORD} 位）</span>
-          <input
-            id="members-new-password"
-            type="password"
-            autoComplete="new-password"
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>再输一次</span>
-          <input
-            id="members-new-password-again"
-            type="password"
-            autoComplete="new-password"
-            value={again}
-            onChange={(e) => setAgain(e.target.value)}
-          />
-        </label>
-        {tooShort ? <small className="form-msg-error">至少 {MIN_PASSWORD} 位。</small> : null}
-        {mismatch ? <small className="form-msg-error">两次输入的不一样。</small> : null}
-        <div className="provider-actions">
-          <button
-            type="submit"
-            className="btn-secondary btn-sm"
-            disabled={busy || !current || !next || tooShort || next !== again}
-          >
-            修改密码
-          </button>
-          <small className="field-hint">改完要用新密码重新登录。</small>
-        </div>
-      </form>
-      {msg ? (
-        <p className={`form-msg ${msg.ok ? "form-msg-ok" : "form-msg-error"}`} role={msg.ok ? "status" : "alert"}>
-          {msg.text}
-        </p>
-      ) : null}
-    </div>
   );
 }
 
@@ -209,6 +113,9 @@ function MemberList({ myId }: { myId?: string }) {
       <p className="field-hint">
         停用的成员不能再登录，已登录的也会马上退出；以前的操作记录仍显示他的名字。重设密码后，他要用新密码重新登录。访问密码（管理员）在 .env 里改。
       </p>
+      <p className="field-hint">
+        帮手能管库存和卖出，看不到买入价、成本、占用资金和利润；登录后只有「库存」「卖出」「我的账号」三页。改角色马上生效，不用重新登录。
+      </p>
     </div>
   );
 }
@@ -251,8 +158,11 @@ function MemberRow({ member: m, isMe, busy, act }: { member: Member; isMe: boole
             void act(() => changeMember(m.id, { role }), `「${m.name}」现在是${ROLE_LABEL[role]}。`);
           }}
         >
-          <option value="member">成员</option>
-          <option value="admin">管理员</option>
+          {ROLE_OPTIONS.map((o) => (
+            <option key={o.role} value={o.role}>
+              {ROLE_LABEL[o.role]}
+            </option>
+          ))}
         </select>
         <span className={m.disabled ? "members-status-off" : "members-status-on"}>
           {m.disabled ? "已停用" : "启用"}
@@ -352,8 +262,11 @@ function AddMember({ busy, act }: { busy: boolean; act: Act }) {
       <label className="field">
         <span>角色</span>
         <select id="members-new-role" value={role} onChange={(e) => setRole(e.target.value as MemberRole)}>
-          <option value="member">成员</option>
-          <option value="admin">管理员（还能管理成员）</option>
+          {ROLE_OPTIONS.map((o) => (
+            <option key={o.role} value={o.role}>
+              {o.label}
+            </option>
+          ))}
         </select>
       </label>
       <div className="provider-actions">

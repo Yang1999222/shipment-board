@@ -3,6 +3,7 @@
  *
  *   POST /api/shipments/delete  {items:[{orderId, packageId?, stageLabel?}], withBill?}
  *                               → {ok, deleted:[TrashEntry], missing}
+ *                               → 409 stock_in_use：有件已上架、卖过或出库，整批都没删（v3.1）
  *   GET  /api/trash             → {ok, days, items:[TrashEntry]}
  *   POST /api/trash/restore     {ids}        → {ok, restored, failed:[{id,title,reason}]}
  *   POST /api/trash/purge       {ids} | {all:true}  → {ok, purged}（不可撤销）
@@ -22,7 +23,7 @@ export const trashRoutes: Route[] = [
       const body = ((await readBody(req)) || {}) as Body;
       const items = Array.isArray(body.items) ? (body.items as TrashTarget[]) : [];
       const r = await deleteShipments(db, items, { withBill: body.withBill === true, actor: currentActor() });
-      send(res, r.ok ? 200 : 400, r);
+      send(res, r.ok ? 200 : r.code === "stock_in_use" ? 409 : 400, r);
     },
   },
   {

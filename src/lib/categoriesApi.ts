@@ -18,6 +18,8 @@ export type BoardCategory = {
   keywords: string[];
   auto: boolean;
   count: number;
+  /** v3.1 上架几天没卖出算压货；null = 用上一级的 */
+  unsoldDays: number | null;
 };
 
 export type CategoriesData = { categories: BoardCategory[]; uncategorized: number; total: number };
@@ -60,7 +62,7 @@ export function useCategories(enabled = true) {
 
 export const createCategory = async (body: { name: string; parentId?: string | null; color?: string; keywords?: string }) =>
   readJson<{ category: BoardCategory; classified: number }>(await boardFetch("/api/categories", json("POST", body)), "新建分类");
-export const updateCategory = async (id: string, patch: { name?: string; color?: string; keywords?: string | string[]; auto?: boolean }) =>
+export const updateCategory = async (id: string, patch: { name?: string; color?: string; keywords?: string | string[]; auto?: boolean; unsoldDays?: string | null }) =>
   readJson<{ category: BoardCategory; classified: number }>(await boardFetch(url(id), json("PUT", patch)), "保存分类");
 /** moveTo：不给 = 先问（有单时返回 has_orders）；二级 id；null = 放回未分类 */
 export const deleteCategory = async (id: string, moveTo?: string | null) =>

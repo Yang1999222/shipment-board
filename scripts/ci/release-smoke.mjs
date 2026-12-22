@@ -209,10 +209,23 @@ async function main() {
   const up = runScript("升级看板.bat", "upgrade.mjs", ["--check"]);
   check("升级看板 --check", up.code === 0 && /已经是最新版本|有新版本/.test(up.out), up.out.trim().split(/\r?\n/).pop());
 
+  // 5a. 只退代码: the previous release opens the upgraded data, nothing entered is lost. Then back to this version.
+  const head = git(["rev-parse", "HEAD"]);
+  const co = runScript("回到上个版本.bat", "rollback.mjs", ["--code-only", "--yes", "--no-start"]);
+  check("只退代码：成功，数据没动", co.code === 0 && co.out.includes(`已回到 v${previous}。数据没动。`), co.out.trim().split(/\r?\n/).slice(-2).join(" / "));
+  check("只退代码：没有另存或恢复数据", !safety().some((n) => n.startsWith("pglite-before-rollback-")));
+  const sOld = server();
+  check("只退代码：上个版本能打开升级后的数据", Boolean(await waitFor((h) => Boolean(h?.ok), 120_000)));
+  check("只退代码：升级后录的还在", JSON.stringify(await orderNos()) === '["NEW-2","OLD-1"]');
+  await stop(sOld);
+  git(["checkout", "--quiet", head]);
+  check("回到这次要测的版本", git(["rev-parse", "HEAD"]) === head);
+
   // 5. 回到上个版本 — git replaces / deletes the .bat while it runs.
   const rb = runScript("回到上个版本.bat", "rollback.mjs", ["--yes", "--no-start"]);
   check("回到上个版本：成功", rb.code === 0 && rb.out.includes(`已回到 v${previous}`), rb.out.trim().split(/\r?\n/).slice(-2).join(" / "));
-  check("运行中的 .bat 被替换也不报错", !/batch file cannot be found|找不到批处理文件|系统找不到/i.test(rb.out));
+  const noise = /batch file cannot be found|找不到批处理文件|系统找不到|is not recognized|不是内部或外部命令/i;
+  check("运行中的 .bat 被替换也不报错", ![up, co, rb].some((r) => noise.test(r.out)));
   check("代码回到上个版本", git(["describe", "--tags", "--exact-match"]) === `v${previous}`, git(["describe", "--tags"]));
   check("回退前的数据另存了一份", safety().some((n) => n.startsWith("pglite-before-rollback-")));
   const dv = JSON.parse(readFileSync(join(home, "data-version.json"), "utf8"));

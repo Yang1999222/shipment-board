@@ -5,6 +5,7 @@
  * - admin:  logged in with the shared access password (BOARD_API_TOKEN), or a
  *           script sending it as X-Board-Token.
  * - member: logged in with a member's own name and password (设置 → 成员).
+ *           role = admin | member | helper；帮手（helper）只能用路由表里标了 helper 的接口（http/router.ts）。
  *
  * index.ts resolves it once per request and runs the route inside runAs(), so
  * services and routes can call currentActor() without passing it around.

@@ -6,6 +6,7 @@ import { DetailWarehousePicker } from "./DetailWarehousePicker.tsx";
 import { AiExplainCard } from "./AiExplainCard.tsx";
 import { EtaCard } from "./EtaCard.tsx";
 import { PackageCostsCard } from "./PackageCostsCard.tsx";
+import { DetailStockCard } from "./stock/DetailStockCard.tsx";
 import { ProductImagesCard } from "./ProductImagesCard.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -377,6 +378,8 @@ export function DetailStitchBody({
             )
           ) : null}
         </section>
+
+        {shipment.serverOrderId ? <DetailStockCard key={shipment.serverOrderId} orderId={shipment.serverOrderId} onNotify={onNotify} onOrdersChanged={onOrdersChanged} /> : null}
 
         {packageId ? <PackageCostsCard packageId={packageId} onNotify={onNotify} /> : null}
 

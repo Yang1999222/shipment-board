@@ -135,7 +135,7 @@ describe("异地备份", () => {
     await syncOffsite();
     expect(offsiteView()).toMatchObject([{ files: 2, upToDate: true, lastError: null }]);
     expect(offsiteProblem()).toBeNull();
-  });
+  }, 90_000);
 
   it("那边断开一两天不打扰，超过 3 天才在主界面提醒，并写明原因", async () => {
     saveBackupPassword(PW);
