@@ -5,6 +5,7 @@ import { currentActor } from "../identity.ts";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
+import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -141,6 +142,8 @@ export async function openPackageLeg(
     origin?: string;
     destination?: string;
     latestSummary?: string;
+    /** v3 合箱发出开的段 */
+    consolidationId?: string;
     actor?: string;
   },
 ) {
@@ -189,16 +192,17 @@ export async function openPackageLeg(
       origin: input.origin || null,
       destination: input.destination || null,
       latestSummary: input.latestSummary || "新运输段",
+      consolidationId: input.consolidationId ?? null,
     })
     .returning();
 
   await db
     .update(packages)
     .set({
-      carrier: input.carrier ?? pkg.carrier,
+      carrier: input.carrier === undefined ? pkg.carrier : input.carrier || null,
       trackingNo: input.trackingNo ?? pkg.trackingNo,
-      carrierTrackingKey:
-        carrierTrackingKey ?? pkg.carrierTrackingKey,
+      // 换了单号就用新单号的键；没有承运商时清空，不留着旧单号的
+      carrierTrackingKey: input.trackingNo ? carrierTrackingKey : (carrierTrackingKey ?? pkg.carrierTrackingKey),
       stage,
       latestSummary: input.latestSummary || "新运输段",
       updatedAt: new Date(),
@@ -340,12 +344,20 @@ export async function setPackageTracking(
 
 // ── v2.58.0 手动加入后续转运单 ─────────────────────────────────────────
 
-/** 单号：去空格、转大写（和 setPackageTracking 一样） */
-export function normalizeTrackingNo(raw: unknown): string {
-  return String(raw ?? "")
-    .trim()
-    .replace(/\s+/g, "")
-    .toUpperCase();
+/** 手填的下一段单号和承运商；没填承运商就按单号认，认不出留空（不沿用上一段的，否则新单号会拿旧承运商去查）。 */
+export function readNextTracking(input: { trackingNo?: unknown; carrier?: unknown }): { trackingNo: string; carrier: string } | { error: string } {
+  const trackingNo = normalizeTrackingNo(String(input.trackingNo ?? ""));
+  if (!trackingNo) return { error: "单号不能为空" };
+  if (trackingNo.length > 64 || !/^[A-Z0-9-]+$/.test(trackingNo)) {
+    return { error: "单号只能是字母、数字和短横线，最多 64 位" };
+  }
+  const carrier = String(input.carrier ?? "").trim().slice(0, 60) || guessCarrier(trackingNo)?.name || "";
+  return { trackingNo, carrier };
+}
+
+/** 这个单号已经是包裹的第几段；没有返回 null。 */
+export function legWithTracking(legs: PackageLegRow[], trackingNo: string): PackageLegRow | null {
+  return legs.find((l) => normalizeTrackingNo(l.trackingNo ?? "") === trackingNo) ?? null;
 }
 
 /**
@@ -357,20 +369,16 @@ export async function addFollowupLeg(
   packageId: string,
   input: { carrier?: unknown; trackingNo?: unknown; actor?: string },
 ) {
-  const trackingNo = normalizeTrackingNo(input.trackingNo);
-  const carrier = String(input.carrier ?? "").trim().slice(0, 60);
-  if (!trackingNo) return { ok: false as const, status: 400, message: "单号不能为空" };
-  if (trackingNo.length > 64 || !/^[A-Z0-9-]+$/.test(trackingNo)) {
-    return { ok: false as const, status: 400, message: "单号只能是字母、数字和短横线，最多 64 位" };
-  }
+  const next = readNextTracking(input);
+  if ("error" in next) return { ok: false as const, status: 400, message: next.error };
+  const { trackingNo, carrier } = next;
   const [pkg] = await db.select({ id: packages.id }).from(packages).where(eq(packages.id, packageId));
   if (!pkg) return { ok: false as const, status: 404, message: "包裹不存在" };
   await ensurePackageLeg(db, packageId);
-  const legs = await listPackageLegs(db, packageId);
-  const dup = legs.find((l) => normalizeTrackingNo(l.trackingNo) === trackingNo);
+  const dup = legWithTracking(await listPackageLegs(db, packageId), trackingNo);
   if (dup) return { ok: false as const, status: 409, message: `这个单号已经在第 ${dup.seq} 段了` };
   const r = await openPackageLeg(db, packageId, {
-    carrier: carrier || undefined,
+    carrier,
     trackingNo,
     stage: "in_transit",
     latestSummary: `手动加入后续单号 ${trackingNo}`,
@@ -384,11 +392,21 @@ export async function addFollowupLeg(
  * 删掉最后一段（填错了）：只能删第 2 段以后的最后一段；上一段照加之前的样子恢复（原来开着就重新打开），
  * 包裹的单号、承运商、阶段换回上一段的。
  */
-export async function removeLastPackageLeg(db: AppDb, packageId: string, legId: string, actor?: string) {
+export async function removeLastPackageLeg(
+  db: AppDb,
+  packageId: string,
+  legId: string,
+  actor?: string,
+  /** 拆箱时整箱一起删，单独删合箱的段会和箱子对不上 */
+  opts?: { fromBox?: boolean },
+) {
   const legs = await listPackageLegs(db, packageId);
   const last = legs.at(-1);
   if (!last || last.id !== legId) return { ok: false as const, status: 409, message: "只能删除最后一段" };
   if (legs.length < 2) return { ok: false as const, status: 409, message: "第一段不能删除" };
+  if (last.consolidationId && !opts?.fromBox) {
+    return { ok: false as const, status: 409, message: "这一段是合箱发出的，请到「转运仓库」或「我的转运」改箱子的单号，或把箱子拆开" };
+  }
   const prev = legs.at(-2)!;
   const [opened] = await db
     .select({ diff: auditLogs.diff })

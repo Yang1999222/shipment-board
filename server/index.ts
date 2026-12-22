@@ -47,10 +47,10 @@ import { startOrderListWarmer } from "./http/orderListWarmer.ts";
 import { orderListBody } from "./routes/orders.ts";
 import { lanUrls, listensBeyondThisComputer } from "../scripts/lib/lanUrls.mjs";
 import { ROUTES } from "./routes/index.ts";
-import { startNotionMirrorPoller } from "./services/notionSync.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
 import { startBackupScheduler } from "./services/autoBackup.ts";
+import { startOffsiteSync } from "./services/offsiteBackup.ts";
 import { noteRequest } from "./http/activity.ts";
 import { refreshIfStale } from "./services/fxRates.ts";
 import { backfillOrderRates } from "./services/bill.ts";
@@ -220,11 +220,11 @@ async function main() {
     }
   });
 
-  let notionTimer: ReturnType<typeof setInterval> | null = null;
   let dailyScheduler: { stop(): void } | null = null;
   let updateChecker: { stop(): void } | null = null;
   let googleCalendar: { stop(): void } | null = null;
   let backupScheduler: { stop(): void } | null = null;
+  let offsiteSync: { stop(): void } | null = null;
   let trashPurger: { stop(): void } | null = null;
 
   let shuttingDown = false;
@@ -233,11 +233,11 @@ async function main() {
     shuttingDown = true;
     console.log(`Shutting down API (${signal})…`);
     stopTrackPoller();
-    if (notionTimer) clearInterval(notionTimer);
     dailyScheduler?.stop();
     updateChecker?.stop();
     googleCalendar?.stop();
     backupScheduler?.stop();
+    offsiteSync?.stop();
     trashPurger?.stop();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
@@ -289,7 +289,6 @@ async function main() {
     startOrderListWarmer(db, (d) => orderListBody(d, "board"));
     // Exchange rates: today's quote and order-date history, in the background.
     void refreshIfStale(db).then(() => backfillOrderRates(db));
-    notionTimer = startNotionMirrorPoller(db);
     dailyScheduler = startDailySyncScheduler(db);
     // 最近删除：满 30 天的永久清除（v2.31.0）。
     trashPurger = startTrashPurger(db);
@@ -298,6 +297,7 @@ async function main() {
     googleCalendar = startCalendarSyncScheduler(db);
     const client = getDbClient();
     if (client) backupScheduler = startBackupScheduler(client);
+    offsiteSync = startOffsiteSync();
   });
 }
 

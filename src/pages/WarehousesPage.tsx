@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { CopyButton } from "../components/CopyButton.tsx";
+import { BoxList } from "../components/BoxList.tsx";
+import { ConsolidationPreviewPanel } from "../components/ConsolidationPreviewPanel.tsx";
 import { WarehousePackageList } from "../components/WarehousePackageList.tsx";
 import {
   FORWARDER_TABS,
   FORWARDING_KEY,
+  forwardingFor,
   fetchForwarding,
   presetForwardingView,
 } from "../lib/forwardingApi.ts";
@@ -37,7 +40,7 @@ import {
 import type { Shipment } from "../types.ts";
 import { RATE_FIELDS, rateText, readRate } from "../domain/shippingRate.ts";
 
-type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; id: string };
+type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; id: string } | { kind: "box"; warehouseId: string; ids: string[] };
 
 /** 看包裹再回来时还原筛选和选中的仓库（刷新浏览器就回到默认）。 */
 let lastFilter: WarehouseFilter = { kind: "all", status: "active", search: "" };
@@ -52,9 +55,14 @@ export function WarehousesPage({
   apiOnline,
   onOpenShipment,
   onOpenForwarding,
+  onChanged,
+  notify,
 }: {
   shipments: Shipment[];
   apiOnline: boolean;
+  /** v3 合箱后重读订单 */
+  onChanged: () => Promise<unknown> | void;
+  notify?: (text: string, tone?: "ok" | "error") => void;
   onOpenShipment: (pageId: string) => void;
   /** 「查看全部」→ 我的转运（带上仓库编码搜索） */
   onOpenForwarding: () => void;
@@ -110,6 +118,35 @@ export function WarehousesPage({
     setBusy(false);
     setMsg(r.ok ? `${w.name} 已${w.active ? "停用" : "启用"}` : r.message);
     if (r.ok) await refresh();
+  }
+
+  if (mode.kind === "box") {
+    const rowsInBox = (buckets.get(mode.warehouseId)?.inbound || [])
+      .filter((p) => mode.ids.includes(p.s.id))
+      .map((p) => ({ s: p.s, f: forwardingFor(p.s, fwd.data) }));
+    return (
+      <section className="fwd-page" aria-label="转运仓库 · 合箱">
+        <header className="fwd-head">
+          <div>
+            <h1>转运仓库 · 合箱</h1>
+            <p>核对勾选的包裹，填上转运商给的下一段单号</p>
+          </div>
+        </header>
+        <ConsolidationPreviewPanel
+          rows={rowsInBox}
+          warehouses={all}
+          apiOnline={apiOnline}
+          onBack={() => setMode({ kind: "list" })}
+          onRemove={(id) => setMode({ ...mode, ids: mode.ids.filter((x) => x !== id) })}
+          onOpenWarehouse={(id) => setMode({ kind: "edit", id })}
+          onBoxed={async () => {
+            await onChanged();
+            setMode({ kind: "list" });
+          }}
+          notify={notify}
+        />
+      </section>
+    );
   }
 
   if (mode.kind !== "list") {
@@ -281,6 +318,8 @@ export function WarehousesPage({
             onEdit={() => setMode({ kind: "edit", id: current.id })}
             onToggleActive={() => void toggleActive(current)}
             onOpenShipment={onOpenShipment}
+            onBox={apiOnline ? (ids) => setMode({ kind: "box", warehouseId: current.id, ids }) : undefined}
+            boxes={<BoxList apiOnline={apiOnline} shipments={shipments} warehouses={all} warehouse={current} onChanged={onChanged} notify={notify} />}
             onViewAll={() => {
               const pkgs = byWh.get(current.id) || [];
               const tab = FORWARDER_TABS.find((t) => t.id === current.forwarder)?.id ?? "all";
@@ -365,7 +404,12 @@ function WarehousePanel({
   onToggleActive,
   onOpenShipment,
   onViewAll,
+  onBox,
+  boxes,
 }: {
+  onBox?: (shipmentIds: string[]) => void;
+  /** 从这个仓发出的箱子 */
+  boxes: ReactNode;
   w: Warehouse;
   buckets: WarehouseBuckets;
   busy: boolean;
@@ -411,7 +455,7 @@ function WarehousePanel({
         <dt>超期收费</dt>
         <dd>{overdueText(w)}</dd>
         <dt>合箱计费</dt>
-        <dd>{w.rate ? rateText(w.rate, currencySymbol) : "没设（编辑仓库时可以填首重 / 续重价格，合箱预览会按它试算运费）"}</dd>
+        <dd>{w.rate ? rateText(w.rate, currencySymbol) : "没设（编辑仓库时可以填首重 / 续重价格，合箱时会按它试算运费）"}</dd>
       </dl>
 
       <div className="wh-note">
@@ -422,7 +466,8 @@ function WarehousePanel({
         <p className="wh-note-body">{note}</p>
       </div>
 
-      <WarehousePackageList w={w} buckets={buckets} onOpenShipment={onOpenShipment} onViewAll={onViewAll} />
+      <WarehousePackageList key={w.id} w={w} buckets={buckets} onOpenShipment={onOpenShipment} onViewAll={onViewAll} onBox={onBox} />
+      {boxes}
 
       <footer className="wh-panel-foot">
         <button type="button" className="btn-secondary" onClick={onEdit}>
@@ -742,7 +787,7 @@ function WarehouseForm({
             <legend>合箱计费（选填）</legend>
             <label className="wh-rate-on">
               <input type="checkbox" checked={f.rateOn} onChange={(e) => setF((p) => ({ ...p, rateOn: e.target.checked }))} />
-              按这个仓的价目表设首重 / 续重价格（合箱预览会用它估算运费、比较分开寄）
+              按这个仓的价目表设首重 / 续重价格（合箱时会用它估算运费、比较分开寄）
             </label>
             {f.rateOn ? (
               <>

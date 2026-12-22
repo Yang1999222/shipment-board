@@ -49,7 +49,19 @@ export type BackupsInfo = {
   check: DbCheck | null;
   canRestart: boolean;
   encryption: BackupEncryption;
+  /** 不是管理员时没有 */
+  offsite: Offsite | null;
 };
+
+export type OffsiteTarget = {
+  dir: string;
+  verifiedAt: string;
+  files: number;
+  newestAt: string | null;
+  upToDate: boolean;
+  lastError: string | null;
+};
+export type Offsite = { targets: OffsiteTarget[]; suggestions: string[]; max: number };
 
 export type BackupEncryption = { on: boolean; fromEnv: boolean; minLength: number };
 
@@ -97,6 +109,10 @@ export const restoreBackup = (id: string, password?: string) =>
 export const setBackupPassword = (password: string) =>
   call<BackupsInfo & { message: string }>("/api/backups/password", { method: "PUT", body: JSON.stringify({ password }) });
 export const removeBackupPassword = () => call<BackupsInfo & { message: string }>("/api/backups/password", { method: "DELETE" });
+export const addOffsite = (dir: string, password: string) =>
+  call<BackupsInfo & { message: string }>("/api/backups/offsite", { method: "POST", body: JSON.stringify({ dir, password }) });
+export const removeOffsite = (dir: string) =>
+  call<BackupsInfo & { message: string }>("/api/backups/offsite", { method: "DELETE", body: JSON.stringify({ dir }) });
 export const cancelRestore = () => call<BackupsInfo & { message: string }>("/api/backups/restore", { method: "DELETE" });
 export const restartBoard = () => call<{ ok: true; restarting: true }>("/api/restart", { method: "POST", body: "{}" });
 export const fetchRecovery = () => call<RecoveryInfo>("/api/recovery");

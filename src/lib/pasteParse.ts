@@ -42,7 +42,8 @@ const PLATFORM_PATTERNS: { name: string; re: RegExp }[] = [
   { name: "MyUS", re: /MyUS|Access USA/i },
   { name: "唯品会", re: /唯品会|VIP\.COM/i },
   { name: "iHerb", re: /iHerb/i },
-  { name: "Target", re: /Target/i },
+  // HTML 的 target="_blank"、链接里的 target_id= 都不是店名
+  { name: "Target", re: /(?<![\w=&?.\/-])Target(?![\w=-])|(?<![\w-])target\.com(?![\w.])/ },
   { name: "Google Store", re: /Google Store|Google ストア/i },
   { name: "Apple Store", re: /Apple Store|Apple Gift Card/i },
   { name: "Hume Health", re: /Hume Health|Hume Band/i },

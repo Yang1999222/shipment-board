@@ -5,7 +5,7 @@
  *     "dailySync": { mode, everyMinutes, times, weekdays, dates } | null,  // 同步时间 (v2.4.0)
  *     "setupDone": true,
  *     "mailAuto": false,          // v2.38.0 邮件改手动：定时同步不读邮箱
- *     "backup": { "password" },   // 备份密码 (scripts/lib/backupCrypto.mjs)
+ *     "backup": { "password", "offsite": [{ "dir", "verifiedAt" }] },   // 备份密码 (scripts/lib/backupCrypto.mjs)
  *     "updatedAt": "…" }
  *
  * Stored like the provider keys (scripts/providers/settings.mjs): a JSON file
@@ -46,13 +46,16 @@ export type PageMailbox = {
 };
 
 
+/** v3 异地备份的一个位置；verifiedAt = 试恢复通过的时间 */
+export type OffsiteTarget = { dir: string; verifiedAt: string };
+
 export type AppSettings = {
   /** null = not set here (use TRACK_POLL_MINUTES); 0 = off. */
   trackPollMinutes: number | null;
   /** null = not set here (use DAILY_SYNC_MINUTES). */
   dailySync: SyncScheduleConfig | null;
   setupDone: boolean;
-  backup: { password?: string };
+  backup: { password?: string; offsite?: OffsiteTarget[] };
   mailbox: PageMailbox | null;
   /** v2.38.0 true（默认）= 定时同步时自动读邮箱；false = 只在你点「拉取」时读。 */
   mailAuto: boolean;
@@ -102,6 +105,14 @@ function sanitize(raw: unknown): AppSettings {
   const b = (r.backup && typeof r.backup === "object" ? r.backup : {}) as Record<string, unknown>;
   const pw = str(b.password, 256);
   if (pw) out.backup = { password: pw };
+  const offsite = (Array.isArray(b.offsite) ? b.offsite : [])
+    .map((t: unknown) => {
+      const o = (t && typeof t === "object" ? t : {}) as Record<string, unknown>;
+      const dir = str(o.dir, 400);
+      return dir ? { dir, verifiedAt: str(o.verifiedAt, 40) ?? new Date(0).toISOString() } : null;
+    })
+    .filter((t): t is OffsiteTarget => t !== null);
+  if (offsite.length) out.backup.offsite = offsite.slice(0, 2);
   const m = (r.mailbox && typeof r.mailbox === "object" ? r.mailbox : null) as Record<string, unknown> | null;
   if (m) {
     const provider = str(m.provider, 20);
@@ -202,7 +213,15 @@ export function saveDailySyncSchedule(cfg: SyncScheduleConfig | null) {
 /** null removes it: later backups are not encrypted. */
 export function saveBackupPassword(password: string | null) {
   const current = readAppSettings();
-  return writeAppSettings({ ...current, backup: password ? { password } : {} });
+  const { password: _old, ...rest } = current.backup;
+  return writeAppSettings({ ...current, backup: password ? { ...rest, password } : rest });
+}
+
+/** v3 异地备份的位置（offsiteBackup.ts 试恢复通过才存）。 */
+export function saveOffsiteTargets(offsite: OffsiteTarget[]) {
+  const current = readAppSettings();
+  const { offsite: _old, ...rest } = current.backup;
+  return writeAppSettings({ ...current, backup: offsite.length ? { ...rest, offsite } : rest });
 }
 
 /** v2.38.0 邮件自动 / 手动 */

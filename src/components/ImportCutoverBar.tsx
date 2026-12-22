@@ -1,3 +1,6 @@
+/**
+ * v3（R1.8）已撤下入口：Notion 不再使用。文件先留着，下一个大版本连同服务端代码和表一起删。
+ */
 import { useQuery } from "@tanstack/react-query";
 import { listImportBatchesProvenance } from "../lib/importBatchesApi.ts";
 import { boardKeys } from "../queries/boardData.ts";

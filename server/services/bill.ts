@@ -7,7 +7,7 @@
  * Order-level amounts only (packages and items are not priced separately).
  */
 import type { AppDb } from "../db/client.ts";
-import { orderItems, orders as ordersTable } from "../db/schema.ts";
+import { costEntries, orderItems, orders as ordersTable } from "../db/schema.ts";
 import { add } from "../../src/fx/core/money/index.ts";
 import { amountToCny, ensureHistory, loadFxIndex, normalizeCurrency, orderDay, shanghaiDay, type CnyValue } from "./fxRates.ts";
 import { orderDataVersion } from "./orders/listSnapshot.ts";
@@ -53,6 +53,9 @@ export async function backfillOrderRates(db: AppDb) {
     const days = rows
       .filter((o) => o.amount != null && normalizeCurrency(o.currency) && normalizeCurrency(o.currency) !== "CNY")
       .map((o) => orderDay(o));
+    // v3 转运费、税费按付款那天的汇率折
+    const paid = await db.select({ at: costEntries.paidAt, currency: costEntries.currency }).from(costEntries);
+    days.push(...paid.filter((c) => c.currency !== "CNY").map((c) => shanghaiDay(c.at)));
     return await ensureHistory(db, days);
   } catch (err) {
     console.error("[fx] order rate backfill failed", err instanceof Error ? err.message : err);

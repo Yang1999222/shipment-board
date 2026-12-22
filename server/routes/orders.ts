@@ -14,11 +14,6 @@ import {
   replaceOrderAllocations,
 } from "../services/allocations.ts";
 import {
-  createConsolidation,
-  createSplit,
-  getConsolidation,
-} from "../services/consolidations.ts";
-import {
   cancelOrder,
   confirmOrderFulfillment,
   createOrder,
@@ -266,75 +261,6 @@ export const ordersRoutes: Route[] = [
         note: body.note as string | undefined,
       });
       send(res, result.ok ? 200 : 404, result);
-      return;
-    },
-  },
-  {
-    method: "POST",
-    pattern: "/api/consolidations",
-    handle: async ({ req, res, db }) => {
-      const body = (await readBody(req)) as Record<string, unknown>;
-      const inbound = Array.isArray(body.inboundPackageIds)
-        ? (body.inboundPackageIds as unknown[]).map(String)
-        : [];
-      const outbound =
-        typeof body.outbound === "object" && body.outbound
-          ? (body.outbound as Record<string, unknown>)
-          : {};
-      const result = await createConsolidation(db, {
-        inboundPackageIds: inbound,
-        outbound: {
-          carrier: outbound.carrier as string | undefined,
-          trackingNo: outbound.trackingNo as string | undefined,
-          stage: outbound.stage as string | undefined,
-        },
-        forwarder: body.forwarder as string | undefined,
-        consolidationNo: body.consolidationNo as string | undefined,
-        warehouse: body.warehouse as string | undefined,
-        actor: currentActor(),
-      });
-      send(res, result.ok ? 200 : 400, result);
-      return;
-    },
-  },
-  {
-    method: "POST",
-    pattern: "/api/consolidations/split",
-    handle: async ({ req, res, db }) => {
-      const body = (await readBody(req)) as Record<string, unknown>;
-      const partsRaw = Array.isArray(body.parts) ? body.parts : [];
-      const parts = partsRaw.map((p) => {
-        const row =
-          typeof p === "object" && p ? (p as Record<string, unknown>) : {};
-        return {
-          carrier: row.carrier as string | undefined,
-          trackingNo: row.trackingNo as string | undefined,
-          stage: row.stage as string | undefined,
-        };
-      });
-      const result = await createSplit(db, {
-        parentPackageId: String(body.parentPackageId || ""),
-        parts,
-        forwarder: body.forwarder as string | undefined,
-        consolidationNo: body.consolidationNo as string | undefined,
-        warehouse: body.warehouse as string | undefined,
-        actor: currentActor(),
-      });
-      send(res, result.ok ? 200 : 400, result);
-      return;
-    },
-  },
-  {
-    method: "GET",
-    pattern: /^\/api\/consolidations\/([^/]+)$/,
-    handle: async ({ res, db, match }) => {
-      const consolMatch = match;
-      const found = await getConsolidation(db, consolMatch[1]!);
-      if (!found) {
-        send(res, 404, { ok: false, message: "合箱记录不存在" });
-        return;
-      }
-      send(res, 200, { ok: true, ...found });
       return;
     },
   },

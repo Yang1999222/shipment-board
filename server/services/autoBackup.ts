@@ -102,6 +102,12 @@ export function listBackups(dir = backupDir()): BackupFile[] {
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.name.localeCompare(a.name)));
 }
 
+/** v3 异地备份：每日 / 手动备份成功后叫它复制出去（offsiteBackup.ts 设）。 */
+let afterBackup: (() => void) | null = null;
+export function setAfterBackup(fn: (() => void) | null): void {
+  afterBackup = fn;
+}
+
 let running: { key: string; promise: Promise<BackupResult> } | null = null;
 
 /**
@@ -138,6 +144,7 @@ export function runBackup(
           return f.name;
         });
       const at = new Date().toISOString();
+      if (!label && !opts?.dir) afterBackup?.();
       return { ok: true, file: { name, bytes: data.length, at }, ms: Date.now() - t0, pruned };
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };

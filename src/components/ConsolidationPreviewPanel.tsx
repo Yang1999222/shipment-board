@@ -4,12 +4,18 @@ import {
   buildPreview,
   previewText,
   shortDay,
-  simSheetId,
   type ParcelDeadline,
   type PreviewParcel,
 } from "../domain/consolidationPreview.ts";
+import { BOXES_KEY, createBox } from "../lib/boxesApi.ts";
+import { todayBeijing } from "../lib/costText.ts";
+import { checkTrackingNo } from "../lib/legsApi.ts";
+import { parseCostAmount } from "../../shared/domain/costs.ts";
+import { BoxNumberFields } from "./BoxList.tsx";
+import { CurrencySelect } from "./CostForm.tsx";
 import {
   FORWARDER_TABS,
+  FORWARDING_KEY,
   INBOUND_KEY,
   fetchInbound,
   saveInbound,
@@ -25,17 +31,14 @@ import type { Shipment } from "../types.ts";
 
 type Row = { s: Shipment; f: PackageForwarding };
 
-/** Sheets made this session, per day (「#SIM-CON-20261214-2」). */
-const sheetsByDay = new Map<string, number>();
-
 function shDayOf(iso: string): string {
   return new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(0, 10);
 }
 
 /**
- * v2.35.0 我的转运 · 合箱预览（Stitch）：勾选的包裹放在一起核对——同一家转运商、
- * 同一个仓库、都已入仓、至少 2 票；重量合计、最早免费期截止日。确认只在本地生成一张
- * 模拟预览单，不下单、不调用转运商接口。重量和入仓日期可以在这里补，存到看板。
+ * 合箱（v2.35.0 的合箱预览，v3 起真的合）：核对同一家转运商、同一个仓库、都已入仓、至少 2 票，
+ * 看重量合计、最早免费期截止日和运费试算；填下一段单号和转运费后合箱，单号没有可以之后再填。
+ * 不替用户向转运商下单。重量和入仓日期可以在这里补。
  */
 export function ConsolidationPreviewPanel({
   rows,
@@ -44,6 +47,7 @@ export function ConsolidationPreviewPanel({
   onBack,
   onRemove,
   onOpenWarehouse,
+  onBoxed,
   notify,
 }: {
   rows: Row[];
@@ -55,11 +59,18 @@ export function ConsolidationPreviewPanel({
   onRemove: (shipmentId: string) => void;
   /** v2.50.0 去「转运仓库」编辑这个仓的计费规则 */
   onOpenWarehouse?: (warehouseId: string) => void;
+  /** 合好了：重读订单，回列表 */
+  onBoxed: () => Promise<unknown> | void;
   notify?: (text: string) => void;
 }) {
   const qc = useQueryClient();
   const [nowMs] = useState(() => Date.now());
-  const [sheet, setSheet] = useState<string | null>(null);
+  const [no, setNo] = useState("");
+  const [carrier, setCarrier] = useState("");
+  const [fee, setFee] = useState("");
+  const [feeCurrency, setFeeCurrency] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
   const pkgIds = useMemo(() => rows.map((r) => r.s.serverPackageId).filter((x): x is string => Boolean(x)).sort(), [rows]);
@@ -98,7 +109,7 @@ export function ConsolidationPreviewPanel({
   const rate = boxWarehouse?.rate ?? null;
   const est = rate ? estimateConsolidation(rate, parcels.map((x) => x.weightKg)) : null;
   const sym = rate ? currencySymbol(rate.currency) : "";
-  const fee = (n: number) => `${sym}${Number.isInteger(n) ? n : n.toFixed(2)}`;
+  const money = (n: number) => `${sym}${Number.isInteger(n) ? n : n.toFixed(2)}`;
   // v2.44.0 转运标签冲突（液体 + 带电 …）：只提示，不拦
   const conflicts = shippingConflicts(rows.map((r) => (r.s.tags || []).map((t) => t.preset)));
   const issuesOf = (id: string) => p.issues.filter((x) => x.id === id).map((x) => x.reason);
@@ -111,21 +122,38 @@ export function ConsolidationPreviewPanel({
       setErr(res.message || "没存上");
       return;
     }
-    setSheet(null);
     await qc.invalidateQueries({ queryKey: INBOUND_KEY });
   }
 
-  function confirm() {
-    if (!p.ok) return;
-    const day = new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 10);
-    const n = (sheetsByDay.get(day) || 0) + 1;
-    sheetsByDay.set(day, n);
-    setSheet(simSheetId(Date.now(), n));
+  const currency = feeCurrency || rate?.currency || "CNY";
+
+  async function confirm() {
+    if (!p.ok || saving) return;
+    setErr("");
+    const n = no.trim() ? checkTrackingNo(no) : null;
+    if (n?.error) return setErr(n.error);
+    const a = fee.trim() ? parseCostAmount(fee) : null;
+    if (a && "error" in a) return setErr(`转运费：${a.error}`);
+    setSaving(true);
+    try {
+      const made = await createBox({
+        packageIds: pkgIds,
+        trackingNo: n?.value ?? "",
+        carrier: carrier.trim(),
+        note: note.trim(),
+        fee: a && "value" in a ? { amount: a.value, currency, paidDay: todayBeijing() } : null,
+      });
+      await Promise.all([qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: FORWARDING_KEY })]);
+      notify?.(made.status === "shipped" ? `已合箱 ${pkgIds.length} 票，开始按 ${n!.value} 查件` : `已合箱 ${pkgIds.length} 票，拿到单号后在「合好的箱子」里填`);
+      await onBoxed();
+    } catch (e) {
+      setErr((e as Error).message);
+      setSaving(false);
+    }
   }
 
   async function copy() {
     const text = previewText(
-      sheet || simSheetId(nowMs, (sheetsByDay.get(new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 10)) || 0) + 1),
       rows.map((r, i) => ({
         name: r.s.item || r.s.name || "（未命名商品）",
         trackingNo: r.s.trackingNo || null,
@@ -133,7 +161,7 @@ export function ConsolidationPreviewPanel({
         deadline: p.deadlines[r.s.id] ?? null,
       })),
       p,
-    ) + (est ? `\n运费试算（按「${boxWarehouse?.name}」的计费规则）：合箱约 ${fee(est.combined)}，分开寄约 ${fee(est.separate)}${est.missing ? `；${est.missing} 票没重量没算进去` : ""}` : "");
+    ) + (est ? `\n运费试算（按「${boxWarehouse?.name}」的计费规则）：合箱约 ${money(est.combined)}，分开寄约 ${money(est.separate)}${est.missing ? `；${est.missing} 票没重量没算进去` : ""}` : "");
     try {
       await navigator.clipboard.writeText(text);
       notify?.("已复制合箱清单");
@@ -143,13 +171,7 @@ export function ConsolidationPreviewPanel({
   }
 
   return (
-    <section className="cpv" aria-label="合箱预览">
-      <div className="cpv-banner" role="note">
-        <span aria-hidden="true">ⓘ</span>
-        <span>模拟合箱预览：仅用于核对同仓包裹明细、重量合计与免费存放截止日，不会实际下单或调用转运商接口。</span>
-        <b className="cpv-chip">仅限模拟演示</b>
-      </div>
-
+    <section className="cpv" aria-label="合箱">
       <div className="cpv-sum">
         <div className="cpv-card">
           <span>转运商与仓库</span>
@@ -178,17 +200,17 @@ export function ConsolidationPreviewPanel({
         {est ? (
           <>
             <span className="cpv-fee-main">
-              合箱约 <strong className="mono">{fee(est.combined)}</strong>
+              合箱约 <strong className="mono">{money(est.combined)}</strong>
               <small>
-                （计费 {est.chargeKg} kg 运费 {fee(est.freight)}
-                {est.serviceFee > 0 ? ` + 合箱服务费 ${fee(est.serviceFee)}` : ""}）
+                （计费 {est.chargeKg} kg 运费 {money(est.freight)}
+                {est.serviceFee > 0 ? ` + 合箱服务费 ${money(est.serviceFee)}` : ""}）
               </small>
             </span>
             <span className="cpv-fee-main">
-              分开寄约 <strong className="mono">{fee(est.separate)}</strong>
+              分开寄约 <strong className="mono">{money(est.separate)}</strong>
             </span>
             <span className="cpv-fee-save" data-tone={est.saving < 0 ? "warn" : "ok"}>
-              {est.saving > 0 ? `合箱省 ${fee(est.saving)}` : est.saving < 0 ? `合箱反而贵 ${fee(-est.saving)}` : "合不合箱一样"}
+              {est.saving > 0 ? `合箱省 ${money(est.saving)}` : est.saving < 0 ? `合箱反而贵 ${money(-est.saving)}` : "合不合箱一样"}
             </span>
             <small className="cpv-fee-note">
               {est.missing ? `${est.missing} 票没填重量，没算进去（在下面补上重量）。` : ""}
@@ -226,11 +248,6 @@ export function ConsolidationPreviewPanel({
             ⚠ {c}
           </p>
         ))}
-        {err ? (
-          <p className="form-msg form-msg-error" role="alert">
-            {err}
-          </p>
-        ) : null}
         <div className="cpv-table-wrap">
           <table className="fwd-table cpv-table">
             <thead>
@@ -310,10 +327,7 @@ export function ConsolidationPreviewPanel({
                       </span>
                     </td>
                     <td className="cpv-act">
-                      <button type="button" className="btn-ghost btn-sm" onClick={() => {
-                        setSheet(null);
-                        onRemove(r.s.id);
-                      }}>
+                      <button type="button" className="btn-ghost btn-sm" onClick={() => onRemove(r.s.id)}>
                         移除
                       </button>
                     </td>
@@ -332,17 +346,36 @@ export function ConsolidationPreviewPanel({
         </div>
       </div>
 
-      {sheet ? (
-        <div className="cpv-result" role="status" aria-live="polite">
-          <span aria-hidden="true">✓</span>
-          <div>
-            <strong>已生成模拟合箱预览单 #{sheet}</strong>
-            <p>此操作仅在本地工作台模拟确认，未实际下单或调用转运商接口。</p>
-          </div>
-          <button type="button" className="btn-ghost btn-sm" onClick={onBack}>
-            返回包裹列表
-          </button>
+      <div className="cpv-list cpv-next">
+        <header className="cpv-list-head">
+          <h2>下一段单号和转运费</h2>
+          <span className="field-hint">都可以先空着，之后在「合好的箱子」里补</span>
+        </header>
+        <div className="cpv-next-fields">
+          <BoxNumberFields id="new" no={no} carrier={carrier} busy={saving} onNo={setNo} onCarrier={setCarrier} />
+          <label>
+            <span>转运费</span>
+            <span className="cost-amount">
+              <input
+                inputMode="decimal"
+                value={fee}
+                disabled={saving}
+                placeholder={est ? `试算约 ${est.combined}` : "整箱付了多少"}
+                onChange={(e) => setFee(e.target.value)}
+              />
+              <CurrencySelect value={currency} onChange={setFeeCurrency} disabled={saving} />
+            </span>
+          </label>
+          <label>
+            <span>备注</span>
+            <input value={note} maxLength={200} disabled={saving} placeholder="可不填" onChange={(e) => setNote(e.target.value)} />
+          </label>
         </div>
+      </div>
+      {err ? (
+        <p className="form-msg form-msg-error" role="alert">
+          {err}
+        </p>
       ) : null}
 
       <footer className="cpv-foot">
@@ -353,8 +386,8 @@ export function ConsolidationPreviewPanel({
           <button type="button" className="btn-ghost" disabled={!rows.length} onClick={() => void copy()}>
             复制合箱清单
           </button>
-          <button type="button" className="btn-primary" disabled={!p.ok || Boolean(sheet)} onClick={confirm}>
-            确认模拟合箱（不实际下单）
+          <button type="button" className="btn-primary" disabled={!p.ok || !apiOnline || saving} onClick={() => void confirm()}>
+            {saving ? "正在合箱…" : `合箱（${rows.length} 票）`}
           </button>
         </span>
       </footer>

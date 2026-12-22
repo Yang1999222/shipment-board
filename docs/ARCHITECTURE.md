@@ -1,6 +1,6 @@
 # 物流看板 · 整体结构
 
-个人跨境购物 / 转运进度看板。前端 Vite + React，后端 Node HTTP API + PGlite（Postgres 兼容），领域规则集中在 `src/domain`，外部对接邮件 / Notion / 物流聚合商。
+个人跨境购物 / 转运进度看板。前端 Vite + React，后端 Node HTTP API + PGlite（Postgres 兼容），领域规则集中在 `src/domain`，外部对接邮件 / 物流聚合商。
 
 > **总图先看 [`REQUIREMENTS_ARCHITECTURE_v3.md`](./REQUIREMENTS_ARCHITECTURE_v3.md)**（v3.0.0-alpha.1：总架构图、功能总表、转卖进销存需求与口径、14 个模块与关系、数据模型、开发阶段；每次讨论新功能先更新那张图）；本文是逐版累积的实现细节手册。v1 阶段的目标设计见 [`ARCHITECTURE_PLAN_v1.md`](./ARCHITECTURE_PLAN_v1.md)（已大部分落地）；G0 核查见 [`G0_BASELINE.md`](./G0_BASELINE.md)；每次改动见 [`CHANGELOG.md`](./CHANGELOG.md)。
 
@@ -34,11 +34,11 @@
 
 > **容错搜索（v2.36.0）**：`src/lib/fuzzyMatch.ts`（纯函数）：`normText`（NFKC + 小写 + 空白合并，按原文缓存，纯 ASCII 跳过 NFKC）、`normNumber`（再去空格横线斜杠点）、`queryWords` / `allWordsMatch`（几个词都要对上，每个词可直接包含、单号式包含或拼音）、`typoBudget`（容几处错：汉字 3–6 个 1、≥7 个 2；字母 5–7 个 1、≥8 个 2；单号 8–15 位 1、≥16 位 2）、`substringDistance`（近似子串的 OSA 距离，相邻颠倒算一处，超过上限提前停）、`typoMatches` / `typoNumberMatches`（单号两边 O→0、I/L→1，先按缺字数快速排除）。接入：`globalSearch`（rank 6 = 几个词，rank 7 `RANK_TYPO` = 相近，只在前几档不够 `SHOW_SHIPMENTS` 时找；订单一个都没对上时找相近，`typo: true`；`markParts` 每个词都加粗）、`boardSearch.splitByOwnFields`（返回多了 `typo`，没对上时才给相近结果，`useLedgerView` 透出给 `LedgerPage` 提示）、`ForwardingPage`（同样的三档 + 拼音）。`usePinyinVersion` 在几个词中有一个像拼音时也加载字典。
 
-> **我的转运 · 合箱预览（v2.35.0）**：新表 `package_inbound`（迁移 `0017`，`package_id` 主键、随包裹级联删除；`weight_kg numeric(9,3)`、`inbound_at`）。`server/services/packageInbound.ts`：`listPackageInbound` 手填优先，没填入仓时间就取轨迹里最早一条 `mapProviderStatusToStage(summary) === "at_warehouse"` 的事件（`inboundFrom: "manual" | "events"`）；`setPackageInbound` 两项都清空时删行，写审计 `package.inbound_set`。接口：`GET /api/forwarding/inbound?ids=`（最多 200 个）、`PUT /api/forwarding/:id/inbound`。备份（`ledgerBackup`）和「最近删除」（`trash` 快照）都带上这张表。页面：纯函数 `src/domain/consolidationPreview.ts`（合箱条件、重量合计、免费期 = 入仓日（上海日期）+ 仓库 `freeDays`、预览单号、复制文字），`src/components/ConsolidationPreviewPanel.tsx` 由 `ForwardingPage` 的选择条打开；确认只在内存里生成 `SIM-CON-yyyymmdd[-n]`，不写库。 v2.50.0 运费试算：仓库 `forwarding_warehouses.rate`（jsonb，迁移 `0021`；`{currency, firstKg, firstFee, stepKg, stepFee, serviceFee}`，null = 没设），规则和计算在 `src/domain/shippingRate.ts`（服务端 `readRate` 校验，页面 `estimateConsolidation` 比较合箱和分开寄）；预览用第一票对上的仓库的规则，没设时 `onOpenWarehouse` 跳到那个仓库。
+> **我的转运 · 合箱预览（v2.35.0）**：新表 `package_inbound`（迁移 `0017`，`package_id` 主键、随包裹级联删除；`weight_kg numeric(9,3)`、`inbound_at`）。`server/services/packageInbound.ts`：`listPackageInbound` 手填优先，没填入仓时间就取轨迹里最早一条 `mapProviderStatusToStage(summary) === "at_warehouse"` 的事件（`inboundFrom: "manual" | "events"`）；`setPackageInbound` 两项都清空时删行，写审计 `package.inbound_set`。接口：`GET /api/forwarding/inbound?ids=`（最多 200 个）、`PUT /api/forwarding/:id/inbound`。备份（`ledgerBackup`）和「最近删除」（`trash` 快照）都带上这张表。页面：纯函数 `src/domain/consolidationPreview.ts`（合箱条件、重量合计、免费期 = 入仓日（上海日期）+ 仓库 `freeDays`、预览单号、复制文字），`src/components/ConsolidationPreviewPanel.tsx` 由 `ForwardingPage` 的选择条打开；v3.0.0-alpha.6 起确认就是真合箱（`createBox`），不再生成模拟单号。 v2.50.0 运费试算：仓库 `forwarding_warehouses.rate`（jsonb，迁移 `0021`；`{currency, firstKg, firstFee, stepKg, stepFee, serviceFee}`，null = 没设），规则和计算在 `src/domain/shippingRate.ts`（服务端 `readRate` 校验，页面 `estimateConsolidation` 比较合箱和分开寄）；预览用第一票对上的仓库的规则，没设时 `onOpenWarehouse` 跳到那个仓库。
 
 > **强调色上的文字（v2.50.0）**：`index.css` 里实底 `var(--accent)` 背景上的文字一律用 `var(--on-accent)`（浅色主题 `#fff`，石墨夜间 `#0c2620`，因为它的强调色是浅薄荷绿）；`tests/cssBalance.test.ts` 会拦写死的白字。报错红字用 `var(--danger)`。
 
-> **UPS Ground Saver / USPS 条码单号（v2.34.1）**：`src/domain/uspsImpb.ts` 认 92–95 开头的 22 / 26 位 IMpb（可带 `420 + 邮编` 前缀、四位一组），按 USPS mod-10 校验位核对。`src/lib/tracking.ts` 和 `scripts/track-helpers.mjs`（Node 侧，同一份规则手抄）都把它识别为 `UPS（USPS 派送）`（可信度 medium）；v2.48.0 起 12 位纯数字按校验位区分ヤマト運輸（前 11 位 mod 7）和 FedEx（权重 1、3、7 mod 11），只有黑猫对得上才认黑猫（`yamatoCheckOk` / `fedex12CheckOk`，两份规则同步改）；`extract.ts`、`pasteParse.collectTrackingNos`、`reviewProposed` 也认。查询供应商：名字不是代码，TrackingMore / 快递100 / 快递鸟 / Ship24 自行识别，AfterShip 映射到 `usps`。
+> **UPS Ground Saver / USPS 条码单号（v2.34.1）**：`src/domain/uspsImpb.ts` 认 92–95 开头的 22 / 26 位 IMpb（可带 `420 + 邮编` 前缀、四位一组），按 USPS mod-10 校验位核对。`src/lib/tracking.ts` 和 `scripts/track-helpers.mjs`（Node 侧，同一份规则手抄）都把它识别为 `UPS（USPS 派送）`（可信度 medium）；v2.48.0 起 12 位纯数字按校验位区分ヤマト運輸（前 11 位 mod 7）和 FedEx（权重 1、3、7 mod 11），只有黑猫对得上才认黑猫（`yamatoCheckOk` / `fedex12CheckOk`，两份规则同步改）；`extract.ts`、`pasteParse.collectTrackingNos`、`reviewProposed` 也认。查询供应商：名字不是代码，TrackingMore / 快递100 / 快递鸟 / Ship24 自行识别，AfterShip 映射到 `usps`。 v3.0.0-alpha.6 起规则合并到 `shared/domain/tracking.ts`，`scripts/track-helpers.mjs` 已删除。
 >
 > **承运商可能填错（v2.63.0）**：`src/lib/carrierCheck.ts` 的 `carrierMismatch(承运商, 单号)` 把承运商归类（规则顺序同 `scripts/providers/carrierCodes.mjs`），只在单号特征明确时给建议（12 位黑猫 / FedEx 校验位互斥、`1Z`、`SF`、IMpb、国际邮件 S10 只对快递公司）。运单详情 `CarrierMismatchNote`（「改成 X 并同步」= `POST /api/packages/:id/tracking` + `/refresh`；「忽略」按包裹 + 承运商归类 + 单号记在 localStorage）和 `TrackWatchBoard` 承运商栏用它。详情用 `Shipment.carrierName`（包裹原样的承运商；`carrier` 是「承运商 · 单号」显示串）。
 >
@@ -64,14 +64,14 @@
        └─ /api/* 代理 ──► Node API :43125
                             ├─ PGlite (data/pglite)
                             ├─ IMAP 邮件拉取 (可选)
-                            ├─ Notion API 镜像 (可选)
+                            ├─ 异地备份：网盘同步文件夹 / NAS，只放加密文件 (可选，最多两处)
                             └─ 物流供应商适配层 (mock / 17TRACK / TrackingMore / Ship24 / 快递100)
 ```
 
 | 进程 | 端口 | 职责 |
 |------|------|------|
 | `vite` | 43123 | 静态页 + HMR；把 `/api/*` 原样（保留 Host）转到 API；同样执行请求防护 |
-| `tsx server/index.ts` | 43125 | 订单 / 任务 / 核实 / 邮件 / Notion / 轨迹；进程内定时：日同步、每日备份 |
+| `tsx server/index.ts` | 43125 | 订单 / 任务 / 核实 / 邮件 / 轨迹；进程内定时：日同步、每日备份（含异地） |
 
 个人日常：双击 `启动看板.bat`（或 `npm run launch`）→ `scripts/launch.mjs`：已在运行就只开浏览器；依赖缺失或是别的系统装的就 `npm install`；`src/` 比 `dist/` 新就 `vite build`；然后单进程托管 `dist/` 并打开浏览器。`创建桌面快捷方式.bat` 在桌面放一个「物流看板」快捷方式。v2.62.0 起快捷方式带 `--background`：窗口里只做上面的检查，然后用一个隐藏、独立的启动器进程（`BOARD_BACKGROUND=1`，输出写 `data/launcher.log`）托管服务端，看板能打开后窗口退出；后台启动器照样处理页面发起的重启（75）和升级（76）。设置 →「关于与诊断」的「关闭看板」调 `POST /api/shutdown`（`lifecycle.scheduleStop`，只在 `BOARD_SUPERVISED` 时有效），服务端以 0 退出，启动器随之退出。
 
@@ -178,13 +178,17 @@ shipment-status/
 | `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层 |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
 | `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
-| `NotionSyncBar` / `DailySyncBar` | 同步工具条；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、登录失败、结果） |
+| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、登录失败、结果） |
+| `NotionSyncBar` `ImportCutoverBar` | v3 起没有入口（撤下 Notion），下个大版本删 |
+| `LocalDraftsBar` | v3 录入与运维：早期存在浏览器里的草稿还没入库时才显示，一键补进台账（原「试导入对照」的一半） |
+| `MailSampleCard` | v3 设置 → 数据接入「复制脱敏邮件样本」：选一封 → 看脱敏后的全文 → 漏掉的词自己补上 → 复制 |
 | `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月 |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
 | `RecentUpdates` | 最近动态（v2.67.0 起行首显示商品主图，取图同 `fetchMainThumbs`；没有主图显示类型图标） |
 | `pages/ProvidersPage` | 侧栏「物流供应商」：按分类列出供应商卡片，填密钥（密码框，保存后不回显）、测试连接、选用、清除 |
 | `pages/SettingsPage` | 侧栏「设置」：数据接入（`DataIntake`：三张卡片「自己粘贴」（按钮直达录入与运维）/「自动读邮箱」（`.env` 有没有配）/「用脚本推送」；接口说明折叠在 `<details>` 里：地址、密码、字段，PowerShell 与 curl 示例切换显示、可复制，示例由 `lib/dataIntake.ts` 生成，测试原样执行）、自动查件（`TrackPollPicker`）、当前物流供应商、数据存放位置（`StorageSettings`）、重开向导、关于与诊断（`AboutCard`：版本、数据量、备份、日志位置、复制诊断信息） |
 | `BackupSettings` / `RestoreFlow` | 设置 →「备份与恢复」：自检、备份加密（设置 / 更换 / 取消备份密码）、备份列表（加密的标 🔒）、恢复（确认 → 需要时输入当时的备份密码 → 重启 → 自动刷新）、版本记录 |
+| `OffsiteBackup` | v3 设置 → 备份「异地备份」：填文件夹 + 备份密码开启（当场备份并试恢复）、每处的份数和上次失败原因、停用；只有管理员看得到路径 |
 | `pages/RecoveryPage` | 恢复模式页（`main.tsx` 先查 `/api/health`，`recovery: true` 时只渲染它） |
 | `ErrorBoundary` | 每个页面一层、整个应用一层：渲染出错只这一页显示出错面板（重试 / 重新加载 / 复制错误信息），并报给 `POST /api/client-error` 写进日志 |
 | `SetupWizard` | 初始设置向导：首次打开且什么都没设时弹出（邮箱 → 物流供应商 → 自动查件 → 完成，可「现在同步一次邮件」）；每步可跳过，完成或「以后再说」后不再自动弹出 |
@@ -257,7 +261,7 @@ shipment-status/
 | 路由文件 | 主要路径 |
 |------|----------|
 | `routes/ops.ts` | `GET /api/health`（匿名，仅 `ok` + `authRequired`）· `GET /api/ops/backups` · `POST /api/ops/backup` · `GET /api/ops/health|observation|deferred` · `POST /api/ops/write-freeze|write-unfreeze|deferred/flush` · `GET /api/audit` |
-| `routes/mail.ts` | `GET /api/mail/status|sources|sources/:id` · `GET /api/mail/state`（v2.20.0）· `POST /api/mail/sync|sync/stop|classify|extract`（sync 可带 `range` since_last/7d/30d、`unreadOnly`） · `POST …/sources/:id/process` · `POST /api/source-records`（数据接入：手动导入和外部推送共用；单封可带 `externalId` / `from`，按 `externalId` 或内容去重） |
+| `routes/mail.ts` | `GET /api/mail/status|sources|sources/:id` · `GET /api/mail/state`（v2.20.0）· `POST /api/mail/sync|sync/stop|classify|extract`（sync 可带 `range` since_last/7d/30d、`unreadOnly`） · `POST …/sources/:id/process` · `POST /api/source-records`（数据接入：手动导入和外部推送共用；单封可带 `externalId` / `from`，按 `externalId` 或内容去重） · `GET /api/mail/samples?q=`、`POST /api/mail/samples/:id`（v3 脱敏样本，`{ extra }` 补充要遮的词） |
 | `routes/track.ts` | `GET|POST /api/track?no=` 即时查件 · `GET /api/track/providers` · `POST /api/track/poll` · `POST /api/track/webhook`（`TRACK_WEBHOOK_TOKEN`；兼容 Ship24）· `POST /api/parse-paste` |
 | `routes/providers.ts` | `GET /api/track/providers/catalog` · `PUT /api/track/providers/active` · `PUT|DELETE /api/track/providers/:id/credentials` · `POST /api/track/providers/:id/test`（限流 `provider_test` 10 次/分钟） |
 | `routes/members.ts` | 成员（v1.7.0）：`GET/POST /api/members`、`PATCH /api/members/:id`（仅管理员）· `GET/PATCH /api/me`、`PUT /api/me/password`（成员改自己的名字和密码）；没设访问密码时不能加成员 |
@@ -289,7 +293,7 @@ shipment-status/
 | `reviewItems.ts` | 核实队列、批量确认有运单缺键；关联时单号优先填进订单里的空包裹 |
 | `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度、停止请求、登录失败后暂停定时拉取（内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID |
-| `notionSync.ts` / `notionClient.ts` | 与 Notion 双向镜像 / 导入 |
+| `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
 | `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先 |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
 | `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍 |
@@ -320,15 +324,18 @@ shipment-status/
 | `fxRates.ts` | 汇率：今日价（open.er-api → exchangerate-api）、历史价（frankfurter / 欧洲央行）、存 `fx_rates`、内存索引、按日 / 就近 / 内置取价、订单金额折合人民币（核心算法用 `src/fx/core`）；`FX_REFRESH=0` 关闭联网。v2.3.0：`pickRates` 每个币种建一次有序日期索引（WeakMap 挂在汇率表上）后二分查找，`cachedCnyPerUnit` 缓存单位汇率；`amountToCny` 先用订单的锁定汇率 `orders.fx_rate`（来源 `manual`） |
 | `bill.ts` | 账单：某年按月 / 平台 / 币种合计 + 明细；已取消不计，没金额 / 币种不明列为未计入；`backfillOrderRates` 给外币订单补下单日历史汇率（启动、日同步） |
 | `autoBackup.ts` | 每日备份：`snapshotGzip`（v2.17.3）让运行中的 PGlite 只导出不压缩的 tar，再流式交给 Node zlib 压成 `.tar.gz`（以前 `dumpDataDir("gzip")` 在 JS 里同步压，卡看板 3–4 s）；到点时 3 分钟内有人用过（`server/http/activity.ts`，页面定时拉的不算）就每分钟再看，最多推迟 3 小时（`backupMayRunNow`，状态 `waitingForIdle`）；有备份密码时加密成 `.tar.gz.enc`（`backupPassword()`：`BACKUP_PASSWORD` 优先，其次设置页保存的），先写临时文件再改名，保留最新 `BACKUP_KEEP` 份；按最新备份文件时间排下一次 |
+| `offsiteBackup.ts` | v3 异地备份：每日 / 手动备份成功后（`setAfterBackup`）把最新一份 `.tar.gz.enc` 复制到每处的 `shipment-board-backup/`，先写临时文件、读回逐字节核对再改名，保留份数同本机；子文件夹不在就当对方不在线（不新建），记下原因，每 30 分钟补一次。`addOffsite` = 校验文件夹 → 核对输入的密码 → 备份 → 复制 → 解密后在内存 PGlite 里打开数订单 → 才存进 `app-settings.json` 的 `backup.offsite`。开着时不能取消备份密码 |
+| `mailSample.ts` | v3 脱敏样本：`shared/domain/mailSample.ts` 的 `buildMailSample` 按规则加库里已知的收件人、单号遮盖，同一个值始终换成同一个编造值 |
 | `../../scripts/lib/backupCrypto.mjs` | 备份加密：文件头 `SSBKENC1` + salt + iv + tag + AES-256-GCM 密文，密钥 scrypt（N=2^15）；服务端、`rollback`、`db:restore` 共用 |
-| `dailySync.ts` | 日同步：邮件 → 查件轮询 → 汇率（尽力而为，不影响结果）→ 到期镜像，一次一条 `daily_sync` 记录；未配置的步骤跳过；`DAILY_SYNC_MINUTES` 定时（默认 6 小时，按上次运行时间排下一次，手动同步会顺延）。v2.4.0：排程以「设置 → 同步时间」为准（`syncSchedule.ts` 纯函数：每天定时 / 间隔 / 不定时 + 指定日期时间，北京时间，6 小时内错过的补一次），存 `app-settings.json` 的 `dailySync`；定时器最长 1 小时一醒、未到点只重排 |
+| `dailySync.ts` | 日同步：邮件 → 查件轮询 → 汇率（尽力而为，不影响结果）→ 自动标签 / 归类，一次一条 `daily_sync` 记录；未配置的步骤跳过；`DAILY_SYNC_MINUTES` 定时（默认 6 小时，按上次运行时间排下一次，手动同步会顺延）。v2.4.0：排程以「设置 → 同步时间」为准（`syncSchedule.ts` 纯函数：每天定时 / 间隔 / 不定时 + 指定日期时间，北京时间，6 小时内错过的补一次），存 `app-settings.json` 的 `dailySync`；定时器最长 1 小时一醒、未到点只重排 |
 | `ai/chat.ts` | v2.55.0 AI 对话抽屉。`runChat`：按「对话助手」路由（必须支持工具调用），查预算，循环调 `callModel`（`AiRequest.tools` = `CHAT_TOOLS`，最多 `MAX_TOOL_STEPS` 6 轮）：模型给 `toolCalls` 就执行 `runTool`、把 assistant（带服务商原样 `raw`）和 `role: "tool"` 结果追加进消息再调；第一步遇到 `FALLBACK_KINDS` 换备用模型。只读工具直接查库（`PKG_SELECT` 一条 SQL 带最后轨迹、预计送达、首个商品），`get_shipment` 复用 `explainContext` / `explainPrompt`，`bill_summary` 用 `cachedBill`；结果都过 `redactText` 和隐私开关。写工具 `propose_create_task` 只把提议放进内存 `pending`（1 小时过期），`confirmAction` 时才 `createTaskWithAiLog`。一次提问在 `ai_calls` 记一行（source `drawer`，summary「对话 · 工具标签」）。v2.56.0：`ChatInput.model`（抽屉里换的模型，必须在 `modelOptions(…, "chat")` 能用的里面）；每次工具调用记 `ToolTrace`（参数摘要 `argsText`、条数 `rowsOf`、耗时），回包带 `calls` / `durationMs` / `sources`（`TOOL_SOURCE`）/ `breakdown`（看过的包裹按阶段计数，≥3 票才给）；`refs` 带 `eta`、`staleHours`；`list_shipments` 停更支持 `hours` |
 | `ai/analysis.ts` | v2.60.0 AI 分析页的统计工具 `purchaseSummary`（只读）：最近 N 天（按下单日，上海时间）的订单按转运商（`listPackageForwarding`）/ 平台 / 承运商分组的单数、包裹数、金额（`amountToCny` 按下单日汇率，不现查；没汇率 / 没金额算未计入），按周（≤56 天）或按月的趋势，和超过 72 小时没新轨迹的包裹。`chat.ts` 的 `mode: "analysis"` 用 `ANALYSIS_TOOLS`（去掉 `propose_create_task`、加 `purchase_summary`）和 `analysisSystem`，回答带 `analysis`。 |
 | `ai/explain.ts` | v2.54.0 运单 AI 解读。`explainContext` 取包裹、轨迹（`numberEvents` 编号，和时间线同一去重键）、运输段、商品、转运商、`packageEta`；`explainPrompt` 按隐私设置组资料；`generateExplanation` 经 `runAi`（feature explain，要 JSON：`AiRequest.jsonSchema` → Claude 结构化输出 / DeepSeek JSON 模式 / Ollama `format: json`），`parseExplain` 校验后 upsert 到 `ai_explanations`（每包裹一行，记生成时的轨迹条数和最后时间，用来提示「轨迹有变化」）。`createSuggestedTask` 建待办（source `ai`）并在 `ai_calls` 记写操作（`undo: { kind: "task.create", taskId }`），`undoAiWrite` 7 天内删掉那条待办并标 `undone` |
 | `ai/aiSettings.ts` · `ai/providers.ts` · `ai/run.ts` | v2.53.0 AI 地基（v2.54.0 加 Gemini：和 DeepSeek 一样是 `PRESET_PROVIDERS` 里预设地址和模型的兼容服务商）。`aiSettings`：`ai-settings.json`（和 `app-settings.json` 同一文件夹，`AI_SETTINGS_PATH` 可改），Key 用 `secretBox` 加密、只写不读，`.env` 的 `ANTHROPIC_API_KEY` 兜底；`availability` / `routeFor` 算可用模型和各功能的模型。`providers`：Claude 用 `@anthropic-ai/sdk`，DeepSeek 和 OpenAI 兼容接口按 `/chat/completions`、Ollama 按 `/api/chat` 调，错误统一成 `AiCallError`（kind：auth / rate_limit / overloaded / timeout / network / refusal / server …）；测试用 `setAiTransportForTests` 换掉真实调用。`run.runAi`：所有 AI 功能的唯一入口——查服务商、查本月预算（到上限只停云端）、调主模型、可换备用时换备用、在 `ai_calls` 记一行摘要（不存原文，90 天） v2.59.0：预设加通义千问 / Kimi / 智谱（`PRESET_IDS`，不预填模型），自己加的提供方存在 `custom`（`custom-xxxxxx`，最多 5 个，`compatRow` / `withCompatRow` 统一读写兼容接口），`ProviderAvailability.compat` 是所有兼容接口的列表；`providers.fetchModelList` 拉取模型列表（兼容接口 `/models`、Ollama `/api/tags`；v2.64.0 页面 `ProviderForm` 在 Key（刚填 ≥ 8 位或已保存）和 http(s) 地址都有时防抖 0.8 秒自动调 `POST /api/ai/providers/:id/models`，序号丢弃过期结果）；`run.monthUsage` 多回按服务商分的用量；`aiCatalog` 的 `AI_REGION_LABEL`（数据发往）和 `groupModelOptions`（下拉分组、只列配好的）。 |
 | `observationCleanup.ts` | G5 §10.6 观察期清理门槛（只读评估 / 归档提示） |
 | `snapshotPath.ts` | Notion 快照路径解析（默认 `data/`，兼容旧版本留在本机的 `server/data/notion-snapshot.json`；两处都不进 git，仓库里不放任何快照或真实订单） |
-| `consolidations.ts` | T09 合箱：入库包裹 → 出库运单，履约路径去重 |
+| `consolidations.ts` | v3 合箱：`createBox`（校验 → 可选填单号和转运费）/ `updateBox`（填、改单号）/ `undoBox`（拆开）/ `listBoxes`；填单号 = 给每个包裹 `openPackageLeg({consolidationId})`，不另建包裹。`createSplit` 是 T09 拆箱 |
+| `costs.ts` | v3 费用 `cost_entries`：记在箱（转运费）或包裹（进口税 / 转运费 / 其他）；`yearFees` 给账单页一行合计，按付款日汇率折算 |
 
 ### 4.3 数据模型 (`server/db/schema.ts`)
 
@@ -391,7 +398,9 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
   → audit_logs 记录
 ```
 
-### 5.4 Notion
+### 5.4 Notion（v3 已撤下）
+
+日同步和页面都不再调用，下面的代码和表保留到下一个大版本。
 
 ```text
 订单变更 → notionMirror 扁平化 → notion_mirrors / Notion API
@@ -419,7 +428,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 | 容器 | `API_TRUST_CONTAINER_NETWORK`（仅 `compose.yaml` 设置：私网来源按本机处理，前提是端口只绑 127.0.0.1） |
 | 汇率 | 无需 key；`FX_REFRESH=0` 关闭自动联网（测试默认关） |
 | AI 模型 | 推荐在「设置 · AI 模型」填（v2.53.0，`AI_SETTINGS_PATH`，默认数据文件夹的 `ai-settings.json`，Key 加密）；`.env` 可选 `ANTHROPIC_API_KEY`（页面没填 Claude Key 时用） |
-| 定时 | `DAILY_SYNC_MINUTES`（日同步，默认 360，0 关闭）· `TRACK_POLL_MINUTES`（设置页「自动查件」优先）· `NOTION_MIRROR_MINUTES` |
+| 定时 | `DAILY_SYNC_MINUTES`（日同步，默认 360，0 关闭）· `TRACK_POLL_MINUTES`（设置页「自动查件」优先）|
 | 邮件增量 | `MAIL_SYNC_LIMIT`（首次回扫封数）· `MAIL_SYNC_BATCH_MAX`（增量单次上限，默认 500） |
 
 ### 物流供应商层（`scripts/providers/`）
@@ -482,7 +491,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 2. **待核实** — 抽取不完整或需人工确认；支持批量确认有运单项  
 3. **运单台账** — 票名（优先物品名）、价格、状态筛选与搜索（含备注）；右上「＋ 手动录入」  
 4. **详情** — 备注、商品信息、时间线、轨迹刷新（终态有缓存策略）、完成包裹  
-5. **工具区** — 邮件同步、Notion 同步、手动导入、供应商状态  
+5. **工具区** — 邮件同步、手动导入、供应商状态  
 6. **账单** — 每单按下单日汇率折合人民币；年 / 月 / 平台 / 币种合计，未计入的列原因，导出 CSV  
 7. **日历**（v2.3.0）— 月视图 / 列表视图；预计到达 / 签收、需跟进、待办（逾期放今天）、核实、费用五类按日期放；点某天看全部并可新建待办。只读，不新增表  
 8. **汇率换算** — v2.3.0「关联订单」：搜订单自动填金额币种；「写入该订单账单」把采用的汇率锁到 `orders.fx_rate`，账单状态「手动汇率」，「清除锁定」恢复。上面是设计稿的「物流费用快速换算」和常用币种汇率（v2.0.0），下面是完整计算器。随身汇率核心（`src/fx/core`，`scripts/sync-fx-core.mjs` 重新复制）；计算器样式界面（显示屏 + 4×5 键盘、电脑键盘输入，v1.8.0）；折扣 / 税 / 退税 / 刷卡手续费；「记成订单」；计算历史（`src/lib/fxHistory.ts`，存浏览器 localStorage，最多 50 条，v1.9.0）  
@@ -495,7 +504,8 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **运输段**：独立表 `package_legs`（`packages.stage` 为当前/最新段镜像）；到仓关闭该段（T07）并可 `POST /api/packages/:id/legs` 开启下一段；旧轨迹不回退；`POST …/correct-stage` 可审计更正；详情展示段列表。   v2.58.0：`addFollowupLeg`（运单详情手动加入后续单号：查重、去空格转大写，走 `openPackageLeg`，审计里记上一段原来的 `prevClosedAt`）、`removeLastPackageLeg`（只删最后一段，按审计恢复上一段开 / 关和包裹单号）；页面 `components/FollowupLegForm.tsx`、`lib/legsApi.ts`。   v2.62.1：运输段跟着包裹走（`mirrorPackageOntoOpenLeg`）时一律用包裹**当前**的行：`refreshPackageTrack` 在查件服务回话后重读包裹，查询期间单号被改就丢弃结果；签收 / 撤销 / 更正用 `update … returning()` 的行。
 - **履约覆盖（G1）**：整单「已签收」需商品数量覆盖已知包裹（或人工 `POST /api/orders/:id/confirm-fulfillment`）；仅包裹齐而件数不足 →「部分签收」/「待核实」。  
 - **整单取消（T17）**：`order_items.cancelled` + `POST /api/orders/:id/cancel`；明细全取消或包裹全取消 →「已取消」，不得借零剩余件数判「已签收」。  
-- **合箱 / 拆箱（T09）**：`POST /api/consolidations`（N→1）· `POST /api/consolidations/split`（1→M）；最终履约只计 outbound；合箱 outbound 继承 inbound 槽位，拆箱各 outbound 槽位为 1；母件/入库件不再挡「已签收」。验收对照见 `docs/ACCEPTANCE_MATRIX.md`。  
+- **合箱（v3）**：`GET|POST /api/consolidations` · `PUT|DELETE /api/consolidations/:id`（填改单号 / 拆开）· `POST /api/consolidations/:id/costs` · `GET|POST /api/packages/:id/costs` · `DELETE /api/costs/:id`。同单号的包裹查件只查一次（`trackRefresh.ts` 的 `siblingIds`）。
+- **拆箱和旧合箱（T09）**：旧的 N→1 写法已撤下，数据保留 · `POST /api/consolidations/split`（1→M）；最终履约只计 outbound；合箱 outbound 继承 inbound 槽位，拆箱各 outbound 槽位为 1；母件/入库件不再挡「已签收」。验收对照见 `docs/ACCEPTANCE_MATRIX.md`。  
 - **商品分配（§5.2）**：`order_item_allocations` · `PUT|GET /api/orders/:id/allocations`；有分配时履约槽位按分配数量计，未分配关联包裹不挡关单。  
 - **人工完成撤销（§5.4）**：`POST /api/packages/:id/complete/undo`（仅 `user_complete`）；`POST /api/orders/:id/confirm-fulfillment/undo`；清单「撤销」与详情「撤销履约确认」。  
 - **列表单位**：主列表仍为运单卡；分页文案分列「运单卡 · 单」（见 `boardUnits`）。  

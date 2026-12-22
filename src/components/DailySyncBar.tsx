@@ -1,17 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { runDailySync } from "../lib/dailySync.ts";
-import {
-  fetchNotionSyncStatus,
-  runNotionSync,
-  type NotionSyncStatus,
-} from "../lib/notionSyncApi.ts";
+import { fetchSyncStatus, type SyncStatus } from "../lib/syncStatusApi.ts";
 import {
   describeMailRun,
-  describeNotionRun,
   describeTaggedError,
   describeTrackRun,
-  firstMirrorError,
   formatSyncClock,
 } from "../lib/syncHealth.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
@@ -38,7 +32,6 @@ export function DailySyncBar({
   onOpenMailSettings?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [retryBusy, setRetryBusy] = useState(false);
   const [msg, setMsg] = useState("");
   // The server runs the daily sync on its schedule (方案 14); the page only
   // watches: every 2 min while the tab is visible, and when it becomes
@@ -48,21 +41,21 @@ export function DailySyncBar({
   const mail = useMailPull({ enabled: apiOnline && compact, remember: false, onSynced });
   const { data } = useQuery({
     queryKey: boardKeys.syncStatus,
-    queryFn: fetchNotionSyncStatus,
+    queryFn: fetchSyncStatus,
     enabled: apiOnline,
     staleTime: 0,
     refetchInterval: 120_000,
     refetchOnWindowFocus: true,
   });
-  const notion: NotionSyncStatus | null = apiOnline ? (data ?? null) : null;
+  const status: SyncStatus | null = apiOnline ? (data ?? null) : null;
 
   // A finished daily_sync this page has not seen means the server synced in
   // the background, so the board should refresh. undefined = not loaded yet;
   // the first run seen is only recorded. Runs started here are skipped: run()
   // already refreshes the board.
-  const latest = notion?.daily?.latest;
+  const latest = status?.daily?.latest;
   const finishedRunId =
-    !notion || notion.ok === false
+    !status || status.ok === false
       ? undefined
       : latest && latest.status !== "running"
         ? latest.id
@@ -87,7 +80,7 @@ export function DailySyncBar({
     }
   }, [finishedRunId]);
 
-  async function refreshNotionHealth() {
+  async function refreshStatus() {
     await qc.refetchQueries({ queryKey: boardKeys.syncStatus, exact: true });
   }
 
@@ -103,7 +96,7 @@ export function DailySyncBar({
           ? `同步完成：${result.summary}`
           : `同步部分失败：${result.summary}`,
       );
-      await refreshNotionHealth();
+      await refreshStatus();
       await onSynced?.();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));
@@ -112,43 +105,19 @@ export function DailySyncBar({
     }
   }
 
-  async function retryNotionFails() {
-    if (retryBusy || !apiOnline) return;
-    setRetryBusy(true);
-    setMsg("");
-    try {
-      const result = await runNotionSync({ mode: "due", limit: 50 });
-      if (!result.ok) {
-        setMsg(
-          result.message ||
-            "Notion 重试失败（本地台账不受影响，可稍后再试）",
-        );
-      } else {
-        setMsg(
-          `镜像到期冲刷：同步 ${result.synced ?? 0}，失败 ${result.failed ?? 0}，跳过 ${result.skipped ?? 0}`,
-        );
-      }
-      await refreshNotionHealth();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRetryBusy(false);
-    }
-  }
-
   if (!apiOnline) return null;
 
   if (compact) {
-    const lastAt = notion?.daily?.lastOkAt || null;
-    const trackRun = notion?.latest?.track_poll || null;
+    const lastAt = status?.daily?.lastOkAt || null;
+    const trackRun = status?.latest?.track_poll || null;
     const inTransitCount =
       trackRun && typeof trackRun.total === "number" ? trackRun.total : null;
-    const next = notion?.daily?.schedule;
+    const next = status?.daily?.schedule;
     const nextHint = next?.enabled && next.nextAt ? ` · 下次自动同步 ${formatSyncClock(next.nextAt)}` : "";
     const providerHint =
       inTransitCount != null
         ? `自动巡检 ${inTransitCount} 票在途包裹 · 数据源 TrackingMore`
-        : "自动巡检在途包裹 · 拉邮件 · 到期镜像";
+        : "自动巡检在途包裹 · 拉邮件";
     return (
       <section
         className="section daily-sync daily-sync-compact"
@@ -188,33 +157,11 @@ export function DailySyncBar({
     );
   }
 
-  const failedMirrors =
-    notion?.summary?.failedMirrors ??
-    notion?.mirrors?.filter((m) =>
-      ["failed", "retry_wait", "uncertain"].includes(m.status),
-    ).length ??
-    0;
-  const lastRun =
-    notion?.latest?.notion_mirror ||
-    notion?.summary?.lastRun ||
-    notion?.runs?.[0] ||
-    null;
-  const mailConfigured = notion?.mailConfigured !== false;
-  const mailRun = notion?.latest?.mail_sync || null;
-  const lastAt = notion?.daily?.lastOkAt || null;
-  const schedule = notion?.daily?.schedule;
-  const trackRun = notion?.latest?.track_poll || null;
-  const mirrorError =
-    notion?.summary?.lastError ||
-    firstMirrorError(
-      (notion?.mirrors || [])
-        .filter((m) => m.status === "failed")
-        .map((m) => ({
-          orderId: m.orderId,
-          lastError: m.lastError,
-          attempts: m.attempts,
-        })),
-    );
+  const mailConfigured = status?.mailConfigured !== false;
+  const mailRun = status?.latest?.mail_sync || null;
+  const lastAt = status?.daily?.lastOkAt || null;
+  const schedule = status?.daily?.schedule;
+  const trackRun = status?.latest?.track_poll || null;
   const pipelineError =
     describeTaggedError(
       mailConfigured &&
@@ -226,8 +173,7 @@ export function DailySyncBar({
       trackRun?.status === "failed" || trackRun?.status === "partial"
         ? trackRun.error
         : null,
-    ) ||
-    mirrorError;
+    );
 
   return (
     <section className="section daily-sync" aria-labelledby="daily-sync-heading">
@@ -235,7 +181,7 @@ export function DailySyncBar({
         <div className="daily-sync-copy">
           <h2 id="daily-sync-heading">今日同步</h2>
           <p>
-            拉邮件 + 刷新在途查件 + 到期镜像。上次成功：
+            拉邮件 + 刷新在途查件。上次成功：
             {formatSyncClock(lastAt)}（上海时区）
           </p>
           <p className="daily-sync-notion">
@@ -249,14 +195,6 @@ export function DailySyncBar({
               : "没有接邮箱：同步时跳过邮件。订单可以手动导入，或用接口推送（侧栏「更多 → 设置 → 数据接入」）"}
           </p>
           <p className="daily-sync-notion">{describeTrackRun(trackRun)}</p>
-          <p className="daily-sync-notion">
-            {notion?.configured === false
-              ? "Notion 未配置：本地记账可用，配置令牌后再镜像。"
-              : describeNotionRun(lastRun)}
-            {failedMirrors > 0
-              ? ` · ${failedMirrors} 条镜像待重试`
-              : ""}
-          </p>
           {pipelineError ? (
             <p className="field-hint daily-sync-error" role="status">
               原因：{pipelineError}
@@ -272,16 +210,6 @@ export function DailySyncBar({
           >
             {busy ? "同步中…" : "立刻同步"}
           </button>
-          {failedMirrors > 0 ? (
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={retryBusy}
-              onClick={() => void retryNotionFails()}
-            >
-              {retryBusy ? "冲刷中…" : "冲刷到期镜像"}
-            </button>
-          ) : null}
         </div>
       </div>
       {msg ? (

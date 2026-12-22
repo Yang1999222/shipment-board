@@ -1,6 +1,6 @@
 /**
- * 方案 14: the daily sync runs on the server. Unconfigured steps (mail,
- * Notion) are skipped, not failed, and each run is one daily_sync row that
+ * 方案 14: the daily sync runs on the server. An unconfigured
+ * mailbox is skipped, not failed, and each run is one daily_sync row that
  * GET /api/sync/status reports.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -88,9 +88,9 @@ describe("server daily sync", () => {
     await client.close();
   });
 
-  it("skips unconfigured mail and Notion instead of failing", async () => {
+  it("skips an unconfigured mailbox instead of failing; no Notion step (v3 R1.8)", async () => {
     const result = await runDailySync(db, { mode: "manual", actor: "test" });
-    expect(result.steps).toEqual({ mail: "skipped", track: "ok", notion: "skipped" });
+    expect(result.steps).toEqual({ mail: "skipped", track: "ok" });
     expect(result.ok).toBe(true);
     expect(result.summary).toMatch(/邮件未配置/);
     expect(result.summary).toMatch(/查件/);

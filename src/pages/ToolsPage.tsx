@@ -4,13 +4,11 @@ import { AddOrderPanel } from "../components/AddOrderPanel.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { AllocationTools } from "../components/AllocationTools.tsx";
 import { AuditRecentBar } from "../components/AuditRecentBar.tsx";
-import { ConsolidationTools } from "../components/ConsolidationTools.tsx";
-import { ImportCutoverBar } from "../components/ImportCutoverBar.tsx";
+import { SplitTools } from "../components/SplitTools.tsx";
 import { LedgerExportBar } from "../components/LedgerExportBar.tsx";
-import { LedgerTrialPanel } from "../components/LedgerTrialPanel.tsx";
+import { LocalDraftsBar } from "../components/LocalDraftsBar.tsx";
 import { MailIntakeCard } from "../components/MailIntakeCard.tsx";
 import { ManualImportPanel } from "../components/ManualImportPanel.tsx";
-import { NotionSyncBar } from "../components/NotionSyncBar.tsx";
 import { TableImportDialog } from "../components/TableImportDialog.tsx";
 import { TEMPLATE_CSV } from "../lib/tableImport.ts";
 import type { OrderActions } from "../app/useOrderActions.ts";
@@ -349,16 +347,10 @@ export function ToolsPage({
               {opsMsg}
             </p>
           ) : null}
+          <LocalDraftsBar apiOnline={apiOnline} serverOrders={orders} onImported={data.refreshAll} />
           <details className="tools-ops-more">
-            <summary>更多运维（镜像 / 合箱 / 导出）</summary>
-            <NotionSyncBar apiOnline={apiOnline} onImported={data.refreshAll} />
-            <LedgerTrialPanel
-              apiOnline={apiOnline}
-              serverOrders={orders}
-              onPromoted={data.refreshAll}
-            />
-            <ImportCutoverBar apiOnline={apiOnline} />
-            <ConsolidationTools
+            <summary>更多运维（拆箱 / 分摊 / 导出）</summary>
+            <SplitTools
               apiOnline={apiOnline}
               orders={orders}
               onChanged={data.refreshOrders}
