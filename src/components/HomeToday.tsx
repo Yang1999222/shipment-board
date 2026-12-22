@@ -64,7 +64,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
         </div>
       </div>
 
-      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {d.summary.kind === "daily" ? "今日" : "本周"}小结</summary><p>{d.summary.content}</p></details> : null}
+      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>{d.summary.kind === "daily" ? "今日" : "上周"}小结</summary><p>{d.summary.content}</p></details> : null}
 
       <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
 
