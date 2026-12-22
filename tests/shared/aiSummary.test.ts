@@ -1,7 +1,7 @@
 /** v3 P5 小结的纯函数（R5.1）：北京零点、跨年的周、到点判断、规则版、模型数字核对。 */
 import { describe, expect, it } from "vitest";
 import type { SummaryFacts } from "../../shared/contracts/aiStock.ts";
-import { chineseNumber, currentSlot, dueSlots, isoWeek, moneyText, ruleText, summaryName, ungroundedNumber } from "../../shared/domain/aiSummary.ts";
+import { chineseNumber, currentSlot, dueSlots, isoWeek, moneyText, ruleText, summaryName, ungroundedNumber, wrongAdvice } from "../../shared/domain/aiSummary.ts";
 
 const at = (bj: string) => Date.parse(`${bj}:00+08:00`);
 const on = { daily: true, weekly: true };
@@ -12,7 +12,7 @@ const facts: SummaryFacts = {
   capital: { transit: "1200.00", warehouse: "0.00", inhand: "3456.78", total: "4656.78" }, uncosted: 3, capitalChange: { since: "2026-12-21", amount: "-320.50" },
   profit: { from: "2026-12-21", to: "2026-12-21", expected: "88.00", realized: "-12.34", loss: "12.34", revenue: "300.00", sales: 2, pieces: 4, returned: 1, unknown: 0 },
   month: { month: "2026-12", expected: "188.00", realized: "15234.00", unknown: 1 },
-  unsold: { count: 6, top: [{ unitId: "u1", title: "DEMO 65W 充电器", pieces: 1, days: 45, limit: 30, action: "cut", target: "99.00", belowBreakEven: false }] },
+  unsold: { count: 6, top: [{ unitId: "u1", title: "DEMO 65W 充电器", pieces: 1, days: 45, limit: 30, action: "cut", target: "99.00", listPrice: "110.00", ref: null, loss: null, conclusion: "建议降价到 ¥99.00" }] },
   logistics: { stale: 2, flagged: 0, top: [{ packageId: "p1", orderId: "o1", title: "DEMO 杯子", days: 9 }] },
   topBrands: [],
 };
@@ -116,5 +116,27 @@ describe("核对模型写的数字", () => {
   });
   it("中文数字", () => {
     expect([chineseNumber("二十三"), chineseNumber("十"), chineseNumber("一千二百"), chineseNumber("两万"), chineseNumber("一百零五")]).toEqual([23, 10, 1200, 20_000, 105]);
+  });
+});
+
+describe("压货的做法", () => {
+  const item = { unitId: "u", pieces: 1, days: 45, limit: 30, listPrice: "150.00", ref: "302.00", target: null, loss: null };
+  const hold = { ...item, title: "DEMO 壶", action: "hold" as const, loss: "50.00", conclusion: "价格已经偏低：挂牌 ¥150.00，比参考价 ¥302.00 低，先别降，换渠道或重拍图片再试；按挂牌价卖一件亏 ¥50.00" };
+  const cut = { ...item, title: "DEMO 灯", action: "cut" as const, target: "135.00", conclusion: "建议降价到 ¥135.00" };
+  const of = (...top: SummaryFacts["unsold"]["top"]): SummaryFacts => ({ ...facts, unsold: { count: top.length, top } });
+  it("先别降的写成降价、清货不行；没到清货线的写清货不行；照结论写的行", () => {
+    for (const t of ["DEMO 壶建议降价。", "压货的先降价处理。", "DEMO 壶可以清仓了", "再降价试试"]) expect(wrongAdvice(t, of(hold)), t).not.toBeNull();
+    for (const t of ["DEMO 壶先别降价，换个渠道。", "DEMO 壶不要急着降价", "没到清货的时候", "DEMO 壶价格已经偏低，重拍图片。"]) expect(wrongAdvice(t, of(hold)), t).toBeNull();
+    expect(wrongAdvice("DEMO 灯降到 ¥135；DEMO 壶先别降。", of(hold, cut))).toBeNull();
+    expect(wrongAdvice("DEMO 灯先别动；DEMO 壶降价。", of(hold, cut))).toBe("降价");
+    expect(wrongAdvice("DEMO 灯清货。", of(hold, cut))).toBe("清货");
+    expect(wrongAdvice("DEMO 灯清货，会亏。", of({ ...cut, action: "clear" }))).toBeNull();
+    expect(wrongAdvice("建议降价", of())).toBeNull();
+  });
+  it("挂牌价、参考价、亏多少都核对：对得上的行，张冠李戴的不行", () => {
+    const f = of(hold);
+    expect(ungroundedNumber(hold.conclusion, f, true)).toBeNull();
+    expect(ruleText(f)).toContain(`DEMO 壶（上架 45 天，${hold.conclusion}）`);
+    for (const t of ["挂牌 ¥302", "参考价 ¥150", "卖一件亏 ¥150", "昨天亏了 ¥50", "降到 ¥135"]) expect(ungroundedNumber(t, f, true), t).not.toBeNull();
   });
 });

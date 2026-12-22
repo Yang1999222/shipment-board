@@ -1,6 +1,6 @@
 /** 把库存总表那一份数据接到选品、压货、定价的规则上（shared/domain/stockInsights.ts）；数字和库存页、卖出页同一个来源。 */
 import { desc, eq, gte, inArray, or } from "drizzle-orm";
-import type { MarketPriceView, PriceAdviceView, StockInsights } from "../../../shared/contracts/aiStock.ts";
+import type { MarketPriceView, PriceAdviceView, StockInsights, UnsoldRowView } from "../../../shared/contracts/aiStock.ts";
 import { centsText, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { marketSource, type MarketSource } from "../../../shared/domain/marketSearch.ts";
 import { nameKey } from "../../../shared/domain/stock.ts";
@@ -49,9 +49,15 @@ export async function pricer(db: AppDb, data: InsightData, now = Date.now()) {
     const market = rows.filter((r) => keys.has(r.titleKey) || (r.listingId && listings.has(r.listingId))).map((r) => refOf(marketView(r, fx)));
     return adviceForProduct(data, same, { market, rates, today });
   };
+  const unsold = (): UnsoldAdvice[] => unsoldAdvice(data, (u) => forUnits(sameProduct(data, { title: u.name, sku: u.sku }), u.name));
   return {
     forUnits,
-    unsold: (): UnsoldAdvice[] => unsoldAdvice(data, (u) => forUnits(sameProduct(data, { title: u.name, sku: u.sku }), u.name)),
+    unsold,
+    /** 这一款里压着的几条：从同一份压货建议里挑，不另外算。问的就是那个商家编码的排前面。 */
+    unsoldOf: (same: readonly InsightUnit[], sku?: string | null): UnsoldAdvice[] => {
+      const ids = new Set(same.map((u) => u.id));
+      return unsold().filter((r) => r.unitIds.some((id) => ids.has(id))).sort((a, b) => Number(b.sku === sku) - Number(a.sku === sku));
+    },
   };
 }
 
@@ -68,6 +74,7 @@ export async function marketHistory(db: AppDb, data: InsightData, q: { title: st
 }
 
 export const adviceView = (a: PriceAdvice): PriceAdviceView => ({ low: centsText(a.low), high: centsText(a.high), breakEven: centsText(a.breakEven), belowBreakEven: a.belowBreakEven, reasons: a.reasons, missing: a.missing });
+export const unsoldView = (u: UnsoldAdvice): UnsoldRowView => ({ unitId: u.unitIds[0]!, name: u.name, sku: u.sku, pieces: u.unitIds.length, listedDays: u.listedDays, limit: u.limit, action: u.action, listPrice: centsText(u.listPrice), cost: centsText(u.cost), target: centsText(u.target), ref: centsText(u.ref), loss: centsText(u.loss), conclusion: u.conclusion, reasons: u.reasons });
 export const percent = (m: number | null) => (m == null ? null : Math.round(m * 1000) / 10);
 
 export async function stockInsights(db: AppDb, stock: StockData, q: { dim: ProfitDim; from: string | null; to: string | null }): Promise<StockInsights> {
@@ -79,7 +86,7 @@ export async function stockInsights(db: AppDb, stock: StockData, q: { dim: Profi
     ok: true, dim: r.dim, from: r.from, to: r.to,
     rows: r.rows.slice(0, 100).map((x) => ({ key: x.key, name: x.name, revenue: centsText(x.revenue)!, profit: centsText(x.profit), margin: percent(x.margin), pieces: x.pieces, returned: x.returned, unknown: x.unknown, avgDays: x.avgDays, combined: x.combined, few: x.few })),
     total: { revenue: centsText(t.revenue)!, profit: centsText(t.profit)!, sales: t.sales, pieces: t.pieces, returned: t.returned, unknown: t.unknown },
-    unsold: unsold.slice(0, 100).map((u) => ({ unitId: u.unitIds[0]!, name: u.name, sku: u.sku, pieces: u.unitIds.length, listedDays: u.listedDays, limit: u.limit, action: u.action, listPrice: centsText(u.listPrice), cost: centsText(u.cost), target: centsText(u.target), belowBreakEven: u.belowBreakEven, reasons: u.reasons })),
+    unsold: unsold.slice(0, 100).map(unsoldView),
   };
 }
 

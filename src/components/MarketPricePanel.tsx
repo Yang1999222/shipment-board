@@ -36,7 +36,7 @@ export function MarketPricePanel({ title, sku = null }: { title: string; sku?: s
     <section className="od-section market-panel" aria-label="定价和市场价">
       <div className="od-section-head"><h3>该卖多少钱</h3>{d ? <strong>{priceText(d.advice)}</strong> : null}</div>
       {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
-      {d ? <Advice a={d.advice} /> : q.isLoading ? <p className="field-hint">读取中…</p> : null}
+      {d ? <><UnsoldNow rows={d.unsold} /><Advice a={d.advice} /></> : q.isLoading ? <p className="field-hint">读取中…</p> : null}
 
       <div className="od-section-head"><h3>市场价</h3>{adding ? null : <button type="button" className="od-link" onClick={() => setAdding(true)}>＋ 记一条</button>}</div>
       <p className="market-links"><span>去搜同款：</span>{MARKET_SOURCES.map((s) => { const url = marketSearchUrl(s.id, title); return url ? <a key={s.id} href={url} target="_blank" rel="noreferrer noopener">{s.name}</a> : null; })}</p>
@@ -48,6 +48,11 @@ export function MarketPricePanel({ title, sku = null }: { title: string; sku?: s
 }
 
 const priceText = (a: PriceAdviceView) => (a.low == null ? "给不出" : a.low === a.high ? yuan(a.low) : `${yuan(a.low)} – ${yuan(a.high)}`);
+
+/** 压着的那几条：和「压货怎么办」同一条结论。 */
+export function UnsoldNow({ rows }: { rows: MarketPricePage["unsold"] }) {
+  return rows.map((u) => <p key={u.unitId} className="form-msg form-msg-warn">上架 {u.listedDays} 天没卖出{u.pieces > 1 ? `（${u.pieces} 件）` : ""}，{u.conclusion}。</p>);
+}
 
 export function Advice({ a }: { a: PriceAdviceView }) {
   return (

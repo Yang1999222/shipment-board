@@ -1,5 +1,5 @@
 /** v3 P5 AI 接口的类型：小结、选品和压货建议、定价、市场价、对话里的表格。金额是人民币文字，null = 不知道。都不给帮手。 */
-import type { ProfitDim } from "../domain/stockInsights.ts";
+import type { ProfitDim, UnsoldAction } from "../domain/stockInsights.ts";
 import type { MarketSource } from "../domain/marketSearch.ts";
 import type { TodoKind } from "../domain/stock.ts";
 import type { Capital } from "./stock.ts";
@@ -37,7 +37,7 @@ export type SummaryFacts = {
   /** 本期：每日 = 昨天；每周 = 那一整周 */
   profit: SummaryProfit;
   month: { month: string; expected: string; realized: string; unknown: number };
-  unsold: { count: number; top: { unitId: string; title: string; pieces: number; days: number; limit: number; action: "cut" | "clear"; target: string | null; belowBreakEven: boolean }[] };
+  unsold: { count: number; top: { unitId: string; title: string; pieces: number; days: number; limit: number; action: UnsoldAction; target: string | null; listPrice: string | null; ref: string | null; loss: string | null; conclusion: string }[] };
   logistics: { stale: number; flagged: number; top: { packageId: string; orderId: string | null; title: string; days: number }[] };
   topBrands: { name: string; profit: string; pieces: number }[];
 };
@@ -55,7 +55,7 @@ export type SummaryView = {
 export type SummariesLatest = { ok: true; daily: SummaryView | null; weekly: SummaryView | null; enabled: { daily: boolean; weekly: boolean } };
 
 export type ProfitRowView = { key: string; name: string; revenue: string; profit: string | null; /** 百分数，如 12.5 */ margin: number | null; pieces: number; returned: number; unknown: number; avgDays: number | null; combined: boolean; few: boolean };
-export type UnsoldRowView = { unitId: string; name: string; sku: string | null; pieces: number; listedDays: number; limit: number; action: "cut" | "clear"; listPrice: string | null; cost: string | null; target: string | null; belowBreakEven: boolean; reasons: string[] };
+export type UnsoldRowView = { unitId: string; name: string; sku: string | null; pieces: number; listedDays: number; limit: number; action: UnsoldAction; listPrice: string | null; cost: string | null; target: string | null; /** 参考价下限 */ ref: string | null; /** 照建议卖一件亏多少，不亏是 null */ loss: string | null; /** 一句话结论，四处都用它 */ conclusion: string; reasons: string[] };
 export type StockInsights = {
   ok: true;
   dim: ProfitDim;
@@ -68,5 +68,5 @@ export type StockInsights = {
 
 export type PriceAdviceView = { low: string | null; high: string | null; breakEven: string | null; belowBreakEven: boolean; reasons: string[]; missing: string[] };
 export type MarketPriceView = { id: string; title: string; source: MarketSource; sourceName: string; price: string; currency: string; /** 折人民币；没有那天的汇率是 null */ cny: string | null; url: string | null; day: string };
-export type MarketPricePage = { ok: true; prices: MarketPriceView[]; advice: PriceAdviceView; /** 库存里同款几件 */ pieces: number };
+export type MarketPricePage = { ok: true; prices: MarketPriceView[]; advice: PriceAdviceView; /** 同款里压着的几条，和「压货怎么办」是同一条；没压货是空的 */ unsold: UnsoldRowView[]; /** 库存里同款几件 */ pieces: number };
 export type MarketPriceBody = { title: string; sku?: string | null; source: MarketSource; price: string; currency?: string; url?: string | null; day?: string };

@@ -1,7 +1,7 @@
 /** v3 P5 选品、压货、定价、市场价的规则（R5.2–R5.6）。金额都是分，全是编造的数字。 */
 import { describe, expect, it } from "vitest";
 import { cleanMarketUrl, MARKET_SOURCES, marketSearchUrl } from "../../shared/domain/marketSearch.ts";
-import { breakEvenPrice, median, priceAdvice, profitBy, unsoldAdvice, adviceForProduct, type InsightData, type InsightSale, type InsightUnit, type PriceInput } from "../../shared/domain/stockInsights.ts";
+import { breakEvenPrice, median, priceAdvice, profitBy, unsoldAdvice, unsoldConclusion, unsoldHeadline, adviceForProduct, type InsightData, type InsightSale, type InsightUnit, type PriceInput, type UnsoldAdvice } from "../../shared/domain/stockInsights.ts";
 import { feeFromRate } from "../../shared/domain/costing.ts";
 
 const unit = (id: string, name: string, total: string | null, more: Partial<InsightUnit> = {}): InsightUnit => ({
@@ -122,12 +122,44 @@ describe("压货", () => {
   };
   it("超过上限降价、超过两倍清货；最低降到保本，清货才许亏而且明说亏多少", () => {
     const [clear, cut, floor] = run([u("降", 31, "50.00", "200.00"), u("清", 61, "190.00", "200.00"), u("底", 31, "195.00", "200.00"), u("新", 30, "1.00", "2.00")]);
-    expect(clear).toMatchObject({ name: "DEMO 清", action: "clear", target: 16_000, belowBreakEven: true });
-    expect(clear!.reasons.join()).toContain("卖一件亏 ¥30.00");
+    expect(clear).toMatchObject({ name: "DEMO 清", action: "clear", target: 16_000, loss: 3_000 });
+    expect(clear!.conclusion).toContain("卖一件亏 ¥30.00");
     expect([cut!.name, floor!.name].sort()).toEqual(["DEMO 底", "DEMO 降"].sort());
     const by = (n: string) => [cut!, floor!].find((x) => x.name === n)!;
-    expect(by("DEMO 降")).toMatchObject({ action: "cut", target: 18_000, belowBreakEven: false });
-    expect(by("DEMO 底")).toMatchObject({ target: 19_500, belowBreakEven: false });
+    expect(by("DEMO 降")).toMatchObject({ action: "cut", target: 18_000, loss: null, conclusion: "建议降价到 ¥180.00" });
+    expect(by("DEMO 底")).toMatchObject({ target: 19_500, loss: null });
+  });
+  it("挂牌价已经不高于参考价下限：先别降；高一点的最多降到参考价；到清货线的照样清货、写明亏多少", () => {
+    // 参考价：以前卖 ¥320 和 ¥350 的中间价 335 ±5%，再让 5%（清货线让 10%）
+    const at = (days: number, cost: string, price: string | null) => {
+      const units = [u("壶", days, cost, price), unit("旧1", "DEMO 壶", "1.00"), unit("旧2", "DEMO 壶", "1.00")];
+      const d = data(units, [sale("s1", ["旧1"], 32_000), sale("s2", ["旧2"], 35_000)]);
+      const advice = adviceForProduct(d, units, { market: [], rates: new Map([["x", 0]]), today: "2026-12-22" });
+      return { advice, row: unsoldAdvice(d, () => advice)[0]! };
+    };
+    const { advice, row } = at(45, "200.00", "150.00");
+    expect([advice.low, advice.high]).toEqual([30_200, 33_400]);
+    expect(row).toMatchObject({ action: "hold", target: null, ref: 30_200, loss: 5_000 });
+    expect(row.conclusion).toBe("价格已经偏低：挂牌 ¥150.00，比参考价 ¥302.00 低，先别降，换渠道或重拍图片再试；按挂牌价卖一件亏 ¥50.00");
+    expect(row.reasons.join()).not.toMatch(/降|清货/);
+    expect(at(45, "100.00", "150.00").row.conclusion).not.toContain("亏");
+    // 正好等于下限也不降；高一分就能降，但不低于下限
+    expect(at(45, "100.00", "302.00").row).toMatchObject({ action: "hold", conclusion: expect.stringContaining("已经是参考价 ¥302.00 的最低") });
+    expect(at(45, "100.00", "302.01").row).toMatchObject({ action: "cut", target: 30_200 });
+    expect(at(45, "100.00", "400.00").row).toMatchObject({ action: "cut", target: 33_400 });
+    expect(at(45, "100.00", null).row).toMatchObject({ action: "cut", target: 33_400 });
+    // 清货：参考价下限和挂牌价八折里低的那个
+    const clear = at(61, "200.00", "150.00").row;
+    expect(clear).toMatchObject({ action: "clear", target: 12_000, loss: 8_000, conclusion: "建议清货到 ¥120.00，低于保本价，卖一件亏 ¥80.00" });
+    expect(at(61, "100.00", "900.00").row).toMatchObject({ action: "clear", target: 28_600, loss: null });
+    // 不让发金额时只说做法
+    const say = (r: UnsoldAdvice) => unsoldConclusion({ action: r.action, target: r.target == null ? null : "x", listPrice: "x", ref: "y", loss: r.loss == null ? null : "x" }, false);
+    expect([say(row), say(clear)]).toEqual(["价格已经偏低，先别降，换渠道或重拍图片再试；按挂牌价卖会亏", "建议清货，会亏"]);
+    expect([row, clear].map((r) => unsoldHeadline({ action: r.action, target: r.target == null ? null : "1234.50" }))).toEqual(["价格已经偏低", "清货 ¥1,234.50"]);
+  });
+  it("没有参考价：和以前一样按挂牌价打折，最低到保本", () => {
+    expect(run([u("甲", 45, "200.00", "150.00")])[0]).toMatchObject({ action: "cut", target: 13_500, ref: null, loss: 6_500 });
+    expect(run([u("甲", 45, "200.00", null)])[0]).toMatchObject({ action: "cut", target: null, conclusion: "建议降价，但给不出价" });
   });
   it("自己没填成本、同款填过：能给价，但写明用的是同款的成本；都没填才给不出", () => {
     const units = [u("甲", 40, null, "100.00", { name: "DEMO 同款" }), unit("乙", "DEMO 同款", "50.00", { saleState: "unlisted" }), u("丙", 40, null, "100.00")];

@@ -8,14 +8,14 @@ import type { AiCite, ResultTable, TableCell } from "../../../shared/contracts/a
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { centsText, splitCents, toCents } from "../../../shared/domain/costing.ts";
 import { holdsMoney, nameKey, PLACE_LABEL, STOCK_STATUS_LABEL, TODO_LABEL, type StockPlace, type TodoKind } from "../../../shared/domain/stock.ts";
-import { isPeriod, isProfitDim, median, PERIOD_LABEL, periodRange, PROFIT_DIM_LABEL, profitBy, sameProduct, type InsightSale } from "../../../shared/domain/stockInsights.ts";
+import { isPeriod, isProfitDim, median, PERIOD_LABEL, periodRange, PROFIT_DIM_LABEL, profitBy, sameProduct, unsoldConclusion, type InsightSale } from "../../../shared/domain/stockInsights.ts";
 import type { AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import type { AppDb } from "../../db/client.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { seesMoney } from "../stock/redact.ts";
 import { boardToday, capitalOf, loadStock } from "../stock/view.ts";
 import type { AiTool } from "./providers.ts";
-import { insightData, percent, pricer } from "./stockData.ts";
+import { insightData, percent, pricer, unsoldView } from "./stockData.ts";
 import { inlineUntrusted, scrubName } from "./untrusted.ts";
 
 const ROWS = 20;
@@ -32,7 +32,7 @@ export const STOCK_TOOLS: AiTool[] = [
     description: "卖出利润排行：按品牌 / 分类 / 商品 / 渠道分组的件数、收入、利润、利润率、平均卖出天数，按利润从高到低排好。",
     parameters: obj({ groupBy: { type: "string", enum: Object.keys(PROFIT_DIM_LABEL), description: "brand=品牌，category=分类，product=商品，channel=渠道" }, period: { type: "string", enum: Object.keys(PERIOD_LABEL), description: "卖出日期的范围，默认 this_year（今年）" } }, ["groupBy"]),
   },
-  { name: "unsold_list", description: "压货清单：上架太久没卖出的，和降价 / 清货建议。", parameters: obj({}) },
+  { name: "unsold_list", description: "压货清单：上架太久没卖出的，每件该降价、清货还是先别降（advice 是算好的结论，照着说）。", parameters: obj({}) },
   { name: "price_advice", description: "定价参考：某件货的保本价、建议价区间和依据（成本、以前卖价、上架天数、市场价）。", parameters: obj({ query: product }, ["query"]) },
 ];
 export const isStockTool = (name: string) => STOCK_TOOLS.some((t) => t.name === name);
@@ -184,18 +184,17 @@ export async function runStockTool(ctx: StockToolCtx, name: string, input: Recor
       if (!list.length) return say({ count: 0, message: "没有压货" });
       const shown = list.slice(0, ROWS);
       const pieces = list.reduce((a, u) => a + u.unitIds.length, 0);
-      const act = (a: "cut" | "clear") => (a === "clear" ? "清货" : "降价");
       const table: ResultTable = {
         title: "压货清单",
-        columns: [col("商品"), col("件数", "int"), col("上架天数", "int"), col("建议"), col("挂牌价", "money"), col("成本", "money"), col("建议价", "money")],
-        rows: shown.map((u) => ({ cells: [u.name, u.unitIds.length, u.listedDays, `${act(u.action)}${u.belowBreakEven ? "（会亏）" : ""}`, centsText(u.listPrice), centsText(u.cost), centsText(u.target)], ...cites("unit", u.unitIds) })),
+        columns: [col("商品"), col("建议"), col("上架天数", "int"), col("件数", "int"), col("成本", "money")],
+        rows: shown.map((u) => ({ cells: [u.name, u.conclusion, u.listedDays, u.unitIds.length, centsText(u.cost)], ...cites("unit", u.unitIds) })),
         total: null, more: list.length - shown.length,
-        notes: ["上架超过压货天数算压货；超过两倍建议清货", ...(list.some((u) => u.cost == null) ? ["没填成本的给不出建议价，先补成本"] : [])],
+        notes: ["上架超过压货天数算压货；超过两倍建议清货；挂牌价已经低于参考价的先别降", ...(list.some((u) => u.cost == null) ? ["没填成本的给不出建议价，先补成本"] : [])],
       };
       return say({
         count: shown.length, pieces, ...note,
         rows: shown.map((u, i) => ({
-          product: nameFor({ id: u.unitIds[0]!, name: u.name }), pieces: u.unitIds.length, listedDays: u.listedDays, limitDays: u.limit, advice: act(u.action), losesMoney: u.belowBreakEven || undefined, noCost: u.cost == null || undefined,
+          product: nameFor({ id: u.unitIds[0]!, name: u.name }), pieces: u.unitIds.length, listedDays: u.listedDays, limitDays: u.limit, advice: unsoldConclusion(unsoldView(u), money), noCost: u.cost == null || undefined,
           ...(money ? { listPrice: centsText(u.listPrice), cost: centsText(u.cost), suggestedPrice: centsText(u.target) } : {}),
           sources: table.rows[i]!.cites,
         })),
@@ -209,19 +208,22 @@ export async function runStockTool(ctx: StockToolCtx, name: string, input: Recor
       const pick = hit.find(holdsMoney) ?? hit[0]!;
       const others = new Set(hit.map((u) => nameKey(u.name))).size - 1;
       const same = sameProduct(data, { title: pick.name, sku: pick.sku });
-      const a = (await pricer(ctx.db, data, ctx.nowMs)).forUnits(same, pick.name);
+      const price = await pricer(ctx.db, data, ctx.nowMs);
+      const a = price.forUnits(same, pick.name);
+      const stuck = price.unsoldOf(same, pick.sku);
       const at = cites("sale", a.saleIds);
       const units = cites("unit", same.filter(holdsMoney).map((u) => u.id));
       const row = (label: string, v: number | null, c = { cites: [] as string[], citeTotal: 0 }) => ({ cells: [label, centsText(v)], ...c });
       const table: ResultTable = {
         title: `定价参考：${pick.name}`, columns: [col("项目"), col("金额", "money")],
         rows: [row("成本", a.cost, units), row("保本价", a.breakEven), row("建议最低", a.low, at), row("建议最高", a.high, at)],
-        total: null, more: 0, notes: [...a.reasons, ...a.missing, ...(others > 0 ? [`还搜到另外 ${others} 款，写全名字可以单独看`] : [])],
+        total: null, more: 0, notes: [...stuck.map((u) => `上架 ${u.listedDays} 天没卖出，${u.conclusion}`), ...a.reasons, ...a.missing, ...(others > 0 ? [`还搜到另外 ${others} 款，写全名字可以单独看`] : [])],
       };
       const can = a.low != null;
       return say({
         count: 1, product: nameFor(pick), ...note, canSuggest: can, belowBreakEven: a.belowBreakEven || undefined, missing: a.missing,
         ...(money ? { cost: centsText(a.cost), breakEven: centsText(a.breakEven), low: centsText(a.low), high: centsText(a.high), basis: a.reasons } : { basis: `以前单件卖过 ${a.saleIds.length} 次，近期市场价 ${a.marketIds.length} 条` }),
+        unsold: stuck.length ? stuck.map((u) => ({ pieces: u.unitIds.length, listedDays: u.listedDays, advice: unsoldConclusion(unsoldView(u), money) })) : undefined,
         otherProducts: others || undefined, sources: [...units.cites, ...at.cites],
       }, table);
     }
