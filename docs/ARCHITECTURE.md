@@ -290,7 +290,7 @@ shipment-status/
 | `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度、停止请求、登录失败后暂停定时拉取（内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID |
 | `notionSync.ts` / `notionClient.ts` | 与 Notion 双向镜像 / 导入 |
-| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效） |
+| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先 |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
 | `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍 |
 | `snapshots.ts` | 备份列表（每日 + `safety/`，标出加密的）、待恢复（`restore-pending.json`，0600，下次启动、开库前执行，先备份当前；加密的备份在选择时就用密码试开，密码不对不做任何事）、上次恢复结果 |

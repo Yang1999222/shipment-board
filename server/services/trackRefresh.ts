@@ -1,5 +1,5 @@
 import { currentActor } from "../identity.ts";
-import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, max, ne, sql } from "drizzle-orm";
 import {
   mapProviderStatusToStage,
   shouldApplyStageProgress,
@@ -375,6 +375,9 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
   };
 }
 
+/** 一轮最多查这么多个，省查件额度。 */
+export const TRACK_POLL_BATCH = 50;
+
 export async function pollActivePackages(
   db: AppDb,
   opts?: { mode?: string; actor?: string },
@@ -384,18 +387,29 @@ export async function pollActivePackages(
   return withSyncLock("track_poll", async () => {
     const run = await startSyncRun(db, { kind: "track_poll", mode });
     try {
-      const rows = await db
-        .select()
-        .from(packages)
-        .where(
-          and(
-            isNotNull(packages.trackingNo),
-            ne(packages.stage, "delivered"),
-            ne(packages.stage, "cancelled"),
-          ),
-        )
-        .orderBy(desc(packages.updatedAt))
-        .limit(50);
+      // 最久没查过的先查（没查过的最先）：按 updatedAt 倒序的话，查过的又排到最前，
+      // 在途超过 50 个时后面的永远轮不到，停更提醒也就不准。
+      const lastCheck = db
+        .select({ id: auditLogs.objectId, at: max(auditLogs.createdAt).as("last_check") })
+        .from(auditLogs)
+        .where(and(eq(auditLogs.objectType, "package"), eq(auditLogs.action, "package.track_refresh")))
+        .groupBy(auditLogs.objectId)
+        .as("lc");
+      const rows = (
+        await db
+          .select({ pkg: packages })
+          .from(packages)
+          .leftJoin(lastCheck, eq(lastCheck.id, packages.id))
+          .where(
+            and(
+              isNotNull(packages.trackingNo),
+              ne(packages.stage, "delivered"),
+              ne(packages.stage, "cancelled"),
+            ),
+          )
+          .orderBy(sql`${lastCheck.at} ASC NULLS FIRST`, desc(packages.updatedAt))
+          .limit(TRACK_POLL_BATCH)
+      ).map((r) => r.pkg);
 
       const results = [];
       for (const pkg of rows) {
