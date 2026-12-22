@@ -31,6 +31,21 @@ export type ProfitDim = "brand" | "category" | "product" | "channel";
 export const PROFIT_DIM_LABEL: Record<ProfitDim, string> = { brand: "品牌", category: "分类", product: "商品", channel: "渠道" };
 export const isProfitDim = (v: unknown): v is ProfitDim => typeof v === "string" && Object.hasOwn(PROFIT_DIM_LABEL, v);
 
+/** 选品看哪段时间（按卖出那天的北京日期）。 */
+export const PERIOD_LABEL = { this_month: "本月", last_month: "上月", this_year: "今年", last_year: "去年", all: "全部" } as const;
+export type ProfitPeriod = keyof typeof PERIOD_LABEL;
+export const isPeriod = (v: unknown): v is ProfitPeriod => typeof v === "string" && Object.hasOwn(PERIOD_LABEL, v);
+export function periodRange(period: ProfitPeriod, today: string): { from: string | null; to: string | null; label: string } {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  const month = (yy: number, mm: number) => ({ from: `${yy}-${String(mm).padStart(2, "0")}-01`, to: new Date(Date.UTC(yy, mm, 0)).toISOString().slice(0, 10), label: `${yy} 年 ${mm} 月` });
+  if (period === "all") return { from: null, to: null, label: "全部时间" };
+  if (period === "this_month") return month(y, m);
+  if (period === "last_month") return m === 1 ? month(y - 1, 12) : month(y, m - 1);
+  const yy = period === "last_year" ? y - 1 : y;
+  return { from: `${yy}-01-01`, to: `${yy}-12-31`, label: `${yy} 年` };
+}
+
 /** 卖出不到这么多件，利润率和卖出天数只能参考 */
 export const FEW_PIECES = 3;
 

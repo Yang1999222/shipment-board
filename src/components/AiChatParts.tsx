@@ -14,38 +14,45 @@ import {
   type Breakdown,
   type ChatAction,
   type ChatRef,
+  splitCites,
   type Inline,
   type ToolTrace,
 } from "../lib/aiChat.ts";
 import { mdTime } from "../lib/detailTimes.ts";
 import type { AiConversation } from "../lib/useAiConversation.ts";
 import { AiStatusNotice } from "./AiStatusNotice.tsx";
+import type { AiCite } from "../../shared/contracts/aiStock.ts";
+import { AiResultTable, CiteLink } from "./AiResultTable.tsx";
+import { useTrade } from "./stock/useTrade.tsx";
 
 export type ChatPick = { packageId: string; trackingNo: string; label: string };
 
-function InlineText({ parts }: { parts: Inline[] }) {
+type Cites = { list: readonly AiCite[]; open: (c: AiCite) => void };
+
+function InlineText({ parts, cites }: { parts: Inline[]; cites?: Cites }) {
+  const text = (v: string) => (cites ? splitCites(v, cites.list).map((x, i) => (typeof x === "string" ? x : <CiteLink key={i} cite={x} onOpen={cites.open} />)) : v);
   return (
     <>
       {parts.map((p, i) =>
-        p.t === "b" ? <strong key={i}>{p.v}</strong> : p.t === "code" ? <code key={i}>{p.v}</code> : <span key={i}>{p.v}</span>,
+        p.t === "b" ? <strong key={i}>{text(p.v)}</strong> : p.t === "code" ? <code key={i}>{p.v}</code> : <span key={i}>{text(p.v)}</span>,
       )}
     </>
   );
 }
 
-export function Answer({ text }: { text: string }) {
+export function Answer({ text, cites }: { text: string; cites?: Cites }) {
   return (
     <div className="ai-chat-answer">
       {parseBlocks(text).map((b, i) =>
         b.kind === "p" ? (
           <p key={i}>
-            <InlineText parts={b.parts} />
+            <InlineText parts={b.parts} cites={cites} />
           </p>
         ) : b.kind === "ul" ? (
           <ul key={i}>
             {b.items.map((it, j) => (
               <li key={j}>
-                <InlineText parts={it} />
+                <InlineText parts={it} cites={cites} />
               </li>
             ))}
           </ul>
@@ -53,7 +60,7 @@ export function Answer({ text }: { text: string }) {
           <ol key={i}>
             {b.items.map((it, j) => (
               <li key={j}>
-                <InlineText parts={it} />
+                <InlineText parts={it} cites={cites} />
               </li>
             ))}
           </ol>
@@ -156,6 +163,9 @@ export function AiMessageList({
   onOpenLogs?: () => void;
 }) {
   const lastId = c.session.messages.at(-1)?.id;
+  // v3 P5 点出处（哪一笔卖出、哪一件）直接开库存和卖出的抽屉
+  const trade = useTrade({ notify: (text, tone) => c.notify?.(text, tone ?? "ok") });
+  const openCite = (x: AiCite) => (x.kind === "sale" ? trade.openSale(x.id) : trade.open({ kind: "unit", id: x.id }));
   return (
     <>
           {c.session.messages.map((m) =>
@@ -167,7 +177,8 @@ export function AiMessageList({
               <div key={m.id} className="ai-chat-turn">
                 <div className="ai-chat-msg" data-role="assistant">
                   {m.tools.length ? <ToolFold m={m} /> : null}
-                  <Answer text={m.content} />
+                  <Answer text={m.content} cites={m.cites?.length ? { list: m.cites, open: openCite } : undefined} />
+                  {m.tables?.map((t, i) => <AiResultTable key={i} table={t} cites={m.cites ?? []} onOpen={openCite} />)}
                   {m.refs.length ? <RefTable refs={m.refs} onOpen={onOpenShipment} /> : null}
                   {m.breakdown?.length ? <StageBars data={m.breakdown} /> : null}
                   {m.sources?.length ? (
@@ -253,6 +264,7 @@ export function AiMessageList({
               onOpenLogs={onOpenLogs}
             />
           ) : null}
+          {trade.panel}
     </>
   );
 }

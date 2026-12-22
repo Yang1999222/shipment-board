@@ -8,7 +8,7 @@ import type { AiCite, ResultTable, TableCell } from "../../../shared/contracts/a
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { centsText, splitCents, toCents } from "../../../shared/domain/costing.ts";
 import { holdsMoney, nameKey, PLACE_LABEL, STOCK_STATUS_LABEL, TODO_LABEL, type StockPlace, type TodoKind } from "../../../shared/domain/stock.ts";
-import { isProfitDim, median, PROFIT_DIM_LABEL, profitBy, sameProduct, type InsightSale } from "../../../shared/domain/stockInsights.ts";
+import { isPeriod, isProfitDim, median, PERIOD_LABEL, periodRange, PROFIT_DIM_LABEL, profitBy, sameProduct, type InsightSale } from "../../../shared/domain/stockInsights.ts";
 import type { AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import type { AppDb } from "../../db/client.ts";
 import { shanghaiDay } from "../fxRates.ts";
@@ -20,7 +20,6 @@ import { inlineUntrusted, scrubName } from "./untrusted.ts";
 
 const ROWS = 20;
 const CITES_PER_ROW = 8;
-const PERIODS = ["this_month", "last_month", "this_year", "last_year", "all"] as const;
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
 const product = { type: "string", description: "商品名里的几个字，或商家编码（如 JP2412-031）" };
@@ -31,7 +30,7 @@ export const STOCK_TOOLS: AiTool[] = [
   {
     name: "profit_by",
     description: "卖出利润排行：按品牌 / 分类 / 商品 / 渠道分组的件数、收入、利润、利润率、平均卖出天数，按利润从高到低排好。",
-    parameters: obj({ groupBy: { type: "string", enum: Object.keys(PROFIT_DIM_LABEL), description: "brand=品牌，category=分类，product=商品，channel=渠道" }, period: { type: "string", enum: [...PERIODS], description: "卖出日期的范围，默认 this_year（今年）" } }, ["groupBy"]),
+    parameters: obj({ groupBy: { type: "string", enum: Object.keys(PROFIT_DIM_LABEL), description: "brand=品牌，category=分类，product=商品，channel=渠道" }, period: { type: "string", enum: Object.keys(PERIOD_LABEL), description: "卖出日期的范围，默认 this_year（今年）" } }, ["groupBy"]),
   },
   { name: "unsold_list", description: "压货清单：上架太久没卖出的，和降价 / 清货建议。", parameters: obj({}) },
   { name: "price_advice", description: "定价参考：某件货的保本价、建议价区间和依据（成本、以前卖价、上架天数、市场价）。", parameters: obj({ query: product }, ["query"]) },
@@ -46,21 +45,6 @@ export type StockToolCtx = { db: AppDb; privacy: AiPrivacy; nowMs: number; /** �
 export type StockToolResult = { text: string; table: ResultTable | null };
 
 const col = (label: string, kind: TableCell["kind"] = "text"): TableCell => ({ label, kind });
-
-function rangeOf(period: unknown, today: string): { from: string | null; to: string | null; label: string } {
-  const y = Number(today.slice(0, 4));
-  const m = Number(today.slice(5, 7));
-  const last = (yy: number, mm: number) => new Date(Date.UTC(yy, mm, 0)).toISOString().slice(0, 10);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  if (period === "all") return { from: null, to: null, label: "全部时间" };
-  if (period === "last_year") return { from: `${y - 1}-01-01`, to: `${y - 1}-12-31`, label: `${y - 1} 年` };
-  if (period === "this_month") return { from: `${y}-${pad(m)}-01`, to: last(y, m), label: `${y} 年 ${m} 月` };
-  if (period === "last_month") {
-    const [yy, mm] = m === 1 ? [y - 1, 12] : [y, m - 1];
-    return { from: `${yy}-${pad(mm)}-01`, to: last(yy, mm), label: `${yy} 年 ${mm} 月` };
-  }
-  return { from: `${y}-01-01`, to: `${y}-12-31`, label: `${y} 年` };
-}
 
 export async function runStockTool(ctx: StockToolCtx, name: string, input: Record<string, unknown>): Promise<StockToolResult> {
   const say = (v: unknown, table: ResultTable | null = null): StockToolResult => ({ text: JSON.stringify(v), table });
@@ -117,7 +101,7 @@ export async function runStockTool(ctx: StockToolCtx, name: string, input: Recor
 
     case "profit_by": {
       const dim = isProfitDim(input.groupBy) ? input.groupBy : "brand";
-      const range = rangeOf(input.period, today);
+      const range = periodRange(isPeriod(input.period) ? input.period : "this_year", today);
       const r = profitBy(data, dim, range);
       const label = PROFIT_DIM_LABEL[dim];
       const shown = r.rows.slice(0, ROWS);

@@ -39,6 +39,8 @@ export type AiSettingsView = {
   providers: AiProvidersView;
   features: AiFeatureView[];
   privacy: AiPrivacy;
+  /** v3 P5 自动写小结 */
+  summary: { daily: boolean; weekly: boolean };
   budget: {
     calls: number;
     costCny: number;
@@ -117,6 +119,7 @@ export async function saveAiSettings(input: {
   routes?: Partial<Record<AiFeatureId, { model: string | null; fallback: string | null }>>;
   privacy?: AiPrivacy;
   budget?: { monthlyCny: number };
+  summary?: { daily: boolean; weekly: boolean };
 }): Promise<AiSettingsView> {
   return json(await boardFetch("/api/ai/settings", put(input)), "保存 AI 设置");
 }
