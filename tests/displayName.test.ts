@@ -49,8 +49,8 @@ describe("displayName", () => {
     expect(
       sanitizeDisplayName(
         "后，我们已从您的余额中扣除另一笔订单的合作伙伴积分",
-        "Amazon.co.jp｜250-3768719-8919021",
+        "Amazon.co.jp｜250-1234567-1234567",
       ),
-    ).toBe("Amazon.co.jp｜250-3768719-8919021");
+    ).toBe("Amazon.co.jp｜250-1234567-1234567");
   });
 });

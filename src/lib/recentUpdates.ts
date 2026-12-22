@@ -17,6 +17,8 @@ export type RecentUpdateItem = {
   tone: Tone;
   filterTag?: string;
   trackingNo?: string;
+  /** v2.67.0 服务端订单 id：取商品主图当行首缩略图。 */
+  serverOrderId?: string;
   /** Short title for the event row (falls back to latest). */
   title?: string;
   cta: RecentUpdateCta;
@@ -118,6 +120,7 @@ export function pickRecentUpdates(
       tone: s.tone,
       filterTag: s.filterTag,
       trackingNo: s.trackingNo,
+      serverOrderId: s.serverOrderId,
       title: recentEventTitle(s),
       cta: pickRecentUpdateCta(s),
     }));

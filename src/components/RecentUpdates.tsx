@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import {
   formatEventClock,
@@ -31,9 +33,12 @@ function iconKind(item: RecentUpdateItem): IconKind {
 function RecentEventIcon({
   kind,
   tone,
+  thumbId,
 }: {
   kind: IconKind;
   tone: ReturnType<typeof iconTone>;
+  /** v2.67.0 有商品主图就显示主图，类型图标缩成右下角的小角标。 */
+  thumbId?: string;
 }) {
   const paths: Record<IconKind, string> = {
     doc: "M8 3h6l4 4v14H8V3zm6 0v4h4",
@@ -42,9 +47,10 @@ function RecentEventIcon({
     box: "M4 8l8-4 8 4v10l-8 4-8-4V8zm8 4v10",
     truck: "M3 14h11v6H3v-6zm11 2h3l2 3v3h-5v-6z",
   };
-  return (
-    <span className="recent-event-icon" data-tone={tone} aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75">
+  const svgSize = thumbId ? 12 : 18;
+  const glyph = (
+    <span className="recent-event-icon" data-tone={tone} data-badge={thumbId ? "true" : undefined} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width={svgSize} height={svgSize} fill="none" stroke="currentColor" strokeWidth="1.75">
         {kind === "clock" ? (
           <>
             <circle cx="12" cy="12" r="8" />
@@ -54,6 +60,13 @@ function RecentEventIcon({
           <path d={paths[kind]} strokeLinecap="round" strokeLinejoin="round" />
         )}
       </svg>
+    </span>
+  );
+  if (!thumbId) return glyph;
+  return (
+    <span className="recent-event-thumb" aria-hidden="true">
+      <img src={imageUrl(thumbId, "thumb")} alt="" loading="lazy" decoding="async" />
+      {glyph}
     </span>
   );
 }
@@ -66,14 +79,28 @@ function ctaVariant(label: RecentUpdateItem["cta"]["label"]): "accent" | "solid"
 
 export function RecentUpdates({
   items,
+  apiOnline = false,
   onSelect,
   onOpenView,
 }: {
   items: RecentUpdateItem[];
+  /** v2.67.0 服务在线时取商品主图。 */
+  apiOnline?: boolean;
   onSelect?: (pageId: string) => void;
   onOpenView?: (view: BoardViewId) => void;
 }) {
   const groups = useMemo(() => groupRecentUpdatesByDay(items), [items]);
+  // 商品主图（v2.67.0）：和首页看板、我的转运同一个接口、同一份缓存。
+  const orderIds = useMemo(
+    () => [...new Set(items.map((i) => i.serverOrderId).filter((x): x is string => Boolean(x)))].sort(),
+    [items],
+  );
+  const thumbs = useQuery({
+    queryKey: [...MAIN_THUMBS_KEY, orderIds.join(",")],
+    queryFn: () => fetchMainThumbs(orderIds),
+    enabled: apiOnline && orderIds.length > 0,
+    staleTime: 60_000,
+  });
 
   return (
     <section className="section recent-section recent-stitch" aria-labelledby="recent-heading">
@@ -104,7 +131,11 @@ export function RecentUpdates({
                   return (
                     <article key={item.pageId} className="recent-event" data-tone={tone}>
                       <div className="recent-event-main">
-                        <RecentEventIcon kind={iconKind(item)} tone={tone} />
+                        <RecentEventIcon
+                          kind={iconKind(item)}
+                          tone={tone}
+                          thumbId={item.serverOrderId ? thumbs.data?.[item.serverOrderId] : undefined}
+                        />
                         <div className="recent-event-body">
                           <div className="recent-event-title-row">
                             <h4 className="recent-event-title">

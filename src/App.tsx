@@ -559,6 +559,7 @@ export default function App() {
           {view === "recent" ? (
             <RecentUpdates.View
               items={recentItems}
+              apiOnline={apiOnline}
               onSelect={openShipment}
               onOpenView={nav.selectBoardView}
             />
