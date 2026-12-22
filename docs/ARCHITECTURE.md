@@ -2,7 +2,7 @@
 
 个人跨境购物 / 转运进度看板。前端 Vite + React，后端 Node HTTP API + PGlite（Postgres 兼容），领域规则集中在 `src/domain`，外部对接邮件 / 物流聚合商。
 
-> **总图先看 [`REQUIREMENTS_ARCHITECTURE_v3.md`](./REQUIREMENTS_ARCHITECTURE_v3.md)**（v3.0.0-alpha.1：总架构图、功能总表、转卖进销存需求与口径、14 个模块与关系、数据模型、开发阶段；每次讨论新功能先更新那张图）；本文是逐版累积的实现细节手册。v1 阶段的目标设计见 [`ARCHITECTURE_PLAN_v1.md`](./ARCHITECTURE_PLAN_v1.md)（已大部分落地）；G0 核查见 [`G0_BASELINE.md`](./G0_BASELINE.md)；每次改动见 [`CHANGELOG.md`](./CHANGELOG.md)。
+> **总图先看 [`REQUIREMENTS_ARCHITECTURE_v3.md`](./REQUIREMENTS_ARCHITECTURE_v3.md)**（总架构图、功能总表、转卖进销存需求与口径、14 个模块与关系、数据模型、开发阶段；每次讨论新功能先更新那张图）；本文是逐版累积的实现细节手册。v1 阶段的目标设计见 [`ARCHITECTURE_PLAN_v1.md`](./ARCHITECTURE_PLAN_v1.md)（已大部分落地）；G0 核查见 [`G0_BASELINE.md`](./G0_BASELINE.md)；每次改动见 [`CHANGELOG.md`](./CHANGELOG.md)。
 
 ---
 
