@@ -147,11 +147,12 @@ export async function runStockTool(ctx: StockToolCtx, name: string, input: Recor
         return { u, s, price: s.unitIds.length === 1 ? s.price : costs.some((c) => c == null) ? null : splitCents(s.price, costs as number[])[s.unitIds.indexOf(u.id)]! };
       });
       const profitOf = (l: Line) => (l.s ? unitProfit(l.u.id, l.s, stock.byId) : null);
-      lines.sort((a, b) => ((a.s?.soldDay ?? "") < (b.s?.soldDay ?? "") ? 1 : -1));
+      lines.sort((a, b) => (b.s?.soldDay ?? "").localeCompare(a.s?.soldDay ?? ""));
       const shown = lines.slice(0, ROWS);
       const sold = lines.filter((l) => l.s);
       const single = sold.filter((l) => l.s!.unitIds.length === 1).map((l) => l.price!);
       const costs = lines.map((l) => toCents(l.u.cost?.total)).filter((c): c is number => c != null);
+      const kinds = new Set(lines.map((l) => nameKey(l.u.name))).size;
       const table: ResultTable = {
         title: "成本和以前卖价",
         columns: [col("商品"), col("状态"), col("成本", "money"), col("卖出日期"), col("渠道"), col("卖价", "money"), col("利润", "profit")],
@@ -168,7 +169,8 @@ export async function runStockTool(ctx: StockToolCtx, name: string, input: Recor
       };
       return say({
         count: lines.length, ...note, soldPieces: sold.length, heldPieces: lines.filter((l) => holdsMoney(l.u)).length, uncostedPieces: lines.length - costs.length,
-        ...(money ? { costMin: centsText(costs.length ? Math.min(...costs) : null), costMax: centsText(costs.length ? Math.max(...costs) : null), soldPriceMedian: centsText(median(single)) } : {}),
+        // 搜到几款不一样的货时，混在一起的最低、最高、中间价没有意义，只给逐件的
+        ...(kinds > 1 ? { differentProducts: kinds } : money ? { costMin: centsText(costs.length ? Math.min(...costs) : null), costMax: centsText(costs.length ? Math.max(...costs) : null), soldPriceMedian: centsText(median(single)) } : {}),
         rows: shown.map((l, i) => ({
           product: nameFor(l.u), status: STOCK_STATUS_LABEL[l.u.status], soldDay: l.s?.soldDay, channel: l.s?.channelName ? inlineUntrusted(scrubName(l.s.channelName)) : undefined,
           ...(money ? { cost: l.u.cost?.total ?? "没填", price: centsText(l.price) ?? undefined, profit: l.s ? (centsText(profitOf(l)) ?? "不知道") : undefined } : {}),

@@ -40,7 +40,7 @@ export async function pricer(db: AppDb, data: InsightData, now = Date.now()) {
   const [rates, fx, rows] = await Promise.all([
     channelRates(db),
     loadFxIndex(db),
-    db.select().from(marketPrices).where(gte(marketPrices.observedAt, new Date(now - (MARKET_FRESH_DAYS + 1) * 86_400_000))),
+    db.select().from(marketPrices).where(gte(marketPrices.observedAt, new Date(now - (MARKET_FRESH_DAYS + 1) * 86_400_000))).orderBy(desc(marketPrices.observedAt)),
   ]);
   const today = shanghaiDay(new Date(now));
   const forUnits = (same: InsightUnit[], title: string): PriceAdvice => {

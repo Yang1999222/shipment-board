@@ -1,7 +1,7 @@
 /** v3 P5 小结的纯函数（R5.1）：北京零点、跨年的周、到点判断、规则版、模型数字核对。 */
 import { describe, expect, it } from "vitest";
 import type { SummaryFacts } from "../../shared/contracts/aiStock.ts";
-import { chineseNumber, currentSlot, dueSlots, isoWeek, moneyText, ruleText, ungroundedNumber } from "../../shared/domain/aiSummary.ts";
+import { chineseNumber, currentSlot, dueSlots, isoWeek, moneyText, ruleText, summaryName, ungroundedNumber } from "../../shared/domain/aiSummary.ts";
 
 const at = (bj: string) => Date.parse(`${bj}:00+08:00`);
 const on = { daily: true, weekly: true };
@@ -29,6 +29,10 @@ describe("哪一份、到没到点", () => {
     expect(isoWeek("2025-12-29")).toBe("2026-W01");
     expect(currentSlot("weekly", at("2027-01-04T09:00"))).toMatchObject({ period: "2026-W53", from: "2026-12-28", to: "2027-01-03", day: "2027-01-04" });
     expect(currentSlot("weekly", at("2027-01-03T23:00"))).toMatchObject({ period: "2026-W52", from: "2026-12-21", to: "2026-12-27" });
+  });
+  it("首页的名字：不是今天的那份不叫「今日」", () => {
+    const name = (kind: "daily" | "weekly", period: string) => summaryName({ kind, period }, "2026-12-23");
+    expect([name("daily", "2026-12-23"), name("daily", "2026-12-22"), name("weekly", "2026-W51")]).toEqual(["今日", "12 月 22 日", "上周"]);
   });
   it("8 点前不出；周一 8 点前不出周报；其他日子可以补上周的；关掉的不出", () => {
     const kinds = (bj: string, o = on) => dueSlots(at(bj), o).map((s) => `${s.kind}:${s.period}`);
@@ -79,6 +83,31 @@ describe("核对模型写的数字", () => {
     bad("还有八件要处理。");
     bad("12 月 25 日再看。");
     bad("本月已实现 1.6 万元。");
+  });
+  it("数在账上、说的却是另一项，也不行", () => {
+    const f: SummaryFacts = {
+      ...facts, todoTotal: 9, uncosted: 0, profit: { ...facts.profit, sales: 1, pieces: 1, returned: 0, realized: "50.00", loss: "0.00", expected: "0.00", revenue: "300.00" },
+      todos: facts.todos.map((t) => ({ ...t, count: { stale: 2, unlisted: 4, toship: 3 }[t.kind as string] ?? 0 })),
+      month: { month: "2026-12", expected: "188.00", realized: "880.00", unknown: 0 },
+    };
+    const good = (t: string) => expect(ungroundedNumber(t, f, true), t).toBeNull();
+    const wrong = (t: string) => expect(ungroundedNumber(t, f, true), t).not.toBeNull();
+    wrong("昨天卖出 9 笔，生意不错。"); // 9 是要处理的
+    wrong("昨天赚了 ¥4,656.78。"); // 占用资金
+    wrong("昨天赚了 ¥880。"); // 本月的
+    wrong("本月已实现 ¥188。"); // 预计的
+    wrong("昨天赚了 4656.78。"); // 没写单位
+    wrong("占用资金 ¥1,200（在途 ¥4,656.78）。");
+    wrong("压货 4 件。");
+    wrong("今天要处理 9 件，其中 9 件还没上架。");
+    wrong("昨天亏了 ¥50。"); // 账上是赚的
+    wrong("占用资金比昨天多了 ¥320.50。"); // 是少了
+    wrong("DEMO 杯子上架 9 天了。"); // 是 9 天没更新
+    good("昨天卖出 1 笔，赚了 ¥50，收入 ¥300。本月已实现 ¥880，预计还有 ¥188。");
+    good("占用资金 ¥4,656.78，其中在途 ¥1,200、在手 ¥3,456.78，比昨天少了 ¥320.50。");
+    good("今天要处理 9 件：4 件还没上架，3 笔已卖出待发货，卖出的 3 笔还没发货，2 个包裹停更。");
+    good("压货 6 件，最久的 DEMO 65W 充电器上架 45 天，建议降到 ¥99；DEMO 杯子 9 天没更新。");
+    good("至少先把 DEMO 65W 充电器降到 ¥99。");
   });
   it("没给金额时，正文一提钱就不行", () => {
     ok("先处理 5 件没上架的。", false);

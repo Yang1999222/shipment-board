@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import type { AiCite, MarketPricePage, ResultTable, StockInsights, SummariesLatest, SummaryView } from "../../shared/contracts/aiStock.ts";
+import type { AiCite, MarketPricePage, ResultTable, StockInsights, SummariesLatest, SummaryFacts, SummaryView } from "../../shared/contracts/aiStock.ts";
 import type { BoardToday, SalesSummary, StockPage } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -18,7 +18,7 @@ import { shanghaiDay } from "../../server/services/fxRates.ts";
 import { AiCallError, setAiTransportForTests, type AiRequest } from "../../server/services/ai/providers.ts";
 import { runTool } from "../../server/services/ai/chat.ts";
 import { DEFAULT_PRIVACY } from "../../src/lib/aiCatalog.ts";
-import { runDueSummaries, startSummaryScheduler } from "../../server/services/ai/summary.ts";
+import { checkReply, runDueSummaries, startSummaryScheduler } from "../../server/services/ai/summary.ts";
 import { call } from "./googleFake.ts";
 
 const DAY = 86_400_000;
@@ -239,6 +239,29 @@ describe("小结", () => {
     }
   });
 
+  it("首页放今天的每日小结：后来重写每周的不会把它换掉；旧的不放", async () => {
+    await world();
+    const home = async () => (await get<BoardToday>("/api/board/today")).summary;
+    await regenerate("daily");
+    await regenerate("weekly");
+    expect(await home()).toMatchObject({ kind: "daily", period: today });
+    // 还没到今天出小结的点：昨天那份还看得到；再早的不放，改放上周的
+    await db.update(aiSummaries).set({ period: ago(1) }).where(eq(aiSummaries.kind, "daily"));
+    expect(await home()).toMatchObject({ kind: "daily", period: ago(1) });
+    await db.update(aiSummaries).set({ period: ago(2) }).where(eq(aiSummaries.kind, "daily"));
+    expect(await home()).toMatchObject({ kind: "weekly" });
+    await db.update(aiSummaries).set({ createdAt: new Date(Date.now() - 9 * DAY) }).where(eq(aiSummaries.kind, "weekly"));
+    expect(await home()).toBeNull();
+  });
+
+  it("商品名里有替换符号、正文里的「3 件 1 笔」：都原样", () => {
+    const f = { todos: [], unsold: { top: [{ title: "DEMO $& 壶" }] }, logistics: { top: [] }, topBrands: [], profit: {}, month: {}, capital: {} } as unknown as SummaryFacts;
+    const names = new Map([["件 1", "DEMO $& 壶"]]);
+    const say = (t: string) => checkReply(t, f, { ...DEFAULT_PRIVACY, allowProductName: false }, names);
+    expect(say("先处理件 1。")).toEqual({ ok: true, text: "先处理DEMO $& 壶。" });
+    expect(say("有 3 件 1 笔")).toEqual({ ok: false, why: "「3 件」和账对不上" }); // 没把「件 1」换成商品名
+  });
+
   it("种类不对 400", async () => {
     expect((await call(db, "POST", "/api/ai/summaries/regenerate", { kind: "hourly" })).status).toBe(400);
   });
@@ -288,6 +311,16 @@ describe("市场价和定价", () => {
     const none = await get<MarketPricePage>(`/api/market-prices?title=${encodeURIComponent("DEMO 没成本")}`);
     expect(none.advice).toMatchObject({ low: null, breakEven: null });
     expect(w.n).toBeTruthy();
+  });
+  it("同一天在同一个平台记了两条：定价看后记的", async () => {
+    const title = "DEMO 同一天两条";
+    await buy(title, null, "10.00");
+    for (const day of [today, ago(3)]) {
+      for (const price of ["100", "200"]) expect((await call(db, "POST", "/api/market-prices", { title, source: day === today ? "xianyu" : "jd", price, day })).status).toBe(200);
+    }
+    const page = await get<MarketPricePage>(`/api/market-prices?title=${encodeURIComponent(title)}`);
+    expect(page.prices.map((p) => [p.source, p.day, p.price])).toEqual([["xianyu", today, "200"], ["xianyu", today, "100"], ["jd", ago(3), "200"], ["jd", ago(3), "100"]]);
+    expect(page.advice.reasons.join()).toContain(`闲鱼 ¥200.00（${today}），京东 ¥200.00（${ago(3)}）`);
   });
   it("不合规的不收", async () => {
     const ok = { title: "DEMO", source: "jd", price: "10" };
@@ -352,6 +385,12 @@ describe("对话里查进销存", () => {
     const { json } = await ask("product_history", { query: "台灯" });
     expect(json.tables[0]!.rows.map((r) => [r.cells[2], r.cells[5], r.cells[6]])).toEqual([["60.00", "180.01", "120.01"], ["200.00", "500.00", "300.00"]]);
     expect((await ask("product_history", { query: "查不到的东西" })).json.tables).toEqual([]);
+    // 一次搜到几款不一样的：不给混在一起的中间价
+    await connect(true);
+    expect((await ask("product_history", { query: "台灯" })).out).toContain("soldPriceMedian");
+    const mixed = (await ask("product_history", { query: "Acme" })).out;
+    expect(mixed).not.toContain("soldPriceMedian");
+    expect(mixed).toContain("differentProducts");
   });
 
   it("帮手：接口 403；就算走到工具里也不给成本和利润", async () => {

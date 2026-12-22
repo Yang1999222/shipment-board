@@ -115,7 +115,7 @@ function PriceLookup() {
       {pick ? <><p className="field-hint">{pick.title}<button type="button" className="od-link" onClick={() => setPick(null)}>换一件</button></p><MarketPricePanel key={pick.title} title={pick.title} sku={pick.sku} /></> : word.length > 1 ? (
         <div className="aia-suggest" aria-label="找到的货">
           {names.map((n) => <button key={n.title} type="button" className="ai-chip" onClick={() => setPick(n)}>{n.title}</button>)}
-          {hits.data && !names.some((n) => nameKey(n.title) === nameKey(word)) ? <button type="button" className="ai-chip" onClick={() => setPick({ title: word, sku: null })}>库存里没有，就查「{word}」</button> : null}
+          {hits.data && !names.some((n) => nameKey(n.title) === nameKey(word)) ? <button type="button" className="ai-chip" onClick={() => setPick({ title: word, sku: null })}>{names.length ? "都不是，" : "库存里没有，"}就查「{word}」</button> : null}
         </div>
       ) : null}
     </section>

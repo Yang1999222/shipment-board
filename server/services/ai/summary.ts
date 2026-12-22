@@ -119,7 +119,7 @@ export function factsForModel(f: SummaryFacts, privacy: AiPrivacy): { json: stri
 /** 模型的正文能用就返回整理好的，不能用返回为什么。 */
 export function checkReply(raw: string, f: SummaryFacts, privacy: AiPrivacy, names: Map<string, string>): { ok: true; text: string } | { ok: false; why: string } {
   let text = raw.replace(/\r/g, "").replace(/\*\*|`/g, "").replace(/^#+\s*/gm, "").replace(/\n{2,}/g, "\n").trim();
-  for (const [alias, title] of [...names].reverse()) text = text.replace(new RegExp(`${alias.replace(" ", "\\s*")}(?!\\d)`, "g"), title);
+  for (const [alias, title] of [...names].reverse()) text = text.replace(new RegExp(`(?<!\\d\\s*)${alias.replace(" ", "\\s*")}(?!\\d)`, "g"), () => title);
   if (!text) return { ok: false, why: "没有内容" };
   if (text.length > MAX_TEXT) return { ok: false, why: "太长了" };
   if (/https?:|www\.|<\/?[a-z_]/i.test(text)) return { ok: false, why: "里面有网址或标签" };
