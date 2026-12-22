@@ -167,7 +167,8 @@ shipment-status/
 |------|------|
 | `BoardTopBar` / `BoardSidebar` / `ThemePicker` | Stitch 外壳（v2.0.0）：顶栏（侧栏折叠、后退前进、页面标题、搜索、配色）与深藏青侧栏（置顶 / 工作区 / 更多；★ 置顶键在鼠标移到该行时才出现，触屏一直显示）；窄于 560 px 时顶栏分两行 |
 | `HomeFlowBoard` | 主界面（v2.0.0）：三个快捷入口（轨迹停更 / 待核实 / 今日待办）+ 按运输阶段分列的看板（`lib/homePipeline.ts`：待入仓 → 已入仓 → 国际运输 → 清关中 → 国内派送）；每列停更的排前面，先显示 10 张，「再显示」每次加 20 张 |
-| `TrackWatchBoard` | 物流动态检测：全部在途 / 轨迹停更 / 清关中 / 单号待回传筛选，每页 50 条；筛选和页码由 `App` 保管，看详情回来不丢。侧栏数字 = 「轨迹停更」 |
+| `OrderImageQuick` | 在列表里直接看一单的大图、给它加图（v3.3.0），复用 `ImageLightbox` 和 `AddImagesDialog`；现在用在物流动态检测 |
+| `TrackWatchBoard` | 物流动态检测：每行带商品主图（v3.3.0，只取这一页的）；全部在途 / 轨迹停更 / 清关中 / 单号待回传筛选，每页 50 条；筛选和页码由 `App` 保管，看详情回来不丢。侧栏数字 = 「轨迹停更」 |
 | `EtaCard` | v2.21.0 起走转运的在途包裹显示三段进度和剩余时间拆分（`phases`，`lib/etaApi.ts` 的 `phaseWidths` / `phaseFill` / `phaseRemainText`）。v2.19.0 运单详情右边最上面的「预计送达」：`GET /api/packages/:id/eta`（react-query `["eta", packageId, rowVersion, …]`），手动设定走 `PATCH /api/orders/:id {expectedDeliveryDate}`（字段锁），「恢复系统估算」`POST /api/orders/:id/eta/restore`；文字和进度在 `lib/etaApi.ts`（`dayZh`、`estimateText`、`usedText`、`usedRatio`）。`lib/serverOrders.ts` 里订单上锁定的预计送达优先于包裹日期 |
 | `DetailStitchBody` / `DetailSyncClocks` | 运单详情的 Stitch 版式：倒序时间线 + 最近系统同步 / 最后物流轨迹 / 轨迹数据来源；运输段带状态标签（✓ 已完结 / ⏱ 进行中 / 待回传）和复制按钮（v2.2.0） |
 | `ShipmentEditPanel` | v2.5.0：运单详情「✎ 编辑」。读订单详情取原值；订单字段一次 PATCH（带 rowVersion，改过的字段加锁），运单号 / 承运商走 tracking，状态走 correct-stage |
