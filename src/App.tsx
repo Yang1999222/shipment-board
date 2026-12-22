@@ -17,6 +17,10 @@ import { presetMapPackage } from "./lib/mapNav.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { lazyView } from "./app/lazyView.tsx";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { HomeToday } from "./components/HomeToday.tsx";
+import { HomeFlowPanel } from "./components/HomeFlowPanel.tsx";
+import { fetchToday, TODAY_KEY, TRADE_KEY } from "./lib/stockApi.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { BoardSidebar } from "./components/BoardSidebar.tsx";
 import { BoardTopBar } from "./components/BoardTopBar.tsx";
@@ -53,6 +57,8 @@ const TrackWatchBoard = lazyView(
   (m) => m.TrackWatchBoard,
 );
 const LedgerPage = lazyView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
+const StockPage = lazyView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
+const SalesPage = lazyView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
 const RecentUpdates = lazyView(
   () => import("./components/RecentUpdates.tsx"),
   (m) => m.RecentUpdates,
@@ -72,7 +78,7 @@ const AiAssistantPage = lazyView(() => import("./pages/AiAssistantPage.tsx"), (m
 const SetupWizard = lazyView(() => import("./components/SetupWizard.tsx"), (m) => m.SetupWizard);
 const LAZY_VIEWS = [
   DetailView, TodayTasks, ReviewQueue, TrackWatchBoard, LedgerPage, RecentUpdates,
-  ToolsPage, ProvidersPage, ForwardingPage, FxPage, EstimatorPage, TransitMapPage, CalendarPage, BillPage, SettingsPage, SetupWizard, AiAnalysisPage, AiAssistantPage,
+  StockPage, SalesPage, ToolsPage, ProvidersPage, ForwardingPage, FxPage, EstimatorPage, TransitMapPage, CalendarPage, BillPage, SettingsPage, SetupWizard, AiAnalysisPage, AiAssistantPage,
 ];
 
 /** Fetch every page chunk once the browser is idle (errors ignored: lazy() retries on use). */
@@ -188,7 +194,20 @@ export default function App() {
     () => trackWatchReportFor(shipments).counts.stale,
     [shipments],
   );
+  // v3.1 首页的三个数和待处理；侧栏徽标也从这里来，几处数字一致
+  const queryClient = useQueryClient();
+  const today = useQuery({ queryKey: TODAY_KEY, queryFn: fetchToday, enabled: apiOnline, staleTime: 15_000 });
+  const todo = (kinds: string[]) => (today.data?.todos ?? []).reduce((n, t) => n + (kinds.includes(t.kind) ? t.total : 0), 0);
+  // 订单、包裹变了，库存跟着变
+  const firstOrders = useRef(serverOrders);
+  useEffect(() => {
+    if (firstOrders.current === serverOrders) return;
+    firstOrders.current = serverOrders;
+    void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
+  }, [serverOrders, queryClient]);
   const navCounts = {
+    stock: todo(["check", "unlisted", "unsold"]),
+    sales: todo(["toship"]),
     tasks: tasks.length,
     review: reviewItems.length,
     trackWatch: trackWatchIssues,
@@ -227,6 +246,14 @@ export default function App() {
     }
     nav.openDetail(pageId);
   }
+
+  /** 从库存、首页打开一单的运单详情 */
+  function openOrder(orderId: string, packageId?: string) {
+    const hit = shipments.find((s) => s.serverOrderId === orderId && (!packageId || s.serverPackageId === packageId)) ?? shipments.find((s) => s.serverOrderId === orderId);
+    if (hit) openShipment(hit.pageId || hit.id);
+    else actions.notify("看板里没找到这一单（可能已删除）", "error");
+  }
+  const refreshOrders = () => void data.refreshAll().catch(() => {});
 
   /** 清单搜索框填上关键词（原来顶栏回车的做法；全局搜索的 Shift+Enter / 订单「清单中查看」也用它） */
   function locateInLedger(q?: string) {
@@ -429,6 +456,20 @@ export default function App() {
           ) : null}
 
           {view === "home" ? (
+            <HomeToday
+              apiOnline={apiOnline}
+              tasks={tasks}
+              notify={actions.notify}
+              onOpenView={nav.selectBoardView}
+              onOpenShipment={openOrder}
+              onOrdersChanged={refreshOrders}
+              onTasksChanged={data.refreshTasks}
+            />
+          ) : null}
+          {view === "stock" ? <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
+          {view === "sales" ? <SalesPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
+          {view === "home" ? (
+            <HomeFlowPanel>
             <HomeFlowBoard
               shipments={shipments}
               categories={categoryList.data?.categories}
@@ -444,6 +485,7 @@ export default function App() {
                 nav.selectBoardView("transitMap");
               }}
             />
+            </HomeFlowPanel>
           ) : null}
           {view === "home" ? <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} /> : null}
 

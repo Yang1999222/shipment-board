@@ -38,6 +38,7 @@
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
 | 异地备份停了要提醒、NAS 没开机不卡（v3.0.2） | 维护 | 2026-12-22 | CHANGELOG #148 · 分支 `fix/offsite-silent-stop` · 标签 `v3.0.2` · Release。Linux 全量 271 文件 1455 条通过、1 条跳过（其中 `membersHttp` 在四组并行时启动超时，单独重跑通过）；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过；Windows 专项测试和发布冒烟通过。Windows 上指向一个连不上的共享实测：后台查了 41 秒，看板最长停顿 64 毫秒，设置页 2.5 秒返回。真实备份的临时副本 v3.0.1 → v3.0.2 → 只退代码，39 张表内容不变 |
+| 回退窗口可选只退代码（3.1.0-alpha.1） | 维护 | 2026-12-22 | CHANGELOG #149 · 分支 `feature/rollback-choice`。Linux 全量四组并行，当时电脑上还有别的测试在跑，16 个文件等待超时，负载降下来后重跑全部通过；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过；终端窗口里试过直接回车和选 1；Windows 上新测试 7 条、专项测试 48 条通过（1 条跳过）。双击 .bat 的窗口没有单独试 |
 | 安全审计加固（v3.0.1） | 维护 | 2026-12-22 | CHANGELOG #147 · 分支 `fix/security-hardening-3`（取代 PR #4）· 标签 `v3.0.1` · Release。Linux 全量 269 文件 1447 条通过（1 条跳过）；`tsc -b`、服务端 `tsc`、oxlint、`vite build` 通过，`npm audit` 0 个漏洞；Windows 专项测试和发布冒烟（升级、升级前备份、回退）全部通过 |
 | 项目搬到 shipment-board（同步到 v2.67.0） | 维护 | 2026-12-22 | 用户 2026-12-22 决定：以后在 shipment-board 开发和发版，旧仓库 shipment-status 改成私有、只留存档。PR #5 · 合并 `84fc7b8` · 标签 `v2.67.0` · Release；`v3` 接在后面（`118dae1`）。Linux 全量 1341 条、Windows 专项 47 条 + 发布冒烟通过；本机文件夹的 `origin` 已换过来，检查更新正常 |
 | **第一阶段正式版 v3.0.0** | v3 P1 | 2026-12-22 | CHANGELOG #146 · 分支 `release/v3.0.0` → `main` · 标签 `v3.0.0` · Release。Linux 全量 1394 条、Windows 专项和发布冒烟、升级回退演练通过 |

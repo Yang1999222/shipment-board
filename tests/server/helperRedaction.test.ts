@@ -60,8 +60,8 @@ const CASES: Record<string, (w: World) => Req[] | Promise<Req[]>> = {
     return [...["need", "done"].map((state) => ({ path: "/api/stock/check", body: { unitIds, state } })), { path: "/api/stock/check", body: { unitIds, state: "x" }, status: 400 }];
   },
   "POST /api/stock/receive": (w) => [
-    { path: "/api/stock/receive", body: { packageId: w.transitPackage } },
-    { path: "/api/stock/receive", body: { packageId: ID }, status: 409 },
+    { path: "/api/stock/receive", body: { packageIds: [w.transitPackage] } },
+    { path: "/api/stock/receive", body: { packageIds: [ID] }, status: 409 },
     { path: "/api/stock/receive", body: {}, status: 400 },
   ],
   "POST /api/sales": async (w) => {
@@ -69,6 +69,7 @@ const CASES: Record<string, (w: World) => Req[] | Promise<Req[]>> = {
     const body = { unitIds, channelId: w.channelId, price: "19002", platformFee: "12" };
     return [{ path: "/api/sales", body }, { path: "/api/sales", body, status: 409 }, { path: "/api/sales", body: { ...body, price: "-1" }, status: 400 }];
   },
+  "GET /api/sales/:id": async (w) => [{ path: `/api/sales/${(await w.sell(await w.unit("5112.23"))).id}` }, { path: `/api/sales/${ID}`, status: 404 }],
   "PATCH /api/sales/:id": async (w) => {
     const s = await w.sell(await w.unit("5106.16"));
     const path = `/api/sales/${s.id}`;

@@ -3,15 +3,17 @@
  *
  *   GET  /api/stock?status&q&todo&site&brand&category&channel&route&uncosted&hideOld&sort&page&size
  *   GET  /api/stock/units/:id            成本组成、状态记录、卖出记录
+ *   POST /api/stock/units/:id/costs      {kind, amount, currency, paidDay?, note?} 只算在这一件上的费用（改 / 删走 /api/costs/:id）
  *   GET  /api/stock/thumb/:id            商品图缩略图（只给商品图，单据截图不给）
  *   GET  /api/board/today                首页三个数 + 今天要处理
  *   POST /api/stock/list                 {unitIds, price?, channelIds?} 上架 / 改价
  *   POST /api/stock/unlist | /check | /write-off | /restore
- *   POST /api/stock/receive              {packageId} 这个包裹全部到手
+ *   POST /api/stock/receive              {packageIds} 这些包裹全部到手（走原来的「完成」）
  *   POST /api/stock/order-cost           {items: [{orderId, amount, currency}]} 补填没登记的金额
  *   GET|PUT /api/stock/settings          {realizeDays, unsoldDays}
  *   GET  /api/sales?status&q&channel&month&page&size
  *   GET  /api/sales/summary?year
+ *   GET  /api/sales/:id
  *   POST /api/sales                      SellBody
  *   PATCH /api/sales/:id                 PatchSaleBody
  *   POST /api/sales/:id/ship | /cancel | /return | /realize
@@ -26,6 +28,7 @@ import { readBody, send } from "../http/respond.ts";
 import type { Route, RouteContext } from "../http/router.ts";
 import { currentActor } from "../identity.ts";
 import { readImageBytes } from "../services/mediaImages.ts";
+import { addCost } from "../services/costs.ts";
 import { completePackage } from "../services/orders.ts";
 import { cancelSale, createSale, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
 import { fillOrderCosts, listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
@@ -110,6 +113,14 @@ export const stockRoutes: Route[] = [
       res.end(img.bytes);
     },
   },
+  {
+    method: "POST",
+    pattern: /^\/api\/stock\/units\/([^/]+)\/costs$/,
+    handle: async (ctx) => {
+      if (!isUuid(ctx.match[1])) return send(ctx.res, 404, { ok: false, message: "这件货不在库存里了" });
+      reply(ctx, await addCost(ctx.db, "unit", ctx.match[1], await bodyOf(ctx)));
+    },
+  },
   action("/api/stock/list", (db, b) => listUnits(db, b as never), true),
   action("/api/stock/unlist", (db, b) => unlistUnits(db, b.unitIds), true),
   action("/api/stock/check", (db, b) => markCheck(db, b.unitIds, b.state), true),
@@ -119,9 +130,15 @@ export const stockRoutes: Route[] = [
   action(
     "/api/stock/receive",
     async (db, b) => {
-      if (!isUuid(b.packageId)) return { ok: false, status: 400, message: "没有选包裹" };
-      const r = await completePackage(db, b.packageId, { actor: currentActor() });
-      return r.ok ? { ok: true } : { ...r, status: 409 };
+      const ids = [...new Set(Array.isArray(b.packageIds) ? b.packageIds : [])];
+      if (!ids.length || ids.length > 200 || !ids.every(isUuid)) return { ok: false, status: 400, message: "没有选包裹，或一次超过 200 个" };
+      let changed = 0;
+      for (const id of ids) {
+        const r = await completePackage(db, id, { actor: currentActor() });
+        if (!r.ok) return { ok: false, status: 409, message: `${changed ? `前 ${changed} 个已经记好；` : ""}${(r as { message?: string }).message ?? "有个包裹没记成到手"}` };
+        changed++;
+      }
+      return { ok: true, changed } as { ok: boolean };
     },
     true,
   ),
@@ -164,6 +181,16 @@ export const stockRoutes: Route[] = [
       const body = await bodyOf(ctx);
       await ensureStock(ctx.db);
       await saleReply(ctx, await createSale(ctx.db, body as unknown as SellBody));
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/api\/sales\/([0-9a-f-]{36})$/,
+    helper: true,
+    handle: async (ctx) => {
+      const data = await loadStock(ctx.db);
+      const row = data.sales.find((s) => s.id === ctx.match[1]);
+      reply(ctx, row ? ({ ok: true, sale: saleViewOf(data, row) } as { ok: boolean }) : ({ ok: false, status: 404, message: "这笔卖出不存在了" } as { ok: boolean }));
     },
   },
   {

@@ -1,5 +1,7 @@
 export type BoardViewId =
   | "home"
+  | "stock"
+  | "sales"
   | "aiAssistant"
   | "aiAnalysis"
   | "tasks"
@@ -38,7 +40,17 @@ export const WORKSPACE_NAV_ITEMS: BoardNavItem[] = [
   {
     id: "home",
     label: "主界面",
-    hint: "流程图式总览与入口",
+    hint: "今天要处理什么、压了多少钱、赚了多少",
+  },
+  {
+    id: "stock",
+    label: "库存总表",
+    hint: "每件货一行：在哪、成本、上架、卖出",
+  },
+  {
+    id: "sales",
+    label: "卖出",
+    hint: "记卖出、发货、退货，看利润",
   },
   {
     id: "aiAssistant",
@@ -131,19 +143,21 @@ export const MORE_NAV_ITEMS: BoardNavItem[] = [
 ];
 
 /**
- * v2.41.0 侧栏四个分组（Stitch v1.7.1 `75.md` / `ui_2.md`）。置顶的入口不在分组里重复出现；
- * 「工作台」默认展开，其余默认收起，当前页所在的分组总是展开。
+ * v2.41.0 侧栏分组（Stitch v1.7.1 `75.md` / `ui_2.md`；v3.1 加「进销存」并重排）。置顶的入口不在分组里重复出现；
+ * 前两组默认展开，其余默认收起，当前页所在的分组总是展开。
  */
-export type SidebarGroupId = "work" | "logistics" | "money" | "admin";
+export type SidebarGroupId = "trade" | "work" | "logistics" | "money" | "admin";
 
 export const SIDEBAR_GROUPS: { id: SidebarGroupId; label: string; defaultOpen: boolean; items: BoardViewId[] }[] = [
-  { id: "work", label: "工作台", defaultOpen: true, items: ["home", "trackWatch", "aiAssistant", "aiAnalysis", "tasks", "calendar", "ledger", "recent"] },
+  // v3.1 进销存最前，采购与物流第二组
+  { id: "trade", label: "进销存", defaultOpen: true, items: ["home", "stock", "sales"] },
   {
     id: "logistics",
-    label: "物流与转运",
-    defaultOpen: false,
-    items: ["transitMap", "estimator", "review", "providers", "forwarding", "warehouses"],
+    label: "采购与物流",
+    defaultOpen: true,
+    items: ["ledger", "trackWatch", "warehouses", "forwarding", "review", "recent", "transitMap", "estimator", "providers"],
   },
+  { id: "work", label: "工作台", defaultOpen: false, items: ["tasks", "calendar", "aiAssistant", "aiAnalysis"] },
   { id: "money", label: "费用", defaultOpen: false, items: ["bill", "fx"] },
   { id: "admin", label: "管理", defaultOpen: false, items: ["tools", "settings"] },
 ];
@@ -232,6 +246,8 @@ export const BOARD_NAV_GROUPS: BoardNavGroup[] = [
 
 export const BOARD_VIEW_LABEL: Record<BoardViewId, string> = {
   home: "主界面",
+  stock: "库存总表",
+  sales: "卖出",
   aiAssistant: "AI 助手",
   aiAnalysis: "AI 分析",
   tasks: "待办事情清单",

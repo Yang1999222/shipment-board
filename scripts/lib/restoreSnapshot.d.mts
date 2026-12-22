@@ -13,3 +13,4 @@ export function snapshotOffline(
   label: string,
   opts?: { password?: string | null },
 ): Promise<string>;
+export function enteredSince(pgliteDir: string, since: Date): Promise<{ label: string; count: number }[]>;

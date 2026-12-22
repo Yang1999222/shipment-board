@@ -95,6 +95,8 @@ export type StockPage = {
   page: number;
   size: number;
   counts: Record<StockStatus | "all" | "instock", number>;
+  /** 筛选框里能选的（按全部库存算，不随筛选变） */
+  facets: { sites: string[]; brands: { id: string; name: string }[]; categories: { id: string; name: string }[] };
   /** 占用资金：没卖出、没出库的件 */
   capital?: Capital;
   /** 占用资金里没算进去的件数（没填成本） */

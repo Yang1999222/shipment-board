@@ -141,3 +141,41 @@ export async function snapshotOffline(pgliteDir, outDir, label, opts = {}) {
     await pg.close().catch(() => {});
   }
 }
+
+/** 升级之后录的内容按这几张表数；表或列不存在（旧版本、还没上线的功能）就跳过。 */
+const ENTERED = [
+  ["orders", "订单", "true"],
+  ["sales", "卖出", "true"],
+  ["cost_entries", "费用", "true"],
+  ["consolidations", "合箱", "true"],
+  // 系统自动做的（收邮件、查件、同步）不算，只数人在页面上做的
+  ["audit_logs", "页面操作", "(actor in ('user', 'admin') or actor like 'member:%')"],
+];
+
+/**
+ * 看板关着时，数一数 `since` 之后录了多少内容（回退窗口用来建议要不要连数据一起退）。
+ * @param {string} pgliteDir
+ * @param {Date} since
+ * @returns {Promise<{ label: string, count: number }[]>} 只列有的
+ */
+export async function enteredSince(pgliteDir, since) {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const pg = new PGlite(pgliteDir);
+  try {
+    await pg.waitReady;
+    const { rows } = await pg.query(
+      "select table_name as t from information_schema.columns where table_schema = 'public' and column_name = 'created_at'",
+    );
+    const have = new Set(rows.map((r) => r.t));
+    const out = [];
+    for (const [table, label, where] of ENTERED) {
+      if (!have.has(table)) continue;
+      const r = await pg.query(`select count(*)::int as n from ${table} where created_at > $1 and ${where}`, [since.toISOString()]);
+      const count = Number(r.rows[0]?.n ?? 0);
+      if (count) out.push({ label, count });
+    }
+    return out;
+  } finally {
+    await pg.close().catch(() => {});
+  }
+}

@@ -138,7 +138,7 @@ describe("库存动作", () => {
     expect((await post("/api/stock/write-off", { unitIds: [ids[0]], reason: "自用" })).json).toMatchObject({ changed: 1 });
     expect((await stock()).capital!.total).toBe("50.00");
     await post("/api/stock/restore", { unitIds: [ids[0]] });
-    expect((await post("/api/stock/receive", { packageId })).status).toBe(200);
+    expect((await post("/api/stock/receive", { packageIds: [packageId] })).status).toBe(200);
     expect(await stock()).toMatchObject({ capital: { transit: "0.00", inhand: "100.00" }, counts: { inhand: 2 } });
   });
 
