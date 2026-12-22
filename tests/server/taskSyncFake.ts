@@ -22,7 +22,7 @@ export async function startFakes() {
     },
     notion: {
       token: "ntn_demo_token",
-      kind: "status" as "status" | "checkbox",
+      kind: "status" as "status" | "checkbox" | "select",
       pages: new Map<string, any>(),
       shared: true,
       hasDate: true,
@@ -86,14 +86,16 @@ export async function startFakes() {
         名称: { type: "title", title: {} },
         ...(s.kind === "status"
           ? { 状态: { type: "status", status: { options: [{ id: "a", name: "没开始" }, { id: "b", name: "进行中" }, { id: "c", name: "完成" }, { id: "d", name: "不做了" }], groups: [{ name: "To-do", option_ids: ["a"] }, { name: "In progress", option_ids: ["b"] }, { name: COMPLETE, option_ids: ["c", "d"] }] } } }
-          : { 搞定: { type: "checkbox", checkbox: {} } }),
+          : s.kind === "select"
+            ? { 重要: { type: "checkbox", checkbox: {} }, 分类: { type: "select", select: { options: [{ name: "完成" }] } }, 进度: { type: "select", select: { options: [{ name: "待办" }, { name: "在做" }, { name: "已完成" }] } } }
+            : { 搞定: { type: "checkbox", checkbox: {} } }),
         ...(s.hasDate ? { 创建日: { type: "date", date: {} }, 截止: { type: "date", date: {} } } : {}),
       } }];
     }
     if (kind === "data_sources") {
       const open = [...s.pages.values()].filter((p) => {
         if (p.in_trash) return false;
-        if (body.filter.and) return body.filter.and.every((c: any) => p.properties[c.property].status.name !== c.status.does_not_equal);
+        if (body.filter.and) return body.filter.and.every((c: any) => { const type = c.status ? "status" : "select"; return p.properties[c.property]?.[type]?.name !== c[type].does_not_equal; });
         return p.properties[body.filter.property].checkbox === body.filter.checkbox.equals;
       });
       return [200, { object: "list", results: open, has_more: false, next_cursor: null }];

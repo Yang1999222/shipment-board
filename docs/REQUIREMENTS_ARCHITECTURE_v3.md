@@ -569,7 +569,7 @@ flowchart LR
 | `product_brands` | 手动定过的商品品牌，同名商品以后沿用 | `name_key`（商品名）、`name`、`brand_id`（空 = 不标品牌）。只有 M8 的 `services/brands.ts` 写 |
 | `market_prices` | 半手动记录的市场价 | `id`、`title` / `title_key`、`listing_id`、`source`（amazon / xianyu / taobao / jd …）、`price`、`currency`、`url`、`observed_at` |
 | `ai_summaries` | AI 小结 | `id`、`kind`（daily / weekly）、`period`、`content`、`facts`（当时算好的数字）、`model`（空 = 规则写的）、`created_at` |
-| `task_externals`（0030） | 待办和外面那一条的对应关系 | `task_id`、`provider`、`external_id`、`container`、上次两边一致时的完成 / 截止、`gone` |
+| `task_externals`（0030、0031） | 待办和外面那一条的对应关系 | `task_id`、`provider`、`external_id`、`container`、上次两边一致时的完成 / 截止、`gone` |
 | `sales_import_batches` | 卖出表格导入批次 | `id`、`channel_id`、`file_name`、`rows`、`created`、`updated`、`unmatched`、`actor`、`committed_at` |
 
 数据库层面的约束（复审 A7，不只靠页面防）：
@@ -848,6 +848,8 @@ v3.2.0 发布前（2026-12-22）从 v3.1.1 和 v2.67.0 各演练一遍：升级�
 | 2026-12-22 | 待办对接：标题以外面为准，完成和截止两边同步，外面和看板都改了截止听外面的；「忽略」不动外面；看板里自己建的不往外发 |
 | 2026-12-22 | 恢复过旧备份后，待办的第一次同步以外面为准、不往外写，免得把已完成的改回未完成 |
 | 2026-12-22 | 外网访问推荐 Tailscale，看板自己不对外开放；从外网来的 http 和没设密码时的外来请求一律拒绝 |
+| 2026-12-22 | 代理没说明是不是 https 的外来请求也当 http 拒绝（v3.2.1）：宁可多一步配置，不让密码明文传 |
+| 2026-12-22 | Notion 日期是一段的，结束那天算截止；看板改截止只挪结束那天，不改掉用户在外面填的开始日（v3.2.1）。写外面之前先看原来的样子，只改要改的那部分 |
 | 2026-12-22 | P1 做完先发正式版，不等 P2、P3；版本号由用户定为 **v3.0.0**（取代原来「v2.68.0，v3.0.0 留给 P2、P3」的打算）；P2、P3 做完发 v3.1.0 |
 
 ---

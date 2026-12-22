@@ -13,7 +13,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { forwardedFor, forwardedHttps, isForwarded, isPrivateAddress, noteRemoteVisit } from "./forwarded.ts";
+import { forwardedFor, forwardedHttps, isForwarded, isInsideHost, isPrivateAddress, noteRemoteVisit } from "./forwarded.ts";
 import { checkRateLimit, peekRateLimit, recordRateLimitHit, type RateLimitResult } from "./rateLimit.ts";
 import { hostnameOf } from "./requestGuard.ts";
 import { hasValidSession } from "./sessionCookie.ts";
@@ -62,13 +62,27 @@ export const checkGuess = (kind: "login" | "board_token" | "webhook_token", req:
 export const peekGuess = (kind: "login" | "board_token" | "webhook_token", req: IncomingMessage) => firstRefusal(guessBuckets(kind, req).map(([k, key]) => peekRateLimit(k, key)));
 export const recordGuess = (kind: "login" | "board_token" | "webhook_token", req: IncomingMessage) => guessBuckets(kind, req).forEach(([k, key]) => recordRateLimitHit(k, key));
 
-/** Passed on from the public internet over plain http: passwords and orders would travel in the clear. */
+/**
+ * Opened from the public internet without https: passwords and orders would
+ * travel in the clear. When the proxy does not say which it was, assume http.
+ */
 export function insecureRemote(req: IncomingMessage): AuthDecision | null {
-  if (!viaLocalProxy(req)) return null;
+  const host = req.headers.host ? hostnameOf(req.headers.host) : "";
+  const marked = viaLocalProxy(req);
+  // A tunnel that adds no headers still shows the outside name in Host.
+  if (!marked && !(isLoopbackRemote(req) && host && !isInsideHost(host))) return null;
   noteRemoteVisit(req);
+  const https = forwardedHttps(req);
+  if (https) return null;
+  // No password yet: refused further on, with the advice to set one first.
+  if (https === null && !configuredBoardToken()) return null;
   const from = forwardedFor(req);
-  if (forwardedHttps(req) !== false || (from && isPrivateAddress(from))) return null;
-  return { ok: false, status: 403, code: "https_required", message: "从外网打开看板要用 https:// 开头的地址，这次是 http://，已拒绝" };
+  if (from ? isPrivateAddress(from) : https === null && isInsideHost(host)) return null;
+  const message =
+    https === false
+      ? "从外网打开看板要用 https:// 开头的地址，这次是 http://，已拒绝"
+      : "看板没法确认这次用的是不是 https://，已拒绝。请让反向代理带上 X-Forwarded-Proto；就在这台电脑上看的话，用 http://127.0.0.1 打开";
+  return { ok: false, status: 403, code: "https_required", message };
 }
 
 export function isLoopbackRemote(req: IncomingMessage): boolean {

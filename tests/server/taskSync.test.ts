@@ -258,6 +258,51 @@ describe("Notion", () => {
     expect(await syncTasks(db, "notion")).toMatchObject({ pulled: 0, pushed: 0 });
   });
 
+  it("日期是一段的：结束那天算截止，改截止只挪结束那天，开始那天留着", async () => {
+    const put1 = (id: string, date: object) => fakes.f.notion.pages.set(id, notionPage(id, `DEMO ${id}`, { 状态: { status: { name: "进行中" } }, 截止: { date } }));
+    put1("days", { start: "2026-12-20", end: "2026-12-25" });
+    put1("clock", { start: "2026-12-20T09:00:00.000+08:00", end: "2026-12-20T18:00:00.000+08:00" });
+    put1("early", { start: "2026-12-20", end: "2026-12-25" });
+    put1("mixed", { start: "2026-12-20T09:00:00.000+08:00", end: "2026-12-22T18:00:00.000+08:00" });
+    await put("notion", { token: "ntn_demo_token", database: link });
+    await wait(async () => (await all()).length === 4);
+    const due = async (id: string) => (await byTitle(`DEMO ${id}`)).dueAt;
+    expect(await due("days")).toEqual(new Date("2026-12-25T15:59:00Z"));
+    expect(await due("clock")).toEqual(new Date("2026-12-20T10:00:00Z"));
+
+    await completeTask(db, (await byTitle("DEMO days")).id); // 只勾完成：日期一个字不动
+    await syncTasks(db, "notion");
+    expect(fakes.f.notion.pages.get("days").properties.截止.date).toEqual({ start: "2026-12-20", end: "2026-12-25" });
+    await reopenTask(db, (await byTitle("DEMO days")).id);
+
+    for (const [id, to] of [["days", "2026-12-28T15:59:00.000Z"], ["clock", "2026-12-21T10:00:00.000Z"], ["early", "2026-12-18T15:59:00.000Z"], ["mixed", "2026-12-24T15:59:00.000Z"]] as const)
+      await updateTaskDue(db, (await byTitle(`DEMO ${id}`)).id, to);
+    expect(await syncTasks(db, "notion")).toMatchObject({ ok: true, pushed: 4 });
+    const date = (id: string) => fakes.f.notion.pages.get(id).properties.截止.date;
+    expect(date("days")).toEqual({ start: "2026-12-20", end: "2026-12-28" });
+    expect(date("clock")).toEqual({ start: "2026-12-20T09:00:00.000+08:00", end: "2026-12-21T10:00:00.000Z" });
+    expect(date("early")).toEqual({ start: "2026-12-18" });
+    expect(date("mixed")).toEqual({ start: "2026-12-20", end: "2026-12-24" });
+    expect(await syncTasks(db, "notion")).toMatchObject({ pulled: 0, pushed: 0 });
+    expect(await due("days")).toEqual(new Date("2026-12-28T15:59:00Z"));
+  });
+
+  it("用「单选」当状态的数据库也认；没关系的勾选框和单选不会认错", async () => {
+    Object.assign(fakes.f.notion, { kind: "select" });
+    fakes.f.notion.pages.set("p1", notionPage("p1", "DEMO 单选", { 重要: { checkbox: false }, 进度: { select: { name: "在做" } } }));
+    fakes.f.notion.pages.set("p2", notionPage("p2", "DEMO 没选", { 重要: { checkbox: true }, 进度: { select: null } }));
+    fakes.f.notion.pages.set("p3", notionPage("p3", "DEMO 完成了", { 重要: { checkbox: false }, 进度: { select: { name: "已完成" } } }));
+    expect((await put("notion", { token: "ntn_demo_token", database: link })).json).toMatchObject({ ok: true, fields: { done: "进度" } });
+    await wait(async () => (await all()).length === 2);
+    const id = (await byTitle("DEMO 单选")).id;
+    await completeTask(db, id);
+    await syncTasks(db, "notion");
+    expect(fakes.f.notion.pages.get("p1").properties).toMatchObject({ 进度: { select: { name: "已完成" } }, 重要: { checkbox: false } });
+    await reopenTask(db, id);
+    await syncTasks(db, "notion");
+    expect(fakes.f.notion.pages.get("p1").properties.进度).toEqual({ select: { name: "待办" } });
+  });
+
   it("令牌不对、没共享、链接不对：不保存，说清怎么办", async () => {
     expect((await put("notion", { token: "ntn_wrong_token", database: link })).json.message).toContain("令牌不对");
     fakes.f.notion.shared = false;
