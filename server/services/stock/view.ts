@@ -1,0 +1,399 @@
+/**
+ * v3 库存总表的读（M14）：一次把所有件拼成 StockUnitView，按写入计数 + 北京日期缓存；
+ * 筛选、分页、首页三个数、待处理、汇总都从这一份里算，数字不会各说各话。
+ * 这里返回的都带成本和利润，出接口前由路由过 projectForRole。
+ */
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import type {
+  ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
+} from "../../../shared/contracts/stock.ts";
+import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
+import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
+import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
+import type { AppDb } from "../../db/client.ts";
+import {
+  aiSummaries, brands, categories, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderItems, orderPackages, orders, packages, saleLines, sales, salesChannels, stockMoves, stockSettings, stockUnits,
+} from "../../db/schema.ts";
+import { writeEpoch } from "../../db/writeEpoch.ts";
+import { actorName } from "../../identity.ts";
+import { asFieldLocks } from "../orders/writes.ts";
+import { carrierKey, transitStats } from "../eta.ts";
+import { forwarderName, listPackageForwarding } from "../forwarding.ts";
+import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
+import { listPackageRoutes } from "../packageRoute.ts";
+import { ensureStock } from "./reconcile.ts";
+
+export type SaleRow = typeof sales.$inferSelect & { channelName: string | null; unitIds: string[] };
+export type StockData = {
+  day: string;
+  units: StockUnitView[];
+  byId: Map<string, StockUnitView>;
+  sales: SaleRow[];
+  /** 包裹最后一条轨迹的时间（毫秒） */
+  lastEvent: Map<string, number>;
+  unsoldDays: number;
+};
+
+const cache = new WeakMap<object, { epoch: number; day: string; value: Promise<StockData> }>();
+
+/** 对账 → 读全部件。数据没变就是上次那份，调用方不要改它。 */
+export async function loadStock(db: AppDb): Promise<StockData> {
+  await ensureStock(db);
+  const epoch = writeEpoch(db);
+  const day = shanghaiDay();
+  const hit = cache.get(db);
+  if (hit && epoch !== null && hit.epoch === epoch && hit.day === day) return hit.value;
+  const value = build(db, day);
+  if (epoch !== null) {
+    cache.set(db, { epoch, day, value });
+    value.catch(() => cache.delete(db));
+  }
+  return value;
+}
+
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const orNull = (d: Date | null) => (d ? shanghaiDay(d) : null);
+
+async function build(db: AppDb, day: string): Promise<StockData> {
+  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inboundRows, fwd, stats] = await Promise.all([
+    db
+      .select({
+        u: stockUnits,
+        item: { name: orderItems.name },
+        o: { id: orders.id, orderNo: orders.orderNo, platform: orders.platform, orderedAt: orders.orderedAt, createdAt: orders.createdAt, amount: orders.amount, currency: orders.currency, fxRate: orders.fxRate, expected: orders.expectedDeliveryDate, locks: orders.fieldLocks },
+        p: { stage: packages.stage, carrier: packages.carrier, trackingNo: packages.trackingNo, summary: packages.latestSummary, expected: packages.expectedDeliveryDate },
+      })
+      .from(stockUnits)
+      .innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId))
+      .innerJoin(orders, eq(orders.id, orderItems.orderId))
+      .leftJoin(packages, eq(packages.id, stockUnits.packageId)),
+    db.select().from(listings),
+    db.select({ id: brands.id, name: brands.name, unsoldDays: brands.unsoldDays }).from(brands),
+    db.select({ id: categories.id, name: categories.name, parentId: categories.parentId, unsoldDays: categories.unsoldDays }).from(categories),
+    db.select({ orderId: orderCategories.orderId, categoryId: orderCategories.categoryId }).from(orderCategories),
+    db.select({ id: mediaImages.id, orderId: mediaImages.orderId }).from(mediaImages).where(eq(mediaImages.kind, "product")).orderBy(sql`${mediaImages.isMain} DESC`, asc(mediaImages.createdAt)),
+    db.select().from(sales).orderBy(desc(sales.soldAt), desc(sales.createdAt)),
+    db.select().from(saleLines),
+    db.select({ id: salesChannels.id, name: salesChannels.name }).from(salesChannels),
+    db.select().from(stockSettings),
+    db.execute(sql`SELECT object_id, min(occurred_at) AS first, max(occurred_at) AS last FROM events WHERE object_type = 'package' AND occurred_at IS NOT NULL GROUP BY object_id`),
+    db.execute(sql`SELECT p.id, coalesce(pi.inbound_at, min(e.occurred_at)) AS at FROM packages p LEFT JOIN package_inbound pi ON pi.package_id = p.id
+      LEFT JOIN events e ON e.object_type = 'package' AND e.object_id = p.id AND e.summary ~* '(到仓|入库|入仓|可进行集运|arrived at (the )?warehouse)' GROUP BY p.id, pi.inbound_at`),
+    listPackageForwarding(db),
+    transitStats(db),
+  ]);
+  const routes = await listPackageRoutes(db, fwd);
+  const at = (r: unknown) => (r as { rows: Record<string, string | Date | null>[] }).rows;
+  const firstEvent = new Map<string, number>();
+  const lastEvent = new Map<string, number>();
+  for (const r of at(eventRows)) {
+    firstEvent.set(String(r.object_id), new Date(r.first!).getTime());
+    lastEvent.set(String(r.object_id), new Date(r.last!).getTime());
+  }
+  const inbound = new Map(at(inboundRows).filter((r) => r.at).map((r) => [String(r.id), shanghaiDay(new Date(r.at!))]));
+  const listingOf = new Map(listingRows.map((l) => [l.id, l]));
+  const brandOf = new Map(brandRows.map((b) => [b.id, b]));
+  const catOf = new Map(categoryRows.map((c) => [c.id, c]));
+  const catOfOrder = new Map(orderCats.map((c) => [c.orderId, c.categoryId]));
+  const thumbOf = new Map<string, string>();
+  for (const r of imageRows) if (r.orderId && !thumbOf.has(r.orderId)) thumbOf.set(r.orderId, `/api/stock/thumb/${r.id}`);
+  const channelOf = new Map(channelRows.map((c) => [c.id, c.name]));
+  const unitsOfSale = new Map<string, string[]>();
+  const activeSale = new Map<string, string>();
+  for (const l of lineRows) {
+    unitsOfSale.set(l.saleId, [...(unitsOfSale.get(l.saleId) ?? []), l.stockUnitId]);
+    if (l.active) activeSale.set(l.stockUnitId, l.saleId);
+  }
+  const saleList: SaleRow[] = saleRows.map((s) => ({ ...s, channelName: s.channelId ? (channelOf.get(s.channelId) ?? null) : null, unitIds: unitsOfSale.get(s.id) ?? [] }));
+  const saleOf = new Map(saleList.map((s) => [s.id, s]));
+  const startedAt = settings[0]?.startedAt ?? new Date(0);
+  const globalUnsold = settings[0]?.unsoldDays ?? 30;
+  const perItem = new Map<string, number>();
+  for (const r of rows) if (!r.u.surplus) perItem.set(r.u.orderItemId, (perItem.get(r.u.orderItemId) ?? 0) + 1);
+  // 这一件买入花了多少原币：按人民币成本在全单里的比例倒推，只用来显示
+  const orderCny = new Map<string, number>();
+  for (const r of rows) if (!r.u.surplus) orderCny.set(r.o.id, (orderCny.get(r.o.id) ?? 0) + (toCents(r.u.itemCostCny) ?? 0));
+
+  const units = rows.map((r): StockUnitView => {
+    const { u, o, p } = r;
+    const listing = u.listingId ? listingOf.get(u.listingId) : undefined;
+    const brand = u.brandId ? brandOf.get(u.brandId) : undefined;
+    const cat = catOf.get(catOfOrder.get(o.id) ?? "");
+    const parent = cat?.parentId ? catOf.get(cat.parentId) : undefined;
+    const place = u.place as StockPlace;
+    const saleState = u.saleState as SaleState;
+    const route = (u.packageId && routes[u.packageId]?.route) || "direct";
+    const f = u.packageId ? fwd.get(u.packageId) : undefined;
+    const limit = brand?.unsoldDays ?? cat?.unsoldDays ?? parent?.unsoldDays ?? globalUnsold;
+    const listedDays = saleState === "listed" && u.listedAt ? dayDiff(shanghaiDay(u.listedAt), day) : null;
+    const sale = saleOf.get(activeSale.get(u.id) ?? "");
+    const item = toCents(u.itemCostCny);
+    const total = orderCny.get(o.id) ?? 0;
+    const paid = o.amount != null && o.currency ? (total > 0 && item != null ? (Number(o.amount) * item) / total : null) : null;
+    const cost: UnitCost = { item: u.itemCostCny, fees: u.feesCny, total: u.costCny, approx: u.costApprox, feesByCount: u.feesByCount };
+    // 到手日期：已签收用签收日；手动定的优先；邮件给的其次；都没有按历史天数估
+    const manual = Boolean(asFieldLocks(o.locks).expectedDeliveryDate?.locked);
+    const known = (manual ? o.expected : null) ?? p?.expected ?? o.expected;
+    let inhand: ArrivalDate = { kind: "inhand", day: orNull(u.receivedAt), source: u.receivedAt ? "track" : null, actual: Boolean(u.receivedAt) };
+    if (place !== "inhand" && known) inhand = { kind: "inhand", day: known, source: manual ? "manual" : "mail", actual: false };
+    else if (place !== "inhand" && u.packageId && firstEvent.has(u.packageId)) {
+      const s = stats.byCarrier.get(carrierKey(p?.carrier)) ?? stats.all;
+      if (s) inhand = { kind: "inhand", day: addDays(shanghaiDay(new Date(firstEvent.get(u.packageId)!)), s.p50), source: "estimate", actual: false };
+    }
+    const toWarehouse = u.packageId ? inbound.get(u.packageId) : undefined;
+    const dates: ArrivalDate[] = route === "forwarding" ? [{ kind: "warehouse", day: toWarehouse ?? null, source: toWarehouse ? "track" : null, actual: Boolean(toWarehouse) }, inhand] : [inhand];
+    const profit = sale && sale.unitIds.length === 1 ? centsText(saleProfit({ status: sale.status as SaleStatus, price: toCents(sale.price)!, platformFee: toCents(sale.platformFee)!, shippingFee: toCents(sale.shippingFee)!, costs: [toCents(u.costCny)] })) : null;
+    return {
+      id: u.id, orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: r.item.name, seq: u.seq, of: perItem.get(u.orderItemId) ?? 1, orderedDay: orderDay(o),
+      thumb: thumbOf.get(o.id) ?? null,
+      brand: brand ? { id: brand.id, name: brand.name, source: u.brandSource === "manual" ? "manual" : "auto" } : null,
+      category: cat ? { id: cat.id, name: cat.name, parentName: parent?.name ?? null } : null,
+      place, saleState, status: stockStatus(place, saleState), needsCheck: u.needsCheck, surplus: u.surplus, old: o.createdAt < startedAt,
+      route, forwarder: route === "forwarding" && f ? forwarderName(f.forwarder) : null,
+      packageId: u.packageId, carrier: p?.carrier ?? null, trackingNo: p?.trackingNo ?? null, stage: p?.stage ?? null, latestSummary: p?.summary ?? null,
+      dates, receivedAt: u.receivedAt?.toISOString() ?? null,
+      sku: listing?.skuCode ?? null, listingId: u.listingId, listPrice: listing?.listPrice ?? null, channelIds: listing?.channelIds ?? [],
+      listedAt: u.listedAt?.toISOString() ?? null, listedDays, unsoldLimit: limit, unsold: listedDays != null && listedDays > limit,
+      sale: sale ? { id: sale.id, channelName: sale.channelName, price: sale.price, units: sale.unitIds.length, status: sale.status as SaleStatus, soldDay: shanghaiDay(sale.soldAt), shipped: Boolean(sale.shippedAt) } : null,
+      paid: paid == null ? null : { amount: String(Math.round(paid * 100) / 100), currency: o.currency! },
+      cost, profit, rowVersion: u.rowVersion,
+    };
+  });
+  units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq));
+  return { day, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, lastEvent, unsoldDays: globalUnsold };
+}
+
+/** 占用资金三段 + 没填成本的件数。 */
+export function capitalOf(units: readonly StockUnitView[]): { capital: Capital; uncosted: number } {
+  const sum = { transit: 0, warehouse: 0, inhand: 0 };
+  let uncosted = 0;
+  for (const u of units) {
+    if (!holdsMoney(u)) continue;
+    const c = toCents(u.cost?.total);
+    if (c == null) uncosted++;
+    else sum[u.place] += c;
+  }
+  return { capital: { transit: centsText(sum.transit)!, warehouse: centsText(sum.warehouse)!, inhand: centsText(sum.inhand)!, total: centsText(sum.transit + sum.warehouse + sum.inhand)! }, uncosted };
+}
+
+const isTodo: Record<Exclude<TodoKind, "stale" | "arriving" | "toship">, (u: StockUnitView) => boolean> = {
+  check: (u) => u.needsCheck && u.place === "inhand" && u.saleState !== "written_off",
+  // 旧货一开始都在「到手未上架」，会淹没真正要处理的，另外计数
+  unlisted: (u) => u.place === "inhand" && u.saleState === "unlisted" && !u.needsCheck && !u.surplus && !u.old,
+  unsold: (u) => u.unsold && !u.surplus,
+};
+const STALE_MS = 48 * 3_600_000;
+const inTransit = (u: StockUnitView) => u.place === "transit" && Boolean(u.packageId) && u.saleState !== "written_off" && !u.surplus && u.stage !== "cancelled";
+const isStale = (u: StockUnitView, data: StockData, now: number) => inTransit(u) && data.lastEvent.has(u.packageId!) && now - data.lastEvent.get(u.packageId!)! >= STALE_MS;
+const arrivingSoon = (u: StockUnitView, day: string) => {
+  const d = u.dates.at(-1)!;
+  return inTransit(u) && !d.actual && d.day != null && (d.day === day || d.day === addDays(day, 1));
+};
+export function matchesTodo(u: StockUnitView, kind: TodoKind, data: StockData, now = Date.now()): boolean {
+  if (kind === "stale") return isStale(u, data, now);
+  if (kind === "arriving") return arrivingSoon(u, data.day);
+  if (kind === "toship") return u.saleState === "sold" && u.sale?.status === "expected" && !u.sale.shipped;
+  return isTodo[kind](u);
+}
+
+const fold = (s: string) => s.normalize("NFKC").toLowerCase();
+
+export function queryStock(data: StockData, q: StockQuery): StockPage {
+  const words = fold(q.q ?? "").split(/\s+/).filter(Boolean);
+  const now = Date.now();
+  const base = data.units.filter((u) => {
+    if (q.site && u.platform !== q.site) return false;
+    if (q.route && u.route !== q.route) return false;
+    if (q.brand && (q.brand === "none" ? u.brand : u.brand?.id !== q.brand)) return false;
+    if (q.category && (q.category === "none" ? u.category : u.category?.id !== q.category)) return false;
+    if (q.channel && !u.channelIds.includes(q.channel)) return false;
+    if (q.uncosted && (u.cost?.total != null || !holdsMoney(u))) return false;
+    if (q.hideOld && u.old) return false;
+    if (q.todo && !matchesTodo(u, q.todo, data, now)) return false;
+    if (words.length) {
+      const hay = fold([u.name, u.orderNo, u.sku, u.trackingNo, u.brand?.name, u.platform].filter(Boolean).join(" "));
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    return true;
+  });
+  const counts = { all: base.length, instock: 0, ...Object.fromEntries(Object.keys(STOCK_STATUS_LABEL).map((k) => [k, 0])) } as StockPage["counts"];
+  for (const u of base) {
+    counts[u.status]++;
+    if (holdsMoney(u)) counts.instock++;
+  }
+  const status = q.status ?? (q.todo ? "all" : "instock");
+  const list = base.filter((u) => status === "all" || (status === "instock" ? holdsMoney(u) || u.surplus : u.status === (status as StockStatus)));
+  if (q.sort === "old") list.reverse();
+  else if (q.sort === "cost") list.sort((a, b) => (toCents(b.cost?.total) ?? -1) - (toCents(a.cost?.total) ?? -1));
+  else if (q.sort === "listed") list.sort((a, b) => (b.listedDays ?? -1) - (a.listedDays ?? -1));
+  const size = Math.min(200, Math.max(1, Math.floor(q.size ?? 50) || 50));
+  const page = Math.min(Math.max(1, Math.ceil(list.length / size)), Math.max(1, Math.floor(q.page ?? 1) || 1));
+  return { ok: true, units: list.slice((page - 1) * size, page * size), total: list.length, page, size, counts, ...capitalOf(base) };
+}
+
+export function saleViewOf(data: StockData, s: SaleRow): SaleView {
+  const units = s.unitIds.map((id) => data.byId.get(id)).filter((u): u is StockUnitView => Boolean(u));
+  const costs = units.map((u) => toCents(u.cost?.total));
+  const total = costs.reduce<number | null>((a, c) => (a == null || c == null ? null : a + c), 0);
+  return {
+    id: s.id, channel: s.channelId ? { id: s.channelId, name: s.channelName ?? "" } : null, soldDay: shanghaiDay(s.soldAt),
+    price: s.price, platformFee: s.platformFee, shippingFee: s.shippingFee, shippedDay: orNull(s.shippedAt), externalOrderNo: s.externalOrderNo,
+    status: s.status as SaleStatus, source: s.source as "manual" | "import", note: s.note,
+    units: units.map((u) => ({ id: u.id, name: u.name, thumb: u.thumb, sku: u.sku, place: u.place, needsCheck: u.needsCheck, cost: u.cost })),
+    costTotal: centsText(total),
+    profit: centsText(saleProfit({ status: s.status as SaleStatus, price: toCents(s.price)!, platformFee: toCents(s.platformFee)!, shippingFee: toCents(s.shippingFee)!, costs })),
+    rowVersion: s.rowVersion,
+  };
+}
+
+const toShip = (s: SaleRow) => s.status === "expected" && !s.shippedAt;
+
+export function querySales(data: StockData, q: { q?: string; status?: SaleStatus | "toship" | "all"; channel?: string; month?: string; page?: number; size?: number }): SalesPage {
+  const words = fold(q.q ?? "").split(/\s+/).filter(Boolean);
+  const base = data.sales.filter((s) => {
+    if (q.channel && s.channelId !== q.channel) return false;
+    if (q.month && !shanghaiDay(s.soldAt).startsWith(q.month)) return false;
+    if (!words.length) return true;
+    const hay = fold([s.externalOrderNo, s.note, s.channelName, ...s.unitIds.flatMap((id) => [data.byId.get(id)?.name, data.byId.get(id)?.sku])].filter(Boolean).join(" "));
+    return words.every((w) => hay.includes(w));
+  });
+  const counts = { all: base.length, toship: 0, expected: 0, realized: 0, returned: 0, cancelled: 0 } as SalesPage["counts"];
+  for (const s of base) {
+    counts[s.status as SaleStatus]++;
+    if (toShip(s)) counts.toship++;
+  }
+  const status = q.status ?? "all";
+  const list = base.filter((s) => status === "all" || (status === "toship" ? toShip(s) : s.status === status));
+  const size = Math.min(200, Math.max(1, Math.floor(q.size ?? 50) || 50));
+  const page = Math.min(Math.max(1, Math.ceil(list.length / size)), Math.max(1, Math.floor(q.page ?? 1) || 1));
+  return { ok: true, sales: list.slice((page - 1) * size, page * size).map((s) => saleViewOf(data, s)), total: list.length, page, size, counts };
+}
+
+/** 利润归到卖出那天所在的月；退货的亏损也改回那个月。 */
+export function monthProfits(data: StockData, year: number): MonthProfit[] {
+  const acc = Array.from({ length: 12 }, () => ({ expected: 0, realized: 0, loss: 0, revenue: 0, count: 0, unknown: 0 }));
+  for (const s of data.sales) {
+    const day = shanghaiDay(s.soldAt);
+    if (Number(day.slice(0, 4)) !== year || s.status === "cancelled") continue;
+    const m = acc[Number(day.slice(5, 7)) - 1]!;
+    const profit = toCents(saleViewOf(data, s).profit);
+    m.count++;
+    if (s.status === "returned") {
+      m.loss += -(profit ?? 0);
+      m.realized += profit ?? 0;
+      continue;
+    }
+    m.revenue += toCents(s.price)!;
+    if (profit == null) m.unknown++;
+    else m[s.status as "expected" | "realized"] += profit;
+  }
+  return acc.map((m, i) => ({ month: `${year}-${String(i + 1).padStart(2, "0")}`, expected: centsText(m.expected)!, realized: centsText(m.realized)!, loss: centsText(m.loss)!, revenue: centsText(m.revenue)!, count: m.count, unknown: m.unknown }));
+}
+
+/** 按渠道、品牌看利润。组合卖出按每件成本的比例拆到品牌，标「含组合」。没填成本的不算。 */
+export function salesSummary(data: StockData, year?: number): SalesSummary {
+  const years = [...new Set([Number(data.day.slice(0, 4)), ...data.sales.map((s) => Number(shanghaiDay(s.soldAt).slice(0, 4)))])].sort((a, b) => b - a);
+  const y = year && years.includes(year) ? year : years[0]!;
+  type Acc = { name: string; revenue: number; profit: number; count: number; combined: boolean };
+  const channel = new Map<string, Acc>();
+  const brand = new Map<string, Acc>();
+  const bump = (m: Map<string, Acc>, key: string, name: string, revenue: number, profit: number, combined: boolean) => {
+    const a = m.get(key) ?? { name, revenue: 0, profit: 0, count: 0, combined: false };
+    m.set(key, { ...a, revenue: a.revenue + revenue, profit: a.profit + profit, count: a.count + 1, combined: a.combined || combined });
+  };
+  for (const s of data.sales) {
+    if (s.status === "cancelled" || Number(shanghaiDay(s.soldAt).slice(0, 4)) !== y) continue;
+    const v = saleViewOf(data, s);
+    const profit = toCents(v.profit);
+    if (profit == null) continue;
+    const revenue = s.status === "returned" ? 0 : toCents(s.price)!;
+    bump(channel, s.channelId ?? "none", s.channelName ?? "没选渠道", revenue, profit, false);
+    const units = s.unitIds.map((id) => data.byId.get(id)).filter((u): u is StockUnitView => Boolean(u));
+    const weights = units.map((u) => toCents(u.cost?.total) ?? 0);
+    const rev = splitCents(revenue, weights);
+    const pro = splitCents(profit, weights);
+    units.forEach((u, i) => bump(brand, u.brand?.id ?? "none", u.brand?.name ?? "没认出品牌", rev[i]!, pro[i]!, units.length > 1));
+  }
+  const rows = (m: Map<string, Acc>): GroupProfit[] => [...m].map(([key, a]) => ({ key, name: a.name, revenue: centsText(a.revenue)!, profit: centsText(a.profit)!, count: a.count, combined: a.combined })).sort((a, b) => Number(b.profit) - Number(a.profit));
+  return { ok: true, year: y, years, months: monthProfits(data, y), byChannel: rows(channel), byBrand: rows(brand) };
+}
+
+const TODO_ORDER: TodoKind[] = ["stale", "arriving", "check", "unlisted", "unsold", "toship"];
+export const TODO_TOP = 20;
+
+/** 首页：三个数 + 六类待处理（每类前 20 条和总数）+ 最近一份 AI 小结。 */
+export async function boardToday(db: AppDb): Promise<BoardToday> {
+  const data = await loadStock(db);
+  const now = Date.now();
+  const [summary] = await db.select().from(aiSummaries).orderBy(desc(aiSummaries.createdAt)).limit(1);
+  const todos = TODO_ORDER.map((kind): TodoGroup => {
+    let items: TodoItem[];
+    if (kind === "toship") {
+      items = data.sales.filter(toShip).map((s) => {
+        const units = s.unitIds.map((id) => data.byId.get(id)).filter((u): u is StockUnitView => Boolean(u));
+        const waiting = units.some((u) => u.place !== "inhand");
+        return { kind, saleId: s.id, title: units.map((u) => u.name).join("、").slice(0, 120), detail: `${s.channelName ?? ""} ${shanghaiDay(s.soldAt)} 卖出${waiting ? " · 货还没到手" : ""}`.trim(), thumb: units[0]?.thumb ?? null };
+      });
+    } else {
+      const hit = data.units.filter((u) => matchesTodo(u, kind, data, now));
+      // 物流的两类按包裹算，一个包裹里几件只出一条
+      const byPackage = kind === "stale" || kind === "arriving";
+      const seen = new Map<string, StockUnitView[]>();
+      for (const u of hit) seen.set(byPackage ? u.packageId! : u.id, [...(seen.get(byPackage ? u.packageId! : u.id) ?? []), u]);
+      items = [...seen.values()].map((list) => {
+        const u = list[0]!;
+        const detail =
+          kind === "stale" ? `${Math.floor((now - data.lastEvent.get(u.packageId!)!) / 86_400_000)} 天没更新 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
+          : kind === "arriving" ? `${u.dates.at(-1)!.day === data.day ? "今天" : "明天"}到 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
+          : kind === "unsold" ? `上架 ${u.listedDays} 天，超过 ${u.unsoldLimit} 天${u.listPrice ? ` · 挂牌 ¥${u.listPrice}` : ""}`
+          : `${u.receivedAt ? shanghaiDay(new Date(u.receivedAt)) : ""} 到手`;
+        return { kind, unitId: u.id, orderId: u.orderId, ...(u.packageId ? { packageId: u.packageId } : {}), title: list.length > 1 ? `${u.name} 等 ${list.length} 件` : u.name, detail: detail.trim(), thumb: u.thumb };
+      });
+      if (kind === "stale") items.sort((a, b) => data.lastEvent.get(a.packageId!)! - data.lastEvent.get(b.packageId!)!);
+    }
+    return { kind, total: items.length, items: items.slice(0, TODO_TOP) };
+  });
+  const month = monthProfits(data, Number(data.day.slice(0, 4)))[Number(data.day.slice(5, 7)) - 1]!;
+  return {
+    ok: true, day: data.day, todoTotal: todos.reduce((a, t) => a + t.total, 0), todos,
+    oldUnsorted: data.units.filter((u) => u.old && u.place === "inhand" && u.saleState === "unlisted" && !u.surplus).length,
+    ...capitalOf(data.units),
+    profitMonth: { expected: month.expected, realized: month.realized, unknown: month.unknown },
+    summary: summary ? { kind: summary.kind as "daily" | "weekly", period: summary.period, content: summary.content, createdAt: summary.createdAt.toISOString() } : null,
+  };
+}
+
+/** 一件的详情：成本组成、状态记录、卖出记录。 */
+export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitDetail | null> {
+  const data = await loadStock(db);
+  const unit = data.byId.get(id);
+  if (!unit) return null;
+  const [moves, fx, [order], boxes] = await Promise.all([
+    db.select().from(stockMoves).where(eq(stockMoves.stockUnitId, id)).orderBy(desc(stockMoves.at)),
+    loadFxIndex(db),
+    db.select({ amount: orders.amount, currency: orders.currency, fxRate: orders.fxRate }).from(orders).where(eq(orders.id, unit.orderId)),
+    unit.packageId ? db.select({ id: consolidationPackages.consolidationId }).from(consolidationPackages).where(eq(consolidationPackages.packageId, unit.packageId)) : Promise.resolve([]),
+  ]);
+  const lines: CostLine[] = [];
+  const conv = order?.amount != null ? amountToCny(fx, order.amount, order.currency, unit.orderedDay, order.fxRate) : null;
+  const siblings = data.units.filter((u) => u.orderId === unit.orderId && !u.surplus).length;
+  lines.push({
+    label: "商品价",
+    detail: order?.amount == null ? (unit.cost?.item ? "按这件的标价折算" : "这单没登记金额") : `订单实付 ${Number(order.amount)} ${order.currency ?? ""}${conv && order.currency !== "CNY" ? ` × ${conv.rate}（${conv.rateSource === "manual" ? "锁定的汇率" : `${conv.rateDay} 汇率`}）` : ""}${siblings > 1 ? `，全单 ${siblings} 件里摊到这一件` : ""}`,
+    cny: unit.cost?.item ?? null,
+  });
+  const scopes = [id, unit.packageId, ...boxes.map((b) => b.id)].filter((x): x is string => Boolean(x));
+  const orderPkgs = unit.packageId ? [] : (await db.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, unit.orderId))).map((r) => r.id);
+  const costs = await db.select().from(costEntries).where(inArray(costEntries.scopeId, [...scopes, ...orderPkgs])).orderBy(asc(costEntries.paidAt));
+  for (const c of costs) {
+    const v = amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate);
+    const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? "整个包裹" : "这一件";
+    lines.push({ label: COST_KIND_LABEL[c.kind as CostKind] ?? "其他费用", detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${c.note ? ` · ${c.note}` : ""}`, cny: null });
+  }
+  if (costs.length) lines.push({ label: "分摊到这一件", detail: unit.cost?.feesByCount ? "同箱有件没登记价格，按件数平分" : "按商品价比例分", cny: unit.cost?.fees ?? null });
+  return {
+    ok: true, unit, costLines: lines,
+    moves: moves.map((m) => ({ at: m.at.toISOString(), from: m.from, to: m.to, reason: m.reason, note: m.note, actor: actorName(m.actor) })),
+    sales: data.sales.filter((s) => s.unitIds.includes(id)).map((s) => saleViewOf(data, s)),
+  };
+}

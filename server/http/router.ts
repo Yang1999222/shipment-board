@@ -23,6 +23,8 @@ export type Route = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   pattern: string | RegExp;
   role?: "admin";
+  /** v3.1 帮手能用的接口；没标的帮手一律 403。返回金额的要先过 projectForRole。 */
+  helper?: true;
   handle: (ctx: RouteContext) => Promise<void>;
 };
 
