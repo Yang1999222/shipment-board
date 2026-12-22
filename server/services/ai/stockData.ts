@@ -30,7 +30,7 @@ export type MarketRow = typeof marketPrices.$inferSelect;
 
 export function marketView(r: MarketRow, fx: FxRow[]): MarketPriceView {
   const day = shanghaiDay(r.observedAt);
-  return { id: r.id, title: r.title, source: r.source as MarketSource, sourceName: marketSource(r.source)?.name ?? r.source, price: String(Number(r.price)), currency: r.currency, cny: amountToCny(fx, r.price, r.currency, day)?.cny ?? null, url: r.url, day };
+  return { id: r.id, title: r.title, source: r.source as MarketSource, sourceName: marketSource(r.source)?.name ?? r.source, price: String(Number(r.price)), currency: r.currency, cny: centsText(toCents(amountToCny(fx, r.price, r.currency, day)?.cny)), url: r.url, day };
 }
 
 const refOf = (v: MarketPriceView): MarketRef => ({ id: v.id, source: v.source, sourceName: v.sourceName, kind: marketSource(v.source)?.kind ?? "buy", cents: toCents(v.cny), day: v.day });
