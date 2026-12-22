@@ -5,6 +5,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { UNSOLD_DAYS_MAX } from "../../shared/domain/brand.ts";
 import { CATEGORY_CHILD_MAX, CATEGORY_PRESETS, moveId } from "../domain/categories.ts";
 import {
   CATEGORIES_KEY,
@@ -41,13 +42,13 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
   const [newTop, setNewTop] = useState("");
   const [newChild, setNewChild] = useState("");
-  const [form, setForm] = useState<{ id: string; name: string; words: string; auto: boolean } | null>(null);
+  const [form, setForm] = useState<{ id: string; name: string; words: string; auto: boolean; days: string } | null>(null);
   const [mergeInto, setMergeInto] = useState("");
   const [delOpen, setDelOpen] = useState(false);
   const [moveTo, setMoveTo] = useState("__none");
 
   const cur = sel ? list.find((c) => c.id === sel) || null : null;
-  const f = cur && form?.id === cur.id ? form : cur ? { id: cur.id, name: cur.name, words: cur.keywords.join("、"), auto: cur.auto } : null;
+  const f = cur && form?.id === cur.id ? form : cur ? { id: cur.id, name: cur.name, words: cur.keywords.join("、"), auto: cur.auto, days: cur.unsoldDays == null ? "" : String(cur.unsoldDays) } : null;
   const missing = CATEGORY_PRESETS.filter(
     (p) => !tops.some((t) => t.name === p.name) || p.children.some((c) => !list.some((x) => x.name === c.name)),
   );
@@ -326,6 +327,25 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
                   </button>
                 </form>
               )}
+
+              <form
+                className="catset-field"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const days = f.days.trim();
+                  void run(() => updateCategory(cur.id, { unsoldDays: days || null }), () => (days ? `压货天数已设为 ${days} 天` : "压货天数改回用上一级的")).then((r) => {
+                    if (r) void qc.invalidateQueries({ queryKey: ["trade"] });
+                  });
+                }}
+              >
+                <label>
+                  压货天数（留空 = 用{isTop ? "默认的" : "一级分类的"}；品牌单独设过的以品牌为准）
+                  <input type="number" min={1} max={UNSOLD_DAYS_MAX} inputMode="numeric" value={f.days} placeholder="没单独设" onChange={(e) => setForm({ ...f, days: e.target.value })} />
+                </label>
+                <button type="submit" className="btn-secondary btn-sm" disabled={busy || f.days.trim() === (cur.unsoldDays == null ? "" : String(cur.unsoldDays))}>
+                  保存天数
+                </button>
+              </form>
 
               {isTop ? (
                 <form

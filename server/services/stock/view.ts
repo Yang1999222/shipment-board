@@ -7,6 +7,7 @@ import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
 } from "../../../shared/contracts/stock.ts";
+import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
@@ -124,7 +125,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     const saleState = u.saleState as SaleState;
     const route = (u.packageId && routes[u.packageId]?.route) || "direct";
     const f = u.packageId ? fwd.get(u.packageId) : undefined;
-    const limit = brand?.unsoldDays ?? cat?.unsoldDays ?? parent?.unsoldDays ?? globalUnsold;
+    const limit = unsoldDaysFor({ brand: brand?.unsoldDays, category: cat?.unsoldDays, parent: parent?.unsoldDays, global: globalUnsold });
     const listedDays = saleState === "listed" && u.listedAt ? dayDiff(shanghaiDay(u.listedAt), day) : null;
     const sale = saleOf.get(activeSale.get(u.id) ?? "");
     const item = toCents(u.itemCostCny);

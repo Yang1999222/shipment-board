@@ -23071,6 +23071,84 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   }
 }
 
+/* v3.1 品牌和压货天数（设置 · 标签与分类） */
+.catset-field input:not([type="checkbox"]),
+.catset-field select,
+.catset-field textarea,
+.catset-add input,
+.brandset-find,
+.brandpick input {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.brandset-global {
+  margin: 8px 0;
+}
+
+.catset-field.brandset-global label {
+  flex: none;
+}
+
+.brandset-global .field-hint {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+
+.brandset-list {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.brandset-find {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.brandset-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.brandset-ignored {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.brandset-ignored ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.brandset-ignored li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brandpick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.brandpick input {
+  width: 12rem;
+}
+
 /* v2.48.0 新增订单 · 下单日期「改回今天」 */
 .add-form .field button.field-link {
   justify-self: start;

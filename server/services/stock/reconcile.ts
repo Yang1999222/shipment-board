@@ -19,6 +19,7 @@ import {
   consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packages, saleLines, sales, stockMoves, stockSettings, stockUnits,
 } from "../../db/schema.ts";
 import { writeEpoch } from "../../db/writeEpoch.ts";
+import { assignBrands } from "../brands.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
 
 type Unit = typeof stockUnits.$inferSelect;
@@ -40,7 +41,8 @@ export function ensureStock(db: AppDb): Promise<void> {
       // 写过东西就再核对一遍；一直有别人在写时最多三遍，下次读再对
       for (let i = 0; i < 3; i++) {
         const before = writeEpoch(db);
-        const wrote = await reconcileStock(db);
+        const changed = await reconcileStock(db);
+        const wrote = (await assignBrands(db)) || changed;
         if (!wrote && before !== null && writeEpoch(db) === before) {
           done.set(db, { epoch: before, day });
           return;

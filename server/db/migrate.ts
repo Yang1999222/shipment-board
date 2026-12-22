@@ -552,6 +552,17 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_summaries_kind_period_uidx ON ai_summaries (kind, period)`);
     },
   },
+  {
+    id: "0040_brands",
+    description: "品牌识别：品牌的来源、「这不是品牌」，手动定过的商品品牌（v3.1）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual'`);
+      await db.execute(sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS ignored boolean NOT NULL DEFAULT false`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS product_brands (name_key text PRIMARY KEY, name text NOT NULL, brand_id uuid REFERENCES brands(id) ON DELETE CASCADE, updated_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_units_brand_idx ON stock_units (brand_id)`);
+    },
+  },
 ];
 
 /**
