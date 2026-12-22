@@ -117,15 +117,6 @@ const CASES: Record<string, (w: World) => Req[] | Promise<Req[]>> = {
   "POST /api/client-error": () => [{ path: "/api/client-error", body: { message: "DEMO 页面出错" } }],
 };
 
-/**
- * 已知的漏洞，等原会话改 server/routes/stock.ts（或 view.ts）。遍历时先不算它们，下面「已知漏洞」一节各有一条 it.fails 单独盯着：
- * 修好以后那条会变红，把 it.fails 改成 it，再删掉这里对应的一行。
- */
-const KNOWN_LEAKS: Record<string, RegExp> = {
-  "GET /api/stock/units/:id": /^moves\[\d+\]\.(from|to)$/,
-  "GET /api/board/today": /^summary\.content$/,
-};
-
 // ---- 编造的数据 --------------------------------------------------------------
 
 /** 写在备注、费用说明、AI 小结里的金额；别处不会出现。 */
@@ -334,7 +325,7 @@ describe("帮手：标了 helper 的接口，响应里没有成本和利润", ()
         const got = await asHelper(r.method, req.path, req.body);
         expect(got.status, `${label} 返回 ${got.text.slice(0, 200)}；地址要带参数才能用的话，请在 CASES 里登记`).toBe(req.status ?? 200);
         if (String(got.headers["content-type"]).startsWith("image/")) continue; // 图片内容看不出金额，种类在下面单独测
-        const leaks = findLeaks(got.json ?? got.text, await secretAmounts(w)).filter((at) => !KNOWN_LEAKS[name]?.test(at));
+        const leaks = findLeaks(got.json ?? got.text, await secretAmounts(w));
         expect(leaks, `${label} 露出了成本或利润`).toEqual([]);
       }
     }, 60_000);
@@ -357,7 +348,7 @@ describe("帮手：标了 helper 的接口，响应里没有成本和利润", ()
   });
 });
 
-describe("已知漏洞（server/routes/stock.ts、view.ts，等原会话修；修好后把 it.fails 改成 it）", () => {
+describe("按字段名删不掉的几处", () => {
   const COST_MOVE = "成本变动";
   const boss = <T>(path: string) => w.staff<T>("GET", path);
   const ids = (p: StockPage) => p.units.map((u) => u.id);
@@ -372,31 +363,31 @@ describe("已知漏洞（server/routes/stock.ts、view.ts，等原会话修；�
     expect((await boss<StockPage>("/api/stock?uncosted=1")).total).toBeLessThan(all.total);
   });
 
-  it.fails("GET /api/stock/units/:id 的 moves：「成本变动」那条的 from / to 就是改前改后的成本", async () => {
+  it("GET /api/stock/units/:id 的 moves：「成本变动」那条的 from / to 就是改前改后的成本", async () => {
     const d = (await asHelper("GET", `/api/stock/units/${w.soldChanged}`)).json as StockUnitDetail;
     expect(d.moves.length).toBeGreaterThan(0);
     expect(d.moves.filter((m) => m.reason === COST_MOVE)).toEqual([]);
   });
 
-  it.fails("GET /api/board/today 的 summary.content：AI 小结正文写着占用资金和利润", async () => {
+  it("GET /api/board/today 的 summary.content：AI 小结正文写着占用资金和利润", async () => {
     const got = await asHelper("GET", "/api/board/today");
     expect(got.status).toBe(200);
     expect((got.json as BoardToday).summary ?? null).toBeNull();
   });
 
-  it.fails("GET /api/stock?sort=cost：按成本排好的顺序能看出哪件贵", async () => {
+  it("GET /api/stock?sort=cost：按成本排好的顺序能看出哪件贵", async () => {
     const plain = (await asHelper("GET", "/api/stock?size=200")).json as StockPage;
     const sorted = await asHelper("GET", "/api/stock?size=200&sort=cost");
     if (sorted.status === 200) expect(ids(sorted.json as StockPage)).toEqual(ids(plain));
   });
 
-  it.fails("GET /api/stock?uncosted=1：能筛出哪几件没填成本", async () => {
+  it("GET /api/stock?uncosted=1：能筛出哪几件没填成本", async () => {
     const plain = (await asHelper("GET", "/api/stock?size=200")).json as StockPage;
     const only = await asHelper("GET", "/api/stock?size=200&uncosted=1");
     if (only.status === 200) expect((only.json as StockPage).total).toBe(plain.total);
   });
 
-  it.fails("GET /api/stock/units/:id 的 moves：老板手动出库时写的备注原样给了帮手", async () => {
+  it("GET /api/stock/units/:id 的 moves：老板手动出库时写的备注原样给了帮手", async () => {
     const id = await w.unit("5111.22");
     await w.staff("POST", "/api/stock/write-off", { unitIds: [id], reason: "自用", note: "进价 5111.22" });
     const d = (await asHelper("GET", `/api/stock/units/${id}`)).json as StockUnitDetail;
