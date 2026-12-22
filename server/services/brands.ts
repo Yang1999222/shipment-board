@@ -41,6 +41,12 @@ function guesser(db: AppDb, rows: readonly Row[]) {
   };
 }
 
+/** 同一个品牌几种大小写都出现时用哪个：大小写混排的最好，其次全大写，最后全小写；一样的按字母序，免得每次不同。 */
+function nicer(a: string, b: string): boolean {
+  const rank = (v: string) => (v !== v.toUpperCase() && v !== v.toLowerCase() ? 0 : v !== v.toLowerCase() ? 1 : 2);
+  return rank(a) !== rank(b) ? rank(a) < rank(b) : a < b;
+}
+
 /** 给每件货填品牌；写过库返回 true。 */
 export async function assignBrands(db: AppDb): Promise<boolean> {
   const [units, brandRows, fixed] = await Promise.all([
@@ -70,7 +76,9 @@ export async function assignBrands(db: AppDb): Promise<boolean> {
     else if (g.id) target.set(k, { brandId: g.id, source: "auto" });
     else {
       const bk = brandKey(g.name);
-      (fresh.get(bk) ?? fresh.set(bk, { guess: g, keys: [] }).get(bk)!).keys.push(k);
+      const f = fresh.get(bk) ?? fresh.set(bk, { guess: g, keys: [] }).get(bk)!;
+      if (nicer(g.name, f.guess.name)) f.guess = g;
+      f.keys.push(k);
     }
   }
   if (fresh.size) {
