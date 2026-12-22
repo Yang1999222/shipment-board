@@ -2,7 +2,9 @@
  * 我的转运（v2.9.0）。
  *
  *   GET /api/forwarding                 → {forwarders:[{id,name}], packages:{packageId: PackageForwarding}}
+ *                                         + routes:{packageId: {route, how}}（v3：没列出的是自动判断的直邮）
  *   PUT /api/forwarding/:packageId      {forwarder: id | null, warehouse?}
+ *   PUT /api/forwarding/:packageId/route {route: "direct" | "forwarding" | null}（null = 改回自动判断）
  *   POST /api/forwarding/add-package   {trackingNo, forwarder?, warehouse?, productName?, platform?, orderId?, reuseImageId?, savePreset?}（v2.16.0 / v2.28.0）
  *   GET    /api/product-presets         → {presets（常用商品，≤8）, history（历史商品，同名合并）}（v2.28.0）
  *   POST   /api/product-presets         {name, platform?, forwarder?, warehouse?} 存为常用商品
@@ -24,6 +26,8 @@ import {
   listPackageForwarding,
   setPackageForwarding,
 } from "../services/forwarding.ts";
+import { listPackageRoutes, setPackageRoute } from "../services/packageRoute.ts";
+import { isPackageRoute } from "../../shared/domain/packageRoute.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -102,12 +106,29 @@ export const forwardingRoutes: Route[] = [
     pattern: "/api/forwarding",
     handle: async ({ res, db }) => {
       // v2.17.1：数据没变就回上次的结果（按写入计数，和 GET /api/orders 同一套）。
-      const body = await cachedRead(db, "forwarding", async () => ({
-        ok: true,
-        forwarders: FORWARDERS.map(({ id, name }) => ({ id, name })),
-        packages: Object.fromEntries(await listPackageForwarding(db)),
-      }));
+      const body = await cachedRead(db, "forwarding", async () => {
+        const found = await listPackageForwarding(db);
+        return {
+          ok: true,
+          forwarders: FORWARDERS.map(({ id, name }) => ({ id, name })),
+          packages: Object.fromEntries(found),
+          routes: await listPackageRoutes(db, found),
+        };
+      });
       await sendPrepared(res, 200, body);
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/api\/forwarding\/([^/]+)\/route$/,
+    handle: async ({ req, res, db, match }) => {
+      const body = ((await readBody(req)) || {}) as Record<string, unknown>;
+      if (body.route !== null && !isPackageRoute(body.route)) {
+        send(res, 400, { ok: false, code: "invalid_field", message: "到货方式只能选直邮或转运" });
+        return;
+      }
+      const ok = UUID.test(match[1]!) && (await setPackageRoute(db, match[1]!, body.route));
+      send(res, ok ? 200 : 404, ok ? { ok: true } : { ok: false, code: "not_found", message: "包裹不存在" });
     },
   },
   {

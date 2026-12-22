@@ -107,6 +107,8 @@ export const packages = pgTable(
     anomalyFlags: text("anomaly_flags").array().$type<string[]>().default([]),
     latestSummary: text("latest_summary"),
     expectedDeliveryDate: date("expected_delivery_date"),
+    /** 手动选的到货方式 direct | forwarding；NULL = 自动判断（shared/domain/packageRoute.ts） */
+    route: text("route"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

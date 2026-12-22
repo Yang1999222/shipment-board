@@ -14,6 +14,7 @@ import { OrderTagPicker } from "./OrderTagPicker.tsx";
 import { isPointsPlatform, itemsTotal, pointsView } from "../lib/orderPoints.ts";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { useOrderImages } from "./useOrderImages.ts";
+import { RouteChip } from "./RouteChip.tsx";
 
 /** 一排缩略图（最多 5 张，多的写「+N」）+「添加图片」小格。 */
 function ImageStrip({
@@ -228,6 +229,7 @@ export function OrderDrawer({
                       const chip = row ? stageChipFor(row, nowMs) : null;
                       return (
                         <li key={p.id}>
+                          {fwd.data ? <RouteChip view={fwd.data.routes?.[p.id] ?? { route: "direct", how: "default" }} /> : null}
                           {fName ? <span className="od-fwd">{fName}</span> : null}
                           {p.trackingNo ? (
                             row ? (

@@ -2,6 +2,7 @@ import { boardFetch } from "./boardFetch.ts";
 import { homeColumnForShipment, isStaleShipment, type HomeColumnId } from "./homePipeline.ts";
 import { quietHoursSince } from "./relativeTime.ts";
 import type { Shipment } from "../types.ts";
+import type { PackageRoute, PackageRouteView } from "../../shared/domain/packageRoute.ts";
 
 /** 我的转运（v2.9.0）。 */
 export type ForwarderId = "myus" | "buyandship" | "jchere" | "other";
@@ -17,6 +18,8 @@ export type PackageForwarding = {
 export type ForwardingData = {
   forwarders: { id: ForwarderId; name: string }[];
   packages: Record<string, PackageForwarding>;
+  /** v3 直邮 / 转运；没列出的是自动判断的直邮 */
+  routes?: Record<string, PackageRouteView>;
 };
 
 export const FORWARDER_TABS: { id: ForwarderId; name: string }[] = [
@@ -129,6 +132,23 @@ export function matchesStage(s: Shipment, want: ForwardStage): boolean {
 export function forwardingFor(s: Shipment, data: ForwardingData | undefined): PackageForwarding {
   const hit = s.serverPackageId ? data?.packages[s.serverPackageId] : undefined;
   return hit || { forwarder: "other", how: "text", warehouse: null, domesticTrackingNo: null, domesticCarrier: null };
+}
+
+/** 这一票的直邮 / 转运；不是服务端包裹或还没读到时为 null。 */
+export function routeFor(s: Pick<Shipment, "serverPackageId">, data: ForwardingData | undefined): PackageRouteView | null {
+  if (!s.serverPackageId || !data) return null;
+  return data.routes?.[s.serverPackageId] ?? { route: "direct", how: "default" };
+}
+
+/** 手动选直邮 / 转运；null = 改回自动判断。 */
+export async function saveRoute(packageId: string, route: PackageRoute | null): Promise<{ ok: boolean; message?: string }> {
+  const res = await boardFetch(`/api/forwarding/${encodeURIComponent(packageId)}/route`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ route }),
+  });
+  const json = (await res.json().catch(() => ({}))) as { message?: string };
+  return { ok: res.ok, message: json.message || (res.ok ? undefined : `服务端返回 ${res.status}`) };
 }
 
 /** v2.16.0 添加包裹（只要单号）。 */
