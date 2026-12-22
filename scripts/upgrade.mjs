@@ -35,7 +35,7 @@ async function main() {
     say("已取消，什么都没改。");
     return;
   }
-  const co = git(root, ["checkout", "--quiet", `v${latest}`]);
+  const co = git(root, ["checkout", "--quiet", `refs/tags/v${latest}`]);
   if (!co.ok) fail(`切换到 v${latest} 失败，什么都没改：\n${co.err}`);
   say(`代码已更新到 v${latest}。`);
   if (args.has("--no-start")) return;

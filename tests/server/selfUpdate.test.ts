@@ -11,7 +11,7 @@ import { dispatch } from "../../server/http/router.ts";
 import { ROUTES } from "../../server/routes/index.ts";
 import { UPGRADE_EXIT_CODE, setShutdownHandler } from "../../server/lifecycle.ts";
 import { appVersion } from "../../server/services/about.ts";
-import { notesBetween, releaseVersions, setGitRunnerForTests } from "../../server/services/selfUpdate.ts";
+import { notesBetween, releaseVersions, setGitRunnerForTests, startUpgrade } from "../../server/services/selfUpdate.ts";
 
 async function call(db: AppDb, method: string, path: string, body?: unknown) {
   let text = "";
@@ -151,6 +151,50 @@ describe("self update", () => {
     expect(sw).toBeGreaterThan(restore);
   });
 
+  it("fails closed when UPDATE_VERIFY_TAG=1 and tag verification fails", async () => {
+    vi.stubEnv("BOARD_SUPERVISED", "1");
+    vi.stubEnv("UPDATE_VERIFY_TAG", "1");
+    setShutdownHandler(() => {});
+    setGitRunnerForTests(async (args) => {
+      calls.push(args);
+      if (args[0] === "status") return { ok: true, out: "", err: "" };
+      if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return { ok: true, out: "HEAD", err: "" };
+      if (args[0] === "tag") return { ok: true, out: `v${current}\nv${next}`, err: "" };
+      if (args[0] === "verify-tag") return { ok: false, out: "", err: "no signature" };
+      return { ok: true, out: "", err: "" };
+    });
+    const res = await startUpgrade(next);
+    expect(res).toMatchObject({ ok: false, code: "git_failed" });
+    expect(calls).toContainEqual(["verify-tag", `refs/tags/v${next}`]);
+    expect(calls.some((c) => c[0] === "checkout")).toBe(false);
+    vi.stubEnv("UPDATE_VERIFY_TAG", "");
+  });
+
+  it("refuses concurrent upgrades started before the first git call resolves", async () => {
+    vi.stubEnv("BOARD_SUPERVISED", "1");
+    setShutdownHandler(() => {});
+    let releaseTag!: () => void;
+    const tagGate = new Promise<void>((r) => {
+      releaseTag = r;
+    });
+    setGitRunnerForTests(async (args) => {
+      calls.push(args);
+      if (args[0] === "tag") {
+        await tagGate;
+        return { ok: true, out: `v${current}\nv${next}`, err: "" };
+      }
+      if (args[0] === "status") return { ok: true, out: " M src/App.tsx", err: "" };
+      if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return { ok: true, out: "HEAD", err: "" };
+      return { ok: true, out: "", err: "" };
+    });
+    const first = startUpgrade(next);
+    const second = await startUpgrade(next);
+    expect(second).toMatchObject({ ok: false, code: "busy" });
+    releaseTag();
+    expect(await first).toMatchObject({ ok: false, code: "blocked" });
+    expect(calls.some((c) => c[0] === "checkout")).toBe(false);
+  });
+
   it("switches the code and exits for the launcher to upgrade", async () => {
     vi.useFakeTimers();
     try {
@@ -165,7 +209,7 @@ describe("self update", () => {
       const r = await call(db, "POST", "/api/settings/update", { version: `v${next}` });
       expect(r.status).toBe(200);
       expect(r.json).toMatchObject({ ok: true, from: current, to: next, restarting: true });
-      expect(calls).toContainEqual(["checkout", "--quiet", `v${next}`]);
+      expect(calls).toContainEqual(["checkout", "--quiet", `refs/tags/v${next}`]);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(exits).toEqual([UPGRADE_EXIT_CODE]);
       // a second click while restarting is refused

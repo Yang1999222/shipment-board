@@ -5,9 +5,11 @@
  * 只记字段名，不记值。
  */
 import { and, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
+import { isIP } from "node:net";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
-import { currentActor } from "../identity.ts";
+import { currentActor, currentIdentity } from "../identity.ts";
+import { checkRateLimit } from "../rateLimit.ts";
 import type { AppDb } from "../db/client.ts";
 import { aiCalls, auditLogs } from "../db/schema.ts";
 import {
@@ -17,9 +19,11 @@ import {
   AI_SOURCE_LABEL,
   CLAUDE_MODELS,
   CUSTOM_PROVIDER_MAX,
+  PRESET_PROVIDERS,
   anyReady,
   isCompatProvider,
   isCustomProvider,
+  isPresetProvider,
   type AiRegion,
   type CustomProviderId,
   modelOptions,
@@ -32,6 +36,7 @@ import {
 } from "../../src/lib/aiCatalog.ts";
 import {
   availability,
+  compatBaseUrl,
   compatName,
   compatRow,
   withCompatRow,
@@ -45,10 +50,25 @@ import {
   type StoredAi,
 } from "../services/ai/aiSettings.ts";
 import { AI_LOG_DAYS, budgetNow, logSummary, runAi } from "../services/ai/run.ts";
-import { fetchModelList } from "../services/ai/providers.ts";
+import { fetchModelList, sameOrigin } from "../services/ai/providers.ts";
+import { isMetadataOrLinkLocalAddress } from "../services/remoteImage.ts";
 import { randomBytes } from "node:crypto";
 import { cancelAction, confirmAction, runChat } from "../services/ai/chat.ts";
 import { createSuggestedTask, dismissSuggestedTask, generateExplanation, getExplanation, undoAiWrite, UNDO_DAYS } from "../services/ai/explain.ts";
+
+function adminOnly(res: Parameters<Route["handle"]>[0]["res"]): boolean {
+  if (currentIdentity().role === "admin") return false;
+  send(res, 403, { ok: false, code: "admin_only", message: "只有管理员能执行此操作" });
+  return true;
+}
+
+function aiRateLimited(res: Parameters<Route["handle"]>[0]["res"]): boolean {
+  const r = checkRateLimit("ai_call", currentActor());
+  if (r.ok) return false;
+  res.setHeader("Retry-After", String(r.retryAfterSec));
+  send(res, 429, { ok: false, code: "rate_limited", message: r.message });
+  return true;
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -121,6 +141,8 @@ function badText(v: string) {
   return /[\u0000-\u001f\u007f]/.test(v);
 }
 
+const METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "instance-data"]);
+
 function cleanUrl(v: unknown): { ok: true; value: string | null } | { ok: false; message: string } {
   if (v === null || v === "") return { ok: true, value: null };
   if (typeof v !== "string") return { ok: false, message: "Base URL 必须是文字" };
@@ -129,6 +151,11 @@ function cleanUrl(v: unknown): { ok: true; value: string | null } | { ok: false;
     const u = new URL(t);
     if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, message: "Base URL 要以 http:// 或 https:// 开头" };
     if (u.username || u.password) return { ok: false, message: "Base URL 里不要带账号密码，Key 单独填" };
+    if (u.search || u.hash) return { ok: false, message: "Base URL 里不要带查询参数或 # 片段" };
+    const bare = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (METADATA_HOSTS.has(bare) || (isIP(bare) && isMetadataOrLinkLocalAddress(bare))) {
+      return { ok: false, message: "Base URL 不能指向云元数据、链路本地、未指定或组播地址" };
+    }
   } catch {
     return { ok: false, message: "Base URL 格式不对" };
   }
@@ -222,6 +249,7 @@ export const aiRoutes: Route[] = [
     method: "PUT",
     pattern: "/api/ai/settings",
     handle: async ({ req, res, db }) => {
+      if (adminOnly(res)) return;
       const body = (await readBody(req)) as Record<string, unknown>;
       const routes = body.routes && typeof body.routes === "object" ? (body.routes as Record<string, unknown>) : null;
       if (routes) {
@@ -263,6 +291,7 @@ export const aiRoutes: Route[] = [
     method: "POST",
     pattern: "/api/ai/providers",
     handle: async ({ req, res, db }) => {
+      if (adminOnly(res)) return;
       const body = (await readBody(req)) as Record<string, unknown>;
       const cur = readAiSettings();
       if (cur.custom.length >= CUSTOM_PROVIDER_MAX) return send(res, 400, { ok: false, message: `最多加 ${CUSTOM_PROVIDER_MAX} 个提供方` });
@@ -301,6 +330,7 @@ export const aiRoutes: Route[] = [
     method: "PUT",
     pattern: /^\/api\/ai\/providers\/([^/]+)$/,
     handle: async ({ req, res, db, match }) => {
+      if (adminOnly(res)) return;
       const id = match[1]!;
       if (!providerExists(id)) return send(res, 404, { ok: false, message: `没有这个服务商：${id}` });
       const body = (await readBody(req)) as Record<string, unknown>;
@@ -314,6 +344,17 @@ export const aiRoutes: Route[] = [
         if (!u.ok) return send(res, 400, { ok: false, message: u.message });
         if (isCustomProvider(id) && !u.value) return send(res, 400, { ok: false, message: "请填写 Base URL" });
         baseUrl = u.value;
+        if (isCompatProvider(id) && !key) {
+          const cur = readAiSettings();
+          const row = compatRow(cur, id);
+          if (row?.key) {
+            const prevBase = compatBaseUrl(id, cur);
+            const nextEff = baseUrl || (isPresetProvider(id) ? PRESET_PROVIDERS[id].baseUrl : null);
+            if (!sameOrigin(prevBase, nextEff)) {
+              return send(res, 400, { ok: false, code: "key_required_on_url_change", message: "修改 Base URL 地址时请重新填写 API Key" });
+            }
+          }
+        }
       }
       const models = body.models !== undefined ? cleanModels(body.models) : undefined;
       if (models !== undefined && id === "anthropic") return send(res, 400, { ok: false, message: "Claude 的模型是固定的" });
@@ -370,6 +411,7 @@ export const aiRoutes: Route[] = [
     method: "DELETE",
     pattern: /^\/api\/ai\/providers\/([^/]+)$/,
     handle: async ({ res, db, match }) => {
+      if (adminOnly(res)) return;
       const id = match[1]!;
       if (!providerExists(id)) return send(res, 404, { ok: false, message: `没有这个服务商：${id}` });
       const name = providerName(id);
@@ -396,6 +438,8 @@ export const aiRoutes: Route[] = [
     method: "POST",
     pattern: /^\/api\/ai\/providers\/([^/]+)\/models$/,
     handle: async ({ req, res, match }) => {
+      if (adminOnly(res)) return;
+      if (aiRateLimited(res)) return;
       const id = match[1]!;
       const isNew = id === "new";
       if (!isNew && !providerExists(id)) return send(res, 404, { ok: false, message: `没有这个服务商：${id}` });
@@ -419,6 +463,8 @@ export const aiRoutes: Route[] = [
     method: "POST",
     pattern: /^\/api\/ai\/providers\/([^/]+)\/test$/,
     handle: async ({ req, res, db, match }) => {
+      if (adminOnly(res)) return;
+      if (aiRateLimited(res)) return;
       const id = match[1]!;
       if (!providerExists(id)) return send(res, 404, { ok: false, message: `没有这个服务商：${id}` });
       const body = (await readBody(req)) as Record<string, unknown>;
@@ -472,6 +518,7 @@ export const aiRoutes: Route[] = [
     method: "GET",
     pattern: "/api/ai/logs.csv",
     handle: async ({ res, db, url }) => {
+      if (adminOnly(res)) return;
       const { where } = logWhere(url);
       const rows = await db.select().from(aiCalls).where(where).orderBy(desc(aiCalls.at)).limit(5000);
       const head = ["时间", "来源", "操作", "对象", "模型", "备用自", "状态", "输入 token", "输出 token", "费用 CNY", "错误"];
@@ -495,6 +542,7 @@ export const aiRoutes: Route[] = [
     method: "POST",
     pattern: "/api/ai/chat",
     handle: async ({ req, res, db }) => {
+      if (aiRateLimited(res)) return;
       const body = (await readBody(req)) as Record<string, unknown>;
       const question = typeof body.question === "string" ? body.question.trim() : "";
       if (!question) return send(res, 400, { ok: false, message: "问题不能为空" });
@@ -524,7 +572,7 @@ export const aiRoutes: Route[] = [
       const id = match[1]!;
       if (!UUID.test(id)) return send(res, 404, { ok: false, message: "确认卡不存在" });
       const r = await confirmAction(db, id);
-      if (!r.ok) return send(res, 400, r);
+      if (!r.ok) return send(res, r.code === "forbidden" ? 403 : 400, r);
       send(res, 200, r);
     },
   },
@@ -579,6 +627,7 @@ export const aiRoutes: Route[] = [
     method: "POST",
     pattern: /^\/api\/ai\/explain\/([^/]+)$/,
     handle: async ({ req, res, db, match }) => {
+      if (aiRateLimited(res)) return;
       const id = match[1]!;
       if (!UUID.test(id)) return send(res, 404, { ok: false, message: "包裹不存在" });
       const body = (await readBody(req)) as Record<string, unknown>;

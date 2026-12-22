@@ -134,6 +134,62 @@ function looksLikeCssOnly(text: string): boolean {
   return false;
 }
 
+function stripTagBlock(html: string, tag: string): string {
+  const lower = html.toLowerCase();
+  const open = `<${tag}`;
+  const close = `</${tag}`;
+  let out = "";
+  let pos = 0;
+  while (pos < html.length) {
+    const start = lower.indexOf(open, pos);
+    if (start < 0) {
+      out += html.slice(pos);
+      break;
+    }
+    const nextCh = lower[start + open.length];
+    if (
+      nextCh !== undefined &&
+      nextCh !== ">" &&
+      nextCh !== "/" &&
+      nextCh !== " " &&
+      nextCh !== "\t" &&
+      nextCh !== "\r" &&
+      nextCh !== "\n"
+    ) {
+      out += html.slice(pos, start + open.length);
+      pos = start + open.length;
+      continue;
+    }
+    const openEnd = html.indexOf(">", start + open.length);
+    if (openEnd < 0) {
+      out += html.slice(pos, start);
+      break;
+    }
+    out += html.slice(pos, start) + " ";
+    if (html[openEnd - 1] === "/") {
+      pos = openEnd + 1;
+      continue;
+    }
+    let closeSearch = openEnd + 1;
+    let closedAt = -1;
+    while (closeSearch < html.length) {
+      const c = lower.indexOf(close, closeSearch);
+      if (c < 0) break;
+      const cAfter = c + close.length;
+      const cCh = lower[cAfter];
+      if (cCh === ">" || cCh === " " || cCh === "\t" || cCh === "\r" || cCh === "\n") {
+        const cEnd = html.indexOf(">", cAfter);
+        if (cEnd >= 0) closedAt = cEnd + 1;
+        break;
+      }
+      closeSearch = cAfter;
+    }
+    if (closedAt < 0) break;
+    pos = closedAt;
+  }
+  return out;
+}
+
 /** Prefer readable text when IMAP stored HTML-ish bodies. */
 export function readableMailBody(raw: string | null | undefined): string {
   const text = String(raw || "").trim();
@@ -145,9 +201,7 @@ export function readableMailBody(raw: string | null | undefined): string {
   if (!/<\/?[a-z][\s\S]*>/i.test(text) && !/^\s*body\s*\{/i.test(text)) {
     return text;
   }
-  let out = text
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+  let out = stripTagBlock(stripTagBlock(text, "script"), "style")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n\n")
     .replace(/<\/div>/gi, "\n")
@@ -166,7 +220,7 @@ export function readableMailBody(raw: string | null | undefined): string {
     .replace(/[ \t]{2,}/g, " ")
     .trim();
   if (looksLikeCssOnly(out)) return "";
-  return out || text;
+  return out;
 }
 
 /** Build a local preview from the review payload before/without fetching mail source. */
@@ -283,7 +337,7 @@ export type ApiSourceRecord = {
 export async function fetchSourceRecord(
   id: string,
 ): Promise<{ ok: boolean; source?: ApiSourceRecord; message?: string }> {
-  const res = await boardFetch(`/api/mail/sources/${id}`, { cache: "no-store" });
+  const res = await boardFetch(`/api/mail/sources/${encodeURIComponent(id)}`, { cache: "no-store" });
   const data = (await res.json()) as {
     ok?: boolean;
     source?: ApiSourceRecord;

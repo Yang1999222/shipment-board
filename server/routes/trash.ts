@@ -9,7 +9,7 @@
  */
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
-import { currentActor } from "../identity.ts";
+import { currentActor, requireAdmin } from "../identity.ts";
 import { deleteShipments, listTrash, purgeTrash, restoreTrash, type TrashTarget } from "../services/trash.ts";
 
 type Body = Record<string, unknown>;
@@ -45,8 +45,13 @@ export const trashRoutes: Route[] = [
     method: "POST",
     pattern: "/api/trash/purge",
     handle: async ({ req, res, db }) => {
-      const body = ((await readBody(req)) || {}) as Body;
+      const rawBody = await readBody(req);
+      const body =
+        rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+          ? (rawBody as Body)
+          : {};
       if (body.all === true) {
+        if (!requireAdmin(res)) return;
         send(res, 200, await purgeTrash(db, "all", { actor: currentActor() }));
         return;
       }

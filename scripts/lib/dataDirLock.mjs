@@ -13,7 +13,7 @@ import { hostname } from "node:os";
 import { dirname } from "node:path";
 
 export function lockPathForDataDir(dataDir) {
-  return `${dataDir.replace(/\/+$/, "")}.lock.json`;
+  return `${dataDir.replace(/[\\/]+$/, "")}.lock.json`;
 }
 
 function pidAlive(pid) {
@@ -48,7 +48,7 @@ export function readDataDirLock(dataDir) {
 function writeLockAtomic(path, info) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(info, null, 2));
+  writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });
   renameSync(tmp, path);
 }
 

@@ -1,5 +1,5 @@
 /** ledger routes (moved verbatim from the old server/index.ts if-chain). */
-import { currentActor } from "../identity.ts";
+import { currentActor, requireAdmin } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send, sendJsonText } from "../http/respond.ts";
 import { stringifyInSlices } from "../http/jsonSlices.ts";
@@ -30,10 +30,19 @@ import {
   classifySnapshotAgainstLedger,
 } from "../services/snapshotStore.ts";
 
+const MAX_LOCAL_PACKAGES_IMPORT = 5000;
+
+function objectBody(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+}
+
 export const ledgerRoutes: Route[] = [
   {
     method: "GET",
     pattern: "/api/ledger/export",
+    role: "admin",
     handle: async ({ res, db }) => {
       const limited = checkRateLimit("ledger_export");
       if (!limited.ok) {
@@ -77,7 +86,7 @@ export const ledgerRoutes: Route[] = [
     method: "POST",
     pattern: "/api/import/preview",
     handle: async ({ req, res, db }) => {
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const body = objectBody(await readBody(req));
       const source = String(body.source || "notion_snapshot");
       if (source === "notion_snapshot") {
         const result = await previewSnapshotImport(db, { actor: currentActor() });
@@ -88,6 +97,14 @@ export const ledgerRoutes: Route[] = [
         const packages = Array.isArray(body.packages)
           ? (body.packages as LocalPackageImportInput[])
           : [];
+        if (packages.length > MAX_LOCAL_PACKAGES_IMPORT) {
+          send(res, 400, {
+            ok: false,
+            code: "too_many_packages",
+            message: `单次最多导入 ${MAX_LOCAL_PACKAGES_IMPORT} 个包裹`,
+          });
+          return;
+        }
         const result = await previewLocalPackagesImport(db, packages, {
           actor: currentActor(),
         });
@@ -135,7 +152,8 @@ export const ledgerRoutes: Route[] = [
     pattern: /^\/api\/import\/batches\/([^/]+)\/commit$/,
     handle: async ({ req, res, db, match }) => {
       const importCommitMatch = match;
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const body = objectBody(await readBody(req));
+      if (Boolean(body.force) && !requireAdmin(res)) return;
       const result = await commitImportBatch(db, importCommitMatch[1]!, {
         expectedLedgerDigest:
           typeof body.expectedLedgerDigest === "string"
@@ -176,7 +194,8 @@ export const ledgerRoutes: Route[] = [
     pattern: /^\/api\/import\/batches\/([^/]+)\/reconcile$/,
     handle: async ({ req, res, db, match }) => {
       const importReconcileMatch = match;
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const body = objectBody(await readBody(req));
+      if (Boolean(body.force) && !requireAdmin(res)) return;
       const result = await approveImportReconcile(
         db,
         importReconcileMatch[1]!,
@@ -199,7 +218,8 @@ export const ledgerRoutes: Route[] = [
     pattern: /^\/api\/import\/batches\/([^/]+)\/release$/,
     handle: async ({ req, res, db, match }) => {
       const importReleaseMatch = match;
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const body = objectBody(await readBody(req));
+      if (Boolean(body.force) && !requireAdmin(res)) return;
       const result = await releaseImportCutover(db, importReleaseMatch[1]!, {
         actor: currentActor(),
         unfreeze: body.unfreeze !== false,

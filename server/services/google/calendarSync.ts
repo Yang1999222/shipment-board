@@ -200,17 +200,23 @@ async function pullTaskChanges(db: AppDb, calendarId: string, state: CalendarSta
     if (status !== 200) throw new GoogleError(`读取 Google 日历里的改动失败（${status}）`, "http", status);
     for (const ev of json.items || []) {
       const p = ev.extendedProperties?.private || {};
-      const rec = p.wuliuKey ? state.events[p.wuliuKey] : undefined;
+      const rec = p.wuliuKey && Object.hasOwn(state.events, p.wuliuKey) ? state.events[p.wuliuKey] : undefined;
       if (!rec || !p.wuliuTaskId) continue;
       if (ev.status === "cancelled") {
         rec.userDeleted = true;
         continue;
       }
-      const start = ev.start?.date ?? (ev.start?.dateTime ? new Date(ev.start.dateTime).toISOString() : "");
+      const start =
+        ev.start?.date ??
+        (ev.start?.dateTime && Number.isFinite(Date.parse(ev.start.dateTime))
+          ? new Date(ev.start.dateTime).toISOString()
+          : "");
       if (!start || start === rec.start) continue;
       // 全天 → 当天 0 点（上海）；有时间 → 那个时间。
       const due = ev.start?.date ? `${ev.start.date}T00:00:00+08:00` : start;
-      const r = await updateTaskDue(db, p.wuliuTaskId, new Date(due).toISOString(), { actor: "Google 日历" });
+      const dueMs = Date.parse(due);
+      if (!Number.isFinite(dueMs)) continue;
+      const r = await updateTaskDue(db, p.wuliuTaskId, new Date(dueMs).toISOString(), { actor: "Google 日历" });
       rec.start = start;
       if (r.ok) pulled += 1;
     }
@@ -298,7 +304,7 @@ async function doSync(db: AppDb, nowMs: number): Promise<SyncResult> {
     };
 
     for (const item of wanted) {
-      const rec = state.events[item.key];
+      const rec = Object.hasOwn(state.events, item.key) ? state.events[item.key] : undefined;
       if (rec?.userDeleted && f.calendar.direction === "two_way") continue;
       const body = eventBodyFor(item, item.taskId ? links.get(item.taskId) : undefined);
       const hash = sha1(JSON.stringify(body));

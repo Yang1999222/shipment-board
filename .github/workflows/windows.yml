@@ -24,6 +24,8 @@ jobs:
         with:
           # release tags: 升级 / 回到上个版本 need them
           fetch-depth: 0
+      # 手动触发时停在分支上，升级 / 回退会拒绝；和本机跑法一样先脱离分支
+      - run: git checkout --detach
       - uses: actions/setup-node@v4
         with:
           node-version: 22

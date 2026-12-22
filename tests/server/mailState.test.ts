@@ -317,12 +317,12 @@ describe("坏编码的邮件", () => {
       source: "qq_mail",
       externalId: "demo-nul@example.com",
       receivedAt: new Date(),
-      subject: "Acme\u0000 Weekly",
+      subject: "已发货：Acme\u0000 Weekly",
       rawText: "Demo \u0000 text",
     });
     expect(r.inserted).toBe(true);
     if (r.inserted) {
-      expect(r.record.subject).toBe("Acme Weekly");
+      expect(r.record.subject).toBe("已发货：Acme Weekly");
       expect(r.record.rawText).toBe("Demo  text");
     }
     await mem.client.close();

@@ -11,7 +11,7 @@
  *   GET  /api/google/drive/search?q= 搜云端硬盘（v2.8.0，要 drive.metadata.readonly）
  */
 import type { ServerResponse } from "node:http";
-import { currentActor } from "../identity.ts";
+import { currentActor, currentIdentity } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
@@ -22,6 +22,12 @@ import { ALL_KINDS, googleClient, readGoogleFile, updateGoogleFile } from "../se
 import { CALENDAR_NAME, calendarSyncRunning, runCalendarSync } from "../services/google/calendarSync.ts";
 import { DRIVE_SCOPE, hasDriveAccess, searchDrive } from "../services/google/drive.ts";
 import type { CalKind } from "../../src/lib/calendarItems.ts";
+
+function adminOnly(res: ServerResponse): boolean {
+  if (currentIdentity().role === "admin") return false;
+  send(res, 403, { ok: false, code: "admin_only", message: "只有管理员能执行此操作" });
+  return true;
+}
 
 export function googleStatus() {
   const f = readGoogleFile();
@@ -75,6 +81,7 @@ export const googleRoutes: Route[] = [
     method: "PUT",
     pattern: "/api/google/client",
     handle: async ({ req, res, db }) => {
+      if (adminOnly(res)) return;
       const body = (await readBody(req)) as Record<string, unknown>;
       if (googleClient()?.source === "env") {
         send(res, 409, { ok: false, code: "env_locked", message: "已经在 .env 里设定了 GOOGLE_CLIENT_ID，页面不能改" });
@@ -115,6 +122,7 @@ export const googleRoutes: Route[] = [
     method: "POST",
     pattern: "/api/google/connect",
     handle: async ({ req, res }) => {
+      if (adminOnly(res)) return;
       const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
       const extra = Array.isArray(body?.scopes) && body.scopes.includes("drive") ? [DRIVE_SCOPE] : [];
       const limited = checkRateLimit("google_connect");
@@ -135,7 +143,7 @@ export const googleRoutes: Route[] = [
     handle: async ({ res, url, db }) => {
       const error = url.searchParams.get("error");
       if (error) {
-        callbackPage(res, 200, "没有连接 Google", error === "access_denied" ? "你在 Google 页面上取消了授权。" : `Google 返回：${error}`);
+        callbackPage(res, 200, "没有连接 Google", error === "access_denied" ? "你在 Google 页面上取消了授权。" : `Google 返回：${error.slice(0, 120)}`);
         return;
       }
       const code = url.searchParams.get("code") || "";
@@ -158,6 +166,7 @@ export const googleRoutes: Route[] = [
     method: "POST",
     pattern: "/api/google/disconnect",
     handle: async ({ res, db }) => {
+      if (adminOnly(res)) return;
       const email = readGoogleFile().account?.email;
       await disconnect();
       await audit(db, "google.disconnect", `断开 Google 账号${email ? `：${email}` : ""}`);
@@ -168,6 +177,7 @@ export const googleRoutes: Route[] = [
     method: "PUT",
     pattern: "/api/google/calendar",
     handle: async ({ req, res, db }) => {
+      if (adminOnly(res)) return;
       const body = (await readBody(req)) as Record<string, unknown>;
       const patch: { enabled?: boolean; direction?: "push" | "two_way"; kinds?: CalKind[] } = {};
       if (body.enabled !== undefined) {

@@ -6,6 +6,9 @@
 type Bucket = { times: number[] };
 
 const buckets = new Map<string, Bucket>();
+const MAX_BUCKETS = 4096;
+const PRUNE_EVERY_OPS = 256;
+let opsSincePrune = 0;
 
 export type RateLimitResult =
   | { ok: true }
@@ -16,14 +19,45 @@ function windowMs(): number {
   return Math.max(5, sec) * 1000;
 }
 
+function pruneBuckets(now: number, win: number): void {
+  for (const [id, bucket] of buckets) {
+    bucket.times = bucket.times.filter((t) => now - t < win);
+    if (bucket.times.length === 0) buckets.delete(id);
+  }
+}
+
+function maybePrune(now: number, win: number): void {
+  opsSincePrune++;
+  if (opsSincePrune >= PRUNE_EVERY_OPS) {
+    opsSincePrune = 0;
+    pruneBuckets(now, win);
+  }
+}
+
+function ensureRoomForNewBucket(now: number, win: number): void {
+  if (buckets.size >= MAX_BUCKETS) {
+    opsSincePrune = 0;
+    pruneBuckets(now, win);
+  }
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey === undefined) break;
+    buckets.delete(oldestKey);
+  }
+}
+
 function maxHits(kind: string): number {
   const defaults: Record<string, number> = {
     mail_sync: 6,
     daily_sync: 6,
     track_poll: 12,
     track_refresh: 30,
+    track_query: 30,
     notion_sync: 6,
     ledger_export: 4,
+    ai_call: 30,
+    mail_count: 15,
+    webhook_ingest: 120,
     // 测试连接 calls the real provider: keep it from burning quota.
     provider_test: 10,
     // 邮箱「测试连接」logs in to the real mail server.
@@ -65,10 +99,13 @@ export function checkRateLimit(
   const now = Date.now();
   const win = windowMs();
   const max = maxHits(kind);
+  maybePrune(now, win);
   let bucket = buckets.get(id);
   if (!bucket) {
-    bucket = { times: [] };
+    ensureRoomForNewBucket(now, win);
+    bucket = { times: [now] };
     buckets.set(id, bucket);
+    return { ok: true };
   }
   bucket.times = bucket.times.filter((t) => now - t < win);
   if (bucket.times.length >= max) {
@@ -81,6 +118,9 @@ export function checkRateLimit(
     };
   }
   bucket.times.push(now);
+  // Refresh insertion order so cap eviction drops the least recently used bucket.
+  buckets.delete(id);
+  buckets.set(id, bucket);
   return { ok: true };
 }
 
@@ -90,11 +130,16 @@ export function checkRateLimit(
  * no answer about whether its guess was right (v2.36.1).
  */
 export function peekRateLimit(kind: string, key = "global"): RateLimitResult {
-  const bucket = buckets.get(`${kind}:${key}`);
+  const id = `${kind}:${key}`;
+  const bucket = buckets.get(id);
   if (!bucket) return { ok: true };
   const now = Date.now();
   const win = windowMs();
   bucket.times = bucket.times.filter((t) => now - t < win);
+  if (bucket.times.length === 0) {
+    buckets.delete(id);
+    return { ok: true };
+  }
   if (bucket.times.length < maxHits(kind)) return { ok: true };
   const oldest = bucket.times[0] || now;
   const retryAfterSec = Math.max(1, Math.ceil((win - (now - oldest)) / 1000));
@@ -104,15 +149,23 @@ export function peekRateLimit(kind: string, key = "global"): RateLimitResult {
 /** Count one wrong guess (after a secret did not match). */
 export function recordRateLimitHit(kind: string, key = "global"): void {
   const id = `${kind}:${key}`;
+  const now = Date.now();
+  const win = windowMs();
+  maybePrune(now, win);
   let bucket = buckets.get(id);
   if (!bucket) {
-    bucket = { times: [] };
-    buckets.set(id, bucket);
+    ensureRoomForNewBucket(now, win);
+    buckets.set(id, { times: [now] });
+    return;
   }
-  bucket.times.push(Date.now());
+  bucket.times = bucket.times.filter((t) => now - t < win);
+  bucket.times.push(now);
+  buckets.delete(id);
+  buckets.set(id, bucket);
 }
 
 /** Test helper */
 export function resetRateLimits() {
   buckets.clear();
+  opsSincePrune = 0;
 }

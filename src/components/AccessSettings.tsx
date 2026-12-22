@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { clearSensitiveClientStorage } from "../lib/aiSessions.ts";
 import type { BoardSettings } from "../lib/settingsApi.ts";
 import { logout } from "../lib/sessionApi.ts";
 
@@ -14,6 +15,7 @@ export function AccessSettings({ settings }: { settings: BoardSettings }) {
   const signOut = async () => {
     setBusy(true);
     await logout();
+    clearSensitiveClientStorage();
     window.location.reload();
   };
 

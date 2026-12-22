@@ -5,7 +5,7 @@
  * authorization code is sealed in data/app-settings.json and never returned.
  * Changes are audited without values.
  */
-import { currentActor } from "../identity.ts";
+import { currentActor, requireAdmin } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
@@ -150,6 +150,7 @@ export const settingsRoutes: Route[] = [
     // 关于与诊断: version, build, paths, sizes. No secrets.
     method: "GET",
     pattern: "/api/settings/about",
+    role: "admin",
     handle: async ({ res, db }) => {
       send(res, 200, await aboutPayload(db));
     },
@@ -184,6 +185,7 @@ export const settingsRoutes: Route[] = [
     // { pollMinutes: 0 | 15 | 30 | … }; null = back to TRACK_POLL_MINUTES.
     method: "PUT",
     pattern: "/api/settings/track",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const body = (await readBody(req)) as Record<string, unknown>;
       const m = body.pollMinutes;
@@ -207,7 +209,19 @@ export const settingsRoutes: Route[] = [
     method: "GET",
     pattern: "/api/settings/update",
     handle: async ({ res, url }) => {
-      const status = url.searchParams.get("check") === "1" ? await checkForUpdate() : lastUpdateStatus();
+      let status;
+      if (url.searchParams.get("check") === "1") {
+        if (!requireAdmin(res)) return;
+        const limited = checkRateLimit("storage", currentActor());
+        if (!limited.ok) {
+          res.setHeader("Retry-After", String(limited.retryAfterSec));
+          send(res, 429, { ok: false, message: limited.message });
+          return;
+        }
+        status = await checkForUpdate();
+      } else {
+        status = lastUpdateStatus();
+      }
       send(res, 200, { ok: true, update: status });
     },
   },
@@ -215,6 +229,7 @@ export const settingsRoutes: Route[] = [
     // { version: "2.6.0" }: switch the code and restart through the launcher.
     method: "POST",
     pattern: "/api/settings/update",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const limited = checkRateLimit("storage");
       if (!limited.ok) {
@@ -237,6 +252,7 @@ export const settingsRoutes: Route[] = [
     // DAILY_SYNC_MINUTES. Takes effect at once (the scheduler re-plans).
     method: "PUT",
     pattern: "/api/settings/sync",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const body = (await readBody(req)) as Record<string, unknown>;
       if (!body || typeof body !== "object" || !("config" in body)) {
@@ -268,6 +284,7 @@ export const settingsRoutes: Route[] = [
     // acceptCloud?, useExisting? }. null = default; absent = unchanged.
     method: "PUT",
     pattern: "/api/settings/storage",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const limited = checkRateLimit("storage");
       if (!limited.ok) {
@@ -312,6 +329,7 @@ export const settingsRoutes: Route[] = [
     // v2.38.0 { auto: true | false }：邮件自动读 / 只手动拉取
     method: "PUT",
     pattern: "/api/settings/mail-auto",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const body = (await readBody(req)) as Record<string, unknown>;
       if (typeof body.auto !== "boolean") {
@@ -327,6 +345,7 @@ export const settingsRoutes: Route[] = [
     // The wizard: { done: true } when finished or skipped; false shows it again.
     method: "PUT",
     pattern: "/api/settings/setup",
+    role: "admin",
     handle: async ({ req, res }) => {
       const body = (await readBody(req)) as Record<string, unknown>;
       if (typeof body.done !== "boolean") {

@@ -22,7 +22,7 @@ import type { AppDb } from "./db/client.ts";
 import { resolveIdentity } from "./identity.ts";
 import { verifyMemberLogin } from "./services/members.ts";
 import { readBody, send } from "./http/respond.ts";
-import { checkRateLimit } from "./rateLimit.ts";
+import { checkRateLimit, peekRateLimit, recordRateLimitHit } from "./rateLimit.ts";
 import {
   clearedSessionCookie,
   hasValidSession,
@@ -33,16 +33,17 @@ import {
 } from "./sessionCookie.ts";
 
 const WRONG_PASSWORD_DELAY_MS = 400;
+const MAX_MEMBER_PASSWORD_LEN = 256;
 
 function remote(req: IncomingMessage): string {
   return String(req.socket.remoteAddress || "?").replace(/^::ffff:/, "");
 }
 
-/** Logged in, or no password set (then there is nothing to log in to). */
+/** Valid session cookie, or no access password set (header tokens are rate-limited in handleSession/authorizeBoardRequest). */
 export function isLoggedIn(req: IncomingMessage): boolean {
   const password = configuredBoardToken();
   if (!password) return true;
-  return hasValidSession(req, password) || tokensMatch(extractBoardToken(req), password);
+  return hasValidSession(req, password);
 }
 
 function publicIdentity(req: IncomingMessage) {
@@ -59,7 +60,29 @@ export async function handleSession(
   const password = configuredBoardToken();
 
   if (method === "GET") {
-    const loggedIn = isLoggedIn(req);
+    let loggedIn = !password || hasValidSession(req, password);
+    if (!loggedIn) {
+      const got = extractBoardToken(req);
+      if (got) {
+        const key = remote(req);
+        const locked = peekRateLimit("board_token", key);
+        if (!locked.ok) {
+          res.setHeader("Retry-After", String(locked.retryAfterSec));
+          send(res, 429, {
+            ok: false,
+            code: "rate_limited",
+            message: `访问密码试错太多次，请 ${locked.retryAfterSec} 秒后再试`,
+          });
+          return;
+        }
+        if (tokensMatch(got, password)) {
+          loggedIn = true;
+        } else {
+          recordRateLimitHit("board_token", key);
+          console.warn(`[访问] 来自 ${key} 的请求带了错误的访问密码（X-Board-Token / Bearer）`);
+        }
+      }
+    }
     send(res, 200, {
       ok: true,
       authRequired: Boolean(password),
@@ -91,14 +114,21 @@ export async function handleSession(
     });
     return;
   }
-  const body = (await readBody(req)) as Record<string, unknown>;
+  const rawBody = await readBody(req);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
   const given = typeof body.password === "string" ? body.password.trim() : "";
   const remember = body.remember === true;
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
   if (name) {
     // A member's own password is checked as typed (not trimmed).
     const raw = typeof body.password === "string" ? body.password : "";
-    const member = db && raw ? await verifyMemberLogin(db, name, raw) : null;
+    const member =
+      db && raw && raw.length <= MAX_MEMBER_PASSWORD_LEN
+        ? await verifyMemberLogin(db, name, raw)
+        : null;
     if (!member) {
       console.warn(`[登录] 来自 ${remote(req)} 的成员登录：名字或密码不对，或已停用`);
       await new Promise((r) => setTimeout(r, WRONG_PASSWORD_DELAY_MS));

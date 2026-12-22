@@ -127,7 +127,8 @@ export async function countMailWindow(w: MailWindow, unreadOnly: boolean, signal
 
 /** Days ("YYYY-MM-DD") that brought forwarder mail, with counts. */
 export async function fetchMailDays(fromDay: string, toDay: string): Promise<Record<string, number>> {
-  const res = await boardFetch(`/api/mail/days?from=${fromDay}&to=${toDay}`, { cache: "no-store" });
+  const params = new URLSearchParams({ from: fromDay, to: toDay });
+  const res = await boardFetch(`/api/mail/days?${params.toString()}`, { cache: "no-store" });
   const data = (await res.json().catch(() => null)) as { ok?: boolean; days?: Record<string, number> } | null;
   return data?.ok && data.days ? data.days : {};
 }

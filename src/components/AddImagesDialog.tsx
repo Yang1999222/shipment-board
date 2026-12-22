@@ -98,14 +98,15 @@ export function AddImagesDialog({
       const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
       const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
       const name = source === "paste" ? `粘贴的截图-${stamp}${fresh.length > 1 ? `-${i + 1}` : ""}.${ext}` : file.name;
+      const error = checkFile(file);
       return {
         key: `f${++seq}`,
         file,
         name,
-        preview: URL.createObjectURL(file),
+        preview: error ? "" : URL.createObjectURL(file),
         source,
         hash,
-        error: checkFile(file),
+        error,
         status: "ready",
         progress: 0,
       };
@@ -180,7 +181,7 @@ export function AddImagesDialog({
 
   useEffect(
     () => () => {
-      for (const e of entriesRef.current) URL.revokeObjectURL(e.preview);
+      for (const e of entriesRef.current) if (e.preview) URL.revokeObjectURL(e.preview);
     },
     [],
   );
@@ -207,7 +208,7 @@ export function AddImagesDialog({
   function remove(key: string) {
     setEntries((list) => {
       const gone = list.find((e) => e.key === key);
-      if (gone) URL.revokeObjectURL(gone.preview);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
       if (gone) hashes.current.delete(gone.hash);
       return list.filter((e) => e.key !== key);
     });
@@ -402,7 +403,7 @@ export function AddImagesDialog({
           <ul className="img-entries">
             {entries.map((e) => (
               <li key={e.key} className="img-entry" data-error={e.error ? "1" : undefined} data-status={e.status}>
-                {e.error && e.status !== "failed" ? (
+                {(e.error && e.status !== "failed") || !e.preview ? (
                   <span className="img-entry-thumb" data-bad="1" aria-hidden="true">
                     !
                   </span>

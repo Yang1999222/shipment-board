@@ -269,7 +269,7 @@ function extractBuyShip(
 
 function fromHeuristic(input: MailExtractInput): PartialExtract {
   const parsed = parsePasteHeuristic(
-    [input.subject, input.bodyText].filter(Boolean).join("\n"),
+    [input.subject, String(input.bodyText || "").slice(0, 20_000)].filter(Boolean).join("\n"),
   );
   const c = parsed.candidates[0];
   if (!c) return {};
