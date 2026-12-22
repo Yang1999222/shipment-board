@@ -26,6 +26,7 @@ import { ensureStock } from "./reconcile.ts";
 export type SaleRow = typeof sales.$inferSelect & { channelName: string | null; unitIds: string[] };
 export type StockData = {
   day: string;
+  facets: StockPage["facets"];
   units: StockUnitView[];
   byId: Map<string, StockUnitView>;
   sales: SaleRow[];
@@ -160,7 +161,9 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     };
   });
   units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq));
-  return { day, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, lastEvent, unsoldDays: globalUnsold };
+  const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const facets = { sites: [...new Set(units.map((u) => u.platform))].filter(Boolean).sort(), brands: uniq(units.map((u) => u.brand)), categories: uniq(units.map((u) => u.category)) };
+  return { day, facets, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, lastEvent, unsoldDays: globalUnsold };
 }
 
 /** 占用资金三段 + 没填成本的件数。 */
@@ -228,7 +231,7 @@ export function queryStock(data: StockData, q: StockQuery): StockPage {
   else if (q.sort === "listed") list.sort((a, b) => (b.listedDays ?? -1) - (a.listedDays ?? -1));
   const size = Math.min(200, Math.max(1, Math.floor(q.size ?? 50) || 50));
   const page = Math.min(Math.max(1, Math.ceil(list.length / size)), Math.max(1, Math.floor(q.page ?? 1) || 1));
-  return { ok: true, units: list.slice((page - 1) * size, page * size), total: list.length, page, size, counts, ...capitalOf(base) };
+  return { ok: true, units: list.slice((page - 1) * size, page * size), total: list.length, page, size, counts, facets: data.facets, ...capitalOf(base) };
 }
 
 export function saleViewOf(data: StockData, s: SaleRow): SaleView {

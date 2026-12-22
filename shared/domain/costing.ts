@@ -69,6 +69,7 @@ export function orderUnitCosts(lines: readonly OrderLine[], paidCents: number | 
 }
 
 export type SaleStatus = "expected" | "realized" | "returned" | "cancelled";
+export const SALE_STATUS_LABEL: Record<SaleStatus, string> = { expected: "已发货", realized: "交易成功", returned: "已退货", cancelled: "已取消" };
 
 /**
  * 一笔卖出的利润（分）：到手 − 成本 − 手续费 − 发货运费。

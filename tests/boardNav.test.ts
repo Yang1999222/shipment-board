@@ -19,6 +19,8 @@ describe("boardNav", () => {
   it("covers home, the four primary workspace views, the calendar and the bill", () => {
     expect(WORKSPACE_NAV_ITEMS.map((i) => i.id)).toEqual([
       "home",
+      "stock",
+      "sales",
       "aiAssistant",
       "aiAnalysis",
       "tasks",
@@ -70,8 +72,8 @@ describe("boardNav", () => {
     expect(togglePinnedView(["tasks", "ledger"], "tasks")).toEqual(["ledger"]);
   });
 
-  it("v2.41.0 four sidebar groups cover every page exactly once", () => {
-    expect(SIDEBAR_GROUPS.map((g) => g.label)).toEqual(["工作台", "物流与转运", "费用", "管理"]);
+  it("v3.1 five sidebar groups (进销存 first) cover every page exactly once", () => {
+    expect(SIDEBAR_GROUPS.map((g) => g.label)).toEqual(["进销存", "采购与物流", "工作台", "费用", "管理"]);
     const all = SIDEBAR_GROUPS.flatMap((g) => g.items);
     expect(new Set(all).size).toBe(all.length);
     expect([...all].sort()).toEqual(ALL_NAV_ITEMS.map((i) => i.id).sort());
@@ -81,8 +83,8 @@ describe("boardNav", () => {
 
   it("v2.41.0 pinned pages are not repeated in their group", () => {
     const work = SIDEBAR_GROUPS.find((g) => g.id === "work")!;
-    expect(groupItemsWithoutPinned(work.items, DEFAULT_PINNED)).toEqual(["aiAnalysis", "tasks", "calendar", "ledger", "recent"]);
-    expect(groupItemsWithoutPinned(work.items, [])).toContain("home");
+    expect(groupItemsWithoutPinned(work.items, DEFAULT_PINNED)).toEqual(["tasks", "calendar", "aiAnalysis"]);
+    expect(groupItemsWithoutPinned(work.items, [])).toContain("aiAssistant");
   });
 
   it("v2.66.0 adds AI 助手 to saved pins right after 物流动态检测, or at the end", () => {
@@ -97,8 +99,8 @@ describe("boardNav", () => {
     expect(isGroupOpen(money, {}, "ledger")).toBe(false);
     expect(isGroupOpen(money, {}, "bill")).toBe(true);
     expect(isGroupOpen(money, { money: true }, "ledger")).toBe(true);
-    expect(isGroupOpen(work, {}, "bill")).toBe(true);
+    expect(isGroupOpen(SIDEBAR_GROUPS[0]!, {}, "bill")).toBe(true);
     expect(isGroupOpen(work, { work: false }, "bill")).toBe(false);
-    expect(isGroupOpen(work, { work: false }, "ledger")).toBe(true);
+    expect(isGroupOpen(work, { work: false }, "tasks")).toBe(true);
   });
 });
