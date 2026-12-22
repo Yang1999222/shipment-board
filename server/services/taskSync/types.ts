@@ -57,5 +57,7 @@ export function fromBoardDue(at: Date | null): RemoteDue {
 /** 只要日期那部分（北京时间）。 */
 export const dayOnly = (due: string) => (isDay(due) ? due : shanghaiDay(new Date(due)));
 
-export const cleanTitle = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 300) : "") || "（没有标题）";
+/** 看不见的控制字符、方向字符去掉（表情里的连接符留着）。 */
+const INVISIBLE = /(?!\u200D)[\p{Cf}\p{Cc}]/gu;
+export const cleanTitle = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim().slice(0, 300) : "") || "（没有标题）";
 export const httpsUrl = (v: unknown) => (typeof v === "string" && /^https:\/\/\S+$/.test(v) && v.length <= 2000 ? v : null);

@@ -1,6 +1,7 @@
 /**
  * v3.1 帮手账号：库里的三列怎么换算、退回旧版时进不来、改角色和停用后旧登录立刻按新的算、真实 HTTP 登录。
  */
+import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { IncomingMessage } from "node:http";
 import type { PGlite } from "@electric-sql/pglite";
@@ -193,7 +194,7 @@ describe("帮手账号", () => {
 describe("帮手 over HTTP", () => {
   let server: TestServer | null = null;
   beforeAll(async () => {
-    server = await startTestServer({ name: "helper", env: { BOARD_API_TOKEN: SECRET } });
+    server = await startTestServer({ name: "helper", env: { BOARD_API_TOKEN: SECRET, API_ALLOWED_HOSTS: "board.example.test" } });
   });
   afterAll(async () => {
     await server?.stop();
@@ -250,5 +251,34 @@ describe("帮手 over HTTP", () => {
     expect((await hit("/api/stock", { cookie })).status).toBe(401);
     expect((await hit("/api/session", { cookie })).body).toMatchObject({ loggedIn: false, user: null });
     expect((await hit("/api/session", { json: { name: "DEMO 帮手", password: "helper-pass-01" } })).status).toBe(401);
+  });
+
+  it("帮手从代理（外网）进来：权限和在家里一样，冒充不了老板；Cookie 只走 https", async () => {
+    expect((await hit("/api/members", { admin: true, json: { name: "DEMO 外网帮手", password: "helper-pass-01", role: "helper" } })).status).toBe(201);
+    expect((await hit("/api/tasks", { admin: true, json: { title: "DEMO 老板的待办" } })).status).toBe(201);
+    /** 像本机代理那样转来：地址是外面的域名，带来访地址和协议。 */
+    const via = (path: string, o: { json?: unknown; cookie?: string; proto?: string; more?: Record<string, string> } = {}) =>
+      new Promise<{ status: number; text: string; cookie: string }>((done, fail) => {
+        const u = new URL(server!.base);
+        const headers = { host: "board.example.test", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": o.proto ?? "https", ...(o.json ? { "content-type": "application/json", origin: "https://board.example.test" } : {}), ...(o.cookie ? { cookie: o.cookie } : {}), ...o.more };
+        const r = request({ host: u.hostname, port: u.port, path, method: o.json ? "POST" : "GET", headers }, (res) => {
+          let text = "";
+          res.on("data", (b) => (text += b)).on("end", () => done({ status: res.statusCode!, text, cookie: String(res.headers["set-cookie"] ?? "") }));
+        });
+        r.on("error", fail).end(o.json ? JSON.stringify(o.json) : undefined);
+      });
+    const json = { name: "DEMO 外网帮手", password: "helper-pass-01" };
+    expect((await via("/api/session", { json, proto: "http" })).status).toBe(403);
+    const login = await via("/api/session", { json });
+    expect([login.status, /secure/i.test(login.cookie)]).toEqual([200, true]);
+    const cookie = login.cookie.split(";")[0]!;
+    expect((await via("/api/stock", { cookie })).status).toBe(200);
+    for (const more of [{}, { "x-forwarded-for": "127.0.0.1" }, { "x-real-ip": "127.0.0.1", forwarded: "for=127.0.0.1" }] as Record<string, string>[]) {
+      for (const path of ["/api/tasks", "/api/task-links", "/api/task-sync/status", "/api/ledger/export", "/api/orders?view=board", "/api/settings"]) {
+        const got = await via(path, { cookie, more });
+        expect([path, got.status, got.text.includes("DEMO 老板的待办")]).toEqual([path, 403, false]);
+      }
+    }
+    expect((await via("/api/tasks")).status).toBe(401);
   });
 });

@@ -9,10 +9,14 @@
  * - 外面删了、不再分给我了：看板上收起，再出现时恢复。
  * - 看板里自己建的待办不往外发。
  *
+ * 恢复过旧备份的（数据库里的序号比设置文件里的小）：那份里「看板改了还没写出去」的早就过时了，
+ * 第一次同步整轮以外面为准，不往外写。换了电脑、设置文件没了也一样。
+ * 旧版导出的台账没有 task_externals：导入后按原文链接认回来，不重复拉。
+ *
  * 先读外面，再写看板（一个事务），最后写外面；每写成一条就记一条，断了下次接着做，不会重复。
  * 列待办那一步出错就整轮不动，免得把「读不到」当成「删掉了」。
  */
-import { and, count, eq, inArray, ne } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne } from "drizzle-orm";
 import { TASK_PROVIDER_LABEL, TASK_PROVIDERS, type TaskProvider, type TaskProviderStatus, type TaskSyncResult } from "../../../shared/contracts/taskSync.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, taskExternals, taskLinks, tasks } from "../../db/schema.ts";
@@ -22,7 +26,7 @@ import { isWriteFrozen } from "../writeFreeze.ts";
 import { feishuConnector } from "./feishu.ts";
 import { googleTasksConnector, hasGoogleTasksAccess } from "./googleTasks.ts";
 import { notionConnector } from "./notion.ts";
-import { noteSync, readTaskSync } from "./store.ts";
+import { noteSync, readTaskSync, updateTaskSync } from "./store.ts";
 import { fromBoardDue, TaskSyncError, toBoardDue, type RemoteTask, type TaskConnector } from "./types.ts";
 
 /** 一家最多管这么多条没完成的；一轮最多单独查、写这么多条。 */
@@ -69,11 +73,27 @@ export function syncTasks(db: AppDb, provider: TaskProvider): Promise<TaskSyncRe
 async function run(db: AppDb, provider: TaskProvider): Promise<TaskSyncResult> {
   const result: TaskSyncResult = { ok: false, added: 0, pulled: 0, pushed: 0, pending: 0 };
   const label = TASK_PROVIDER_LABEL[provider];
+  let mark = 0;
+  let changed = false;
+  /** 有变动才记，没变动不写库。先写库再写文件：断在中间时库里的大，不会被当成恢复过。 */
+  const saveMark = async () => {
+    if (!changed) return;
+    changed = false;
+    mark++;
+    await db.update(taskExternals).set({ mark }).where(eq(taskExternals.provider, provider));
+    updateTaskSync((f) => {
+      f[provider].mark = mark;
+    });
+  };
   try {
     const c = connectorOf(provider);
     const { tasks: open, more } = await c.listOpen(MAX_OPEN);
     const pairs = await readPairs(db, provider);
     const seen = new Map(open.map((t) => [t.id, t]));
+    const inDb = Math.max(0, ...pairs.map((p) => p.link.mark));
+    const inFile = readTaskSync()[provider].mark;
+    const restored = pairs.length > 0 && (inFile === null || inDb < inFile);
+    mark = Math.max(inDb, inFile ?? 0);
 
     // 上次还没完成、这次不在「没完成」里的：单独看一眼，是完成了还是没了
     const lost = new Set<string>();
@@ -91,13 +111,15 @@ async function run(db: AppDb, provider: TaskProvider): Promise<TaskSyncResult> {
       else lost.add(link.externalId);
     }
 
-    const changed = await applyToBoard(db, provider, pairs, seen, lost);
-    result.added = changed.added;
-    result.pulled = changed.pulled;
+    const applied = await applyToBoard(db, provider, pairs, seen, lost, restored);
+    result.added = applied.added;
+    result.pulled = applied.pulled;
+    // 恢复过、又没看完的：先不记，下次还按恢复过的来
+    changed = restored ? result.pending === 0 : applied.any;
 
     // 再写外面：重新读一遍，这中间看板上可能又改了
     let problem: string | null = null;
-    for (const pair of await readPairs(db, provider)) {
+    for (const pair of restored ? [] : await readPairs(db, provider)) {
       const { task, link } = pair;
       const change = boardChange(pair);
       if (link.gone || !seen.has(link.externalId) || (!change.done && !change.due)) continue;
@@ -106,7 +128,10 @@ async function run(db: AppDb, provider: TaskProvider): Promise<TaskSyncResult> {
         continue;
       }
       calls++;
-      const save = (set: Partial<Link>) => db.update(taskExternals).set(set).where(eq(taskExternals.taskId, task.id));
+      const save = (set: Partial<Link>) => {
+        changed = true;
+        return db.update(taskExternals).set(set).where(eq(taskExternals.taskId, task.id));
+      };
       try {
         if (change.done) {
           await c.setDone({ id: link.externalId, container: link.container }, doneOnBoard(task));
@@ -125,12 +150,13 @@ async function run(db: AppDb, provider: TaskProvider): Promise<TaskSyncResult> {
       }
     }
 
+    await saveMark();
     if (result.added || result.pulled || result.pushed) {
       await db.insert(auditLogs).values({
         actor: "system",
         action: "task.sync",
         objectType: "task",
-        summary: `待办对接 · ${label}：新增 ${result.added}，更新 ${result.pulled}，写回 ${result.pushed}`,
+        summary: `待办对接 · ${label}：新增 ${result.added}，更新 ${result.pulled}，写回 ${result.pushed}${restored ? "（恢复过备份，这次以外面为准）" : ""}`,
         diff: { provider, ...result },
       });
     }
@@ -142,12 +168,13 @@ async function run(db: AppDb, provider: TaskProvider): Promise<TaskSyncResult> {
     if (!(err instanceof TaskSyncError)) console.error(`[待办对接] ${label}同步出错`, err);
     result.message = err instanceof TaskSyncError ? err.message : `${label}同步出错，详情在日志里`;
     noteSync(provider, result.message);
+    await saveMark().catch((e) => console.error(`[待办对接] ${label}的同步序号没记上`, e));
   }
   return result;
 }
 
 /** 按外面的样子改看板。只改真的变了的，没变化就不写库。 */
-async function applyToBoard(db: AppDb, provider: TaskProvider, pairs: Pair[], seen: Map<string, RemoteTask>, lost: Set<string>) {
+async function applyToBoard(db: AppDb, provider: TaskProvider, pairs: Pair[], seen: Map<string, RemoteTask>, lost: Set<string>, restored: boolean) {
   const known = new Map(pairs.map((p) => [p.link.externalId, p]));
   const fresh = [...seen.values()].filter((t) => !known.has(t.id) && !t.done);
   const updates: { pair: Pair; task: Partial<Task>; link: Partial<Link> }[] = [];
@@ -161,16 +188,18 @@ async function applyToBoard(db: AppDb, provider: TaskProvider, pairs: Pair[], se
       l.gone = true;
       if (task.status === "open") Object.assign(t, { status: "ignored", completedAt: new Date() });
     } else {
+      // 恢复过旧备份：看板上没写出去的改动不算数
+      const stale = restored ? boardChange(pair) : { done: false, due: false };
       if (link.gone) {
         l.gone = false;
         if (task.status === "ignored" && !remote.done) Object.assign(t, { status: "open", completedAt: null });
       }
-      if (remote.done !== link.done) {
+      if (remote.done !== link.done || stale.done) {
         l.done = remote.done;
         if (remote.done && task.status === "open") Object.assign(t, { status: "done", completedAt: new Date() });
         if (!remote.done && task.status === "done") Object.assign(t, { status: "open", completedAt: null });
       }
-      if (remote.due !== link.remoteDue) {
+      if (remote.due !== link.remoteDue || stale.due) {
         l.remoteDue = remote.due;
         l.boardDueAt = toBoardDue(remote.due);
         if (!sameTime(task.dueAt, l.boardDueAt)) t.dueAt = l.boardDueAt;
@@ -179,8 +208,10 @@ async function applyToBoard(db: AppDb, provider: TaskProvider, pairs: Pair[], se
     }
     if (Object.keys(t).length || Object.keys(l).length) updates.push({ pair, task: t, link: l });
   }
-  if (!fresh.length && !updates.length) return { added: 0, pulled: 0 };
+  if (!fresh.length && !updates.length) return { added: 0, pulled: 0, any: false };
 
+  const orphans = fresh.length ? await orphansByUrl(db, provider) : new Map<string, Task>();
+  let adopted = 0;
   await db.transaction(async (tx) => {
     for (const { pair, task, link } of updates) {
       if (Object.keys(task).length) await tx.update(tasks).set(task).where(eq(tasks.id, pair.task.id));
@@ -188,12 +219,33 @@ async function applyToBoard(db: AppDb, provider: TaskProvider, pairs: Pair[], se
     }
     for (const r of fresh) {
       const dueAt = toBoardDue(r.due);
+      const old = r.url ? orphans.get(r.url) : undefined;
+      if (old) {
+        orphans.delete(r.url!);
+        adopted++;
+        // 看板上点过「忽略」的照旧收着
+        const open = old.status === "ignored" ? {} : { status: "open" as const, completedAt: null };
+        await tx.update(tasks).set({ title: r.title, dueAt, ...open }).where(eq(tasks.id, old.id));
+        await tx.insert(taskExternals).values({ taskId: old.id, provider, externalId: r.id, container: r.container, remoteDue: r.due, boardDueAt: dueAt });
+        continue;
+      }
       const [row] = await tx.insert(tasks).values({ type: "manual", title: r.title, dueAt, source: provider, kind: "work" }).returning({ id: tasks.id });
       await tx.insert(taskExternals).values({ taskId: row!.id, provider, externalId: r.id, container: r.container, remoteDue: r.due, boardDueAt: dueAt });
       if (r.url) await tx.insert(taskLinks).values({ taskId: row!.id, url: r.url, title: `在${TASK_PROVIDER_LABEL[provider]}里打开` });
     }
   });
-  return { added: fresh.length, pulled: updates.filter((u) => Object.keys(u.task).length).length };
+  return { added: fresh.length - adopted, pulled: updates.filter((u) => Object.keys(u.task).length).length + adopted, any: true };
+}
+
+/** 这一家拉来的、但对应关系丢了的待办，按原文链接找。 */
+async function orphansByUrl(db: AppDb, provider: TaskProvider): Promise<Map<string, Task>> {
+  const rows = await db
+    .select({ task: tasks, url: taskLinks.url })
+    .from(tasks)
+    .innerJoin(taskLinks, eq(taskLinks.taskId, tasks.id))
+    .leftJoin(taskExternals, eq(taskExternals.taskId, tasks.id))
+    .where(and(eq(tasks.source, provider), isNull(taskExternals.taskId)));
+  return new Map(rows.map((r) => [r.url, r.task]));
 }
 
 /** 断开后把拉来的待办移走（外面的不动）。返回移走几条。 */

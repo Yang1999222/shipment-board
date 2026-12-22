@@ -14,7 +14,7 @@ import { COST_KEYS, PROFIT_KEYS, type BoardToday, type SalesPage, type StockPage
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import {
-  aiSummaries, boardMembers, consolidationPackages, consolidations, costEntries, mediaImages, orderItems, orderPackages, orders, packages, salesChannels, stockMoves, stockSettings, stockUnits,
+  aiSummaries, boardMembers, consolidationPackages, consolidations, costEntries, mediaImages, orderItems, orderPackages, orders, packages, salesChannels, stockMoves, stockSettings, stockUnits, taskExternals, taskLinks, tasks,
 } from "../../server/db/schema.ts";
 import { cachedRead, RawJson } from "../../server/http/readCache.ts";
 import { sendJsonText, sendPrepared, send } from "../../server/http/respond.ts";
@@ -28,6 +28,7 @@ type Req = { path: string; body?: unknown; /** 应该返回的状态，默认 20
 type World = Awaited<ReturnType<typeof seed>>;
 
 const ID = "00000000-0000-4000-8000-000000000000";
+const EXTERNAL = "DEMOOUTSIDE";
 /** 「PATCH /api/sales/:id」：带编号的地方写成 :id */
 const nameOf = (r: Route) =>
   `${r.method} ${typeof r.pattern === "string" ? r.pattern : r.pattern.source.replace(/^\^|\$$/g, "").replace(/\\\//g, "/").replace(/\([^)]*\)/g, ":id")}`;
@@ -172,6 +173,13 @@ async function seed(db: AppDb) {
   await staff("GET", "/api/stock");
   await sell(await unit("6241.07")); // 还没发货，留在「待发货」里
 
+  // 从飞书、Notion、Google 拉来的待办：标题、原文链接、外面的编号都带 EXTERNAL
+  for (const provider of ["feishu", "notion", "google_tasks"]) {
+    const [t] = await db.insert(tasks).values({ type: "manual", title: `${EXTERNAL} ${provider}`, source: provider, kind: "work", dueAt: new Date() }).returning();
+    await db.insert(taskExternals).values({ taskId: t!.id, provider, externalId: `${EXTERNAL}-${provider}` });
+    await db.insert(taskLinks).values({ taskId: t!.id, url: `https://example.com/${EXTERNAL}`, title: EXTERNAL });
+  }
+
   await db.insert(aiSummaries).values({ kind: "daily", period: "2026-12-22", content: `占用资金 ${NOTE_AMOUNTS[2]} 元，本月利润 5120.66 元。` });
   const image = { orderId: jp.orderId, mimeType: "image/png", byteSize: 8, data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) };
   const [product, shot] = await db.insert(mediaImages).values([{ ...image, kind: "product", isMain: true }, { ...image, kind: "order_shot" }]).returning();
@@ -291,6 +299,16 @@ describe("帮手：没标 helper 的接口一律 403", () => {
     }
   });
 
+  it("外部待办：老板在待办、链接、导出里看得到，帮手一处都拿不到", async () => {
+    for (const path of ["/api/tasks", "/api/tasks?includeClosed=1", "/api/task-links", "/api/ledger/export"]) {
+      expect((await call(db, "GET", path)).text, path).toContain(EXTERNAL);
+      const got = await asHelper("GET", path);
+      expect([path, got.status, got.text.includes(EXTERNAL)]).toEqual([path, 403, false]);
+    }
+    for (const path of ["/api/task-sync/status", "/api/google/status"]) expect((await asHelper("GET", path)).status, path).toBe(403);
+    expect((await asHelper("POST", "/api/ai/chat", { question: "有什么待办？" })).status).toBe(403);
+  });
+
   it("同一路径有几条时逐条判断：前面没标的就停，不会漏到后面标了的；标了的没回应，也不会漏到没标的", async () => {
     const seen: string[] = [];
     const route = (id: string, extra: Partial<Route>, answers = true): Route => ({ method: "GET", pattern: "/api/x", handle: async ({ res }) => { seen.push(id); if (answers) send(res, 200, { ok: true }); }, ...extra });
@@ -325,6 +343,7 @@ describe("帮手：标了 helper 的接口，响应里没有成本和利润", ()
         const got = await asHelper(r.method, req.path, req.body);
         expect(got.status, `${label} 返回 ${got.text.slice(0, 200)}；地址要带参数才能用的话，请在 CASES 里登记`).toBe(req.status ?? 200);
         if (String(got.headers["content-type"]).startsWith("image/")) continue; // 图片内容看不出金额，种类在下面单独测
+        expect(got.text, `${label} 露出了外部待办`).not.toContain(EXTERNAL);
         const leaks = findLeaks(got.json ?? got.text, await secretAmounts(w));
         expect(leaks, `${label} 露出了成本或利润`).toEqual([]);
       }

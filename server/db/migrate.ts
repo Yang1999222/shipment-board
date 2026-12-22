@@ -562,6 +562,14 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: "0031_task_externals_mark",
+    description: "待办对接：记同步序号，恢复旧备份后不把旧状态写到外面",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE task_externals ADD COLUMN IF NOT EXISTS mark integer NOT NULL DEFAULT 0`);
+    },
+  },
+  {
     id: "0040_brands",
     description: "品牌识别：品牌的来源、「这不是品牌」，手动定过的商品品牌（v3.1）",
     transactional: true,

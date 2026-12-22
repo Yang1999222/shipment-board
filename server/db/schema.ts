@@ -350,6 +350,8 @@ export const taskExternals = pgTable(
     boardDueAt: timestamp("board_due_at", { withTimezone: true }),
     /** 外面删了、或不再分给我了：看板上收起，再出现时恢复 */
     gone: boolean("gone").notNull().default(false),
+    /** 第几次有变动的同步；比 task-sync.json 里记的小 = 数据库恢复过旧备份 */
+    mark: integer("mark").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("task_externals_provider_uidx").on(t.provider, t.externalId)],

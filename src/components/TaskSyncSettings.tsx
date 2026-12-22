@@ -20,6 +20,8 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
   const [token, setToken] = useState("");
   const [database, setDatabase] = useState("");
 
+  // 正在同步时两秒看一次，免得「正在同步」停在那里半分钟
+  const syncing = Boolean(status?.providers.some((p) => p.syncing));
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -28,13 +30,13 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
         if (r.status) setStatus(r.status);
         setLoadError(r.ok ? "" : r.message || "读取失败");
       });
-    void load();
-    const t = setInterval(load, 30_000);
+    if (!syncing) void load();
+    const t = setInterval(load, syncing ? 2_000 : 30_000);
     return () => {
       live = false;
       clearInterval(t);
     };
-  }, []);
+  }, [syncing]);
 
   if (!status) return <p className="field-hint">{loadError || "加载中…"}</p>;
 
@@ -52,6 +54,8 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
       setBusy(null);
     }
   }
+
+  const startGoogle = () => setTaskSyncEnabled("google_tasks", true).then((e) => (e.ok ? syncTasksNow("google_tasks") : e));
 
   async function authorize(provider: "feishu" | "google_tasks") {
     // 在点击里先开窗口，不然浏览器会拦
@@ -73,7 +77,7 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
           await new Promise((res) => setTimeout(res, 2_000));
           const s = await fetchTaskSync();
           if (!s.status?.providers.find((p) => p.provider === provider)?.connected) continue;
-          return provider === "google_tasks" ? setTaskSyncEnabled(provider, true).then((e) => (e.ok ? syncTasksNow(provider) : e)) : s;
+          return provider === "google_tasks" ? startGoogle() : s;
         }
         return { ok: false, message: `还没收到${label}的授权，可以重新点一次。` };
       },
@@ -170,7 +174,14 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
       </>
     ),
     google_tasks: (p) =>
-      p.configured ? (
+      p.connected ? (
+        <>
+          <p className="field-hint">这个 Google 账号已经同意过待办权限，不用再授权。</p>
+          <button type="button" className="btn-primary btn-sm" disabled={busy !== null} onClick={() => void act("google_tasks", startGoogle, () => "已打开，待办会出现在待办清单里。")}>
+            开始同步
+          </button>
+        </>
+      ) : p.configured ? (
         <>
           <p className="field-hint">和 Google 日历用同一个 Google 应用。先在 Google Cloud 控制台「API 和服务 → 库」启用 Google Tasks API，再点下面，多同意一项待办权限。</p>
           {needLocal}
@@ -188,7 +199,8 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
       <p>没完成的待办会拉进看板的「工作」待办。在看板或那边勾完成、改截止，两边会同步；看板里自己建的待办不往外发。</p>
       {status.providers.map((p) => {
         const label = TASK_PROVIDER_LABEL[p.provider];
-        const on = p.connected && (p.enabled || p.provider !== "google_tasks");
+        // Google 账号和日历共用：连上了账号、还没打开待办同步的，不算连接；暂停的（同步过）照样显示
+        const on = p.connected && (p.enabled || p.provider !== "google_tasks" || p.lastSyncAt !== null);
         return (
           <section key={p.provider} className="tsync-item" aria-label={label}>
             <h4>
