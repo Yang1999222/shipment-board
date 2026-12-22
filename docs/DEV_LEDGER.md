@@ -38,7 +38,8 @@
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
 | 项目搬到 shipment-board（同步到 v2.67.0） | 维护 | 2026-12-22 | 用户 2026-12-22 决定：以后在 shipment-board 开发和发版，旧仓库 shipment-status 改成私有、只留存档。PR #5 · 合并 `84fc7b8` · 标签 `v2.67.0` · Release；`v3` 接在后面（`118dae1`）。Linux 全量 1341 条、Windows 专项 47 条 + 发布冒烟通过；本机文件夹的 `origin` 已换过来，检查更新正常 |
-| 主界面同步栏可以按日期拉邮件（v3.0.0-alpha.4） | v3 P1 | 2026-12-22 | CHANGELOG #142 · 分支 `feature/v3-home-mail-pull` → `v3`。Linux 全量 1366 条通过；没有用真实邮箱拉过 |
+| 性能测试、查件先后修正、升级演练、方案复审（v3.0.0-alpha.5） | v3 P1 | 2026-12-22 | CHANGELOG #143 · 分支 `feature/v3-perf-release` → `v3`。LEDGER_VERIFY |
+| 主界面同步栏可以按日期拉邮件（v3.0.0-alpha.4） | v3 P1 | 2026-12-22 | CHANGELOG #142 · PR #7 · 合并 `420f306` · 分支 `feature/v3-home-mail-pull` → `v3`。Linux 全量 1366 条通过；没有用真实邮箱拉过 |
 | 每个包裹标直邮 / 转运（v3.0.0-alpha.3） | v3 P1 | 2026-12-22 | CHANGELOG #141 · PR #6 · 合并 `a907136` · 分支 `feature/v3-package-route` → `v3`。Linux 全量 1361 条通过；Windows 专项 48 条 + 发布冒烟通过 |
 | 亚马逊四站识别、界面风格规范、预发布号比较修正（v3.0.0-alpha.2） | v3 P1 | 2026-12-22 | CHANGELOG #140 · 旧仓库 PR #113 · 合并 `cbd08ad` · 分支 `feature/v3-amazon-sites` → `v3`。Linux 全量 1352 条通过；Windows 专项 48 条 + 发布冒烟通过 |
 | 首页「最近更新」显示商品主图（v2.67.0） | 功能 | 2026-12-18 | CHANGELOG #138 · PR #111 · 合并 `092978e` · 标签 `v2.67.0` |
