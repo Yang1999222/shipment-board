@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
-rem 升级 / 回退会用 git 替换甚至删除这个文件本身，而 cmd 运行中会回头重新读它。
-rem 所以先把自己复制到临时文件夹，从副本接着运行（不用 call：原文件就此不再被读取）。
+rem git replaces or deletes this file while it runs, so run from a copy in TEMP (no "call": never come back here).
+rem Keep everything above :run ASCII: with code page 65001 "goto" can land in the middle of a Chinese line.
 if /i "%~nx0"=="board-rollback-run.bat" goto run
 cd /d "%~dp0"
 copy /y "%~f0" "%TEMP%\board-rollback-run.bat" >nul
