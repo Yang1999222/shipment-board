@@ -14,6 +14,9 @@ import { loadEnv } from "./loadEnv.ts";
 import { applyStorageLocation } from "./storageLocation.ts";
 import { dropPageMailSettings } from "./services/appSettings.ts";
 import { startLogFile } from "./logFile.ts";
+// 输出的窗口或管道没了（EPIPE）：看板照常运行，日志文件照写。
+// 不接住的话会当成崩溃，打印它又出错，来回循环，占满一个核、几十秒写满当天的日志。
+for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
 loadEnv();
 // 数据存放位置 (设置页): finish a pending move and point paths at the data
 // home before anything opens the database. Paths are read lazily elsewhere.
