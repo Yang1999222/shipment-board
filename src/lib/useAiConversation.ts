@@ -112,6 +112,8 @@ export function useAiConversation({ onNotify }: { onNotify?: (text: string, tone
             durationMs: r.durationMs,
             sources: r.sources,
             breakdown: r.breakdown,
+            ...(r.tables?.length ? { tables: r.tables } : {}),
+            ...(r.cites?.length ? { cites: r.cites } : {}),
             logId: r.logId,
             feedback: null,
           },
@@ -241,6 +243,7 @@ export function useAiConversation({ onNotify }: { onNotify?: (text: string, tone
   const setModel = useCallback((model: string | null) => update(ensureId(), (s) => ({ ...s, model })), [ensureId, update]);
 
   return {
+    notify: onNotify,
     sessions,
     session,
     busy,

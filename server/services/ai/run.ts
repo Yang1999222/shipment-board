@@ -36,6 +36,8 @@ export type RunAiInput = {
   model?: string;
   /** 不给 = 按功能设置的备用模型；null = 不换 */
   fallback?: string | null;
+  /** 不是人点的（定时小结）写 "system"；不给就是当前登录的人 */
+  actor?: string;
   req: AiRequest;
 };
 
@@ -154,7 +156,7 @@ export async function runAi(db: AppDb, input: RunAiInput): Promise<RunAiOk | Run
     summary: input.summary.slice(0, 300),
     objectRef: input.objectRef ?? null,
     objectLabel: input.objectLabel ?? null,
-    actor: currentActor(),
+    actor: input.actor ?? currentActor(),
   };
 
   const attempt = async (ref: string) => {

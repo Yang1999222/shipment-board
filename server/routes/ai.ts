@@ -42,6 +42,7 @@ import {
   withCompatRow,
   cleanModels,
   cleanPrivacy,
+  cleanSummary,
   providersPublic,
   readAiSettings,
   routeFor,
@@ -126,6 +127,7 @@ export async function aiSettingsPayload(db: AppDb) {
       };
     }),
     privacy: s.privacy,
+    summary: s.summary,
     budget: {
       ...budget,
       byProvider: budget.byProvider.map((r) => ({ ...r, name: providerName(r.provider, s), free: r.provider === "ollama" })),
@@ -245,7 +247,7 @@ export const aiRoutes: Route[] = [
     handle: async ({ res, db }) => send(res, 200, await aiSettingsPayload(db)),
   },
   {
-    // { routes?: { feature: { model, fallback } }, privacy?: {...}, budget?: { monthlyCny } }
+    // { routes?: { feature: { model, fallback } }, privacy?: {...}, budget?: { monthlyCny }, summary?: { daily, weekly } }
     method: "PUT",
     pattern: "/api/ai/settings",
     handle: async ({ req, res, db }) => {
@@ -275,6 +277,7 @@ export const aiRoutes: Route[] = [
           }
         }
         if (body.privacy !== undefined) next.privacy = cleanPrivacy(body.privacy, cur.privacy);
+        if (body.summary !== undefined) next.summary = cleanSummary(body.summary, cur.summary);
         if (monthly !== null) next.budget = { ...cur.budget, monthlyCny: monthly };
         return next;
       });
@@ -282,6 +285,7 @@ export const aiRoutes: Route[] = [
         routes: routes ? Object.keys(routes) : [],
         privacy: body.privacy !== undefined,
         budget: monthly,
+        summary: body.summary !== undefined,
       });
       send(res, 200, await aiSettingsPayload(db));
     },

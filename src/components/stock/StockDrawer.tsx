@@ -5,6 +5,7 @@ import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
 import { checkUnits, fetchUnit, receivePackages, restoreUnits, unitKey, unlistUnits } from "../../lib/stockApi.ts";
 import { BrandPicker } from "../BrandPicker.tsx";
+import { MarketPricePanel } from "../MarketPricePanel.tsx";
 import type { TradeActions } from "./useTrade.tsx";
 import { DateTag, Drawer, Profit, StatusChip, Thumb, yuan } from "./parts.tsx";
 
@@ -68,6 +69,8 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
           {u.cost?.total == null ? <button type="button" className="btn-secondary btn-sm trade-left" onClick={() => trade.open({ kind: "cost", units: [u] })}>补填采购金额</button> : null}
         </section>
       ) : null}
+
+      {trade.full ? <MarketPricePanel title={u.name} sku={u.sku} /> : null}
 
       {q.data?.sales.length ? (
         <section className="od-section">

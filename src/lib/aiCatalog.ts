@@ -52,7 +52,7 @@ export const CLAUDE_MODELS: ClaudeModel[] = [
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", short: "Haiku 5.5", inUsd: 0.1, outUsd: 0.5 },
 ];
 
-export type AiFeatureId = "explain" | "chat" | "translate" | "classify" | "intake";
+export type AiFeatureId = "explain" | "chat" | "translate" | "classify" | "intake" | "summary";
 
 export const AI_FEATURES: {
   id: AiFeatureId;
@@ -69,6 +69,8 @@ export const AI_FEATURES: {
   { id: "translate", label: "外文轨迹翻译", needsTools: false, sensitive: false, prefer: ["anthropic:claude-haiku-5-5", "deepseek:deepseek-v4-flash", "gemini:gemini-3.5-flash-lite"] },
   { id: "classify", label: "货物分类建议", needsTools: false, sensitive: false, prefer: ["anthropic:claude-haiku-5-5", "deepseek:deepseek-v4-flash", "gemini:gemini-3.5-flash-lite"] },
   { id: "intake", label: "含地址的识别录入", needsTools: false, sensitive: true, prefer: ["ollama:*"] },
+  // 数字由代码算好、写完还要核对，便宜的模型就够
+  { id: "summary", label: "每日 / 每周小结", needsTools: false, sensitive: false, prefer: ["anthropic:claude-haiku-5-5", "deepseek:deepseek-v4-flash", "gemini:gemini-3.5-flash-lite"] },
 ];
 
 /** DeepSeek：官方 OpenAI 格式接口地址和现行模型（v4；旧名 deepseek-chat / deepseek-reasoner 已停用）。价格由你按官网填。 */
@@ -109,7 +111,7 @@ export const AI_SOURCE_LABEL: Record<AiSource, string> = {
   settings: "设置 · 测试连接",
   drawer: "对话抽屉",
   detail: "运单详情 · AI 解读",
-  brief: "每日简报",
+  brief: "每日 / 每周小结",
   intake: "录入与运维",
   translate: "翻译",
   analysis: "AI 分析",

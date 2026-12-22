@@ -13,7 +13,9 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { peekRateLimit, recordRateLimitHit } from "./rateLimit.ts";
+import { forwardedFor, forwardedHttps, isForwarded, isPrivateAddress, noteRemoteVisit } from "./forwarded.ts";
+import { checkRateLimit, peekRateLimit, recordRateLimitHit, type RateLimitResult } from "./rateLimit.ts";
+import { hostnameOf } from "./requestGuard.ts";
 import { hasValidSession } from "./sessionCookie.ts";
 
 /**
@@ -32,9 +34,41 @@ export function configuredBoardToken(): string {
   return String(process.env.BOARD_API_TOKEN || "").trim();
 }
 
-/** Caller's address as a rate-limit key (IPv4-mapped IPv6 shown as plain IPv4). */
+/**
+ * Caller's address as a rate-limit key (IPv4-mapped IPv6 shown as plain IPv4).
+ * Behind a proxy on this computer: the visitor's address, so one stranger
+ * guessing does not lock everyone out.
+ */
 export function remoteKey(req: IncomingMessage): string {
-  return String(req.socket.remoteAddress || "?").replace(/^::ffff:/, "");
+  const direct = String(req.socket.remoteAddress || "?").replace(/^::ffff:/, "");
+  return (viaLocalProxy(req) && forwardedFor(req)) || direct;
+}
+
+/** A proxy on this computer (or the container host) passed this request on. */
+export function viaLocalProxy(req: IncomingMessage): boolean {
+  return isForwarded(req) && (isLoopbackRemote(req) || (trustContainerNetwork() && isPrivateNetworkRemote(req)));
+}
+
+/**
+ * Tries of one password count per address; those through a proxy also count
+ * together (60 a minute), because a visitor may be able to forge the address.
+ */
+function guessBuckets(kind: "login" | "board_token" | "webhook_token", req: IncomingMessage): [string, string][] {
+  const own: [string, string] = [kind, remoteKey(req)];
+  return viaLocalProxy(req) ? [own, ["proxied_guess", kind]] : [own];
+}
+const firstRefusal = (results: RateLimitResult[]): RateLimitResult => results.find((r) => !r.ok) ?? { ok: true };
+export const checkGuess = (kind: "login" | "board_token" | "webhook_token", req: IncomingMessage) => firstRefusal(guessBuckets(kind, req).map(([k, key]) => checkRateLimit(k, key)));
+export const peekGuess = (kind: "login" | "board_token" | "webhook_token", req: IncomingMessage) => firstRefusal(guessBuckets(kind, req).map(([k, key]) => peekRateLimit(k, key)));
+export const recordGuess = (kind: "login" | "board_token" | "webhook_token", req: IncomingMessage) => guessBuckets(kind, req).forEach(([k, key]) => recordRateLimitHit(k, key));
+
+/** Passed on from the public internet over plain http: passwords and orders would travel in the clear. */
+export function insecureRemote(req: IncomingMessage): AuthDecision | null {
+  if (!viaLocalProxy(req)) return null;
+  noteRemoteVisit(req);
+  const from = forwardedFor(req);
+  if (forwardedHttps(req) !== false || (from && isPrivateAddress(from))) return null;
+  return { ok: false, status: 403, code: "https_required", message: "从外网打开看板要用 https:// 开头的地址，这次是 http://，已拒绝" };
 }
 
 export function isLoopbackRemote(req: IncomingMessage): boolean {
@@ -127,9 +161,11 @@ export function extractBoardToken(req: IncomingMessage): string {
   return "";
 }
 
+const LOCAL_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 export type AuthDecision =
   | { ok: true }
-  | { ok: false; status: number; code: "login_required" | "local_only" | "rate_limited"; message: string; retryAfterSec?: number };
+  | { ok: false; status: number; code: "login_required" | "local_only" | "rate_limited" | "https_required"; message: string; retryAfterSec?: number };
 
 /**
  * Protect data-plane /api routes. The static UI (G5 SERVE_DIST) stays loadable
@@ -148,9 +184,12 @@ export function authorizeBoardRequest(
   // Health stays public for probes; 登录 has to answer before a login.
   if (path === "/api/health" || path === "/api/session") return { ok: true };
 
-  // Google 授权跳回本机（v2.7.0）：浏览器可能没带看板的登录 cookie（127.0.0.1 和
+  const insecure = insecureRemote(req);
+  if (insecure) return insecure;
+
+  // Google、飞书授权跳回本机（v2.7.0）：浏览器可能没带看板的登录 cookie（127.0.0.1 和
   // localhost 算不同站点）；靠一次性 state 校验，只能完成由看板发起的那一次连接。
-  if (path === "/api/google/callback") return { ok: true };
+  if (path === "/api/google/callback" || path === "/api/task-sync/feishu/callback") return { ok: true };
 
   // Track webhook uses its own token check downstream.
   if (path === "/api/track/webhook") return { ok: true };
@@ -164,7 +203,7 @@ export function authorizeBoardRequest(
       // （「board_token」额度，和页面登录分开算）。超了以后连对的也先不答，免得还能一直试；
       // 只有猜错的才算一次。
       const key = remoteKey(req);
-      const locked = peekRateLimit("board_token", key);
+      const locked = peekGuess("board_token", req);
       if (!locked.ok) {
         return {
           ok: false,
@@ -175,7 +214,7 @@ export function authorizeBoardRequest(
         };
       }
       if (tokensMatch(got, expected)) return { ok: true };
-      recordRateLimitHit("board_token", key);
+      recordGuess("board_token", req);
       console.warn(`[访问] 来自 ${key} 的请求带了错误的访问密码（X-Board-Token / Bearer）`);
     }
     return {
@@ -192,7 +231,10 @@ export function authorizeBoardRequest(
     (trustedCidrs.length > 0
       ? isTrustedCidrRemote(req, trustedCidrs)
       : isPrivateNetworkRemote(req));
-  if (!isLoopbackRemote(req) && !containerTrusted) {
+  // Behind a proxy or tunnel, "from this computer" proves nothing. One that adds
+  // no headers still shows the outside name or address in Host.
+  const outsideName = isLoopbackRemote(req) && Boolean(req.headers.host) && !LOCAL_NAMES.has(hostnameOf(req.headers.host!));
+  if (isForwarded(req) || outsideName || (!isLoopbackRemote(req) && !containerTrusted)) {
     return {
       ok: false,
       status: 403,

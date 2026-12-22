@@ -5,6 +5,7 @@
  */
 import { boardFetch } from "./boardFetch.ts";
 import type { AnalysisData } from "./aiAnalysis.ts";
+import type { AiCite, ResultTable } from "../../shared/contracts/aiStock.ts";
 
 export type ChatRef = {
   packageId: string;
@@ -44,6 +45,9 @@ export type ChatReply = {
   logId: string | null;
   /** v2.60.0 分析页：统计结果（画表格和柱状图）；抽屉里是 null */
   analysis?: AnalysisData | null;
+  /** v3 P5 查进销存的表格，和「卖出 1」「件 2」各是哪一笔 */
+  tables?: ResultTable[];
+  cites?: AiCite[];
 };
 
 export type ActionState = { status: "pending" | "created" | "cancelled" | "undone"; logId?: string; error?: string };
@@ -66,6 +70,8 @@ export type ChatMessage =
       durationMs?: number;
       sources?: string[];
       breakdown?: Breakdown;
+      tables?: ResultTable[];
+      cites?: AiCite[];
       logId?: string | null;
       feedback?: "up" | "down" | null;
     };
@@ -184,6 +190,23 @@ export function parseInline(s: string): Inline[] {
   return out;
 }
 
+/** 把正文里的「卖出 1」「件 2」换成链接的位置。「卖出 3 笔」「2 件 5 天」这种是数量，不算。 */
+export function splitCites(text: string, cites: readonly AiCite[]): (string | AiCite)[] {
+  if (!cites.length) return [text];
+  const of = new Map(cites.map((c) => [c.label, c]));
+  const out: (string | AiCite)[] = [];
+  let last = 0;
+  for (const m of text.matchAll(/(?<!\d\s*)(卖出|件)\s*(\d+)(?![\d.]|\s*(?:笔|件|个|单|次|天|款|元|月|年))/g)) {
+    const hit = of.get(`${m[1]} ${m[2]}`);
+    if (!hit) continue;
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(hit);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 export function parseBlocks(text: string): Block[] {
   const blocks: Block[] = [];
   let para: string[] = [];
@@ -216,9 +239,9 @@ export function parseBlocks(text: string): Block[] {
   return blocks;
 }
 
-export const CHAT_SUGGESTIONS = ["哪些包裹超过 3 天没更新？", "清关中的包裹有哪些？", "这 3 天有哪些预计送达？", "还有哪些待办没做？"];
+export const CHAT_SUGGESTIONS = ["哪个品牌赚得最多？", "哪些货压太久了，怎么处理？", "哪些包裹超过 3 天没更新？", "清关中的包裹有哪些？", "这 3 天有哪些预计送达？", "还有哪些待办没做？"];
 /** v2.56.0 输入框上面的快捷提问（Stitch：本月花了多少 / 停更超 48 小时 / …） */
-export const QUICK_PROMPTS = ["本月花了多少？", "哪些包裹停更超过 48 小时？", "还有哪些待办没做？"];
+export const QUICK_PROMPTS = ["哪个品牌赚得最多？", "本月花了多少？", "哪些包裹停更超过 48 小时？", "还有哪些待办没做？"];
 
 /** v2.56.0 「@ 引用运单」的候选：按单号 / 商品名过滤，最多 8 个 */
 export function pickShipments<T extends { trackingNo: string; label: string }>(list: T[], q: string, limit = 8): T[] {

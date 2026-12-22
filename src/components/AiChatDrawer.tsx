@@ -123,6 +123,8 @@ export function AiChatDrawer({
 
   /** Esc 先关弹层再关抽屉；Tab 在抽屉里转（有遮罩，焦点不跑到后面的页面） */
   const onDrawerKey = (e: ReactKeyboardEvent<HTMLElement>) => {
+    // 点出处打开的库存、卖出抽屉盖在上面时，按键归它
+    if ((e.target as HTMLElement).closest(".od-layer")) return;
     if (e.key === "Escape") {
       e.stopPropagation();
       if (panel) setPanel(null);

@@ -8,6 +8,7 @@
  */
 import { startUpdateChecker } from "./services/selfUpdate.ts";
 import { startCalendarSyncScheduler } from "./services/google/calendarSync.ts";
+import { startTaskSyncScheduler } from "./services/taskSync/sync.ts";
 import { createServer } from "node:http";
 import { loadEnv } from "./loadEnv.ts";
 import { applyStorageLocation } from "./storageLocation.ts";
@@ -58,6 +59,7 @@ import { noteRequest } from "./http/activity.ts";
 import { refreshIfStale } from "./services/fxRates.ts";
 import { backfillOrderRates } from "./services/bill.ts";
 import { startTrashPurger } from "./services/trash.ts";
+import { startSummaryScheduler } from "./services/ai/summary.ts";
 import { appVersion, buildInfo } from "./services/about.ts";
 import { applyPendingRestore } from "./services/snapshots.ts";
 import { guardBeforeMigrations, recordDataVersion, UpgradeBackupError } from "./services/upgradeGuard.ts";
@@ -243,9 +245,11 @@ async function main() {
   let dailyScheduler: { stop(): void } | null = null;
   let updateChecker: { stop(): void } | null = null;
   let googleCalendar: { stop(): void } | null = null;
+  let taskSync: { stop(): void } | null = null;
   let backupScheduler: { stop(): void } | null = null;
   let offsiteSync: { stop(): void } | null = null;
   let trashPurger: { stop(): void } | null = null;
+  let summaries: { stop(): void } | null = null;
 
   let shuttingDown = false;
   const shutdown = async (signal: string, code = 0) => {
@@ -256,9 +260,11 @@ async function main() {
     dailyScheduler?.stop();
     updateChecker?.stop();
     googleCalendar?.stop();
+    taskSync?.stop();
     backupScheduler?.stop();
     offsiteSync?.stop();
     trashPurger?.stop();
+    summaries?.stop();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
       // Force exit if hang
@@ -312,9 +318,13 @@ async function main() {
     dailyScheduler = startDailySyncScheduler(db);
     // 最近删除：满 30 天的永久清除（v2.31.0）。
     trashPurger = startTrashPurger(db);
+    // AI 每日 / 每周小结（v3 P5）：到点了、还没写的才写。
+    summaries = startSummaryScheduler(db);
     updateChecker = startUpdateChecker();
     // Google 日历同步（v2.7.0）：没连接时什么都不做。
     googleCalendar = startCalendarSyncScheduler(db);
+    // 待办对接（飞书、Notion、Google Tasks）：没连接时什么都不做。
+    taskSync = startTaskSyncScheduler(db);
     const client = getDbClient();
     if (client) backupScheduler = startBackupScheduler(client);
     offsiteSync = startOffsiteSync();

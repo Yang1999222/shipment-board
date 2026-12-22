@@ -8,11 +8,13 @@
  *
  * 和对话抽屉（Ctrl+J）共用会话：`lib/aiSessions.ts` + `lib/useAiConversation.ts`。
  * 只在你提问时调用 AI；只读查询直接答，写操作（创建待办）先出确认卡。
+ * v3 P5 顶上切换「对话 | 生意建议」：后者是小结、选品、压货、定价（AiStockAdvice），不用接 AI 也能看。
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AiMessageList, PickPanel, type ChatPick } from "../components/AiChatParts.tsx";
 import { AiStatusNotice, type AiNotice } from "../components/AiStatusNotice.tsx";
+import { AiStockAdvice } from "../components/AiStockAdvice.tsx";
 import { AI_SETTINGS_KEY, cny, fetchAiSettings } from "../lib/aiApi.ts";
 import { modelLabel } from "../lib/aiCatalog.ts";
 import { CHAT_SUGGESTIONS, CONTEXT_SUGGESTIONS, QUICK_PROMPTS, openAiChat } from "../lib/aiChat.ts";
@@ -39,6 +41,7 @@ export function AiAssistantPage({
   const settings = useQuery({ queryKey: AI_SETTINGS_KEY, queryFn: fetchAiSettings, staleTime: 30_000 });
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState("");
+  const [tab, setTab] = useState<"chat" | "advice">("chat");
   const [picking, setPicking] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -50,7 +53,7 @@ export function AiAssistantPage({
       const el = listRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     });
-  }, [count, s.id]);
+  }, [count, s.id, tab]);
 
   const groups = useMemo(() => groupChatSessions(c.sessions, q), [c.sessions, q]);
   const used = useMemo(() => sessionRefs(s), [s]);
@@ -89,7 +92,24 @@ export function AiAssistantPage({
   const budget = view?.budget;
   const pct = budget && budget.monthlyCny > 0 ? Math.min(100, Math.round((budget.costCny / budget.monthlyCny) * 100)) : null;
 
+  const tabs = (
+    <div className="wh-seg aib-tabs" role="group" aria-label="AI 助手看什么">
+      <button type="button" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}>对话</button>
+      <button type="button" aria-pressed={tab === "advice"} onClick={() => setTab("advice")}>生意建议</button>
+    </div>
+  );
+  if (tab === "advice") {
+    return (
+      <>
+        {tabs}
+        <AiStockAdvice notify={(text, tone) => onNotify?.(text, tone ?? "ok")} onOpenPackage={onOpenShipment} />
+      </>
+    );
+  }
+
   return (
+    <>
+    {tabs}
     <section className="aia aiw" aria-label="AI 助手">
       <aside className="aia-side" aria-label="会话列表">
         <button type="button" className="btn-primary aia-new" onClick={startNew} disabled={c.busy}>
@@ -200,7 +220,7 @@ export function AiAssistantPage({
         <div className="aia-thread aiw-thread" ref={listRef} aria-live="polite">
           {s.messages.length === 0 && !disabled && !c.pending ? (
             <div className="aia-empty">
-              <p>可以问包裹到哪了、哪些停更了、还有什么待办、今年花了多少。AI 会先用只读工具查看板里的数据再回答；要建待办会先请你确认。</p>
+              <p>可以问包裹到哪了、哪些停更了、今年花了多少，也可以问哪个品牌赚得最多、哪些货压太久、某件货该卖多少钱。AI 会先用只读工具查看板里的数据再回答；要建待办会先请你确认。</p>
               <div className="aia-suggest">
                 {(s.context ? CONTEXT_SUGGESTIONS : CHAT_SUGGESTIONS).map((x) => (
                   <button key={x} type="button" className="ai-chip" onClick={() => submit(x)}>
@@ -271,7 +291,7 @@ export function AiAssistantPage({
               </button>
             </div>
           </form>
-          <p className="aia-disclaimer">AI 只读你的物流数据，改动会先请你确认 · AI 可能出错，请以原始数据为准</p>
+          <p className="aia-disclaimer">AI 只读看板的数据，改动会先请你确认 · AI 可能出错，请以原始数据为准</p>
         </div>
       </div>
 
@@ -343,6 +363,7 @@ export function AiAssistantPage({
         )}
       </aside>
     </section>
+    </>
   );
 }
 
