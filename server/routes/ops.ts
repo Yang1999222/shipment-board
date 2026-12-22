@@ -61,6 +61,7 @@ export const opsRoutes: Route[] = [
   {
     method: "GET",
     pattern: "/api/health",
+    helper: true,
     handle: async ({ res, db }) => {
       // Anonymous probe: ok + authRequired only (T14 / §9.1). Freeze lives on ops.
       send(res, 200, await getMinimalHealth(db));
