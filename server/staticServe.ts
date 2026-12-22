@@ -5,6 +5,7 @@ import {
   createReadStream,
   existsSync,
   readFileSync,
+  realpathSync,
   statSync,
 } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -28,6 +29,33 @@ const MIME: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+function safeDecodePath(rawPath: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent((rawPath || "/").split("?")[0] || "/");
+  } catch {
+    return null;
+  }
+  if (decoded.includes("\0")) return null;
+  return decoded;
+}
+
+function realPathInside(candidate: string, realRoot: string): string | null {
+  let realCandidate: string;
+  try {
+    realCandidate = realpathSync(candidate);
+  } catch {
+    return null;
+  }
+  const rootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+  if (!realCandidate.startsWith(rootPrefix) && realCandidate !== realRoot) {
+    return null;
+  }
+  return realCandidate;
+}
+
 export function shouldServeDist(): boolean {
   if (process.env.SERVE_DIST === "0" || process.env.SERVE_DIST === "false") {
     return false;
@@ -45,34 +73,66 @@ export function resolveDistDir(
   return resolve(cwd, override || "dist");
 }
 
-/** Map URL path → absolute file under dist, or null if unsafe / missing. */
-export function resolveDistFile(
+function resolveDecodedDistFile(
   distDir: string,
-  urlPath: string,
+  decoded: string,
 ): { file: string; spa: boolean } | null {
-  const decoded = decodeURIComponent((urlPath || "/").split("?")[0] || "/");
   const rel =
     decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
   // Reject traversal segments before SPA fallback.
   if (rel.split(/[/\\]/).some((p) => p === "..")) {
     return null;
   }
-  const hasExt = Boolean(extname(rel));
-  const candidateRel = hasExt ? rel : "index.html";
-  const abs = normalize(join(distDir, candidateRel));
-  const root = normalize(distDir + sep);
-  if (!abs.startsWith(root) && abs !== normalize(distDir)) {
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(distDir);
+  } catch {
     return null;
   }
-  if (existsSync(abs) && statSync(abs).isFile()) {
-    return { file: abs, spa: !hasExt && decoded !== "/" };
+  const hasExt = Boolean(extname(rel));
+  const candidateRel = hasExt ? rel : "index.html";
+  const abs = normalize(join(realRoot, candidateRel));
+  const rootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+  if (!abs.startsWith(rootPrefix) && abs !== realRoot) {
+    return null;
+  }
+  if (existsSync(abs)) {
+    const realFile = realPathInside(abs, realRoot);
+    if (!realFile) {
+      return null;
+    }
+    try {
+      if (statSync(realFile).isFile()) {
+        return { file: realFile, spa: !hasExt && decoded !== "/" };
+      }
+    } catch {
+      return null;
+    }
   }
   // Missing hashed asset → not found (caller may 404). Extensionless → SPA.
   if (!hasExt) {
-    const index = join(distDir, "index.html");
-    if (existsSync(index)) return { file: index, spa: true };
+    const index = join(realRoot, "index.html");
+    if (existsSync(index)) {
+      const realIndex = realPathInside(index, realRoot);
+      if (!realIndex) return null;
+      try {
+        if (statSync(realIndex).isFile()) return { file: realIndex, spa: true };
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
+}
+
+/** Map URL path → absolute file under dist, or null if unsafe / missing. */
+export function resolveDistFile(
+  distDir: string,
+  urlPath: string,
+): { file: string; spa: boolean } | null {
+  const decoded = safeDecodePath(urlPath);
+  if (decoded === null) return null;
+  return resolveDecodedDistFile(distDir, decoded);
 }
 
 /**
@@ -86,11 +146,11 @@ export function tryServeStatic(
 ): boolean {
   const method = req.method || "GET";
   if (method !== "GET" && method !== "HEAD") return false;
-  const rawUrl = req.url || "/";
-  const pathOnly = rawUrl.split("?")[0] || "/";
-  if (pathOnly.startsWith("/api/") || pathOnly === "/api") return false;
+  const decodedPath = safeDecodePath(req.url || "/");
+  if (decodedPath === null) return false;
+  if (decodedPath.startsWith("/api/") || decodedPath === "/api") return false;
 
-  const resolved = resolveDistFile(distDir, pathOnly);
+  const resolved = resolveDecodedDistFile(distDir, decodedPath);
   if (!resolved) return false;
 
   const ext = extname(resolved.file).toLowerCase();
@@ -106,12 +166,19 @@ export function tryServeStatic(
     // v2.36.1 the page gets the full CSP (hash of its inline theme script)
     const csp = htmlCsp(resolved.file);
     if (csp) res.setHeader("Content-Security-Policy", csp);
+  } else if (ext === ".svg") {
+    res.setHeader("Content-Security-Policy", SVG_CSP);
   }
   if (method === "HEAD") {
     res.end();
     return true;
   }
-  createReadStream(resolved.file).pipe(res);
+  createReadStream(resolved.file)
+    .on("error", () => {
+      if (!res.headersSent) res.statusCode = 404;
+      res.end();
+    })
+    .pipe(res);
   return true;
 }
 

@@ -32,6 +32,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   ambiguous_merge_key: "合并键多条碰撞",
   ambiguous_tracking: "运单匹配不清",
   missing_keys: "缺少订单键",
+  untrusted_sender: "发件人不在白名单",
   tracking_key_missing: "缺运单键 / 待补轨迹",
   extract_fail: "抽取失败",
   unknown_site: "亚马逊站点待定",
@@ -75,7 +76,7 @@ export async function resolveReviewItem(
     platform?: string;
   },
 ): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult }> {
-  const res = await boardFetch(`/api/review-items/${id}/resolve`, {
+  const res = await boardFetch(`/api/review-items/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),

@@ -23,12 +23,76 @@ export type ClipboardImages = { files: File[]; urls: string[]; ignoredOfficeImag
 const IMAGE_TYPE = /^image\/(png|jpe?g|webp|gif|bmp|avif|heic)$/i;
 const MAX_URLS = 10;
 
-/** text/html 里所有 <img> 的 src（按出现顺序，去重）。 */
+const ALLOWED_DATA_IMAGE_MIME = /^image\/(png|jpeg|jpg|webp|gif)$/i;
+
+function isHtmlWs(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "\f";
+}
+
+/** text/html 里所有 <img> 的 src（按出现顺序，去重，O(n) 扫描）。 */
 export function imgSources(html: string): string[] {
   const out: string[] = [];
-  for (const m of html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
-    const src = (m[2] ?? m[3] ?? m[4] ?? "").replace(/&amp;/g, "&").trim();
-    if (src && !out.includes(src)) out.push(src);
+  const lower = html.toLowerCase();
+  const len = html.length;
+  let i = 0;
+  while (i < len) {
+    const tagStart = lower.indexOf("<img", i);
+    if (tagStart < 0) break;
+    let p = tagStart + 4;
+    if (p >= len) break;
+    const boundary = html[p]!;
+    if (!isHtmlWs(boundary) && boundary !== "/" && boundary !== ">") {
+      i = p;
+      continue;
+    }
+    let foundSrc = false;
+    let closed = false;
+    while (p < len) {
+      while (p < len && (isHtmlWs(html[p]!) || html[p] === "/")) p++;
+      if (p >= len) break;
+      if (html[p] === ">") {
+        closed = true;
+        p++;
+        break;
+      }
+      const nameStart = p;
+      while (p < len && html[p] !== "=" && html[p] !== ">" && html[p] !== "/" && !isHtmlWs(html[p]!)) {
+        p++;
+      }
+      if (p === nameStart) {
+        p++;
+        continue;
+      }
+      const attrName = lower.slice(nameStart, p);
+      while (p < len && isHtmlWs(html[p]!)) p++;
+      let attrVal = "";
+      if (p < len && html[p] === "=") {
+        p++;
+        while (p < len && isHtmlWs(html[p]!)) p++;
+        if (p < len && (html[p] === '"' || html[p] === "'")) {
+          const q = html[p]!;
+          p++;
+          const valStart = p;
+          const valEnd = html.indexOf(q, p);
+          if (valEnd < 0) {
+            p = len;
+            break;
+          }
+          attrVal = html.slice(valStart, valEnd);
+          p = valEnd + 1;
+        } else {
+          const valStart = p;
+          while (p < len && html[p] !== ">" && !isHtmlWs(html[p]!)) p++;
+          attrVal = html.slice(valStart, p);
+        }
+      }
+      if (!foundSrc && attrName === "src") {
+        foundSrc = true;
+        const src = attrVal.replace(/&amp;/g, "&").trim();
+        if (src && !out.includes(src)) out.push(src);
+      }
+    }
+    i = closed ? p : len;
   }
   return out;
 }
@@ -48,16 +112,20 @@ export function linksIn(text: string): string[] {
   return out;
 }
 
-/** data:image/png;base64,... → File；不是图片或解不开返回 null。 */
+/** data:image/png;base64,... → File；仅允许 png/jpeg/jpg/webp/gif，解不开或不支持返回 null。 */
 export function dataUrlToFile(src: string, name: string): File | null {
   const m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(src);
   if (!m) return null;
+  const mime = m[1]!.toLowerCase();
+  if (!ALLOWED_DATA_IMAGE_MIME.test(mime)) return null;
   try {
     const bin = atob(m[2]!.replace(/\s+/g, ""));
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const ext = m[1]!.split("/")[1]!.replace("jpeg", "jpg").replace(/\+.*/, "");
-    return new File([bytes], `${name}.${ext}`, { type: m[1]! });
+    const rawExt = mime.split("/")[1]!;
+    const ext = rawExt === "jpeg" ? "jpg" : rawExt;
+    const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime;
+    return new File([bytes], `${name}.${ext}`, { type: normalizedMime });
   } catch {
     return null;
   }

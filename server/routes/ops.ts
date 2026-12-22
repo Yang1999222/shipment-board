@@ -36,6 +36,7 @@ export const opsRoutes: Route[] = [
   {
     method: "GET",
     pattern: "/api/ops/backups",
+    role: "admin",
     handle: async ({ res }) => {
       send(res, 200, { ok: true, schedule: backupSchedule(), backups: listBackups() });
       return;
@@ -44,6 +45,7 @@ export const opsRoutes: Route[] = [
   {
     method: "POST",
     pattern: "/api/ops/backup",
+    role: "admin",
     handle: async ({ res }) => {
       const client = getDbClient();
       if (!client) {
@@ -90,10 +92,20 @@ export const opsRoutes: Route[] = [
   {
     method: "POST",
     pattern: "/api/ops/write-freeze",
+    role: "admin",
     handle: async ({ req, res }) => {
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const rawBody = await readBody(req);
+      const body =
+        rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : {};
+      const reason =
+        typeof body.reason === "string"
+          // eslint-disable-next-line no-control-regex -- strip control chars from freeze reason
+          ? body.reason.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200)
+          : "";
       const state = freezeWrites({
-        reason: (body.reason as string) || "ops_stop_write",
+        reason: reason || "ops_stop_write",
         frozenBy: currentActor(),
       });
       send(res, 200, { ok: true, freeze: state });
@@ -103,6 +115,7 @@ export const opsRoutes: Route[] = [
   {
     method: "POST",
     pattern: "/api/ops/write-unfreeze",
+    role: "admin",
     handle: async ({ res, db }) => {
       const cleared = unfreezeWrites();
       const flush = await flushDeferredInbounds(db, { actor: "ops" });
@@ -113,6 +126,7 @@ export const opsRoutes: Route[] = [
   {
     method: "GET",
     pattern: "/api/ops/deferred",
+    role: "admin",
     handle: async ({ res, url, db }) => {
       const pending = await countPendingDeferred(db);
       const rows = await listDeferredInbounds(db, {
@@ -126,8 +140,13 @@ export const opsRoutes: Route[] = [
   {
     method: "POST",
     pattern: "/api/ops/deferred/flush",
+    role: "admin",
     handle: async ({ req, res, db }) => {
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const rawBody = await readBody(req);
+      const body =
+        rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : {};
       const flush = await flushDeferredInbounds(db, {
         actor: "ops",
         limit: typeof body.limit === "number" ? body.limit : undefined,

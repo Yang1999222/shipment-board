@@ -52,6 +52,7 @@ export function backupEncryption() {
 export const backupRoutes: Route[] = [
   {
     method: "GET",
+    // 成员能看列表（异地备份的路径只给管理员），改动都要管理员
     pattern: "/api/backups",
     handle: async ({ res }) => {
       send(res, 200, backupsPayload());
@@ -61,6 +62,7 @@ export const backupRoutes: Route[] = [
     // { id } from GET /api/backups. Snapshots the current data first.
     method: "POST",
     pattern: "/api/backups/restore",
+    role: "admin",
     handle: async ({ req, res, db }) => {
       const limited = checkRateLimit("restore");
       if (!limited.ok) {
@@ -99,7 +101,14 @@ export const backupRoutes: Route[] = [
     // { password }: later backups are encrypted with it. Existing ones stay as they are.
     method: "PUT",
     pattern: "/api/backups/password",
+    role: "admin",
     handle: async ({ req, res, db }) => {
+      const limited = checkRateLimit("restore", currentActor());
+      if (!limited.ok) {
+        res.setHeader("Retry-After", String(limited.retryAfterSec));
+        send(res, 429, { ok: false, message: limited.message });
+        return;
+      }
       if (backupPasswordFromEnv()) {
         send(res, 409, { ok: false, code: "env_locked", message: "备份密码写在 .env（BACKUP_PASSWORD）里，要改请改 .env。" });
         return;
@@ -124,7 +133,14 @@ export const backupRoutes: Route[] = [
   {
     method: "DELETE",
     pattern: "/api/backups/password",
+    role: "admin",
     handle: async ({ res, db }) => {
+      const limited = checkRateLimit("restore", currentActor());
+      if (!limited.ok) {
+        res.setHeader("Retry-After", String(limited.retryAfterSec));
+        send(res, 429, { ok: false, message: limited.message });
+        return;
+      }
       if (backupPasswordFromEnv()) {
         send(res, 409, { ok: false, code: "env_locked", message: "备份密码写在 .env（BACKUP_PASSWORD）里，要取消请从 .env 删掉。" });
         return;
@@ -175,6 +191,7 @@ export const backupRoutes: Route[] = [
   {
     method: "DELETE",
     pattern: "/api/backups/restore",
+    role: "admin",
     handle: async ({ res }) => {
       const cancelled = cancelRestore();
       send(res, 200, { ...backupsPayload(), message: cancelled ? "已取消，不会恢复。" : "没有待恢复的备份。" });
@@ -184,7 +201,14 @@ export const backupRoutes: Route[] = [
     // Finish a pending restore / 数据存放位置 move now. Only under the launcher.
     method: "POST",
     pattern: "/api/restart",
+    role: "admin",
     handle: async ({ res }) => {
+      const limited = checkRateLimit("restore", currentActor());
+      if (!limited.ok) {
+        res.setHeader("Retry-After", String(limited.retryAfterSec));
+        send(res, 429, { ok: false, message: limited.message });
+        return;
+      }
       if (!scheduleRestart("页面上点了重启")) {
         send(res, 409, {
           ok: false,
@@ -200,7 +224,14 @@ export const backupRoutes: Route[] = [
     // v2.62.0 关闭看板: the board may run in the background with no window to close.
     method: "POST",
     pattern: "/api/shutdown",
+    role: "admin",
     handle: async ({ res }) => {
+      const limited = checkRateLimit("restore", currentActor());
+      if (!limited.ok) {
+        res.setHeader("Retry-After", String(limited.retryAfterSec));
+        send(res, 429, { ok: false, message: limited.message });
+        return;
+      }
       if (!scheduleStop("页面上点了关闭看板")) {
         send(res, 409, {
           ok: false,

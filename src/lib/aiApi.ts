@@ -124,7 +124,7 @@ export async function saveAiSettings(input: {
 export type ProviderInput = { key?: string; baseUrl?: string | null; models?: CustomModel[]; name?: string; region?: AiRegion };
 
 export async function saveAiProvider(id: AiProviderId, input: ProviderInput): Promise<AiSettingsView> {
-  return json(await boardFetch(`/api/ai/providers/${id}`, put(input)), "保存服务商");
+  return json(await boardFetch(`/api/ai/providers/${encodeURIComponent(id)}`, put(input)), "保存服务商");
 }
 
 /** v2.59.0「＋ 添加提供方」 */
@@ -137,7 +137,7 @@ export async function addAiProvider(input: ProviderInput & { name: string; baseU
 
 /** v2.59.0 拉取模型列表；id = "new" 是还没保存的提供方（必须带地址和 Key） */
 export async function fetchProviderModels(id: AiProviderId | "new", input: { baseUrl?: string | null; key?: string | null }): Promise<string[]> {
-  const res = await boardFetch(`/api/ai/providers/${id}/models`, {
+  const res = await boardFetch(`/api/ai/providers/${encodeURIComponent(id)}/models`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -147,12 +147,12 @@ export async function fetchProviderModels(id: AiProviderId | "new", input: { bas
 }
 
 export async function clearAiProvider(id: AiProviderId): Promise<AiSettingsView> {
-  return json(await boardFetch(`/api/ai/providers/${id}`, { method: "DELETE" }), "清除服务商");
+  return json(await boardFetch(`/api/ai/providers/${encodeURIComponent(id)}`, { method: "DELETE" }), "清除服务商");
 }
 
 export async function testAiProvider(id: AiProviderId, model?: string): Promise<AiSettingsView> {
   return json(
-    await boardFetch(`/api/ai/providers/${id}/test`, {
+    await boardFetch(`/api/ai/providers/${encodeURIComponent(id)}/test`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(model ? { model } : {}),

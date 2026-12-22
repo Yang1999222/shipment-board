@@ -10,7 +10,7 @@
  * 授权码只写不读：加密存在本机（secretBox.ts），接口、日志、操作记录里都没有它。
  * authCode 不填 = 用已经存的那个。
  */
-import { currentActor } from "../identity.ts";
+import { currentActor, currentIdentity } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
@@ -20,6 +20,12 @@ import { MAIL_PRESETS, pageMailbox, saveMailbox } from "../services/appSettings.
 import { testMailLogin } from "../services/mailIngest/imapSync.ts";
 import { setMailAuthPause } from "../services/mailIngest/liveState.ts";
 import { maskMailUser } from "../services/mailIngest/config.ts";
+
+function adminOnly(res: Parameters<Route["handle"]>[0]["res"]): boolean {
+  if (currentIdentity().role === "admin") return false;
+  send(res, 403, { ok: false, code: "admin_only", message: "只有管理员能执行此操作" });
+  return true;
+}
 
 type Checked =
   | { ok: true; provider: string; user: string; host: string; port: number; authCode: string | undefined }
@@ -48,11 +54,18 @@ export function checkMailInput(body: Record<string, unknown>): Checked {
   return { ok: true, provider, user, host, port: portRaw, authCode };
 }
 
-/** 页面没填授权码时，用已经存的（只有邮箱地址没变才用，换了邮箱就要重新填）。 */
+/** 页面没填授权码时，用已经存的（邮箱地址、服务器和端口都未变才复用）。 */
 function codeToUse(c: Extract<Checked, { ok: true }>): string | null {
   if (c.authCode) return c.authCode;
   const saved = pageMailbox();
-  if (saved?.authCode && saved.user.toLowerCase() === c.user.toLowerCase()) return saved.authCode;
+  if (
+    saved?.authCode &&
+    saved.user.toLowerCase() === c.user.toLowerCase() &&
+    saved.host.toLowerCase() === c.host.toLowerCase() &&
+    saved.port === c.port
+  ) {
+    return saved.authCode;
+  }
   return null;
 }
 
@@ -102,6 +115,7 @@ export const mailSettingsRoutes: Route[] = [
     method: "GET",
     pattern: "/api/settings/mail",
     handle: async ({ res }) => {
+      if (adminOnly(res)) return;
       send(res, 200, mailSettingsView());
     },
   },
@@ -109,6 +123,7 @@ export const mailSettingsRoutes: Route[] = [
     method: "POST",
     pattern: "/api/settings/mail/test",
     handle: async ({ req, res }) => {
+      if (adminOnly(res)) return;
       const c = checkMailInput(((await readBody(req)) || {}) as Record<string, unknown>);
       if (!c.ok) return send(res, 400, c);
       const code = codeToUse(c);
@@ -122,6 +137,7 @@ export const mailSettingsRoutes: Route[] = [
     method: "PUT",
     pattern: "/api/settings/mail",
     handle: async ({ req, res, db }) => {
+      if (adminOnly(res)) return;
       const body = ((await readBody(req)) || {}) as Record<string, unknown>;
       const c = checkMailInput(body);
       if (!c.ok) return send(res, 400, c);
@@ -153,6 +169,7 @@ export const mailSettingsRoutes: Route[] = [
     method: "DELETE",
     pattern: "/api/settings/mail/auth",
     handle: async ({ res, db }) => {
+      if (adminOnly(res)) return;
       const prev = pageMailbox();
       if (!prev) return send(res, 404, { ok: false, code: "not_found", message: "页面上没有保存邮箱" });
       saveMailbox({ provider: prev.provider, user: prev.user, host: prev.host, port: prev.port, authCode: null, verifiedAt: null });
@@ -164,6 +181,7 @@ export const mailSettingsRoutes: Route[] = [
     method: "DELETE",
     pattern: "/api/settings/mail",
     handle: async ({ res, db }) => {
+      if (adminOnly(res)) return;
       const prev = pageMailbox();
       if (!prev) return send(res, 404, { ok: false, code: "not_found", message: "页面上没有保存邮箱" });
       saveMailbox(null);

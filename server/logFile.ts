@@ -23,14 +23,16 @@ type Method = keyof typeof LEVELS;
  * `key=value` / `"key":"value"` pairs whose value must never reach a file. An
  * auth scheme after the name stays readable: `Authorization: Bearer ***`.
  */
+const COOKIE_HEADER = /((?<![A-Za-z0-9_-])(?:set-cookie|cookie)["']?\s*:\s*["']?)([^\r\n"']+)/gi;
+
 const SECRET =
-  /((?:token|secret|password|passwd|pass|authorization|auth_code|authcode|api[_-]?key|apikey)["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic|Token)\s+)?)([^\s"'&,;]{3,})/gi;
+  /((?:token|secret|password|passwd|pass|authorization|auth_code|authcode|api[_-]?key|apikey|board_session|set-cookie|cookie)["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic|Token)\s+)?)([^\s"'&,;]{3,})/gi;
 
 /** Short names only as a whole word: `key=` / `sign=` (快递100 and similar), not `mergeKey=`. */
-const SHORT_SECRET = /((?<![A-Za-z0-9_-])(?:key|sign)["']?\s*[:=]\s*["']?)([^\s"'&,;]{3,})/g;
+const SHORT_SECRET = /((?<![A-Za-z0-9_-])(?:key|sign)["']?\s*[:=]\s*["']?)([^\s"'&,;]{3,})/gi;
 
 /** A bearer token on its own, e.g. in a dumped header list. */
-const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{8,})/g;
+const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{8,})/gi;
 
 /** Password in a URL: `https://user:pass@host`. */
 const URL_PASSWORD = /(\/\/[^/\s:@]+:)([^@\s/]+)@/g;
@@ -44,6 +46,7 @@ const TOKEN_SHAPES = /\b(ntn_|secret_|sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{1
 
 export function redact(text: string): string {
   return text
+    .replace(COOKIE_HEADER, (_m, key: string) => `${key}***`)
     .replace(SECRET, (_m, key: string) => `${key}***`)
     .replace(SHORT_SECRET, (_m, key: string) => `${key}***`)
     .replace(BEARER, (_m, scheme: string) => `${scheme}***`)
@@ -133,7 +136,7 @@ export function startLogFile(pgliteDir: string): string | null {
 
   const dir = logDir(pgliteDir);
   try {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     return null;
   }
@@ -156,18 +159,17 @@ export function startLogFile(pgliteDir: string): string | null {
     pruneLogs(dir, keepDays(), d);
   };
 
-  const write = (level: string, args: unknown[]) => {
+  const write = (level: string, body: string) => {
     try {
       const now = new Date();
       roll(now);
       if (full) return;
-      const body = redact(format(...args));
       let line = `${localStamp(now)} [${level}] ${body.replace(/\n/g, "\n    ")}\n`;
-      if (written + line.length > maxBytes()) {
+      if (written + Buffer.byteLength(line) > maxBytes()) {
         full = true;
         line = `${localStamp(now)} [WARN] 今天的日志已超过 ${Math.round(maxBytes() / 1048576)} MB，后面的内容只显示在窗口里，不再写入文件。\n`;
       }
-      appendFileSync(file, line);
+      appendFileSync(file, line, { mode: 0o600 });
       written += Buffer.byteLength(line);
     } catch {
       /* never let logging break the API */
@@ -178,8 +180,13 @@ export function startLogFile(pgliteDir: string): string | null {
   for (const m of Object.keys(LEVELS) as Method[]) {
     originals[m] = console[m].bind(console);
     console[m] = (...args: unknown[]) => {
-      originals[m](...args);
-      write(LEVELS[m], args);
+      const redacted = redact(format(...args));
+      if (process.env.NODE_ENV === "production") {
+        originals[m](redacted);
+      } else {
+        originals[m](...args);
+      }
+      write(LEVELS[m], redacted);
     };
   }
   installed = {

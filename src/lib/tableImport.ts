@@ -110,9 +110,17 @@ export function parseCsv(text: string): string[][] {
 
 /* ---------------- XLSX ---------------- */
 
-type ZipEntry = { name: string; method: number; compSize: number; offset: number };
+export const MAX_XLSX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_ZIP_ENTRIES = 5000;
+export const MAX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+export const MAX_TOTAL_UNCOMPRESSED_BYTES = 40 * 1024 * 1024;
+export const MAX_XLSX_ROWS = 50_000;
+export const MAX_XLSX_COLS = 256;
+
+type ZipEntry = { name: string; method: number; compSize: number; uncompSize: number; offset: number };
 
 function zipEntries(buf: Uint8Array): Map<string, ZipEntry> {
+  if (buf.length < 22) throw new Error("不是 XLSX 文件（读不到 zip 目录）");
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
@@ -123,39 +131,84 @@ function zipEntries(buf: Uint8Array): Map<string, ZipEntry> {
   }
   if (eocd < 0) throw new Error("不是 XLSX 文件（读不到 zip 目录）");
   const count = dv.getUint16(eocd + 10, true);
+  if (count > MAX_ZIP_ENTRIES) throw new Error("XLSX 文件条目过多");
   let p = dv.getUint32(eocd + 16, true);
   const out = new Map<string, ZipEntry>();
   const dec = new TextDecoder();
   for (let i = 0; i < count; i++) {
+    if (p < 0 || p + 46 > buf.length) throw new Error("XLSX 文件损坏");
     if (dv.getUint32(p, true) !== 0x02014b50) throw new Error("XLSX 文件损坏");
     const method = dv.getUint16(p + 10, true);
     const compSize = dv.getUint32(p + 20, true);
+    const uncompSize = dv.getUint32(p + 24, true);
     const nameLen = dv.getUint16(p + 28, true);
     const extraLen = dv.getUint16(p + 30, true);
     const commentLen = dv.getUint16(p + 32, true);
     const offset = dv.getUint32(p + 42, true);
+    const nextPos = p + 46 + nameLen + extraLen + commentLen;
+    if (nextPos > buf.length) throw new Error("XLSX 文件损坏");
+    if (uncompSize > MAX_ENTRY_UNCOMPRESSED_BYTES) throw new Error("XLSX 内容过大");
     const name = dec.decode(buf.subarray(p + 46, p + 46 + nameLen));
-    out.set(name, { name, method, compSize, offset });
-    p += 46 + nameLen + extraLen + commentLen;
+    out.set(name, { name, method, compSize, uncompSize, offset });
+    p = nextPos;
   }
   return out;
 }
 
-async function zipRead(buf: Uint8Array, e: ZipEntry): Promise<string> {
+async function zipRead(buf: Uint8Array, e: ZipEntry, remainingBudget: number): Promise<{ text: string; bytes: number }> {
+  if (e.offset < 0 || e.offset + 30 > buf.length) throw new Error("XLSX 文件损坏");
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   if (dv.getUint32(e.offset, true) !== 0x04034b50) throw new Error("XLSX 文件损坏");
-  const start = e.offset + 30 + dv.getUint16(e.offset + 26, true) + dv.getUint16(e.offset + 28, true);
+  const localNameLen = dv.getUint16(e.offset + 26, true);
+  const localExtraLen = dv.getUint16(e.offset + 28, true);
+  const start = e.offset + 30 + localNameLen + localExtraLen;
+  if (start < 0 || e.compSize < 0 || start + e.compSize > buf.length) throw new Error("XLSX 文件损坏");
   const data = buf.subarray(start, start + e.compSize);
-  if (e.method === 0) return new TextDecoder().decode(data);
+  const maxBytes = Math.min(MAX_ENTRY_UNCOMPRESSED_BYTES, remainingBudget);
+  if (e.method === 0) {
+    if (data.byteLength > maxBytes) throw new Error("XLSX 内容过大");
+    return { text: new TextDecoder().decode(data), bytes: data.byteLength };
+  }
   if (e.method !== 8) throw new Error("XLSX 用了不支持的压缩方式");
   const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Response(stream).text();
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("XLSX 内容过大");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const ch of chunks) {
+    merged.set(ch, off);
+    off += ch.byteLength;
+  }
+  return { text: new TextDecoder().decode(merged), bytes: total };
+}
+
+function safeCodePoint(cp: number): string {
+  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return "";
+  }
+  return String.fromCodePoint(cp);
 }
 
 function unescapeXml(s: string): string {
   return s
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => safeCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => safeCodePoint(Number(d)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -163,52 +216,183 @@ function unescapeXml(s: string): string {
     .replace(/&amp;/g, "&");
 }
 
+function isTagBoundary(ch: string | undefined): boolean {
+  return ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\r" || ch === "\n";
+}
+
+function getXmlAttr(attrs: string, name: string): string | null {
+  for (const q of ['"', "'"] as const) {
+    const token = `${name}=${q}`;
+    let from = 0;
+    while (from < attrs.length) {
+      const i = attrs.indexOf(token, from);
+      if (i < 0) break;
+      const prev = i > 0 ? attrs[i - 1]! : " ";
+      if (prev === " " || prev === "\t" || prev === "\r" || prev === "\n") {
+        const start = i + token.length;
+        const end = attrs.indexOf(q, start);
+        if (end >= 0) return attrs.slice(start, end);
+        return null;
+      }
+      from = i + token.length;
+    }
+  }
+  return null;
+}
+
+function forEachXmlElement(
+  xml: string,
+  tag: string,
+  onEl: (attrs: string, body: string) => void,
+): void {
+  const open = `<${tag}`;
+  const close = `</${tag}>`;
+  let pos = 0;
+  while (pos < xml.length) {
+    const start = xml.indexOf(open, pos);
+    if (start < 0) break;
+    const afterName = start + open.length;
+    if (!isTagBoundary(xml[afterName])) {
+      pos = afterName;
+      continue;
+    }
+    const gt = xml.indexOf(">", afterName);
+    if (gt < 0) break;
+    if (xml[gt - 1] === "/") {
+      onEl(xml.slice(afterName, gt - 1), "");
+      pos = gt + 1;
+      continue;
+    }
+    const end = xml.indexOf(close, gt + 1);
+    if (end < 0) break;
+    onEl(xml.slice(afterName, gt), xml.slice(gt + 1, end));
+    pos = end + close.length;
+  }
+}
+
 /** <si> 里所有 <t> 拼起来（富文本有好几段）。 */
 function texts(xml: string): string {
-  return [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => unescapeXml(m[1]!)).join("");
+  const parts: string[] = [];
+  forEachXmlElement(xml, "t", (_, body) => {
+    parts.push(unescapeXml(body));
+  });
+  return parts.join("");
+}
+
+function resolveSheetPath(wb: string, rels: string): string | null {
+  let rid: string | null = null;
+  let pos = 0;
+  while (pos < wb.length) {
+    const start = wb.indexOf("<sheet", pos);
+    if (start < 0) break;
+    const afterName = start + 6;
+    if (!isTagBoundary(wb[afterName])) {
+      pos = afterName;
+      continue;
+    }
+    const gt = wb.indexOf(">", afterName);
+    if (gt < 0) break;
+    const attrs = wb.slice(afterName, xmlTrimSlash(wb, gt));
+    const found = getXmlAttr(attrs, "r:id");
+    if (found) {
+      rid = found;
+      break;
+    }
+    pos = gt + 1;
+  }
+  if (!rid) return null;
+  let target: string | null = null;
+  pos = 0;
+  while (pos < rels.length) {
+    const start = rels.indexOf("<Relationship", pos);
+    if (start < 0) break;
+    const afterName = start + 13;
+    if (!isTagBoundary(rels[afterName])) {
+      pos = afterName;
+      continue;
+    }
+    const gt = rels.indexOf(">", afterName);
+    if (gt < 0) break;
+    const attrs = rels.slice(afterName, xmlTrimSlash(rels, gt));
+    if (getXmlAttr(attrs, "Id") === rid) {
+      target = getXmlAttr(attrs, "Target");
+      break;
+    }
+    pos = gt + 1;
+  }
+  if (!target) return null;
+  if (target.includes("\\") || target.includes("\0")) throw new Error("XLSX 工作表路径不安全");
+  const rawPath = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+  const segments = rawPath.split("/");
+  if (segments.some((s) => s === ".." || s === ".")) throw new Error("XLSX 工作表路径不安全");
+  return segments.filter(Boolean).join("/");
+}
+
+function xmlTrimSlash(xml: string, gt: number): number {
+  return gt > 0 && xml[gt - 1] === "/" ? gt - 1 : gt;
 }
 
 function colIndex(ref: string): number {
   const letters = /^[A-Z]+/.exec(ref)?.[0] || "A";
   let n = 0;
-  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  for (const ch of letters) {
+    n = n * 26 + (ch.charCodeAt(0) - 64);
+    if (n > MAX_XLSX_COLS) return MAX_XLSX_COLS; // 只设了格式的远端列：不读
+  }
   return n - 1;
 }
 
 /** XLSX 第一张工作表 → 二维文字表。 */
 export async function parseXlsx(data: ArrayBuffer | Uint8Array): Promise<string[][]> {
   const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (buf.length > MAX_XLSX_FILE_BYTES) throw new Error("XLSX 文件超过 100 MB 上限");
   const zip = zipEntries(buf);
+  let totalUncompressed = 0;
   const read = async (name: string) => {
     const e = zip.get(name);
-    return e ? zipRead(buf, e) : null;
+    if (!e) return null;
+    const remaining = MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed;
+    if (remaining < 0) throw new Error("XLSX 内容过大");
+    const res = await zipRead(buf, e, remaining);
+    totalUncompressed += res.bytes;
+    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES) throw new Error("XLSX 内容过大");
+    return res.text;
   };
   let sheetPath = "xl/worksheets/sheet1.xml";
   const wb = await read("xl/workbook.xml");
   const rels = await read("xl/_rels/workbook.xml.rels");
   if (wb && rels) {
-    const rid = /<sheet\b[^>]*\br:id="([^"]+)"/.exec(wb)?.[1];
-    const rel = rid ? new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*>`).exec(rels)?.[0] : null;
-    const target = rel ? /Target="([^"]+)"/.exec(rel)?.[1] : null;
-    if (target) sheetPath = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+    const resolved = resolveSheetPath(wb, rels);
+    if (resolved) sheetPath = resolved;
   }
   const sheet = await read(sheetPath);
   if (!sheet) throw new Error("XLSX 里找不到工作表");
   const sharedXml = await read("xl/sharedStrings.xml");
-  const shared = sharedXml ? [...sharedXml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => texts(m[1]!)) : [];
+  const shared: string[] = [];
+  if (sharedXml) {
+    forEachXmlElement(sharedXml, "si", (_, body) => {
+      shared.push(texts(body));
+    });
+  }
 
   const rows: string[][] = [];
-  for (const rm of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+  let rowCount = 0;
+  forEachXmlElement(sheet, "row", (_, rowBody) => {
+    rowCount += 1;
+    if (rowCount > MAX_XLSX_ROWS) throw new Error("XLSX 行数超过上限");
     const row: string[] = [];
     let next = 0;
-    for (const cm of (rm[1] || "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const attrs = cm[1] || "";
-      const body = cm[2] || "";
-      const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1];
-      const idx = ref ? colIndex(ref) : next;
+    forEachXmlElement(rowBody, "c", (attrs, body) => {
+      const ref = getXmlAttr(attrs, "r");
+      const validRef = ref && /^[A-Z]+\d+$/.test(ref) ? ref : null;
+      const idx = validRef ? colIndex(validRef) : next;
+      if (idx < 0 || idx >= MAX_XLSX_COLS) return;
       next = idx + 1;
-      const type = /\bt="([^"]+)"/.exec(attrs)?.[1] || "n";
-      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+      const type = getXmlAttr(attrs, "t") || "n";
+      let v: string | undefined;
+      forEachXmlElement(body, "v", (_, vBody) => {
+        if (v === undefined) v = vBody;
+      });
       let value = "";
       if (type === "s") value = shared[Number(v)] ?? "";
       else if (type === "inlineStr") value = texts(body);
@@ -216,9 +400,9 @@ export async function parseXlsx(data: ArrayBuffer | Uint8Array): Promise<string[
       else value = v != null ? unescapeXml(v) : "";
       while (row.length < idx) row.push("");
       row[idx] = value;
-    }
+    });
     rows.push(row);
-  }
+  });
   return rows.filter((r) => r.some((c) => c && c.trim() !== ""));
 }
 
@@ -323,7 +507,10 @@ export function toRows(table: string[][]): ParsedTable {
 /** 读文件：.csv / .txt 按文字，.xlsx 按表格。 */
 export async function readTableFile(file: File): Promise<string[][]> {
   const lower = file.name.toLowerCase();
-  if (lower.endsWith(".xlsx")) return parseXlsx(await file.arrayBuffer());
+  if (lower.endsWith(".xlsx")) {
+    if (file.size > MAX_XLSX_FILE_BYTES) throw new Error("XLSX 文件超过 100 MB 上限");
+    return parseXlsx(await file.arrayBuffer());
+  }
   if (lower.endsWith(".xls")) throw new Error("旧版 .xls 读不了，请在 Excel 里另存为 .xlsx 或 .csv");
   const buf = new Uint8Array(await file.arrayBuffer());
   // 先按 UTF-8；Excel 存的中文 CSV 常是 GBK，UTF-8 读出乱码时再试 GB18030。

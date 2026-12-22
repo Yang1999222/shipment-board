@@ -13,11 +13,12 @@
  */
 import type { PGlite } from "@electric-sql/pglite";
 import {
+  chmodSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -94,12 +95,17 @@ export function listBackups(dir = backupDir()): BackupFile[] {
   } catch {
     return [];
   }
-  return names
-    .map((name) => {
-      const st = statSync(join(dir, name));
-      return { name, bytes: st.size, at: st.mtime.toISOString() };
-    })
-    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.name.localeCompare(a.name)));
+  const out: BackupFile[] = [];
+  for (const name of names) {
+    try {
+      const st = lstatSync(join(dir, name));
+      if (st.isSymbolicLink() || !st.isFile()) continue;
+      out.push({ name, bytes: st.size, at: st.mtime.toISOString() });
+    } catch {
+      /* removed meanwhile */
+    }
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.name.localeCompare(a.name)));
 }
 
 /** v3 异地备份：每日 / 手动备份成功后叫它复制出去（offsiteBackup.ts 设）。 */
@@ -128,15 +134,21 @@ export function runBackup(
     const keep = opts?.keep ?? backupKeep();
     const t0 = Date.now();
     try {
-      mkdirSync(dir, { recursive: true });
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
       const plain = await snapshotGzip(client);
       const password = backupPassword();
       const data = password ? encryptBackup(plain, password) : plain;
       const name = `pglite-${label ? `${label}-` : ""}${new Date().toISOString().replace(/[:.]/g, "-")}.tar.gz${password ? ENC_SUFFIX : ""}`;
       // write then rename: a crash mid-write never leaves a file that looks complete
       const tmp = join(dir, `.${name}.tmp`);
-      await writeFile(tmp, data);
-      renameSync(tmp, join(dir, name));
+      const finalPath = join(dir, name);
+      await writeFile(tmp, data, { mode: 0o600 });
+      renameSync(tmp, finalPath);
+      try {
+        chmodSync(finalPath, 0o600);
+      } catch {
+        /* Windows */
+      }
       const pruned = listBackups(dir)
         .slice(keep)
         .map((f) => {

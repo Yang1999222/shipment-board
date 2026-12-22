@@ -1,4 +1,6 @@
 /** mailIngest · sourceStore (split from server/services/mailIngest.ts). */
+import { isActionableMailClassification } from "../../../src/domain/classify.ts";
+import type { MailClassification } from "../../../src/domain/types.ts";
 import { buildDedupeKey } from "../../../src/domain/mergeKey.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
@@ -35,6 +37,20 @@ export function stripNul(text: string): string {
   return text.includes("\u0000") ? text.split("\u0000").join("") : text;
 }
 
+const AMAZON_ORDER_NO = /(?<![\d-])\d{3}-\d{7}-\d{7}(?![\d-])/;
+
+/**
+ * 要不要留邮件正文。物流邮件留；付款邮件和带亚马逊订单号的邮件也留——补全商品名
+ * （productFromMail）按订单号在正文里找。其余的（验证码、广告）不留。
+ */
+export function keepsMailBody(classification: MailClassification, subject?: string | null, body?: string | null): boolean {
+  return (
+    isActionableMailClassification(classification) ||
+    classification === "payment" ||
+    AMAZON_ORDER_NO.test(`${subject || ""}\n${body || ""}`)
+  );
+}
+
 export async function upsertSourceRecord(
   db: AppDb,
   input: {
@@ -50,7 +66,12 @@ export async function upsertSourceRecord(
   },
 ) {
   // v2.20.0: one mail with a NUL byte used to fail the whole pull.
-  input = { ...input, externalId: stripNul(input.externalId), subject: stripNul(input.subject || ""), rawText: stripNul(input.rawText || "") };
+  input = {
+    ...input,
+    externalId: stripNul(input.externalId),
+    subject: stripNul(input.subject || ""),
+    rawText: stripNul(input.rawText || ""),
+  };
   const dedupeKey = buildDedupeKey(input.source, input.externalId);
   if (!dedupeKey) {
     return { inserted: false as const, reason: "bad_dedupe_key" as const };
@@ -65,6 +86,11 @@ export async function upsertSourceRecord(
     return { inserted: false as const, reason: "duplicate" as const };
   }
 
+  const classification = classifySourceMail({
+    subject: input.subject,
+    bodyText: input.rawText,
+  });
+
   try {
     const [row] = await db
       .insert(sourceRecords)
@@ -75,13 +101,10 @@ export async function upsertSourceRecord(
         subject: input.subject || null,
         sender: stripNul(input.sender || "").slice(0, 300) || null,
         linkHosts: stripNul(input.linkHosts || "") || null,
-        // Keep enough of HTML emails for later readable extraction
-        rawText: input.rawText.slice(0, 100_000),
+        // 和订单无关的邮件（验证码、广告……）不留正文。
+        rawText: keepsMailBody(classification, input.subject, input.rawText) ? input.rawText.slice(0, 100_000) : null,
         storageUri: `${input.source === "manual" ? "manual" : "imap"}://${input.source}/${input.externalId}`,
-        classification: classifySourceMail({
-          subject: input.subject,
-          bodyText: input.rawText,
-        }),
+        classification,
         processStatus: "pending",
         dedupeKey,
       })
@@ -100,19 +123,19 @@ export async function listSourceRecords(
   opts?: { limit?: number; status?: string },
 ) {
   const limit = Math.min(Math.max(opts?.limit || 50, 1), 200);
-  if (opts?.status) {
-    return db
-      .select()
-      .from(sourceRecords)
-      .where(eq(sourceRecords.processStatus, opts.status))
-      .orderBy(desc(sourceRecords.receivedAt))
-      .limit(limit);
-  }
-  return db
-    .select()
-    .from(sourceRecords)
-    .orderBy(desc(sourceRecords.receivedAt))
-    .limit(limit);
+  const rows = opts?.status
+    ? await db
+        .select()
+        .from(sourceRecords)
+        .where(eq(sourceRecords.processStatus, opts.status))
+        .orderBy(desc(sourceRecords.receivedAt))
+        .limit(limit)
+    : await db
+        .select()
+        .from(sourceRecords)
+        .orderBy(desc(sourceRecords.receivedAt))
+        .limit(limit);
+  return rows.map((r) => (r.processStatus === "ignored" ? { ...r, rawText: null } : r));
 }
 
 export async function getSourceRecord(db: AppDb, id: string) {
@@ -120,7 +143,8 @@ export async function getSourceRecord(db: AppDb, id: string) {
     .select()
     .from(sourceRecords)
     .where(eq(sourceRecords.id, id));
-  return row || null;
+  if (!row) return null;
+  return row.processStatus === "ignored" ? { ...row, rawText: null } : row;
 }
 
 /** Pending / stuck processing / failed sources eligible for crash recovery sweep. */

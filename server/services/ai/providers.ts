@@ -6,8 +6,81 @@
  * Key 只在这里解开用，不进日志、不回给页面。
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { isIP } from "node:net";
 import { isCompatProvider, parseModelRef, type AiProviderId, type CompatProviderId } from "../../../src/lib/aiCatalog.ts";
+import { isMetadataOrLinkLocalAddress } from "../remoteImage.ts";
 import { compatBaseUrl, compatName, ollamaUrl, providerKey, readAiSettings } from "./aiSettings.ts";
+
+const MAX_AI_RESPONSE_BYTES = 4 * 1024 * 1024;
+const METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "instance-data"]);
+
+export function sameOrigin(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedAiHost(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return true;
+    const bare = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (METADATA_HOSTS.has(bare)) return true;
+    if (isIP(bare) && isMetadataOrLinkLocalAddress(bare)) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function redactSecret(text: string, secret?: string | null): string {
+  if (!secret) return text;
+  let out = text.split(secret).join("***");
+  const b64 = Buffer.from(secret, "utf8").toString("base64");
+  if (b64.length >= 4) {
+    out = out.split(b64).join("***");
+    const unpadded = b64.replace(/=+$/, "");
+    if (unpadded.length >= 4) out = out.split(unpadded).join("***");
+  }
+  return out;
+}
+
+async function readCappedText(res: Response, maxBytes = MAX_AI_RESPONSE_BYTES): Promise<string> {
+  const len = Number(res.headers.get("content-length") || 0);
+  if (Number.isFinite(len) && len > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new AiCallError("bad_request", "服务商响应体超过 4 MB 上限", res.status || null);
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new AiCallError("bad_request", "服务商响应体超过 4 MB 上限", res.status || null);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new AiCallError("bad_request", "服务商响应体超过 4 MB 上限", res.status || null);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 /**
  * v2.55.0 工具调用（对话抽屉）：assistant 消息带 toolCalls 和服务商原样的 raw（同一轮里原样回传，
@@ -169,7 +242,7 @@ async function callClaude(model: string, req: AiRequest): Promise<AiReply> {
       ...(toolCalls.length ? { toolCalls, raw: msg.content } : {}),
     };
   } catch (err) {
-    throw claudeError(err);
+    throw claudeError(err, key);
   }
 }
 
@@ -190,7 +263,7 @@ function claudeMessages(list: AiMessage[]): Anthropic.MessageParam[] {
   return out;
 }
 
-function claudeError(err: unknown): AiCallError {
+function claudeError(err: unknown, secret?: string | null): AiCallError {
   if (err instanceof AiCallError) return err;
   if (err instanceof Anthropic.APIConnectionTimeoutError) return new AiCallError("timeout", "超时", null, AI_RETRIES);
   if (err instanceof Anthropic.APIConnectionError) return new AiCallError("network", "网络连接失败", null, AI_RETRIES);
@@ -199,36 +272,45 @@ function claudeError(err: unknown): AiCallError {
   }
   if (err instanceof Anthropic.RateLimitError) return new AiCallError("rate_limit", "限流", 429, AI_RETRIES);
   if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.NotFoundError) {
-    return new AiCallError("bad_request", shortMessage(err), err.status ?? null);
+    return new AiCallError("bad_request", shortMessage(err, secret), err.status ?? null);
   }
   if (err instanceof Anthropic.APIError) {
     const status = typeof err.status === "number" ? err.status : null;
     if (status === 529 || status === 503) return new AiCallError("overloaded", "繁忙", status, AI_RETRIES);
     if (status && status >= 500) return new AiCallError("server", "服务商出错", status, AI_RETRIES);
-    return new AiCallError("other", shortMessage(err), status);
+    return new AiCallError("other", shortMessage(err, secret), status);
   }
-  return new AiCallError("other", err instanceof Error ? err.message : String(err));
+  return new AiCallError("other", shortMessage(err, secret));
 }
 
-function shortMessage(err: unknown) {
+function shortMessage(err: unknown, secret?: string | null) {
   const m = err instanceof Error ? err.message : String(err);
-  return m.replace(/\s+/g, " ").slice(0, 200);
+  return redactSecret(m.replace(/\s+/g, " "), secret).slice(0, 200);
 }
 
 // ── HTTP（兼容接口 / Ollama）──────────────────────────────────────────────
 
-function statusError(status: number, body: string, retried: number): AiCallError {
+function statusError(status: number, body: string, retried: number, secret?: string | null): AiCallError {
   if (status === 401 || status === 403) return new AiCallError("auth", "Key 无效", status);
   if (status === 429) return new AiCallError("rate_limit", "限流", status, retried);
   if (status === 529 || status === 503) return new AiCallError("overloaded", "繁忙", status, retried);
   if (status >= 500) return new AiCallError("server", "服务商出错", status, retried);
-  return new AiCallError("bad_request", body.replace(/\s+/g, " ").slice(0, 200) || `HTTP ${status}`, status);
+  return new AiCallError("bad_request", redactSecret(body.replace(/\s+/g, " "), secret).slice(0, 200) || `HTTP ${status}`, status);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** POST JSON；限流 / 5xx / 网络错误自动重试 AI_RETRIES 次。 */
-async function postJson(url: string, body: unknown, headers: Record<string, string>, timeoutMs: number): Promise<unknown> {
+async function postJson(
+  url: string,
+  body: unknown,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  secret?: string | null,
+): Promise<unknown> {
+  if (isBlockedAiHost(url)) {
+    throw new AiCallError("bad_request", "Base URL 不能指向云元数据、链路本地、未指定或组播地址");
+  }
   let last: AiCallError | null = null;
   for (let attempt = 0; attempt <= AI_RETRIES; attempt++) {
     if (attempt) await sleep(800 * attempt);
@@ -237,9 +319,10 @@ async function postJson(url: string, body: unknown, headers: Record<string, stri
         method: "POST",
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
+        redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
-      const text = await res.text();
+      const text = await readCappedText(res);
       if (res.ok) {
         try {
           return JSON.parse(text) as unknown;
@@ -247,7 +330,7 @@ async function postJson(url: string, body: unknown, headers: Record<string, stri
           throw new AiCallError("bad_request", "服务商返回的不是 JSON");
         }
       }
-      last = statusError(res.status, text, attempt);
+      last = statusError(res.status, text, attempt, secret);
       if (!["rate_limit", "overloaded", "server"].includes(last.kind)) throw last;
     } catch (err) {
       if (err instanceof AiCallError) {
@@ -256,7 +339,7 @@ async function postJson(url: string, body: unknown, headers: Record<string, stri
         continue;
       }
       const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-      last = new AiCallError(timeout ? "timeout" : "network", timeout ? "超时" : shortMessage(err), null, attempt);
+      last = new AiCallError(timeout ? "timeout" : "network", timeout ? "超时" : shortMessage(err, secret), null, attempt);
     }
   }
   throw last ?? new AiCallError("other", "请求失败");
@@ -322,6 +405,7 @@ async function callOpenAiCompatible(provider: CompatProviderId, model: string, r
     },
     { authorization: `Bearer ${key}` },
     req.timeoutMs ?? 120_000,
+    key,
   )) as {
     choices?: { message?: { content?: string | null; tool_calls?: ChatToolCall[] } }[];
     usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -372,25 +456,39 @@ export async function fetchModelList(
   timeoutMs = 15_000,
 ): Promise<{ ok: true; models: string[] } | { ok: false; message: string }> {
   let url: string;
+  let secret: string | null = null;
   const headers: Record<string, string> = {};
   if (provider === "ollama") {
     url = `${(override.baseUrl || ollamaUrl()).replace(/\/+$/, "")}/api/tags`;
   } else if (isCompatProvider(provider)) {
-    const base = (override.baseUrl || compatBaseUrl(provider) || "").replace(/\/+$/, "");
-    const key = override.key || providerKey(provider).key;
+    const savedBase = compatBaseUrl(provider);
+    const hasOverrideBase = Boolean(override.baseUrl && override.baseUrl.trim());
+    const base = (hasOverrideBase ? override.baseUrl!.trim() : savedBase || "").replace(/\/+$/, "");
+    const allowSavedKey = !hasOverrideBase || sameOrigin(override.baseUrl!, savedBase);
+    const key = override.key || (allowSavedKey ? providerKey(provider).key : null);
     if (!base) return { ok: false, message: "先填 Base URL" };
     if (!key) return { ok: false, message: "先填 API Key" };
     url = `${base}/models`;
+    secret = key;
     headers.authorization = `Bearer ${key}`;
   } else {
     return { ok: false, message: "Claude 的模型是固定的，不用拉取" };
   }
+  if (isBlockedAiHost(url)) {
+    return { ok: false, message: "Base URL 不能指向云元数据、链路本地、未指定或组播地址" };
+  }
   try {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     if (res.status === 404 || res.status === 405) return { ok: false, message: "这家没有开放模型列表，请照官网手动填写模型名" };
     if (res.status === 401 || res.status === 403) return { ok: false, message: "Key 不对或没有权限" };
     if (!res.ok) return { ok: false, message: `服务商返回 HTTP ${res.status}` };
-    const data = (await res.json().catch(() => null)) as { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] } | null;
+    const text = await readCappedText(res);
+    let data: { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] } | null = null;
+    try {
+      data = JSON.parse(text) as { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] };
+    } catch {
+      data = null;
+    }
     const raw = provider === "ollama" ? (data?.models ?? []).map((m) => m.name ?? m.model) : (data?.data ?? []).map((m) => m.id);
     const names = [
       ...new Set(
@@ -407,7 +505,8 @@ export async function fetchModelList(
     if (!names.length) return { ok: false, message: "服务商没有返回模型，请照官网手动填写模型名" };
     return { ok: true, models: names };
   } catch (err) {
+    if (err instanceof AiCallError) return { ok: false, message: err.message };
     const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    return { ok: false, message: timeout ? "超时：连不上服务商" : `连不上服务商：${shortMessage(err)}` };
+    return { ok: false, message: timeout ? "超时：连不上服务商" : `连不上服务商：${shortMessage(err, secret)}` };
   }
 }

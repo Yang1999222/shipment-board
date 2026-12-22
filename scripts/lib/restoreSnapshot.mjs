@@ -12,7 +12,7 @@
  *   3. rename the new one into place
  * Any failure before step 3 leaves the current database untouched.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BackupPasswordError, ENC_SUFFIX, encryptBackup, readBackupFile } from "./backupCrypto.mjs";
 
@@ -83,7 +83,7 @@ export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
   rmSync(staging, RM);
   let orders;
   try {
-    mkdirSync(dirname(dir), { recursive: true });
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
     orders = await openAndCount(staging, new Blob([data]));
   } catch (err) {
     rmSync(staging, RM);
@@ -98,6 +98,11 @@ export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
   }
   try {
     renameRetry(staging, dir);
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      /* Windows */
+    }
   } catch (err) {
     // Put the old one back: the board must keep a database.
     if (kept) renameRetry(previous, dir);
@@ -120,12 +125,18 @@ export async function snapshotOffline(pgliteDir, outDir, label, opts = {}) {
     const dump = await pg.dumpDataDir("gzip");
     const plain = Buffer.from(await dump.arrayBuffer());
     const data = opts.password ? encryptBackup(plain, opts.password) : plain;
-    mkdirSync(outDir, { recursive: true });
+    mkdirSync(outDir, { recursive: true, mode: 0o700 });
     const name = `pglite-${label}-${new Date().toISOString().replace(/[:.]/g, "-")}.tar.gz${opts.password ? ENC_SUFFIX : ""}`;
     const tmp = join(outDir, `.${name}.tmp`);
-    writeFileSync(tmp, data);
-    renameRetry(tmp, join(outDir, name));
-    return join(outDir, name);
+    const finalPath = join(outDir, name);
+    writeFileSync(tmp, data, { mode: 0o600 });
+    renameRetry(tmp, finalPath);
+    try {
+      chmodSync(finalPath, 0o600);
+    } catch {
+      /* Windows */
+    }
+    return finalPath;
   } finally {
     await pg.close().catch(() => {});
   }

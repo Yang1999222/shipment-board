@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CAL_KINDS, type CalKind } from "../lib/calendarItems.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { openBlankPopup, safeExternalUrl } from "../lib/safeUrl.ts";
 import {
   disconnectGoogle,
   fetchGoogleStatus,
@@ -15,6 +16,7 @@ import {
 const POLL_MS = 60_000;
 const CONNECT_POLL_MS = 2_000;
 const CONNECT_WAIT_MS = 5 * 60_000;
+const GOOGLE_OAUTH_HOSTS = ["accounts.google.com"] as const;
 
 /**
  * 日历页「Google 日历」按钮 + 状态 + 设置面板（v2.7.0，按 Stitch 设计稿）。
@@ -82,18 +84,19 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
 
   async function connect() {
     // Open the window inside the click, or the browser blocks it as a pop-up.
-    const win = window.open("", "_blank");
+    const win = openBlankPopup();
     setBusy(true);
     setMsg("");
     try {
       const r = await startGoogleConnect();
-      if (!r.ok || !r.url) {
+      const safeUrl = r.ok && r.url ? safeExternalUrl(r.url, GOOGLE_OAUTH_HOSTS) : null;
+      if (!safeUrl) {
         win?.close();
-        setMsg(r.message || "没能开始连接");
+        setMsg(r.ok && r.url ? "授权地址异常，已阻止跳转" : r.message || "没能开始连接");
         return;
       }
-      if (win) win.location.href = r.url;
-      else window.location.href = r.url;
+      if (win) win.location.href = safeUrl;
+      else window.location.href = safeUrl;
       setWaiting(true);
       const until = Date.now() + CONNECT_WAIT_MS;
       while (Date.now() < until) {

@@ -26,8 +26,8 @@ async function main() {
   });
   await applyMigrations(db);
   const backup = await exportLedgerBackup(db);
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, JSON.stringify(backup, null, 2));
+  mkdirSync(dirname(outPath), { recursive: true, mode: 0o700 });
+  writeFileSync(outPath, JSON.stringify(backup, null, 2), { mode: 0o600 });
   console.log(
     `已导出台账 JSON：${outPath}（orders=${backup.orders.length} packages=${backup.packages.length} events=${backup.events.length}）`,
   );

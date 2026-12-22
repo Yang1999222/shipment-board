@@ -85,6 +85,11 @@ function logAccess() {
   if (password && password.length < 12) {
     console.warn(`[访问] 访问密码只有 ${password.length} 位，建议至少 12 位：能连上看板的人可以反复猜。`);
   }
+  if (trustContainerNetwork() && !password && !String(process.env.API_TRUSTED_CIDRS || "").trim()) {
+    console.warn(
+      "[访问] 已开启 API_TRUST_CONTAINER_NETWORK 且未设置 BOARD_API_TOKEN 或 API_TRUSTED_CIDRS：所有内网地址都可直接访问看板，请确认宿主机端口仅绑定到 127.0.0.1。",
+    );
+  }
   if (!listensBeyondThisComputer(HOST) || trustContainerNetwork()) return;
   if (!password) {
     console.warn("[访问] 看板对其他电脑开放了，但没有设置访问密码（BOARD_API_TOKEN）：其他电脑的请求都会被拒绝。");
@@ -161,7 +166,19 @@ async function main() {
       }
 
       const host = req.headers.host || `${HOST}:${PORT}`;
-      const url = new URL(req.url || "/", `http://${host}`);
+      let baseUrl = `http://${host}`;
+      try {
+        new URL(baseUrl);
+      } catch {
+        baseUrl = "http://127.0.0.1";
+      }
+      let url: URL;
+      try {
+        url = new URL(req.url || "/", baseUrl);
+      } catch {
+        send(res, 400, { ok: false, code: "bad_request", message: "请求路径格式不正确" });
+        return;
+      }
       const path = url.pathname;
       const method = req.method || "GET";
 

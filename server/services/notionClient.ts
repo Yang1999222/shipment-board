@@ -86,6 +86,7 @@ export function createNotionRestClient(
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
@@ -112,7 +113,7 @@ export function createNotionRestClient(
     },
 
     async updatePage({ pageId, properties }) {
-      const page = await request("PATCH", `/pages/${pageId}`, { properties });
+      const page = await request("PATCH", `/pages/${encodeURIComponent(pageId)}`, { properties });
       return {
         id: String(page.id),
         url: page.url ? String(page.url) : undefined,
@@ -133,7 +134,7 @@ export function createNotionRestClient(
           rich_text: { equals: platform },
         });
       }
-      const result = await request("POST", `/databases/${databaseId}/query`, {
+      const result = await request("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
         page_size: 2,
         filter: { and },
       });

@@ -57,7 +57,7 @@ export function changeMember(
   id: string,
   input: Partial<{ name: string; password: string; role: MemberRole; disabled: boolean }>,
 ) {
-  return call<{ member: Member }>(`/api/members/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  return call<{ member: Member }>(`/api/members/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
 export function renameMe(name: string) {

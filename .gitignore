@@ -20,6 +20,14 @@ backups/
 server/data/
 *.snapshot.json
 orders-snapshot*.json
+secret.key
+*.key
+*.pem
+*.enc
+ai-settings.json
+google.json
+google-calendar-state.json
+restore-pending.json
 drizzle/meta
 
 # Editor directories and files

@@ -80,7 +80,7 @@ describe("clipboardImages", () => {
     expect(looksLikeOfficeTable('<meta name=ProgId content=Excel.Sheet>')).toBe(true);
     expect(looksLikeOfficeTable('<img src="x.png">')).toBe(false);
     expect(dataUrlToFile("data:text/html;base64,PGI+", "x")).toBeNull();
-    expect(dataUrlToFile("data:image/svg+xml;base64,PHN2Zz4=", "x")?.name).toBe("x.svg");
+    expect(dataUrlToFile("data:image/svg+xml;base64,PHN2Zz4=", "x")).toBeNull();
   });
 
   it("同一张图按内容去重（和已有的也算）", async () => {

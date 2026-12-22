@@ -1,4 +1,5 @@
 /** mail routes (moved verbatim from the old server/index.ts if-chain). */
+import { currentActor, currentIdentity } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import {
@@ -33,6 +34,12 @@ import {
   isWriteFrozen,
 } from "../services/writeFreeze.ts";
 
+function adminOnly(res: Parameters<Route["handle"]>[0]["res"]): boolean {
+  if (currentIdentity().role === "admin") return false;
+  send(res, 403, { ok: false, code: "admin_only", message: "只有管理员能执行此操作" });
+  return true;
+}
+
 export const mailRoutes: Route[] = [
   {
     method: "GET",
@@ -55,6 +62,7 @@ export const mailRoutes: Route[] = [
     // v3 复制脱敏样本：选邮件
     method: "GET",
     pattern: "/api/mail/samples",
+    role: "admin",
     handle: async ({ res, db, url }) => {
       send(res, 200, { ok: true, mails: await listMailForSample(db, url.searchParams.get("q") || "") });
     },
@@ -63,6 +71,7 @@ export const mailRoutes: Route[] = [
     // 只读；要替换的词放正文里，不进地址栏和访问日志
     method: "POST",
     pattern: /^\/api\/mail\/samples\/([^/]+)$/,
+    role: "admin",
     handle: async ({ req, res, db, match }) => {
       const body = (await readBody(req)) as { extra?: unknown };
       const extra = Array.isArray(body?.extra) ? body.extra.filter((x): x is string => typeof x === "string") : [];
@@ -263,6 +272,12 @@ export const mailRoutes: Route[] = [
     method: "POST",
     pattern: "/api/mail/count",
     handle: async ({ req, res }) => {
+      const limited = checkRateLimit("mail_count", currentActor());
+      if (!limited.ok) {
+        res.setHeader("Retry-After", String(limited.retryAfterSec));
+        send(res, 429, { ok: false, code: "rate_limited", message: limited.message });
+        return;
+      }
       const body = (await readBody(req)) as Record<string, unknown>;
       if (typeof body.from !== "string" || typeof body.to !== "string") {
         send(res, 400, { ok: false, message: "缺少拉取范围" });
@@ -290,6 +305,7 @@ export const mailRoutes: Route[] = [
     method: "GET",
     pattern: "/api/mail/sources",
     handle: async ({ res, url, db }) => {
+      if (adminOnly(res)) return;
       const rows = await listSourceRecords(db, {
         limit: Number(url.searchParams.get("limit") || 50) || 50,
         status: url.searchParams.get("status") || undefined,

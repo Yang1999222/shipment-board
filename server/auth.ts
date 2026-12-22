@@ -47,6 +47,23 @@ export function isLoopbackRemote(req: IncomingMessage): boolean {
   );
 }
 
+function normalizeRemote(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  return lower.startsWith("::ffff:") ? lower.slice(7) : lower;
+}
+
+function parseIpv4(addr: string): number | null {
+  const parts = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(addr);
+  if (!parts) return null;
+  let out = 0;
+  for (let i = 1; i <= 4; i++) {
+    const n = Number(parts[i]);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    out = out * 256 + n;
+  }
+  return out >>> 0;
+}
+
 /** 10/8, 172.16/12, 192.168/16, IPv6 ULA fc00::/7 (also as ::ffff:-mapped v4). */
 export function isPrivateNetworkRemote(req: IncomingMessage): boolean {
   const raw = String(req.socket.remoteAddress || "").toLowerCase();
@@ -58,6 +75,40 @@ export function isPrivateNetworkRemote(req: IncomingMessage): boolean {
     return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
   }
   return /^f[cd][0-9a-f]{2}:/.test(raw);
+}
+
+/** Comma-separated IPv4 CIDRs or exact IPv4/IPv6 addresses from API_TRUSTED_CIDRS. */
+export function configuredTrustedCidrs(): string[] {
+  return String(process.env.API_TRUSTED_CIDRS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function matchesTrustedEntry(remoteAddr: string, entry: string): boolean {
+  const remoteNorm = normalizeRemote(remoteAddr);
+  if (!remoteNorm) return false;
+  const entryTrimmed = entry.trim();
+  if (!entryTrimmed) return false;
+  const slash = entryTrimmed.indexOf("/");
+  if (slash !== -1) {
+    const netStr = normalizeRemote(entryTrimmed.slice(0, slash));
+    const prefixStr = entryTrimmed.slice(slash + 1);
+    if (!/^\d{1,2}$/.test(prefixStr)) return false;
+    const prefix = Number(prefixStr);
+    if (prefix < 0 || prefix > 32) return false;
+    const netIp = parseIpv4(netStr);
+    const remoteIp = parseIpv4(remoteNorm);
+    if (netIp === null || remoteIp === null) return false;
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+    return ((remoteIp & mask) >>> 0) === ((netIp & mask) >>> 0);
+  }
+  return remoteNorm === normalizeRemote(entryTrimmed);
+}
+
+export function isTrustedCidrRemote(req: IncomingMessage, cidrs = configuredTrustedCidrs()): boolean {
+  const raw = String(req.socket.remoteAddress || "");
+  return cidrs.some((entry) => matchesTrustedEntry(raw, entry));
 }
 
 export function trustContainerNetwork(): boolean {
@@ -135,10 +186,13 @@ export function authorizeBoardRequest(
     };
   }
 
-  if (
-    !isLoopbackRemote(req) &&
-    !(trustContainerNetwork() && isPrivateNetworkRemote(req))
-  ) {
+  const trustedCidrs = configuredTrustedCidrs();
+  const containerTrusted =
+    trustContainerNetwork() &&
+    (trustedCidrs.length > 0
+      ? isTrustedCidrRemote(req, trustedCidrs)
+      : isPrivateNetworkRemote(req));
+  if (!isLoopbackRemote(req) && !containerTrusted) {
     return {
       ok: false,
       status: 403,

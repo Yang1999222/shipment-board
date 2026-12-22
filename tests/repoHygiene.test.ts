@@ -26,9 +26,10 @@ describe.skipIf(!tracked)("仓库里不放真实资料", () => {
         /^(data|backups|logs|server\/data)\//.test(f) ||
         /(^|\/)(notion-snapshot|orders-snapshot)[^/]*\.json$/i.test(f) ||
         /\.snapshot\.json$/i.test(f) ||
-        /\.(tar\.gz|tar\.gz\.enc|tgz|sqlite|db|log)$/i.test(f) ||
+        /\.(tar\.gz|tar\.gz\.enc|tgz|sqlite|db|log|key|pem|enc)$/i.test(f) ||
         /(^|\/)\.env$/.test(f) ||
-        /(^|\/)(app-settings|provider-settings|storage-location)\.json$/.test(f),
+        /(^|\/)(app-settings|provider-settings|storage-location|ai-settings|google|google-calendar-state|restore-pending)\.json$/.test(f) ||
+        /(^|\/)secret\.key$/.test(f),
     );
     expect(bad).toEqual([]);
   });

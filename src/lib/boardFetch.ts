@@ -18,7 +18,7 @@ export async function boardFetch(
   input: string,
   init?: RequestInit,
 ): Promise<Response> {
-  const res = await fetch(input, { credentials: "same-origin", ...init });
+  const res = await fetch(input, { ...init, credentials: "same-origin" });
   if (res.status === 401 && !announced && typeof window !== "undefined") {
     announced = true;
     window.dispatchEvent(new Event(LOGIN_REQUIRED_EVENT));
