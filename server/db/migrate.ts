@@ -514,6 +514,44 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`CREATE INDEX IF NOT EXISTS cost_entries_scope_idx ON cost_entries (scope_type, scope_id)`);
     },
   },
+  {
+    id: "0028_stock",
+    description: "进销存：库存单位、上架、卖出、渠道、品牌、市场价、AI 小结；待办分类、分类压货天数、帮手（v3.1）。只建表，件在第一次对账时生成",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS kind text`);
+      await db.execute(sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS unsold_days integer`);
+      await db.execute(sql`ALTER TABLE board_members ADD COLUMN IF NOT EXISTS helper_active boolean NOT NULL DEFAULT false`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS stock_settings (id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1), started_at timestamptz NOT NULL DEFAULT now(), realize_days integer NOT NULL DEFAULT 10, unsold_days integer NOT NULL DEFAULT 30, updated_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`INSERT INTO stock_settings (id) VALUES (1) ON CONFLICT DO NOTHING`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS brands (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, name_key text NOT NULL, aliases text[] NOT NULL DEFAULT '{}', unsold_days integer, created_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS brands_name_key_uidx ON brands (name_key)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS sales_channels (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, name_key text NOT NULL, default_fee_rate numeric(6,3), has_sku_field boolean NOT NULL DEFAULT true, import_mapping jsonb NOT NULL DEFAULT '{}'::jsonb, sort integer NOT NULL DEFAULT 0, disabled boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS sales_channels_name_key_uidx ON sales_channels (name_key)`);
+      await db.execute(sql`INSERT INTO sales_channels (name, name_key, has_sku_field, sort) VALUES ('闲鱼', '闲鱼', false, 1), ('淘宝', '淘宝', true, 2), ('京东', '京东', true, 3) ON CONFLICT DO NOTHING`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS listings (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), sku_code text NOT NULL, title text NOT NULL, title_key text NOT NULL, list_price numeric(18,2), channel_ids uuid[] NOT NULL DEFAULT '{}', listed_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS listings_sku_code_uidx ON listings (sku_code)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS listings_title_key_idx ON listings (title_key)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS stock_units (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_item_id uuid NOT NULL REFERENCES order_items(id) ON DELETE CASCADE, seq integer NOT NULL, package_id uuid REFERENCES packages(id) ON DELETE SET NULL, place text NOT NULL DEFAULT 'transit', sale_state text NOT NULL DEFAULT 'unlisted', needs_check boolean NOT NULL DEFAULT false, checked_at timestamptz, item_cost_cny numeric(18,2), fees_cny numeric(18,2) NOT NULL DEFAULT 0, cost_cny numeric(18,2), cost_approx boolean NOT NULL DEFAULT false, fees_by_count boolean NOT NULL DEFAULT false, surplus boolean NOT NULL DEFAULT false, brand_id uuid REFERENCES brands(id) ON DELETE SET NULL, brand_source text, listing_id uuid REFERENCES listings(id) ON DELETE SET NULL, received_at timestamptz, listed_at timestamptz, sold_at timestamptz, row_version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS stock_units_item_seq_uidx ON stock_units (order_item_id, seq)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_units_state_idx ON stock_units (sale_state, place)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_units_package_idx ON stock_units (package_id)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_units_listing_idx ON stock_units (listing_id)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS stock_moves (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), stock_unit_id uuid NOT NULL REFERENCES stock_units(id) ON DELETE CASCADE, from_state text, to_state text NOT NULL, reason text NOT NULL, note text, actor text NOT NULL, at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_moves_unit_idx ON stock_moves (stock_unit_id, at)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS sales_import_batches (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), channel_id uuid NOT NULL REFERENCES sales_channels(id), file_name text, rows integer NOT NULL DEFAULT 0, created integer NOT NULL DEFAULT 0, updated integer NOT NULL DEFAULT 0, unmatched integer NOT NULL DEFAULT 0, actor text NOT NULL, committed_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS sales (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), channel_id uuid REFERENCES sales_channels(id), sold_at timestamptz NOT NULL, price numeric(18,2) NOT NULL, platform_fee numeric(18,2) NOT NULL DEFAULT 0, shipping_fee numeric(18,2) NOT NULL DEFAULT 0, shipped_at timestamptz, external_order_no text, status text NOT NULL DEFAULT 'expected', realized_at timestamptz, closed_at timestamptz, source text NOT NULL DEFAULT 'manual', import_batch_id uuid REFERENCES sales_import_batches(id) ON DELETE SET NULL, note text, created_by text, row_version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS sales_channel_external_uidx ON sales (channel_id, external_order_no) WHERE external_order_no IS NOT NULL`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS sales_sold_at_idx ON sales (sold_at)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS sales_status_idx ON sales (status)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS sale_lines (sale_id uuid NOT NULL REFERENCES sales(id) ON DELETE CASCADE, stock_unit_id uuid NOT NULL REFERENCES stock_units(id), active boolean NOT NULL DEFAULT true, PRIMARY KEY (sale_id, stock_unit_id))`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS sale_lines_active_unit_uidx ON sale_lines (stock_unit_id) WHERE active`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS market_prices (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text NOT NULL, title_key text NOT NULL, listing_id uuid REFERENCES listings(id) ON DELETE SET NULL, source text NOT NULL, price numeric(18,2) NOT NULL, currency text NOT NULL, url text, observed_at timestamptz NOT NULL DEFAULT now(), created_by text)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS market_prices_title_idx ON market_prices (title_key, observed_at)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS ai_summaries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), kind text NOT NULL, period text NOT NULL, content text NOT NULL, facts jsonb, model text, created_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_summaries_kind_period_uidx ON ai_summaries (kind, period)`);
+    },
+  },
 ];
 
 /**

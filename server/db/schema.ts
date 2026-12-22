@@ -20,6 +20,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import type { ShippingRate } from "../../src/domain/shippingRate.ts";
 
 export const orders = pgTable(
@@ -319,6 +320,8 @@ export const tasks = pgTable(
     status: text("status").notNull().default("open"),
     source: text("source").notNull().default("manual"),
     sourceRecordId: uuid("source_record_id"),
+    /** v3.1 work = 工作待办，goods = 货物待办；空 = 按关联对象判断（挂在订单 / 包裹上的算货物） */
+    kind: text("kind"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -400,6 +403,8 @@ export const categories = pgTable(
     sortOrder: integer("sort_order").notNull().default(0),
     keywords: text("keywords").array().$type<string[]>().notNull().default([]),
     autoClassify: boolean("auto_classify").notNull().default(false),
+    /** v3.1 上架几天没卖出算压货；空 = 用上级或全局的 */
+    unsoldDays: integer("unsold_days"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -750,6 +755,11 @@ export const boardMembers = pgTable(
     passwordHash: text("password_hash").notNull(),
     role: text("role").notNull().default("member"),
     disabled: boolean("disabled").notNull().default(false),
+    /**
+     * v3.1 帮手（role = helper）能不能登录看这一列，disabled 固定为 true：
+     * 退回 v3.0.x 后旧代码不认识 helper，会把他当普通成员而看到成本，所以让旧版直接拒绝登录。
+     */
+    helperActive: boolean("helper_active").notNull().default(false),
     passwordChangedAt: timestamp("password_changed_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -905,4 +915,220 @@ export const deletedShipments = pgTable(
     index("deleted_shipments_state_idx").on(t.state, t.deletedAt),
     index("deleted_shipments_order_idx").on(t.orderId),
   ],
+);
+
+/* ------------------------------------------------------------------ *
+ * v3.1 进销存（M14，迁移 0028）。只有 server/services/stock/ 和 server/services/sales/ 写这些表。
+ * 金额都是人民币，除非另有 currency 列。
+ * ------------------------------------------------------------------ */
+
+/** 只有一行（id = 1）：进销存的设置。 */
+export const stockSettings = pgTable("stock_settings", {
+  id: integer("id").primaryKey().default(1),
+  /** 开始用进销存的时间：在这之前建的订单是旧货，成本标「约」。 */
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  /** 发货后几天没退货算已实现 */
+  realizeDays: integer("realize_days").notNull().default(10),
+  /** 上架几天没卖出算压货（全局默认；分类、品牌上可以单独设） */
+  unsoldDays: integer("unsold_days").notNull().default(30),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const brands = pgTable(
+  "brands",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    nameKey: text("name_key").notNull(),
+    aliases: text("aliases").array().$type<string[]>().notNull().default([]),
+    unsoldDays: integer("unsold_days"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("brands_name_key_uidx").on(t.nameKey)],
+);
+
+export const salesChannels = pgTable(
+  "sales_channels",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    nameKey: text("name_key").notNull(),
+    /** 百分比，0.6 = 0.6%；空 = 还没设 */
+    defaultFeeRate: numeric("default_fee_rate", { precision: 6, scale: 3 }),
+    hasSkuField: boolean("has_sku_field").notNull().default(true),
+    /** 导入表格的列对应：{ externalOrderNo: "订单编号", … } */
+    importMapping: jsonb("import_mapping").$type<Record<string, string>>().notNull().default({}),
+    sort: integer("sort").notNull().default(0),
+    disabled: boolean("disabled").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("sales_channels_name_key_uidx").on(t.nameKey)],
+);
+
+/** 上架 / 商家编码：同款几件共用。 */
+export const listings = pgTable(
+  "listings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    skuCode: text("sku_code").notNull(),
+    title: text("title").notNull(),
+    titleKey: text("title_key").notNull(),
+    listPrice: numeric("list_price", { precision: 18, scale: 2 }),
+    channelIds: uuid("channel_ids").array().$type<string[]>().notNull().default([]),
+    listedAt: timestamp("listed_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("listings_sku_code_uidx").on(t.skuCode), index("listings_title_key_idx").on(t.titleKey)],
+);
+
+/**
+ * 库存单位：一件货一行，由 server/services/stock/reconcile.ts 按订单对账生成。
+ * place / package_id / 成本是投影，不手改；sale_state 只由上架、卖出、出库改。
+ * 商品行删了件跟着删，但被卖过的件有 sale_lines 挡着，删不掉。
+ */
+export const stockUnits = pgTable(
+  "stock_units",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orderItemId: uuid("order_item_id").notNull().references(() => orderItems.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    packageId: uuid("package_id").references(() => packages.id, { onDelete: "set null" }),
+    /** transit | warehouse | inhand */
+    place: text("place").notNull().default("transit"),
+    /** unlisted | listed | sold | written_off */
+    saleState: text("sale_state").notNull().default("unlisted"),
+    needsCheck: boolean("needs_check").notNull().default(false),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    /** 商品价摊到这一件；空 = 没填成本（不是 0） */
+    itemCostCny: numeric("item_cost_cny", { precision: 18, scale: 2 }),
+    feesCny: numeric("fees_cny", { precision: 18, scale: 2 }).notNull().default("0"),
+    costCny: numeric("cost_cny", { precision: 18, scale: 2 }),
+    costApprox: boolean("cost_approx").notNull().default(false),
+    /** 这一件的费用是按件数平分的（同箱有件没价格） */
+    feesByCount: boolean("fees_by_count").notNull().default(false),
+    /** 订单取消或数量改少后多出来的，但已经上架 / 卖出过，等人处理 */
+    surplus: boolean("surplus").notNull().default(false),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "set null" }),
+    /** auto | manual */
+    brandSource: text("brand_source"),
+    listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+    listedAt: timestamp("listed_at", { withTimezone: true }),
+    soldAt: timestamp("sold_at", { withTimezone: true }),
+    rowVersion: integer("row_version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("stock_units_item_seq_uidx").on(t.orderItemId, t.seq),
+    index("stock_units_state_idx").on(t.saleState, t.place),
+    index("stock_units_package_idx").on(t.packageId),
+    index("stock_units_listing_idx").on(t.listingId),
+  ],
+);
+
+export const stockMoves = pgTable(
+  "stock_moves",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    stockUnitId: uuid("stock_unit_id").notNull().references(() => stockUnits.id, { onDelete: "cascade" }),
+    from: text("from_state"),
+    to: text("to_state").notNull(),
+    reason: text("reason").notNull(),
+    note: text("note"),
+    actor: text("actor").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("stock_moves_unit_idx").on(t.stockUnitId, t.at)],
+);
+
+export const salesImportBatches = pgTable("sales_import_batches", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  channelId: uuid("channel_id").notNull().references(() => salesChannels.id),
+  fileName: text("file_name"),
+  rows: integer("rows").notNull().default(0),
+  created: integer("created").notNull().default(0),
+  updated: integer("updated").notNull().default(0),
+  unmatched: integer("unmatched").notNull().default(0),
+  actor: text("actor").notNull(),
+  committedAt: timestamp("committed_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 一笔卖出（可以含几件）。status: expected | realized | returned | cancelled */
+export const sales = pgTable(
+  "sales",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    channelId: uuid("channel_id").references(() => salesChannels.id),
+    soldAt: timestamp("sold_at", { withTimezone: true }).notNull(),
+    price: numeric("price", { precision: 18, scale: 2 }).notNull(),
+    platformFee: numeric("platform_fee", { precision: 18, scale: 2 }).notNull().default("0"),
+    shippingFee: numeric("shipping_fee", { precision: 18, scale: 2 }).notNull().default("0"),
+    shippedAt: timestamp("shipped_at", { withTimezone: true }),
+    externalOrderNo: text("external_order_no"),
+    status: text("status").notNull().default("expected"),
+    realizedAt: timestamp("realized_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** manual | import */
+    source: text("source").notNull().default("manual"),
+    importBatchId: uuid("import_batch_id").references(() => salesImportBatches.id, { onDelete: "set null" }),
+    note: text("note"),
+    createdBy: text("created_by"),
+    rowVersion: integer("row_version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("sales_channel_external_uidx").on(t.channelId, t.externalOrderNo).where(sql`${t.externalOrderNo} IS NOT NULL`),
+    index("sales_sold_at_idx").on(t.soldAt),
+    index("sales_status_idx").on(t.status),
+  ],
+);
+
+/** 卖出包含哪几件。active = 没取消、没退货；同一件同时只能在一笔有效卖出里。 */
+export const saleLines = pgTable(
+  "sale_lines",
+  {
+    saleId: uuid("sale_id").notNull().references(() => sales.id, { onDelete: "cascade" }),
+    stockUnitId: uuid("stock_unit_id").notNull().references(() => stockUnits.id),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [
+    primaryKey({ columns: [t.saleId, t.stockUnitId] }),
+    uniqueIndex("sale_lines_active_unit_uidx").on(t.stockUnitId).where(sql`${t.active}`),
+  ],
+);
+
+/** 半手动记下的市场价（P5）。 */
+export const marketPrices = pgTable(
+  "market_prices",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    titleKey: text("title_key").notNull(),
+    listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
+    source: text("source").notNull(),
+    price: numeric("price", { precision: 18, scale: 2 }).notNull(),
+    currency: text("currency").notNull(),
+    url: text("url"),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text("created_by"),
+  },
+  (t) => [index("market_prices_title_idx").on(t.titleKey, t.observedAt)],
+);
+
+/** AI 每日 / 每周小结（P5）。 */
+export const aiSummaries = pgTable(
+  "ai_summaries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    kind: text("kind").notNull(), // daily | weekly
+    period: text("period").notNull(), // 2026-12-22 | 2026-W52
+    content: text("content").notNull(),
+    facts: jsonb("facts"),
+    model: text("model"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ai_summaries_kind_period_uidx").on(t.kind, t.period)],
 );

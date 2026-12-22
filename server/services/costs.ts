@@ -3,10 +3,10 @@
  * 每笔费用只记在这里（consolidations.fee 只读旧值，不再写）。
  */
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { COST_KIND_LABEL, isCostKind, parseCostAmount, type CostKind, type CostScope, type CostView } from "../../shared/domain/costs.ts";
+import { COST_KIND_LABEL, costSign, isCostKind, parseCostAmount, type CostKind, type CostScope, type CostView } from "../../shared/domain/costs.ts";
 import { add } from "../../src/fx/core/money/index.ts";
 import type { AppDb } from "../db/client.ts";
-import { auditLogs, consolidationPackages, consolidations, costEntries, packages } from "../db/schema.ts";
+import { auditLogs, consolidationPackages, consolidations, costEntries, packages, stockUnits } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
 import { amountToCny, loadFxIndex, normalizeCurrency, shanghaiDay, type FxRow } from "./fxRates.ts";
 
@@ -73,13 +73,13 @@ export async function insertCost(db: AppDb, scopeType: CostScope, scopeId: strin
 export async function addCost(db: AppDb, scopeType: unknown, scopeId: string, body: Record<string, unknown>): Promise<{ ok: true; cost: CostView } | CostError> {
   const input = readCostInput(body);
   if (!input.ok) return input;
-  const table = scopeType === "consolidation" ? consolidations : scopeType === "package" ? packages : null;
-  if (!table) return { ok: false, status: 400, message: "费用要记在一箱或一个包裹上" };
+  const table = scopeType === "consolidation" ? consolidations : scopeType === "package" ? packages : scopeType === "unit" ? stockUnits : null;
+  if (!table) return { ok: false, status: 400, message: "费用要记在一箱、一个包裹或一件货上" };
   const row = await db.transaction(async (tx) => {
     const [owner] = await tx.select({ id: table.id }).from(table).where(eq(table.id, scopeId));
     return owner ? insertCost(tx as unknown as AppDb, scopeType as CostScope, scopeId, input.value) : null;
   });
-  if (!row) return { ok: false, status: 404, message: scopeType === "consolidation" ? "这一箱不存在了" : "包裹不存在" };
+  if (!row) return { ok: false, status: 404, message: scopeType === "consolidation" ? "这一箱不存在了" : scopeType === "unit" ? "这件货不存在了" : "包裹不存在" };
   return { ok: true, cost: costView(row, await loadFxIndex(db)) };
 }
 
@@ -134,7 +134,7 @@ export async function yearFees(db: AppDb, year: number): Promise<FeeTotals> {
   for (const r of rows) {
     const v = costView(r, fx).cny;
     if (v == null) uncounted += 1;
-    else cny = add(cny, v);
+    else cny = add(cny, costSign(r.kind) < 0 ? `-${v}` : v);
   }
   return { cny, count: rows.length, uncounted };
 }
