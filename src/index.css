@@ -27347,6 +27347,12 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   cursor: pointer;
 }
 
+.home-ai summary small {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .home-stock {
   display: grid;
   gap: 10px;
