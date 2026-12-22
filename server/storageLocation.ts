@@ -9,6 +9,7 @@
  *                        ├─ app-settings.json       mail, 查件间隔, wizard
  *                        ├─ provider-settings.json  tracking provider keys
  *                        ├─ google.json             Google 连接（v2.7.0）
+ *                        ├─ task-sync.json          飞书、Notion 待办对接（v3.5）
  *                        ├─ secret.key              设置页邮箱授权码的加密钥匙（v2.27.0）
  *                        ├─ ai-settings.json        AI 模型设置，Key 加密保存（v2.53.0）
  *                        └─ backups/                automatic backups (unless backupDir is set)
@@ -220,7 +221,7 @@ export function performMove(from: string, to: string): MoveRecord {
     if (!isEnvLocked("APP_SETTINGS_PATH")) {
       // secret.key（v2.27.0）：设置页邮箱授权码的加密钥匙，不跟着走就解不开
       // ai-settings.json（v2.53.0）：AI 模型设置，Key 也用 secret.key 加密
-      for (const name of ["google.json", "google-calendar-state.json", "secret.key", "ai-settings.json"]) {
+      for (const name of ["google.json", "google-calendar-state.json", "secret.key", "ai-settings.json", "task-sync.json"]) {
         const a = join(from, name);
         const b = join(to, name);
         if (existsSync(a) && !existsSync(b)) {
@@ -231,6 +232,7 @@ export function performMove(from: string, to: string): MoveRecord {
             /* Windows */
           }
           if (name === "google.json") copied.push("Google 连接");
+          if (name === "task-sync.json") copied.push("待办对接");
         }
       }
     }

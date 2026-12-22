@@ -27406,6 +27406,22 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   }
 }
 
+/* 设置 · 待办对接、外网访问 */
+.tsync { display: grid; gap: 12px; }
+.tsync-item { display: grid; gap: 8px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--line); }
+.tsync-item h4 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.tsync-item details, .tsync-form { width: 100%; }
+.tsync-form { display: grid; gap: 8px; max-width: 460px; justify-items: start; }
+.tsync-form .gcal-field { width: 100%; }
+.tsync summary, .remote-guide summary { cursor: pointer; }
+.remote-guide { margin: 12px 0; }
+.remote-guide h4 { margin: 12px 0 4px; }
+.remote-checks { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+.remote-checks li { display: grid; grid-template-columns: 18px 1fr; overflow-wrap: anywhere; }
+.remote-checks li[data-state="ok"] > :first-child { color: var(--success); }
+.remote-checks li[data-state="bad"] > :first-child { color: var(--danger); }
+.remote-env { margin: 6px 0; padding: 8px 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; user-select: text; }
+
 /* v3.1 按邮件核对 */
 .trade-notice {
   display: flex;

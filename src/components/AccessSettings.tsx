@@ -2,6 +2,7 @@ import { useState } from "react";
 import { clearSensitiveClientStorage } from "../lib/aiSessions.ts";
 import type { BoardSettings } from "../lib/settingsApi.ts";
 import { logout } from "../lib/sessionApi.ts";
+import { RemoteAccessGuide } from "./RemoteAccessGuide.tsx";
 
 /**
  * 设置 →「访问与登录」: who can open the board, the addresses to give
@@ -46,6 +47,7 @@ export function AccessSettings({ settings }: { settings: BoardSettings }) {
       {!a.lan ? (
         <p className="field-hint">要让同一网络的同事也能用，见说明文档（README）里的「让团队一起用」。</p>
       ) : null}
+      <RemoteAccessGuide access={a} />
       {a.authRequired ? (
         <div className="provider-actions">
           <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void signOut()}>

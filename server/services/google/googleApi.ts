@@ -209,9 +209,9 @@ async function accessToken(force = false): Promise<string> {
 /** JSON request to a Google API (path under GOOGLE_API_BASE). 401 → refresh once. */
 export async function googleJson<T = Record<string, unknown>>(
   path: string,
-  init: { method?: string; body?: unknown; query?: Record<string, string> } = {},
+  init: { method?: string; body?: unknown; query?: Record<string, string>; base?: string } = {},
 ): Promise<{ status: number; json: T }> {
-  const url = `${apiBase()}${path}${init.query ? `?${new URLSearchParams(init.query)}` : ""}`;
+  const url = `${init.base ?? apiBase()}${path}${init.query ? `?${new URLSearchParams(init.query)}` : ""}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await accessToken(attempt > 0);
     let res: Response;

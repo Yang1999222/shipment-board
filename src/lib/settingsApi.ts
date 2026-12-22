@@ -36,6 +36,15 @@ export type AccessInfo = {
   urls: string[];
   /** The password is shorter than 12 characters. */
   weakPassword: boolean;
+  /** 外网访问的检查 */
+  remote: {
+    port: number;
+    /** API_ALLOWED_HOSTS=* */
+    anyHost: boolean;
+    hosts: string[];
+    /** 最近一次经代理打开；https 为 null = 代理没说 */
+    lastVisit: { at: string; host: string; https: boolean | null } | null;
+  };
 };
 
 export type StorageSource = "env" | "settings" | "default";

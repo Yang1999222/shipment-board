@@ -21,6 +21,7 @@ import { GoogleError, disconnect, finishAuth, redirectUri, startAuth } from "../
 import { ALL_KINDS, googleClient, readGoogleFile, updateGoogleFile } from "../services/google/googleStore.ts";
 import { CALENDAR_NAME, calendarSyncRunning, runCalendarSync } from "../services/google/calendarSync.ts";
 import { DRIVE_SCOPE, hasDriveAccess, searchDrive } from "../services/google/drive.ts";
+import { GOOGLE_TASKS_SCOPE } from "../services/taskSync/googleTasks.ts";
 import type { CalKind } from "../../src/lib/calendarItems.ts";
 
 function adminOnly(res: ServerResponse): boolean {
@@ -58,7 +59,7 @@ const CLEAN = /^[\x21-\x7e]{8,300}$/;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function callbackPage(res: ServerResponse, status: number, title: string, body: string) {
+export function callbackPage(res: ServerResponse, status: number, title: string, body: string) {
   res.statusCode = status;
   res.setHeader("content-type", "text/html; charset=utf-8");
   res.setHeader("cache-control", "no-store");
@@ -124,7 +125,8 @@ export const googleRoutes: Route[] = [
     handle: async ({ req, res }) => {
       if (adminOnly(res)) return;
       const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
-      const extra = Array.isArray(body?.scopes) && body.scopes.includes("drive") ? [DRIVE_SCOPE] : [];
+      const asked = Array.isArray(body?.scopes) ? body.scopes : [];
+      const extra = [...(asked.includes("drive") ? [DRIVE_SCOPE] : []), ...(asked.includes("tasks") ? [GOOGLE_TASKS_SCOPE] : [])];
       const limited = checkRateLimit("google_connect");
       if (!limited.ok) {
         send(res, 429, { ok: false, message: "点得太快了，稍等一会儿再试" });

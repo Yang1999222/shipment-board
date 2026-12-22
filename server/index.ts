@@ -8,6 +8,7 @@
  */
 import { startUpdateChecker } from "./services/selfUpdate.ts";
 import { startCalendarSyncScheduler } from "./services/google/calendarSync.ts";
+import { startTaskSyncScheduler } from "./services/taskSync/sync.ts";
 import { createServer } from "node:http";
 import { loadEnv } from "./loadEnv.ts";
 import { applyStorageLocation } from "./storageLocation.ts";
@@ -241,6 +242,7 @@ async function main() {
   let dailyScheduler: { stop(): void } | null = null;
   let updateChecker: { stop(): void } | null = null;
   let googleCalendar: { stop(): void } | null = null;
+  let taskSync: { stop(): void } | null = null;
   let backupScheduler: { stop(): void } | null = null;
   let offsiteSync: { stop(): void } | null = null;
   let trashPurger: { stop(): void } | null = null;
@@ -255,6 +257,7 @@ async function main() {
     dailyScheduler?.stop();
     updateChecker?.stop();
     googleCalendar?.stop();
+    taskSync?.stop();
     backupScheduler?.stop();
     offsiteSync?.stop();
     trashPurger?.stop();
@@ -317,6 +320,8 @@ async function main() {
     updateChecker = startUpdateChecker();
     // Google 日历同步（v2.7.0）：没连接时什么都不做。
     googleCalendar = startCalendarSyncScheduler(db);
+    // 待办对接（飞书、Notion、Google Tasks）：没连接时什么都不做。
+    taskSync = startTaskSyncScheduler(db);
     const client = getDbClient();
     if (client) backupScheduler = startBackupScheduler(client);
     offsiteSync = startOffsiteSync();
