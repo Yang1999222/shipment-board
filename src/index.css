@@ -26036,3 +26036,29 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   flex-basis: 100%;
   margin: 0;
 }
+
+/* v3 直邮 / 转运标记（清单、订单抽屉）和运单详情里的到货方式 */
+.route-chip {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.route-chip[data-route="forwarding"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.detail-route-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.detail-route-pick .detail-wh-auto {
+  margin-left: 0;
+}

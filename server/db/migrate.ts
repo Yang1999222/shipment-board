@@ -479,6 +479,14 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS site_source text`);
     },
   },
+  {
+    id: "0026_package_route",
+    description: "packages.route: 手动选的直邮 / 转运，NULL = 自动判断（v3）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE packages ADD COLUMN IF NOT EXISTS route text`);
+    },
+  },
 ];
 
 /**

@@ -20,6 +20,7 @@ import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
 import { quietHoursSince } from "../lib/relativeTime.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
+import { DetailRoutePicker } from "./DetailRoutePicker.tsx";
 
 type LegRow = {
   id: string;
@@ -382,6 +383,7 @@ export function DetailStitchBody({
             ) : null}
           </header>
           <dl className="detail-stitch-route-dl">
+            {packageId ? <DetailRoutePicker shipment={shipment} /> : null}
             {packageId ? (
               <DetailWarehousePicker
                 shipment={shipment}

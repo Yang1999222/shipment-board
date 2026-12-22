@@ -268,7 +268,7 @@ shipment-status/
 | `routes/tableImport.ts` | v2.14.0 `POST /api/import/table`（≤ 1000 行，限流 `table_import`） |
 | `routes/images.ts` | v2.13.0 图片：`GET /api/images?orderId=`（不带字节）、`GET /api/images/:id/full` · `/thumb`（长缓存 + sandbox CSP）、`POST /api/images`（JSON base64，单独放宽到约 14 MB 请求体，限流 `image_upload`）、`POST /api/images/:id/main`、`DELETE /api/images/:id` |
 | `routes/warehouses.ts` | v2.18.0 `GET /api/warehouses`、`POST /api/warehouses`（201；编码重复 409 `code_taken`）、`PATCH /api/warehouses/:id`（不能改编码） |
-| `routes/forwarding.ts` | v2.9.0 `GET /api/forwarding`（v2.17.1 起按写入计数缓存；`listPackageForwarding` 一条查询只传回可能有结果的包裹）、`PUT /api/forwarding/:packageId` |
+| `routes/forwarding.ts` | v2.9.0 `GET /api/forwarding`（v2.17.1 起按写入计数缓存；`listPackageForwarding` 一条查询只传回可能有结果的包裹）、`PUT /api/forwarding/:packageId`；v3 `GET` 多带 `routes`（直邮 / 转运，没列出的是自动判断的直邮）、`PUT /api/forwarding/:packageId/route`（`direct` / `forwarding` / `null` = 改回自动） |
 | `routes/taskLinks.ts` | v2.8.0 待办关联文档：`GET /api/task-links`（可带 `taskIds`）、`POST /api/tasks/:id/links`（`{urls}` / `{files}`）、`DELETE /api/task-links/:id` |
 | `routes/review.ts` | `GET/POST /api/review-items` · `…/confirm-tracking` · `…/cleanup-non-logistics` · `…/:id/resolve`（关联 / 确认 / 拆分后当场查件，最多等 8 s，结果在 `track` 字段） |
 | `routes/ledger.ts` | `GET /api/ledger/export|delta|trial` · `/api/import/preview|batches(/:id/commit|reconcile|release)`。`trial` 没有 Notion 快照时回 200 + `ok: false`（v2.60.1，原 404） |
@@ -309,6 +309,7 @@ shipment-status/
 | `eta.ts` | v2.19.0 预计送达：`packageEta`（手动 = 订单 `expectedDeliveryDate` 有字段锁；系统日期 `orders.system_eta`；估算按同承运商已签收包裹首末物流间隔的 25/50/75 百分位，不到 5 票用全部，`transitStats` 按写入计数缓存）、`restoreSystemEta`（去锁、改回 `system_eta`、审计 `order.eta_restore`、Notion 镜像）。`orders/writes.ts`：`createOrder` 同时写 `system_eta`；`applyMailExtractUpdate` 有新日期就更新 `system_eta`（锁着也记）；`patchOrderFields` 第一次手动设定前把原日期存进 `system_eta` |
 | `warehouses.ts` | v2.18.0 转运仓库：`listWarehouses`、`createWarehouse`、`updateWarehouse`。校验必填、编码格式（字母数字和 `-`，2–32 位，存大写）、服务商（`isForwarderId`）、天数、费用、币种（`WAREHOUSE_CURRENCIES`）；没有删除，停用用 `active`；审计 `warehouse.create / update / disable / enable` |
 | `forwarding.ts` | v2.9.0 认转运商：手动（`package_forwarding`）> 合箱 `consolidations.forwarder` > 文字（承运商、各段承运商、最新物流、订单平台 / 说明、来源邮件标题）；仓库 = 手动 > 合箱 > 第一段目的地；国内段 = 第 2 段起第一个有单号的；整表几条查询，不逐个查 |
+| `packageRoute.ts` | v3 直邮 / 转运：规则在 `shared/domain/packageRoute.ts`（手动 > 合箱 > 转运商 > 到过仓 > 直邮）；`listPackageRoutes` 现算、只返回和默认不同的，`setPackageRoute` 存手动选择（`packages.route`）并记操作日志 |
 | `google/drive.ts` · `taskLinks.ts` | v2.8.0：`drive.metadata.readonly`（连接时 `{scopes:["drive"]}` 增量授权）搜文件名 / 读单个文件；`task_links` 增删查、认 Docs / Sheets / Slides / Drive 链接取文件 id、同一文件不重复、每个待办 ≤ 20 |
 | `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.3 起「改过的文件」不算 npm 改写的 `package-lock.json`，升级前先还原，见 `scripts/lib/gitDirty.mjs`；启动器装完依赖也会还原它）：`git fetch --tags` 找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
 | `../logFile.ts` | 日志文件：把 console 输出同时写进 `<数据文件夹>/logs/board-YYYY-MM-DD.log`，打码（`key=value` 类、`Bearer …`、网址里的密码、按形状识别的 Notion / `sk-` / GitHub 令牌）、按天保留、单日上限；写失败不抛错 |
