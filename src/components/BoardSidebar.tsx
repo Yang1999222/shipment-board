@@ -71,6 +71,20 @@ function NavIcon({ id }: { id: BoardViewId }) {
           <path d="M3.2 8h13.6M7 2.8v2.8M13 2.8v2.8M6.5 11h1.5M9.3 11h1.5M12 11h1.5M6.5 13.8h1.5M9.3 13.8h1.5" />
         </svg>
       );
+    case "stock":
+      return (
+        <svg {...common}>
+          <path d="M10 2.8 16.8 6v8L10 17.2 3.2 14V6z" />
+          <path d="M3.2 6 10 9.2 16.8 6M10 9.2v8" />
+        </svg>
+      );
+    case "sales":
+      return (
+        <svg {...common}>
+          <path d="M3 3.5h6.2l7.6 7.6-5.7 5.7L3.5 9.2z" />
+          <circle cx="6.8" cy="7" r="1" />
+        </svg>
+      );
     case "ledger":
       return (
         <svg {...common}>

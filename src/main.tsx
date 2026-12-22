@@ -12,10 +12,11 @@ import "@fontsource/source-code-pro/latin-400.css";
 import "@fontsource/source-code-pro/latin-500.css";
 import "@fontsource/source-code-pro/latin-600.css";
 import "./index.css";
-import App from "./App.tsx";
+import { pickScreen, type Screen } from "./app/pickScreen.ts";
+import { BoardApp, HelperShell, loadBoard } from "./app/shells.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { fetchHealth } from "./lib/backupsApi.ts";
-import { LOGIN_REQUIRED_EVENT } from "./lib/boardFetch.ts";
+import { HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT } from "./lib/boardFetch.ts";
 import { fetchSession } from "./lib/sessionApi.ts";
 import { applyTheme, readThemePreference } from "./lib/theme.ts";
 import { createBoardQueryClient, primeBoardData } from "./queries/boardData.ts";
@@ -26,15 +27,35 @@ const queryClient = createBoardQueryClient();
 
 const root = createRoot(document.getElementById("root")!);
 
-type Screen = "board" | "recovery" | "login";
+/** 上次在这台设备上打开的是看板：不等问完身份就先下载看板，老板打开不会变慢；帮手的设备不下载。 */
+const LAST_SCREEN_KEY = "wuliu-last-screen";
 
-const PAGE_NAME: Record<Screen, string> = { board: "看板", recovery: "恢复模式", login: "登录" };
+function openedBoardLastTime(): boolean {
+  try {
+    return localStorage.getItem(LAST_SCREEN_KEY) === "board";
+  } catch {
+    return false;
+  }
+}
+
+const PAGE_NAME: Record<Screen, string> = { board: "看板", helper: "帮手", recovery: "恢复模式", login: "登录" };
+
+let current: Screen | null = null;
 
 /**
  * 登录 comes first when the board has an access password; 恢复模式 (the
- * server could not open the database) gets its own page; otherwise the board.
+ * server could not open the database) gets its own page; a 帮手 gets their own
+ * shell; otherwise the board.
  */
 function render(screen: Screen, expired = false) {
+  current = screen;
+  if (screen === "board" || screen === "helper") {
+    try {
+      localStorage.setItem(LAST_SCREEN_KEY, screen);
+    } catch {
+      /* ignore */
+    }
+  }
   root.render(
     <StrictMode>
       <ErrorBoundary fullPage page={PAGE_NAME[screen]}>
@@ -48,7 +69,7 @@ function render(screen: Screen, expired = false) {
           </Suspense>
         ) : (
           <QueryClientProvider client={queryClient}>
-            <App />
+            <Suspense fallback={null}>{screen === "helper" ? <HelperShell /> : <BoardApp />}</Suspense>
           </QueryClientProvider>
         )}
       </ErrorBoundary>
@@ -58,6 +79,13 @@ function render(screen: Screen, expired = false) {
 
 // Any API call answered 401: the login is missing or has expired.
 window.addEventListener(LOGIN_REQUIRED_EVENT, () => render("login", true));
+
+// 帮手账号却开着看板（开着时被改成了帮手）：清掉已经读到的数据，换成帮手的页面。
+window.addEventListener(HELPER_ONLY_EVENT, () => {
+  if (current !== "board") return;
+  queryClient.clear();
+  render("helper");
+});
 
 async function start() {
   // Stitch pack preview: `#/preview/login|recovery` force gate pages;
@@ -74,16 +102,12 @@ async function start() {
     return;
   }
 
+  if (openedBoardLastTime()) void loadBoard().catch(() => {});
   const health = await fetchHealth(AbortSignal.timeout(3000));
-  if (health?.authRequired) {
-    const session = await fetchSession(AbortSignal.timeout(3000));
-    if (session && !session.loggedIn) {
-      render("login");
-      return;
-    }
-  }
-  if (health?.ok && !health.recovery) primeBoardData(queryClient);
-  render(health?.recovery ? "recovery" : "board");
+  const session = health?.authRequired ? await fetchSession(AbortSignal.timeout(3000)) : null;
+  const screen = pickScreen(health, session);
+  if (screen === "board" && health?.ok) primeBoardData(queryClient);
+  render(screen);
 }
 
 void start();

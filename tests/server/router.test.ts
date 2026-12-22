@@ -110,6 +110,7 @@ describe("ROUTES table", () => {
             .replace(/^\^/, "")
             .replace(/\$$/, "")
             .replace(/\(\[\^\/\]\+\)/g, "sample-id")
+            .replaceAll("([0-9a-f-]{36})", "00000000-0000-4000-8000-000000000000")
             .replace(/\\\//g, "/");
     const clashes: string[] = [];
     for (const r of ROUTES) {

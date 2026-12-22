@@ -1,0 +1,221 @@
+/**
+ * v3 进销存接口的请求和响应（M14）。前后端都从这里引用类型，别各写一份。
+ *
+ * 敏感字段靠名字认：凡是买入价、成本、利润，字段名必须在 COST_KEYS / PROFIT_KEYS 里，
+ * 帮手的响应由 server/services/stock/redact.ts 的 projectForRole 按名字整个删掉。卖价帮手能看。
+ * 金额都是人民币文字（"123.45"），null = 不知道，不能当 0 显示。
+ */
+import type { SaleStatus } from "../domain/costing.ts";
+import type { PackageRoute } from "../domain/packageRoute.ts";
+import type { SaleState, StockPlace, StockStatus, TodoKind } from "../domain/stock.ts";
+
+export const COST_KEYS = ["paid", "cost", "costLines", "capital", "uncosted", "costTotal"] as const;
+export const PROFIT_KEYS = ["profit", "profitMonth", "byBrand", "byChannel", "months"] as const;
+
+/** 手 = 你手动定的；邮 = 邮件里的；轨 = 轨迹里实际发生的；估 = 按历史估的 */
+export type DateSource = "manual" | "mail" | "track" | "estimate";
+export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean };
+
+export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货，或有费用没汇率 */ approx: boolean; feesByCount: boolean };
+
+export type StockUnitView = {
+  id: string;
+  orderId: string;
+  orderNo: string | null;
+  platform: string;
+  name: string;
+  /** 第几件 / 共几件 */
+  seq: number;
+  of: number;
+  orderedDay: string;
+  /** 商品图缩略图地址，没有是 null */
+  thumb: string | null;
+  brand: { id: string; name: string; source: "auto" | "manual" } | null;
+  category: { id: string; name: string; parentName: string | null } | null;
+  place: StockPlace;
+  saleState: SaleState;
+  status: StockStatus;
+  needsCheck: boolean;
+  surplus: boolean;
+  /** 开始用进销存之前的旧货 */
+  old: boolean;
+  route: PackageRoute;
+  forwarder: string | null;
+  packageId: string | null;
+  carrier: string | null;
+  trackingNo: string | null;
+  stage: string | null;
+  latestSummary: string | null;
+  /** 直邮一个（inhand），转运两个（warehouse、inhand） */
+  dates: ArrivalDate[];
+  receivedAt: string | null;
+  sku: string | null;
+  listingId: string | null;
+  listPrice: string | null;
+  channelIds: string[];
+  listedAt: string | null;
+  /** 上架几天了；没上架是 null */
+  listedDays: number | null;
+  /** 这一件用的压货天数（品牌 > 分类 > 上级分类 > 全局） */
+  unsoldLimit: number;
+  unsold: boolean;
+  sale: { id: string; channelName: string | null; price: string; units: number; status: SaleStatus; soldDay: string; shipped: boolean } | null;
+  /** 买入实付摊到这一件（原币），成本级 */
+  paid: { amount: string; currency: string } | null;
+  cost: UnitCost | null;
+  /** 单件卖出才有；组合卖出看整笔 */
+  profit: string | null;
+  rowVersion: number;
+};
+
+export type Capital = { transit: string; warehouse: string; inhand: string; total: string };
+
+export type StockQuery = {
+  q?: string;
+  status?: StockStatus | "all" | "instock";
+  todo?: TodoKind;
+  site?: string;
+  brand?: string;
+  category?: string;
+  channel?: string;
+  route?: PackageRoute;
+  /** 只看这一单的 */
+  order?: string;
+  /** 没填成本的 */
+  uncosted?: boolean;
+  /** 不含旧货 */
+  hideOld?: boolean;
+  sort?: "new" | "old" | "cost" | "listed";
+  page?: number;
+  size?: number;
+};
+
+export type StockPage = {
+  ok: true;
+  units: StockUnitView[];
+  total: number;
+  page: number;
+  size: number;
+  counts: Record<StockStatus | "all" | "instock", number>;
+  /** 筛选框里能选的（按全部库存算，不随筛选变） */
+  facets: { sites: string[]; brands: { id: string; name: string }[]; categories: { id: string; name: string }[] };
+  /** 占用资金：没卖出、没出库的件 */
+  capital?: Capital;
+  /** 占用资金里没算进去的件数（没填成本） */
+  uncosted?: number;
+};
+
+export type CostLine = { label: string; /** 原币写法和汇率，如 "¥12,800 日元 × 0.0482" */ detail: string; cny: string | null };
+export type StockMove = { at: string; from: string | null; to: string; reason: string; note: string | null; actor: string };
+
+/** 件数、商品、金额和邮件里写的对不上的一单。 */
+export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null };
+export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string } | null };
+
+export type StockUnitDetail = {
+  ok: true;
+  unit: StockUnitView;
+  /** 成本怎么来的：商品价、分摊的转运费、税… */
+  costLines?: CostLine[];
+  moves: StockMove[];
+  sales: SaleView[];
+};
+
+export type ListUnitsBody = { unitIds: string[]; price?: string | null; channelIds?: string[] };
+export type ListUnitsResult = { ok: true; listings: { id: string; sku: string; title: string; units: number }[] };
+
+export type SalesChannelView = {
+  id: string;
+  name: string;
+  feeRate: string | null;
+  hasSkuField: boolean;
+  importMapping: Record<string, string>;
+  disabled: boolean;
+};
+
+export type SaleView = {
+  id: string;
+  channel: { id: string; name: string } | null;
+  soldDay: string;
+  price: string;
+  platformFee: string;
+  shippingFee: string;
+  shippedDay: string | null;
+  externalOrderNo: string | null;
+  status: SaleStatus;
+  source: "manual" | "import";
+  note: string | null;
+  units: { id: string; name: string; thumb: string | null; sku: string | null; place: StockPlace; needsCheck: boolean; cost?: UnitCost | null }[];
+  /** 整笔的成本合计；有件没填成本是 null */
+  costTotal?: string | null;
+  profit?: string | null;
+  rowVersion: number;
+};
+
+export type SellBody = {
+  unitIds: string[];
+  channelId: string;
+  /** 整笔成交价 */
+  price: string;
+  /** 不填按渠道默认费率算 */
+  platformFee?: string;
+  soldDay?: string;
+  externalOrderNo?: string;
+  /** 当场就发货了：填运费和日期 */
+  shippingFee?: string;
+  shippedDay?: string;
+  note?: string;
+};
+export type PatchSaleBody = Partial<Omit<SellBody, "unitIds">> & { rowVersion: number };
+export type ReturnBody = { platformFee?: string; shippingFee?: string; needsCheck?: boolean };
+
+export type SalesPage = { ok: true; sales: SaleView[]; total: number; page: number; size: number; counts: Record<SaleStatus | "toship" | "all", number> };
+
+export type MonthProfit = { month: string; expected: string; realized: string; loss: string; revenue: string; count: number; /** 有几笔没填成本，没算进来 */ unknown: number };
+export type GroupProfit = { key: string; name: string; revenue: string; profit: string; count: number; /** 含组合卖出，按成本比例拆的 */ combined: boolean };
+/** 清单上每单的成本：几件加起来；uncosted = 里面没填成本的件数。 */
+export type OrderCosts = Record<string, { cost: string | null; units: number; uncosted: number; approx: boolean }>;
+
+export type SalesSummary = { ok: true; year: number; years: number[]; months?: MonthProfit[]; byChannel?: GroupProfit[]; byBrand?: GroupProfit[] };
+
+/** 导入表格：每行已经按渠道的列对应读成这几个字段（文字原样）。 */
+export type ImportRow = { row: number; externalOrderNo: string; sku?: string; title?: string; price: string; platformFee?: string; status?: string; soldAt?: string; quantity?: string };
+export type ImportAction = "create" | "update" | "skip" | "confirm_return" | "unmatched" | "invalid";
+export type ImportLine = {
+  /** 一笔（一个外部单号），可能由几行合成 */
+  externalOrderNo: string;
+  rows: number[];
+  action: ImportAction;
+  /** 为什么：对不上、已经是最新… */
+  reason: string;
+  title: string;
+  price: string;
+  platformFee: string;
+  soldDay: string;
+  statusText: string;
+  saleId: string | null;
+  units: { id: string; name: string; sku: string | null }[];
+  /** 对不上时缺几件，要手选 */
+  need: number;
+};
+export type ImportPreview = { ok: true; lines: ImportLine[]; counts: Record<ImportAction, number> };
+/** choices：对不上的手选件；returns：确认货已收到的退货单号 */
+export type ImportCommitBody = { channelId: string; fileName?: string; rows: ImportRow[]; choices: Record<string, string[]>; returns: string[] };
+
+export type TodoItem = { kind: TodoKind; /** 点开去哪 */ unitId?: string; packageId?: string; orderId?: string; saleId?: string; title: string; detail: string; thumb: string | null };
+export type TodoGroup = { kind: TodoKind; total: number; items: TodoItem[] };
+export type BoardToday = {
+  ok: true;
+  day: string;
+  todoTotal: number;
+  todos: TodoGroup[];
+  /** 旧货还没整理的件数（到手未上架里不算它们） */
+  oldUnsorted: number;
+  capital?: Capital;
+  uncosted?: number;
+  profitMonth?: { expected: string; realized: string; unknown: number };
+  summary: { kind: "daily" | "weekly"; period: string; content: string; createdAt: string } | null;
+};
+
+export type BrandView = { id: string; name: string; aliases: string[]; unsoldDays: number | null; units: number };
+export type StockSettings = { ok: true; realizeDays: number; unsoldDays: number };

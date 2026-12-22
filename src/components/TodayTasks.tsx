@@ -20,10 +20,12 @@ import {
   ignoreTask,
   reopenTask,
   setTaskDue,
+  setTaskKind,
   shanghaiDateKey,
   type ApiTask,
 } from "../lib/tasksApi.ts";
 import type { Shipment } from "../types.ts";
+import { TASK_KIND_LABEL, taskKind, type TaskKind } from "../../shared/domain/taskKind.ts";
 
 const PAGE_SIZE = 30;
 
@@ -81,6 +83,8 @@ export function TodayTasks({
 }) {
   const [view, setView] = useState<TaskView>("all");
   const [query, setQuery] = useState("");
+  /** v3.1 工作 / 货物分开看（R3.5） */
+  const [kind, setKind] = useState<TaskKind | "all">("all");
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [doneOpen, setDoneOpen] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -169,8 +173,8 @@ export function TodayTasks({
   }, [apiOnline, tasks]);
 
   const liveTasks = useMemo(
-    () => tasks.filter((t) => t.status === "open" && !gone.has(t.id)),
-    [tasks, gone],
+    () => tasks.filter((t) => t.status === "open" && !gone.has(t.id) && (kind === "all" || taskKind(t) === kind)),
+    [tasks, gone, kind],
   );
 
   const completed = useMemo(() => {
@@ -178,9 +182,9 @@ export function TodayTasks({
     for (const t of doneToday) map.set(t.id, t);
     for (const t of sessionDone) map.set(t.id, t);
     return [...map.values()]
-      .filter((t) => !reopened.has(t.id) && !liveTasks.some((o) => o.id === t.id))
+      .filter((t) => !reopened.has(t.id) && (kind === "all" || taskKind(t) === kind) && !liveTasks.some((o) => o.id === t.id))
       .sort((a, b) => (Date.parse(b.completedAt || "") || 0) - (Date.parse(a.completedAt || "") || 0));
-  }, [doneToday, sessionDone, reopened, liveTasks]);
+  }, [doneToday, sessionDone, reopened, liveTasks, kind]);
 
   const counts = useMemo(() => viewCounts(liveTasks, completed, nowMs), [liveTasks, completed, nowMs]);
 
@@ -230,6 +234,8 @@ export function TodayTasks({
         type: "manual",
         dueAt: dueFromDate(date),
         trackingNo: tracking.trim() || undefined,
+        // 挂了单号的是货物的事，否则跟着当前看的那一类
+        kind: tracking.trim() ? "goods" : kind === "goods" ? "goods" : "work",
       });
       if (!result.ok) {
         setCreateErr(result.message || "添加失败");
@@ -375,6 +381,13 @@ export function TodayTasks({
                   }}
                 >
                   {v.label} <span className="nt-tab-count tabular-nums">{counts[v.id]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="wh-seg" role="group" aria-label="工作还是货物">
+              {(["all", "work", "goods"] as const).map((k) => (
+                <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setVisible(PAGE_SIZE); }}>
+                  {k === "all" ? "全部" : TASK_KIND_LABEL[k]}
                 </button>
               ))}
             </div>
@@ -531,6 +544,17 @@ export function TodayTasks({
                               <span aria-hidden="true">⋯</span>
                             </summary>
                             <div className="nt-menu-pop">
+                              <button
+                                type="button"
+                                className="nt-menu-item"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  e.currentTarget.closest("details")?.removeAttribute("open");
+                                  void setTaskKind(task.id, taskKind(task) === "work" ? "goods" : "work").then((r) => (r.ok ? onChanged() : setMsg(r.message || "没改成")), (err: Error) => setMsg(err.message));
+                                }}
+                              >
+                                算作{TASK_KIND_LABEL[taskKind(task) === "work" ? "goods" : "work"]}待办
+                              </button>
                               {card.mailboxUrl ? (
                                 <a
                                   className="nt-menu-item"

@@ -3,7 +3,7 @@
  *
  * GET    /api/categories                 → { ok, categories: [{ id, parentId, name, color, sortOrder, keywords, auto, count }], uncategorized, total }
  * POST   /api/categories                 { name, parentId?, color?, keywords?, auto? } → 201 { ok, category, classified }
- * PUT    /api/categories/:id             { name?, color?, keywords?, auto? } → { ok, category, classified }
+ * PUT    /api/categories/:id             { name?, color?, keywords?, auto?, unsoldDays? } → { ok, category, classified }
  * DELETE /api/categories/:id             { moveTo?: 二级 id | null } → { ok, moved }；还有单没给 moveTo → 409 has_orders
  * POST   /api/categories/:id/merge       { into } → { ok, moved }
  * POST   /api/categories/reorder         { parentId, ids } → { ok }

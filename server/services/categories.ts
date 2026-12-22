@@ -17,6 +17,7 @@ import {
   normalizeCategoryName,
   pickCategory,
 } from "../../src/domain/categories.ts";
+import { parseUnsoldDays, UNSOLD_DAYS_MAX } from "../../shared/domain/brand.ts";
 import { parseKeywords } from "../../src/domain/shippingTags.ts";
 import { isTagColor, nextTagColor } from "../../src/domain/tags.ts";
 
@@ -31,6 +32,8 @@ export type CategoryView = {
   auto: boolean;
   /** 归在这里的单数；一级 = 下面所有二级加起来 */
   count: number;
+  /** v3.1 上架几天没卖出算压货；null = 用上一级的（二级看一级，一级看全局） */
+  unsoldDays: number | null;
 };
 
 export type CategoriesView = { ok: true; categories: CategoryView[]; uncategorized: number; total: number };
@@ -70,6 +73,7 @@ export async function listCategories(db: AppDb): Promise<CategoriesView> {
     keywords: r.keywords ?? [],
     auto: Boolean(r.autoClassify),
     count: byId.get(r.id) || 0,
+    unsoldDays: r.unsoldDays ?? null,
   }));
   for (const top of list.filter((c) => !c.parentId)) {
     top.count = list.filter((c) => c.parentId === top.id).reduce((n, c) => n + c.count, 0) + (byId.get(top.id) || 0);
@@ -171,9 +175,14 @@ export async function updateCategory(
     patch.keywords = keywords;
     patch.autoClassify = (body.auto !== undefined ? body.auto === true : cur.autoClassify) && keywords.length > 0;
   }
+  if (body.unsoldDays !== undefined) {
+    const days = parseUnsoldDays(body.unsoldDays);
+    if (days === undefined) return fail(400, "invalid_field", `天数要是 1 到 ${UNSOLD_DAYS_MAX} 的整数，或者留空`, { field: "unsoldDays" });
+    patch.unsoldDays = days;
+  }
   if (!Object.keys(patch).length) return fail(400, "invalid_body", "没有要改的");
   await db.update(categories).set({ ...patch, updatedAt: new Date() }).where(eq(categories.id, id));
-  await audit(db, "category.update", id, `修改分类「${patch.name || cur.name}」`, { before: { name: cur.name, color: cur.color, keywords: cur.keywords }, patch });
+  await audit(db, "category.update", id, `修改分类「${patch.name || cur.name}」`, { before: { name: cur.name, color: cur.color, keywords: cur.keywords, unsoldDays: cur.unsoldDays }, patch });
   const classified = patch.autoClassify ? (await autoClassifyOrders(db, "all")).classified : 0;
   const category = (await listCategories(db)).categories.find((c) => c.id === id)!;
   return { ok: true, category, classified };

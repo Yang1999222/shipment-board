@@ -3,7 +3,7 @@
  * 读接口的结果可以按它缓存（server/http/readCache.ts）：计数没变，数据就没变。
  *
  * 做法是包住这个 PGlite 实例的 query / exec / transaction：
- * - 以 SELECT 开头的语句是读，不计；
+ * - 以 SELECT 开头的语句是读，不计；CHECKPOINT 只是落盘，也不计；
  * - 其他一律算写（INSERT / UPDATE / DELETE / DDL / WITH … 都算，宁可多算）；
  * - 事务整个算写。
  * 写语句执行前和执行后各加一次：和它有任何重叠的读，前后看到的计数都不一样，不会被缓存。
@@ -14,9 +14,9 @@ type Tracker = { epoch: number; listeners: Set<() => void> };
 
 const trackers = new WeakMap<object, Tracker>();
 
-const READ_ONLY = /^(?:\s|\/\*[\s\S]*?\*\/|--[^\n]*\n|\()*select\b/i;
+const READ_ONLY = /^(?:\s|\/\*[\s\S]*?\*\/|--[^\n]*\n|\()*(?:select|checkpoint)\b/i;
 
-/** 这条 SQL 只读吗（只认 SELECT 开头）。 */
+/** 这条 SQL 不改数据吗（只认 SELECT 和 CHECKPOINT 开头）。 */
 export function isReadOnlySql(sqlText: unknown): boolean {
   return typeof sqlText === "string" && READ_ONLY.test(sqlText);
 }

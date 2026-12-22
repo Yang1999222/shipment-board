@@ -3,6 +3,7 @@
  * GET   /api/members           list (管理员)
  * POST  /api/members           { name, password, role? } add (管理员)
  * PATCH /api/members/:id       { name?, password?, role?, disabled? } (管理员)
+ *       role = member 成员 | helper 帮手 | admin 管理员；帮手能用下面三个 /api/me 接口
  * GET   /api/me                who am I
  * PATCH /api/me                { name } rename yourself (成员)
  * PUT   /api/me/password       { current, next } change your own password (成员)
@@ -103,6 +104,7 @@ export const membersRoutes: Route[] = [
   {
     method: "GET",
     pattern: "/api/me",
+    helper: true,
     handle: async ({ res }) => {
       send(res, 200, { ok: true, user: me() });
     },
@@ -110,6 +112,7 @@ export const membersRoutes: Route[] = [
   {
     method: "PATCH",
     pattern: "/api/me",
+    helper: true,
     handle: async ({ req, res, db }) => {
       const who = currentIdentity();
       if (who.kind !== "member") {
@@ -126,6 +129,7 @@ export const membersRoutes: Route[] = [
   {
     method: "PUT",
     pattern: "/api/me/password",
+    helper: true,
     handle: async ({ req, res, db }) => {
       const who = currentIdentity();
       if (who.kind !== "member") {

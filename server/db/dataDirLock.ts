@@ -8,8 +8,10 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
+  linkSync,
 } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
@@ -76,6 +78,52 @@ function writeLockAtomic(path: string, info: DataDirLockInfo) {
 }
 
 /**
+ * 只在没人占着时建锁文件（O_EXCL，内容一次写好），返回有没有抢到。
+ * 以前是「先看有没有锁，再写」，两个看板同时启动会都通过、一起写同一个数据库，把日志写坏。
+ */
+function createLock(path: string, info: DataDirLockInfo): boolean {
+  mkdirSync(dirname(path), { recursive: true });
+  const text = JSON.stringify(info, null, 2);
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, text, { mode: 0o600 });
+    linkSync(tmp, path);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    // 有的盘不支持硬链接（exFAT、部分网络盘）
+    try {
+      writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+      return true;
+    } catch (again) {
+      if ((again as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw again;
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+const pause = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** 挪走过期的锁。挪到手才发现是别人刚建的，就放回去。 */
+function clearStale(path: string, stale: DataDirLockInfo | null): void {
+  const aside = `${path}.${process.pid}.old`;
+  try {
+    renameSync(path, aside);
+  } catch {
+    return; // 别人先挪走了
+  }
+  try {
+    const moved = JSON.parse(readFileSync(aside, "utf8")) as DataDirLockInfo;
+    if (moved.pid !== stale?.pid && pidAlive(Number(moved.pid))) createLock(path, moved);
+  } catch {
+    /* 内容坏了的锁，不要了 */
+  }
+  rmSync(aside, { force: true });
+}
+
+/**
  * Acquire exclusive access to a PGlite data directory.
  * Stale locks (dead pid) are stolen. Pass force=true only for emergency CLI.
  */
@@ -84,14 +132,22 @@ export function acquireDataDirLock(
   input: { mode: DataDirLockMode; owner: string; force?: boolean },
 ): DataDirLockInfo {
   const path = lockPathForDataDir(dataDir);
-  const current = readDataDirLock(dataDir);
-
-  if (current && pidAlive(current.pid)) {
-    const sameHolder =
-      current.pid === process.pid && current.mode === input.mode;
-    if (sameHolder) return current;
-
-    if (!input.force) {
+  const info: DataDirLockInfo = {
+    mode: input.mode,
+    pid: process.pid,
+    owner: input.owner,
+    acquiredAt: new Date().toISOString(),
+    hostname: hostname(),
+  };
+  for (let tries = 0; ; tries++) {
+    if (createLock(path, info)) return info;
+    const current = readDataDirLock(dataDir);
+    if (current && pidAlive(current.pid)) {
+      if (current.pid === process.pid && current.mode === input.mode) return current;
+      if (input.force) {
+        writeLockAtomic(path, info);
+        return info;
+      }
       throw new DataDirLockError(
         `PGlite 数据目录正被占用（${current.mode} · pid ${current.pid} · ${current.owner}）。` +
           (input.mode === "maintenance"
@@ -102,17 +158,11 @@ export function acquireDataDirLock(
         current,
       );
     }
+    if (tries >= 20) throw new DataDirLockError("数据库的占用标记一直建不好，关掉其他看板窗口后再打开一次。", current);
+    // 读不出内容的，可能是别人正在写，先等等
+    if (!current && tries < 5) pause(40);
+    else clearStale(path, current);
   }
-
-  const info: DataDirLockInfo = {
-    mode: input.mode,
-    pid: process.pid,
-    owner: input.owner,
-    acquiredAt: new Date().toISOString(),
-    hostname: hostname(),
-  };
-  writeLockAtomic(path, info);
-  return info;
 }
 
 export function releaseDataDirLock(

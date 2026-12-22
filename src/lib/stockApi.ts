@@ -1,0 +1,77 @@
+/** v3 进销存接口（类型在 shared/contracts/stock.ts）。所有查询的 key 都以 TRADE_KEY 开头，改完一次全刷新。 */
+import type {
+  BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail,
+} from "../../shared/contracts/stock.ts";
+import { boardFetch } from "./boardFetch.ts";
+
+export const TRADE_KEY = ["trade"] as const;
+export const stockKey = (q: StockQuery) => [...TRADE_KEY, "stock", q] as const;
+export const unitKey = (id: string) => [...TRADE_KEY, "unit", id] as const;
+export const salesKey = (q: SalesQuery) => [...TRADE_KEY, "sales", q] as const;
+export const TODAY_KEY = [...TRADE_KEY, "today"] as const;
+export const CHANNELS_KEY = [...TRADE_KEY, "channels"] as const;
+export const summaryKey = (year?: number) => [...TRADE_KEY, "summary", year ?? 0] as const;
+
+export type SalesQuery = { q?: string; status?: string; channel?: string; month?: string; page?: number; size?: number };
+
+async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await boardFetch(path, { method, cache: "no-store", ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+  const data = (await res.json().catch(() => null)) as (T & { ok?: boolean; message?: string }) | null;
+  if (!res.ok || !data?.ok) throw new Error(data?.message || `没成功（HTTP ${res.status}）`);
+  return data;
+}
+
+function query(q: Record<string, unknown>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) p.set(k, v === true ? "1" : String(v));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+const enc = encodeURIComponent;
+
+export const fetchStock = (q: StockQuery) => call<StockPage>(`/api/stock${query(q)}`);
+export const fetchUnit = (id: string) => call<StockUnitDetail>(`/api/stock/units/${enc(id)}`);
+export const ORDER_COSTS_KEY = [...TRADE_KEY, "order-costs"] as const;
+export const fetchOrderCosts = () => call<{ orders: OrderCosts }>("/api/stock/order-costs").then((r) => r.orders);
+export const MAIL_CHECK_KEY = [...TRADE_KEY, "mail-check"] as const;
+export const fetchMailFixes = () => call<{ fixes: MailFix[] }>("/api/stock/mail-check").then((r) => r.fixes);
+/** 按邮件改（apply），或以后不再提示（keep）。 */
+export const resolveMailFixes = (body: { apply: string[] } | { keep: string[] }) => call<{ changed: number }>("/api/stock/mail-check", "POST", body);
+export type StockSettings = { realizeDays: number; unsoldDays: number };
+export const fetchStockSettings = () => call<StockSettings>("/api/stock/settings");
+export const saveStockSettings = (body: StockSettings) => call<StockSettings>("/api/stock/settings", "PUT", body);
+export const fetchToday = () => call<BoardToday>("/api/board/today");
+export const fetchChannels = () => call<{ channels: SalesChannelView[] }>("/api/sales-channels").then((r) => r.channels);
+export const listUnits = (body: ListUnitsBody) => call<ListUnitsResult>("/api/stock/list", "POST", body);
+export const unlistUnits = (unitIds: string[]) => call<{ changed: number }>("/api/stock/unlist", "POST", { unitIds });
+export const checkUnits = (unitIds: string[], state: "need" | "done") => call<{ changed: number }>("/api/stock/check", "POST", { unitIds, state });
+export const writeOffUnits = (unitIds: string[], reason: string, note: string) => call<{ changed: number }>("/api/stock/write-off", "POST", { unitIds, reason, note });
+export const restoreUnits = (unitIds: string[]) => call<{ changed: number }>("/api/stock/restore", "POST", { unitIds });
+export const receivePackages = (packageIds: string[]) => call<{ changed: number }>("/api/stock/receive", "POST", { packageIds });
+export const fillOrderCosts = (items: { orderId: string; amount: string; currency: string }[]) => call<{ changed: number }>("/api/stock/order-cost", "POST", { items });
+
+export const fetchSales = (q: SalesQuery) => call<SalesPage>(`/api/sales${query(q)}`);
+export const fetchSummary = (year?: number) => call<SalesSummary>(`/api/sales/summary${query({ year })}`);
+export const fetchSale = (id: string) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}`).then((r) => r.sale);
+export const sellUnits = (body: SellBody) => call<{ sale: SaleView }>("/api/sales", "POST", body).then((r) => r.sale);
+export const patchSale = (id: string, body: PatchSaleBody) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}`, "PATCH", body).then((r) => r.sale);
+export const shipSale = (id: string, body: { shippingFee: string; shippedDay?: string }) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}/ship`, "POST", body).then((r) => r.sale);
+export const cancelSale = (id: string) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}/cancel`, "POST", {}).then((r) => r.sale);
+export const returnSale = (id: string, body: ReturnBody) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}/return`, "POST", body).then((r) => r.sale);
+export const realizeSale = (id: string) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}/realize`, "POST", {}).then((r) => r.sale);
+
+/** 从首页跳到库存 / 卖出页时带过去的筛选；取一次就清掉。 */
+let stockPreset: StockQuery | null = null;
+let salesPreset: SalesQuery | null = null;
+export const presetStock = (q: StockQuery) => void (stockPreset = q);
+export const presetSales = (q: SalesQuery) => void (salesPreset = q);
+export function takeStockPreset(): StockQuery | null {
+  const q = stockPreset;
+  stockPreset = null;
+  return q;
+}
+export function takeSalesPreset(): SalesQuery | null {
+  const q = salesPreset;
+  salesPreset = null;
+  return q;
+}

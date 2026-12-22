@@ -6,10 +6,13 @@
  * - 同时来的相同请求只查一次，大家共用（200 个并发读不再排 200 次队）。
  * - 查询期间有写入（计数前后不一样）：这次结果照样回给已经在等的请求，但不留作缓存。
  * - 每个库最多留 8 个不同的地址（筛选参数不同算不同地址）。
+ * - 按角色分开存（v3.1）：管理员和成员看到的一样，共用一份；帮手的删掉了成本和利润，单独存，
+ *   也不占看板自己的 8 个位置。所以 build 的结果不能因「管理员还是成员」而不同，不同的别走缓存。
  */
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
 import { writeEpoch } from "../db/writeEpoch.ts";
+import { cacheAudience, jsonForRole, jsonTextForRole } from "./roleView.ts";
 
 const gzip = promisify(gzipCb);
 
@@ -22,7 +25,8 @@ export type PreparedJson = {
 type Entry = { epoch: number; value: Promise<PreparedJson> };
 
 const MAX_KEYS = 8;
-const caches = new WeakMap<object, Map<string, Entry>>();
+/** 库 → 角色 → 地址 */
+const caches = new WeakMap<object, Map<string, Map<string, Entry>>>();
 
 export const readCacheStats = { hits: 0, shared: 0, misses: 0 };
 
@@ -35,7 +39,7 @@ export class RawJson {
 }
 
 function prepare(body: unknown): PreparedJson {
-  const json = body instanceof RawJson ? body.json : JSON.stringify(body);
+  const json = body instanceof RawJson ? jsonTextForRole(body.json) : jsonForRole(body);
   let gz: Promise<Buffer> | null = null;
   return { json, gzipped: () => (gz ??= gzip(json, { level: 6 })) };
 }
@@ -44,8 +48,11 @@ export function cachedRead(db: object, key: string, build: () => Promise<unknown
   const start = writeEpoch(db);
   if (start === null) return build().then(prepare);
 
-  let map = caches.get(db);
-  if (!map) caches.set(db, (map = new Map()));
+  let byRole = caches.get(db);
+  if (!byRole) caches.set(db, (byRole = new Map()));
+  const audience = cacheAudience();
+  let map = byRole.get(audience);
+  if (!map) byRole.set(audience, (map = new Map()));
   const hit = map.get(key);
   if (hit && hit.epoch === start) {
     readCacheStats.hits++;
