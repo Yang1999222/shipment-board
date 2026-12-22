@@ -33,7 +33,7 @@ export function RemoteAccessGuide({ access }: { access: AccessInfo }) {
           电脑和手机都装 <a href="https://tailscale.com/download" target="_blank" rel="noreferrer">Tailscale ↗</a>，登录同一个账号。
         </li>
         <li>
-          电脑上运行 <code className="access-url">tailscale serve --bg {port}</code>，按提示允许 HTTPS，记下它给的 https:// 地址。
+          电脑上运行 <code>tailscale serve --bg {port}</code>，按提示允许 HTTPS，记下它给的 https:// 地址。
         </li>
         <li>
           打开看板文件夹里的 <code>.env</code>，写上访问密码（至少 12 位）和那个地址的名字，保存后重开看板：
