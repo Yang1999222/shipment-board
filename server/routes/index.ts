@@ -28,6 +28,7 @@ import { tasksRoutes } from "./tasks.ts";
 import { trackRoutes } from "./track.ts";
 import { trashRoutes } from "./trash.ts";
 import { aiRoutes } from "./ai.ts";
+import { aiStockRoutes } from "./aiStock.ts";
 import { stockRoutes } from "./stock.ts";
 import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
@@ -51,6 +52,7 @@ export const ROUTES: readonly Route[] = [
   ...tagRoutes,
   ...trashRoutes,
   ...aiRoutes,
+  ...aiStockRoutes,
   ...warehouseRoutes,
   ...etaRoutes,
   ...categoryRoutes,

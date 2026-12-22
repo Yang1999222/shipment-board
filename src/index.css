@@ -27889,3 +27889,225 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .bill-profit-wrap {
   overflow-x: auto;
 }
+
+/* v3 P5 AI：小结、对话里的表格、生意建议、定价和市场价 */
+.aib-tabs {
+  margin-bottom: 10px;
+}
+
+.aib {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  max-width: 1080px;
+}
+
+.aib-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.aib-filters select {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.aib-table tfoot > tr > * {
+  border-top: 1px solid var(--line-strong);
+}
+
+.aib-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.aib-table th[scope="row"] {
+  max-width: 320px;
+  text-align: left;
+}
+
+.aib-table tbody th[scope="row"] {
+  font-weight: 600;
+}
+
+.aib-table .aib-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.aib-table small {
+  display: block;
+  color: var(--muted);
+}
+
+.aib-name {
+  display: inline-block;
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.aib-target {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  justify-items: end;
+}
+
+.aib-unsold .od-link {
+  padding-inline: 0;
+  text-align: left;
+}
+
+.ai-summary-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ai-summary-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-summary-links .ai-chip {
+  text-align: left;
+}
+
+.ai-result {
+  min-width: 0;
+  margin: 8px 0 0;
+}
+
+.ai-result-scroll {
+  overflow-x: auto;
+}
+
+.ai-result .aia-table th,
+.ai-result .aia-table td {
+  white-space: nowrap;
+}
+
+.ai-result .aia-table tbody th[scope="row"] {
+  min-width: 120px;
+  max-width: 240px;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.ai-result .aia-table [data-align="text"] {
+  text-align: left;
+}
+
+.ai-result figcaption {
+  margin-top: 6px;
+}
+
+.ai-cite {
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.ai-cite:hover {
+  border-color: var(--accent);
+}
+
+.market-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.market-reasons {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.85rem;
+}
+
+.market-reasons [data-missing] {
+  color: var(--muted);
+}
+
+.market-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.market-links span {
+  color: var(--muted);
+}
+
+.market-links a,
+.market-panel .trade-lines a {
+  color: var(--accent);
+}
+
+.market-price {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.market-form {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.market-form-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (min-width: 1181px) {
+  .aib-tabs + .aiw {
+    height: calc(100vh - 164px);
+  }
+}
+
+@media (max-width: 720px) {
+  .aib-unsold > li {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .aib-target {
+    justify-items: start;
+  }
+
+  .aib-name {
+    max-width: 150px;
+  }
+}
+
+.ledger-table-wrap.ai-advice-table {
+  min-height: 0;
+}
