@@ -101,8 +101,8 @@ export const stockRoutes: Route[] = [
     helper: true,
     handle: async (ctx) => {
       const d = isUuid(ctx.match[1]) ? await stockUnitDetail(ctx.db, ctx.match[1]) : null;
-      // 「成本变动」的前后值就是成本
-      const shown = d && !seesMoney() ? { ...d, moves: d.moves.filter((m) => m.reason !== COST_MOVE) } : d;
+      // 「成本变动」的前后值就是成本；出库备注是管理员写的，可能带进价
+      const shown = d && !seesMoney() ? { ...d, moves: d.moves.filter((m) => m.reason !== COST_MOVE).map((m) => ({ ...m, note: null })) } : d;
       reply(ctx, shown ?? ({ ok: false, status: 404, message: "这件货不在库存里了" } as { ok: boolean; status: number }));
     },
   },
