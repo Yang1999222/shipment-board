@@ -53,7 +53,7 @@ export function MailCheckDrawer({ onClose, onDone }: { onClose: () => void; onDo
         <ul className="trade-picked" aria-label="和邮件对不上的订单">
           {fixes.map((f) => (
             <li key={f.orderId} className="trade-fix">
-              <input type="checkbox" checked={!off.has(f.orderId)} disabled={busy} onChange={() => toggle(f.orderId)} aria-label={`按邮件改 ${f.name}`} />
+              <input type="checkbox" className="ledger-check" checked={!off.has(f.orderId)} disabled={busy} onChange={() => toggle(f.orderId)} aria-label={`按邮件改 ${f.name}`} />
               <Thumb src={null} name={f.name} />
               <span>
                 <strong>{f.name || "没有商品名"}</strong>

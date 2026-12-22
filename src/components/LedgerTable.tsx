@@ -10,6 +10,8 @@ import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerCol
 import { TagChips } from "./TagChips.tsx";
 import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
 import { RouteChip } from "./RouteChip.tsx";
+import type { OrderCosts } from "../../shared/contracts/stock.ts";
+import { yuan } from "./stock/parts.tsx";
 
 function productTitle(s: Shipment): string {
   return (s.item || s.name || "未命名运单").trim();
@@ -58,6 +60,18 @@ function TrackCell({
   );
 }
 
+/** 整单的成本；有件没填就标出来，不当 0。 */
+function OrderCost({ cost: c }: { cost?: OrderCosts[string] }) {
+  if (!c) return <span className="track-none">—</span>;
+  if (c.cost == null) return <span className="trade-missing">未填</span>;
+  return (
+    <span className="ledger-cost" title={c.approx ? "旧货按订单金额估的，不含后来的税费和运费" : undefined}>
+      {c.approx ? "约 " : ""}{yuan(c.cost)}
+      {c.units > 1 ? <small>{c.units} 件{c.uncosted ? `，${c.uncosted} 件没填` : ""}</small> : null}
+    </span>
+  );
+}
+
 function HeadCheckbox({
   state,
   onToggle,
@@ -98,6 +112,7 @@ export function LedgerTable({
   onToggleAll,
   onCopy,
   forwarding,
+  costs,
 }: {
   shipments: Shipment[];
   columns: LedgerColumnId[];
@@ -113,6 +128,8 @@ export function LedgerTable({
   onCopy: (text: string, what: string) => void;
   /** 有了就在路线旁显示直邮 / 转运 */
   forwarding?: ForwardingData;
+  /** 每单的成本（进销存算的） */
+  costs?: OrderCosts;
 }) {
   const show = new Set(columns);
   const selectable = Boolean(selected && onToggleRow);
@@ -221,6 +238,7 @@ export function LedgerTable({
                     <span className="ledger-clip">{shipment.latest || "—"}</span>
                   </td>
                 ) : null}
+                {show.has("cost") ? <td className="ledger-col-cost"><OrderCost cost={shipment.serverOrderId ? costs?.[shipment.serverOrderId] : undefined} /></td> : null}
                 {show.has("eventAt") ? (
                   <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
                 ) : null}
