@@ -2,7 +2,7 @@
  * v3 P5 AI（R5.1–R5.6）：小结、对话里查进销存、选品和压货接口、市场价。不调用真实 AI（假的服务商）。
  * 全是编造的数据。
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ import { shanghaiDay } from "../../server/services/fxRates.ts";
 import { AiCallError, setAiTransportForTests, type AiRequest } from "../../server/services/ai/providers.ts";
 import { runTool } from "../../server/services/ai/chat.ts";
 import { DEFAULT_PRIVACY } from "../../src/lib/aiCatalog.ts";
-import { runDueSummaries } from "../../server/services/ai/summary.ts";
+import { runDueSummaries, startSummaryScheduler } from "../../server/services/ai/summary.ts";
 import { call } from "./googleFake.ts";
 
 const DAY = 86_400_000;
@@ -219,6 +219,26 @@ describe("小结", () => {
     expect(await db.select().from(aiSummaries)).toEqual([]);
   });
 
+  it("计时器：启动一分钟后查一次；停掉以后不再碰数据库", async () => {
+    await world();
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
+    try {
+      const touched = vi.spyOn(db, "select");
+      startSummaryScheduler(db).stop();
+      vi.advanceTimersByTime(DAY);
+      expect(touched).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      const on = startSummaryScheduler(db);
+      vi.advanceTimersByTime(59_000);
+      expect(touched).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(2);
+      on.stop();
+      touched.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("种类不对 400", async () => {
     expect((await call(db, "POST", "/api/ai/summaries/regenerate", { kind: "hourly" })).status).toBe(400);
   });
@@ -298,7 +318,7 @@ describe("对话里查进销存", () => {
     const { json, out } = await ask("profit_by", { groupBy: "brand", period: "all" });
     const t = json.tables[0]!;
     expect(t.rows[0]!.cells[0]).toBe("Birch（含组合）");
-    expect(t.total).toEqual(["合计", 4, "950.01", "550.01", 57.9, null]);
+    expect(t.total).toEqual(["合计", "550.01", 57.9, "950.01", 4, null]);
     expect(t.notes.join()).toContain("另有 1 件没填成本");
     // 每行的出处都能在 cites 里找到是哪一笔
     const of = (label: string) => json.cites.find((c) => c.label === label);
@@ -312,9 +332,9 @@ describe("对话里查进销存", () => {
 
     await connect(false);
     const hidden = await ask("profit_by", { groupBy: "brand", period: "all" });
-    expect(hidden.json.tables[0]!.rows[0]!.cells[3]).toBe(t.rows[0]!.cells[3]);
+    expect(hidden.json.tables[0]!.rows[0]!.cells[1]).toBe(t.rows[0]!.cells[1]);
     expect(hidden.out).toContain('"rank":1');
-    for (const x of ["550.01", "950.01", "57.9", String(t.rows[0]!.cells[3])]) expect(hidden.out, x).not.toContain(x);
+    for (const x of ["550.01", "950.01", "57.9", String(t.rows[0]!.cells[1])]) expect(hidden.out, x).not.toContain(x);
   });
 
   it("其余几个工具：能查、带出处；不让发金额和商品名时都不带", async () => {

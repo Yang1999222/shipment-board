@@ -27911,6 +27911,17 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .aib-filters select {
   min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.aib-table tfoot > tr > * {
+  border-top: 1px solid var(--line-strong);
 }
 
 .aib-table {
@@ -27953,6 +27964,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .aib-unsold .od-link {
+  padding-inline: 0;
   text-align: left;
 }
 

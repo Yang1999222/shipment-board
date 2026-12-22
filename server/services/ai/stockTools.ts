@@ -106,13 +106,13 @@ export async function runStockTool(ctx: StockToolCtx, name: string, input: Recor
       const label = PROFIT_DIM_LABEL[dim];
       const shown = r.rows.slice(0, ROWS);
       if (!shown.length) return say({ count: 0, period: range.label, message: "这段时间没有卖出记录" });
-      const rows = shown.map((x) => ({ cells: [`${x.name}${x.combined ? "（含组合）" : ""}`, x.pieces, centsText(x.revenue), centsText(x.profit), percent(x.margin), x.avgDays], ...cites("sale", x.saleIds) }));
+      const rows = shown.map((x) => ({ cells: [`${x.name}${x.combined ? "（含组合）" : ""}`, centsText(x.profit), percent(x.margin), x.profit == null ? null : centsText(x.revenue), x.pieces, x.avgDays], ...cites("sale", x.saleIds) }));
       const t = r.total;
       const few = shown.filter((x) => x.few).length;
       const table: ResultTable = {
         title: `${range.label}按${label}看利润`,
-        columns: [col(label), col("卖出件数", "int"), col("收入", "money"), col("利润", "profit"), col("利润率", "percent"), col("平均几天卖出", "int")],
-        rows, total: ["合计", t.pieces, centsText(t.revenue), centsText(t.profit), percent(t.revenue > 0 ? t.profit / t.revenue : null), null], more: r.rows.length - shown.length,
+        columns: [col(label), col("利润", "profit"), col("利润率", "percent"), col("收入", "money"), col("卖出件数", "int"), col("平均几天卖出", "int")],
+        rows, total: ["合计", centsText(t.profit), percent(t.revenue > 0 ? t.profit / t.revenue : null), centsText(t.revenue), t.pieces, null], more: r.rows.length - shown.length,
         notes: [
           "利润含还没实现的",
           ...(shown.some((x) => x.combined) ? ["含组合：几件一起卖的，按成本比例拆开"] : []),
