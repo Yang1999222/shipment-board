@@ -1,5 +1,6 @@
 /** sync routes (moved verbatim from the old server/index.ts if-chain). */
-import { currentActor } from "../identity.ts";
+import { currentActor, currentIdentity } from "../identity.ts";
+import { offsiteProblem } from "../services/offsiteBackup.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import {
@@ -72,6 +73,8 @@ export const syncRoutes: Route[] = [
         ok: true,
         latest: { mail_sync: mail, track_poll: track, notion_mirror: notion },
         ...daily,
+        // 异地备份停了要在主界面说；成员处理不了，不给
+        backupProblem: currentIdentity().role === "admin" ? offsiteProblem() : null,
       });
       return;
     },

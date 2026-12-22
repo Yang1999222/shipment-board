@@ -9,7 +9,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { runAs } from "../../server/identity.ts";
 import { readAppSettings, saveBackupPassword, saveOffsiteTargets } from "../../server/services/appSettings.ts";
 import { runBackup } from "../../server/services/autoBackup.ts";
-import { OFFSITE_SUBDIR, addOffsite, offsiteSuggestions, offsiteView, removeOffsite, syncOffsite } from "../../server/services/offsiteBackup.ts";
+import { NO_PASSWORD, OFFSITE_LATE_MS, OFFSITE_SUBDIR, addOffsite, offsiteProblem, offsiteSuggestions, offsiteView, removeOffsite, syncOffsite } from "../../server/services/offsiteBackup.ts";
 import { createOrder } from "../../server/services/orders.ts";
 import { isEncrypted } from "../../scripts/lib/backupCrypto.mjs";
 import { call } from "./googleFake.ts";
@@ -98,6 +98,54 @@ describe("异地备份", () => {
     expect(removeOffsite(cloud)).toBe(true);
     expect(removeOffsite(cloud)).toBe(false);
     expect(inCloud()).toHaveLength(3);
+  });
+
+  /** 钥匙文件换了：保存的密码还在，但解不开。 */
+  function breakSavedPassword() {
+    const path = join(root, "app-settings.json");
+    const j = JSON.parse(readFileSync(path, "utf8")) as { backup: { password: { data: string } } };
+    j.backup.password.data = [...j.backup.password.data].reverse().join("");
+    writeFileSync(path, `${JSON.stringify(j)}\n\n`);
+  }
+
+  it.each(["保存的密码解不开", ".env 里的密码被删掉"])("%s：不再显示正常，主界面也提醒；重新设密码后接着复制", async (how) => {
+    const env = how.startsWith(".env");
+    if (env) vi.stubEnv("BACKUP_PASSWORD", PW);
+    else saveBackupPassword(PW);
+    await addOffsite(client, cloud, PW);
+    expect(offsiteProblem()).toBeNull();
+    expect((await call(db, "GET", "/api/sync/status")).json.backupProblem).toBeNull();
+
+    await new Promise((r) => setTimeout(r, 20));
+    if (env) vi.stubEnv("BACKUP_PASSWORD", "");
+    else breakSavedPassword();
+    await runBackup(client);
+    await syncOffsite();
+    expect(inCloud()).toHaveLength(1);
+    expect(offsiteView()).toMatchObject([{ files: 1, upToDate: false, lastError: NO_PASSWORD }]);
+    expect((await call(db, "GET", "/api/backups")).json).toMatchObject({ encryption: { on: false }, offsite: { targets: [{ upToDate: false, lastError: NO_PASSWORD }] } });
+    expect((await call(db, "GET", "/api/sync/status")).json.backupProblem).toContain("重新设置备份密码");
+    await runAs({ kind: "member", id: "m1", name: "帮手", role: "member" }, async () => {
+      expect((await call(db, "GET", "/api/sync/status")).json.backupProblem).toBeNull();
+    });
+
+    saveBackupPassword("another demo pw");
+    await new Promise((r) => setTimeout(r, 5));
+    await runBackup(client);
+    await syncOffsite();
+    expect(offsiteView()).toMatchObject([{ files: 2, upToDate: true, lastError: null }]);
+    expect(offsiteProblem()).toBeNull();
+  });
+
+  it("那边断开一两天不打扰，超过 3 天才在主界面提醒，并写明原因", async () => {
+    saveBackupPassword(PW);
+    await addOffsite(client, cloud, PW);
+    renameSync(cloud, `${cloud}-gone`);
+    await syncOffsite();
+    expect(offsiteProblem()).toBeNull();
+    expect(offsiteProblem(Date.now() + OFFSITE_LATE_MS + 60_000)).toMatch(/^异地备份已经 3 天没更新：.*没连上/);
+    // 断开时仍说得出那边最新一份是什么时候的
+    expect(offsiteView()[0]).toMatchObject({ files: 1, upToDate: false, newestAt: expect.any(String) });
   });
 
   it("找得到网盘文件夹；设置文件坏了不影响启动", async () => {

@@ -364,6 +364,10 @@ export default function App() {
                 presetSettingsSection("intake");
                 nav.selectBoardView("settings");
               }}
+              onOpenBackupSettings={() => {
+                presetSettingsSection("backup");
+                nav.selectBoardView("settings");
+              }}
             />
           ) : null}
         </header>

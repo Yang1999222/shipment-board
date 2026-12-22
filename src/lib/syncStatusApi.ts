@@ -19,6 +19,8 @@ export type SyncStatus = {
     };
   };
   mailConfigured?: boolean;
+  /** 异地备份停了或好几天没更新：要提醒的那句话。只给管理员。 */
+  backupProblem?: string | null;
 };
 
 export async function fetchSyncStatus(): Promise<SyncStatus> {

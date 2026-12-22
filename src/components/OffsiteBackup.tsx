@@ -12,6 +12,9 @@ export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange:
   const [error, setError] = useState("");
   const off = info.offsite;
   if (!off) return <span>由管理员设置</span>;
+  // 开着异地备份却读不出密码：不会再复制，不能还显示「已开启」
+  const stopped = off.targets.length > 0 && !info.encryption.on;
+  const failing = off.targets.filter((t) => t.lastError).length;
 
   async function run(job: () => Promise<BackupsInfo & { message: string }>) {
     setBusy(true);
@@ -32,19 +35,25 @@ export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange:
 
   return (
     <div className="backup-password offsite">
-      <span className={off.targets.length ? "backup-ok" : undefined}>
-        {off.targets.length ? `已开启 ${off.targets.length} 处` : "未开启：备份只在这台电脑上，电脑坏了就都没了"}
+      <span className={stopped || failing ? "form-msg-error" : off.targets.length ? "backup-ok" : undefined} role={stopped ? "alert" : undefined}>
+        {stopped
+          ? "已停：读不出备份密码，不再往外复制；现在新做的本机备份也没有加密"
+          : failing
+            ? `已开启 ${off.targets.length} 处，其中 ${failing} 处没更新`
+            : off.targets.length
+              ? `已开启 ${off.targets.length} 处`
+              : "未开启：备份只在这台电脑上，电脑坏了就都没了"}
       </span>
       {off.targets.length ? (
         <ul className="offsite-list">
           {off.targets.map((t) => (
             <li key={t.dir}>
               <code>{t.dir}</code>
-              <small className={t.lastError ? "form-msg-error" : undefined}>
-                {t.lastError
-                  ? `上次没复制成：${t.lastError}。每半小时会再试一次。`
+              <small className={t.lastError && !stopped ? "form-msg-error" : undefined}>
+                {t.lastError && !stopped
+                  ? `没复制成：${t.lastError}。每半小时会再试一次。${t.newestAt ? `那边最新的是 ${whenText(t.newestAt)}。` : ""}`
                   : t.newestAt
-                    ? `${t.files} 份 · 最新 ${whenText(t.newestAt)}${t.upToDate ? "" : " · 下次备份后更新"}`
+                    ? `${t.files} 份 · 最新 ${whenText(t.newestAt)}${t.upToDate || stopped ? "" : " · 下次备份后更新"}`
                     : "还没有备份"}
               </small>
               <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => setDropping(t)}>
@@ -55,7 +64,11 @@ export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange:
         </ul>
       ) : null}
       {!info.encryption.on ? (
-        <small>先在上面设置备份密码。放到网盘和 NAS 的文件里有全部订单和邮件，必须加密。</small>
+        <small>
+          {stopped
+            ? "在上面重新设置备份密码，下次备份就会接着复制。以前放过去的备份，仍用当时的密码打开。"
+            : "先在上面设置备份密码。放到网盘和 NAS 的文件里有全部订单和邮件，必须加密。"}
+        </small>
       ) : adding ? (
         <form
           className="backup-password-form"

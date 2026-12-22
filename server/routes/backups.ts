@@ -12,7 +12,7 @@ import { canRestart, scheduleRestart, scheduleStop } from "../lifecycle.ts";
 import { backupPassword, backupPasswordFromEnv, backupSchedule } from "../services/autoBackup.ts";
 import { saveBackupPassword } from "../services/appSettings.ts";
 import { MIN_PASSWORD } from "../../scripts/lib/backupCrypto.mjs";
-import { OFFSITE_MAX, addOffsite, offsiteSuggestions, offsiteTargets, offsiteView, removeOffsite } from "../services/offsiteBackup.ts";
+import { OFFSITE_MAX, addOffsite, offsiteSuggestions, offsiteTargets, offsiteView, refreshOffsite, removeOffsite } from "../services/offsiteBackup.ts";
 import { lastDbCheck } from "../services/dbCheck.ts";
 import {
   cancelRestore,
@@ -55,6 +55,7 @@ export const backupRoutes: Route[] = [
     // 成员能看列表（异地备份的路径只给管理员），改动都要管理员
     pattern: "/api/backups",
     handle: async ({ res }) => {
+      if (currentIdentity().role === "admin") await refreshOffsite();
       send(res, 200, backupsPayload());
     },
   },
