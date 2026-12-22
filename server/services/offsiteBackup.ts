@@ -5,11 +5,14 @@
  * - 必须设了备份密码：放出去的文件里是全部订单和邮件，只复制 `.tar.gz.enc`。
  * - 开启时用用户当场输入的密码，把异地那份读回来、解密、真的打开一次，数得出订单才算开启。
  * - 每次复制后读回来核对；NAS 没开、网盘没装好就记下原因，隔一会儿再补，不影响本机备份。
+ * - 异地文件夹一律用异步读写：Windows 上连不上的共享要等约 40 秒才报错，同步读会让整个看板跟着停住。
+ *   页面显示的是最近一次看到的情况（seen），打开设置页时最多等 VIEW_WAIT_MS 去刷新。
+ * - 读不出备份密码时本机备份不加密、异地也不再复制：页面和主界面都要说出来（offsiteProblem）。
  * - 只管自己建的子文件夹 `shipment-board-backup`，里面也只删自己命名的旧备份。
  * - 停用只是不再复制，已经放出去的文件不删。
  */
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -24,6 +27,14 @@ export const OFFSITE_MAX = 2;
 export const OFFSITE_SUBDIR = "shipment-board-backup";
 /** 没复制成的隔多久再补一次。 */
 export const OFFSITE_RETRY_MS = 30 * 60_000;
+/** 打开设置页时等异地文件夹应答的上限。 */
+export const VIEW_WAIT_MS = 2_500;
+/** 开启时等文件夹应答的上限。 */
+const ADD_WAIT_MS = 15_000;
+/** 一直没复制成，过这么久在主界面提醒（NAS 关一两天很平常）。 */
+export const OFFSITE_LATE_MS = 3 * 86_400_000;
+export const NO_PASSWORD = "读不出备份密码，异地备份已停；现在新做的本机备份也没有加密";
+const UNREACHABLE = "找不到备份文件夹：网盘没启动，或者 NAS / 共享没连上（如果是文件夹被删了，停用后重新开启）";
 const OURS = /^pglite-\d{4}-\d{2}-\d{2}T[\dZ-]+\.tar\.gz\.enc$/;
 
 export type OffsiteView = {
@@ -36,7 +47,10 @@ export type OffsiteView = {
   lastError: string | null;
 };
 
-const lastErrors = new Map<string, string>();
+type Seen = { files: { name: string; at: string }[]; error: string | null };
+/** 每处最近一次看到的情况。 */
+const seen = new Map<string, Seen>();
+const looking = new Map<string, Promise<void>>();
 
 export function offsiteTargets(): OffsiteTarget[] {
   return readAppSettings().backup.offsite ?? [];
@@ -44,36 +58,78 @@ export function offsiteTargets(): OffsiteTarget[] {
 
 const folderOf = (dir: string) => join(dir, OFFSITE_SUBDIR);
 
-function filesIn(dir: string): { name: string; at: string }[] {
+/** 去看一眼有哪些备份。同一处同时只看一次，连不上时不会越堆越多。 */
+function look(dir: string): Promise<void> {
+  let p = looking.get(dir);
+  if (!p) {
+    p = (async () => {
+      try {
+        const names = (await readdir(folderOf(dir))).filter((n) => OURS.test(n)).sort().reverse();
+        const files = await Promise.all(names.map(async (name) => ({ name, at: (await stat(join(folderOf(dir), name))).mtime.toISOString() })));
+        const was = seen.get(dir)?.error ?? null;
+        seen.set(dir, { files, error: was === UNREACHABLE ? null : was });
+      } catch {
+        seen.set(dir, { files: seen.get(dir)?.files ?? [], error: UNREACHABLE });
+      }
+    })().finally(() => looking.delete(dir));
+    looking.set(dir, p);
+  }
+  return p;
+}
+
+/** 等一会儿；到点还没好就不等了。 */
+async function within(ms: number, job: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((r) => {
+    timer = setTimeout(() => r(false), ms);
+  });
   try {
-    return readdirSync(folderOf(dir))
-      .filter((n) => OURS.test(n))
-      .sort()
-      .reverse()
-      .map((name) => ({ name, at: statSync(join(folderOf(dir), name)).mtime.toISOString() }));
-  } catch {
-    return [];
+    return await Promise.race([job.then(() => true as const), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/** 本机最新一份每日备份，加密的才算。 */
-function newestEncrypted(): string | null {
-  return listBackups().find((f) => OURS.test(f.name))?.name ?? null;
+/** 设置页用：刷新各处的情况，连不上的不让页面干等。 */
+export async function refreshOffsite(ms = VIEW_WAIT_MS): Promise<void> {
+  await Promise.all(
+    offsiteTargets().map(async (t) => {
+      if (!(await within(ms, look(t.dir)))) seen.set(t.dir, { files: seen.get(t.dir)?.files ?? [], error: UNREACHABLE });
+    }),
+  );
+}
+
+/** 本机最新一份每日备份；没加密的不能放出去。 */
+function newestLocal(): { name: string; encrypted: boolean } | null {
+  const f = listBackups()[0];
+  return f ? { name: f.name, encrypted: OURS.test(f.name) } : null;
 }
 
 export function offsiteView(): OffsiteView[] {
-  const newest = newestEncrypted();
+  const newest = newestLocal();
+  const noPassword = !backupPassword();
   return offsiteTargets().map((t) => {
-    const files = filesIn(t.dir);
+    const s = seen.get(t.dir) ?? { files: [], error: null };
     return {
       dir: t.dir,
       verifiedAt: t.verifiedAt,
-      files: files.length,
-      newestAt: files[0]?.at ?? null,
-      upToDate: Boolean(newest && files.some((f) => f.name === newest)),
-      lastError: lastErrors.get(t.dir) ?? null,
+      files: s.files.length,
+      newestAt: s.files[0]?.at ?? null,
+      upToDate: Boolean(!noPassword && !s.error && newest?.encrypted && s.files.some((f) => f.name === newest.name)),
+      lastError: noPassword ? NO_PASSWORD : s.error,
     };
   });
+}
+
+/** 要在主界面说的事：备份停了，或者有一处好几天没更新。没有就是 null。不碰异地文件夹。 */
+export function offsiteProblem(now = Date.now()): string | null {
+  const views = offsiteView();
+  if (!views.length) return null;
+  if (!backupPassword()) return `${NO_PASSWORD}。请重新设置备份密码。`;
+  const late = views.filter((v) => !v.upToDate && v.lastError && now - Date.parse(v.newestAt ?? v.verifiedAt) > OFFSITE_LATE_MS);
+  if (!late.length) return null;
+  const days = Math.floor((now - Math.min(...late.map((v) => Date.parse(v.newestAt ?? v.verifiedAt)))) / 86_400_000);
+  return `异地备份已经 ${days} 天没更新：${[...new Set(late.map((v) => v.lastError))].join("；")}。`;
 }
 
 /** 常见网盘的同步文件夹，在这台电脑上找得到的。 */
@@ -85,7 +141,7 @@ export function offsiteSuggestions(env: NodeJS.ProcessEnv = process.env, home = 
     ...["OneDrive", "Google Drive", "Dropbox", "iCloudDrive", "Nutstore Files", "坚果云"].map((n) => join(home, n)),
     ...(process.platform === "win32" ? ["G:\\My Drive", "G:\\我的云端硬盘"] : []),
   ].filter((p): p is string => Boolean(p && existsSync(p)));
-  return [...new Set(found.map((p) => resolve(p)))].filter((p) => !offsiteTargets().some((t) => same(t.dir, p)));
+  return [...new Set(found.map((p) => resolve(p)))].filter((p) => !offsiteTargets().some((t) => sameText(t.dir, p)));
 }
 
 function real(p: string): string {
@@ -98,6 +154,9 @@ function real(p: string): string {
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
 const same = (a: string, b: string) => real(a) === real(b);
+/** 只比文字，不去碰文件夹：已设的位置可能正连不上。 */
+const sameText = (a: string, b: string) =>
+  process.platform === "win32" ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
 function inside(child: string, parent: string): boolean {
   const rel = relative(real(parent), real(child));
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
@@ -116,20 +175,22 @@ function onSameDisk(dir: string): boolean {
 /** 复制一份，读回来逐字节核对。文件夹不在（NAS 没开、U 盘没插）不新建，免得写进本机的空目录。 */
 async function copyTo(dir: string, name: string): Promise<{ ok: true } | { ok: false; message: string }> {
   const folder = folderOf(dir);
+  const there = await stat(folder).then((st) => st.isDirectory(), () => false);
+  if (!there) return { ok: false, message: UNREACHABLE };
+  const tmp = join(folder, `.${name}.tmp`);
   try {
-    if (!existsSync(folder)) return { ok: false, message: "找不到备份文件夹：网盘没启动，或者 NAS / 共享没连上（如果是文件夹被删了，停用后重新开启）" };
     const data = await readFile(join(backupDir(), name));
-    const tmp = join(folder, `.${name}.tmp`);
     await writeFile(tmp, data);
-    const back = await readFile(tmp);
-    if (!back.equals(data)) {
-      rmSync(tmp, { force: true });
+    if (!(await readFile(tmp)).equals(data)) {
+      await rm(tmp, { force: true });
       return { ok: false, message: "复制过去的文件和原来的不一样，已删掉，稍后再试" };
     }
-    renameSync(tmp, join(folder, name));
-    for (const old of filesIn(dir).slice(backupKeep())) rmSync(join(folder, old.name), { force: true });
+    await rename(tmp, join(folder, name));
+    const ours = (await readdir(folder)).filter((n) => OURS.test(n)).sort().reverse();
+    for (const old of ours.slice(backupKeep())) await rm(join(folder, old), { force: true });
     return { ok: true };
   } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
     const code = (err as NodeJS.ErrnoException).code;
     return {
       ok: false,
@@ -145,25 +206,45 @@ async function copyTo(dir: string, name: string): Promise<{ ok: true } | { ok: f
 
 let syncing: Promise<void> | null = null;
 
+/** 上次写进日志的原因：同一件事不重复写。 */
+let logged = "";
+function logOnce(text: string) {
+  if (text && text !== logged) console.error(`[backup] ${text}`);
+  logged = text;
+}
+
 /** 把最新一份补到还没有它的位置。备份完立刻跑一次，之后定时补。 */
 export function syncOffsite(): Promise<void> {
   syncing ??= (async () => {
-    const newest = newestEncrypted();
-    if (!newest || !backupPassword()) return;
+    const targets = offsiteTargets();
+    if (!targets.length) return;
+    await Promise.all(targets.map((t) => look(t.dir)));
+    if (!backupPassword()) {
+      logOnce(`${NO_PASSWORD}。请到「设置 → 备份」重新设置备份密码。`);
+      return;
+    }
+    const newest = newestLocal();
+    if (!newest?.encrypted) return;
+    const failed: string[] = [];
     await Promise.all(
-      offsiteTargets().map(async (t) => {
-        if (filesIn(t.dir).some((f) => f.name === newest)) {
-          lastErrors.delete(t.dir);
+      targets.map(async (t, i) => {
+        const now = seen.get(t.dir);
+        if (now?.error === UNREACHABLE) {
+          failed.push(`第 ${i + 1} 处：${UNREACHABLE}`);
           return;
         }
-        const r = await copyTo(t.dir, newest);
-        if (r.ok) lastErrors.delete(t.dir);
-        else {
-          if (lastErrors.get(t.dir) !== r.message) console.error(`[backup] 异地备份没成功（第 ${offsiteTargets().indexOf(t) + 1} 处）：${r.message}`);
-          lastErrors.set(t.dir, r.message);
+        if (now?.files.some((f) => f.name === newest.name)) {
+          seen.set(t.dir, { files: now.files, error: null });
+          return;
         }
+        const r = await copyTo(t.dir, newest.name);
+        await look(t.dir);
+        const after = seen.get(t.dir) ?? { files: [], error: null };
+        seen.set(t.dir, { files: after.files, error: r.ok ? null : r.message });
+        if (!r.ok) failed.push(`第 ${i + 1} 处：${r.message}`);
       }),
     );
+    logOnce(failed.length ? `异地备份没成功，${failed.sort().join("；")}` : "");
   })().finally(() => {
     syncing = null;
   });
@@ -186,18 +267,23 @@ export async function addOffsite(client: PGlite, rawDir: unknown, typedPassword:
     return fail(400, "wrong_password", "备份密码不对。用你记下来的那个密码再输一遍。");
   // 不替他新建：路径打错时会在本机多出一个空文件夹，看着像开好了
   const typed = typeof rawDir === "string" ? rawDir.trim().replace(/^"(.*)"$/, "$1") : "";
-  if (isAbsolute(typed) && !existsSync(typed)) return fail(400, "bad_folder", "找不到这个文件夹。检查有没有写错，或者先在网盘、NAS 上建好。");
+  if (isAbsolute(typed)) {
+    const probe = { ok: false };
+    const answered = await within(ADD_WAIT_MS, stat(typed).then((st) => (probe.ok = st.isDirectory()), () => {}));
+    if (!answered) return fail(400, "bad_folder", "这个文件夹一直没有应答。检查 NAS 或共享电脑有没有开机，再试一次。");
+    if (!probe.ok) return fail(400, "bad_folder", "找不到这个文件夹。检查有没有写错，或者先在网盘、NAS 上建好。");
+  }
   const check = checkFolder(rawDir, "文件夹");
   if (!check.ok) return fail(400, "bad_folder", check.message);
   const dir = basename(check.path) === OFFSITE_SUBDIR ? resolve(check.path, "..") : check.path;
   if (inside(dir, backupDir()) || same(folderOf(dir), backupDir())) return fail(400, "same_place", "这里就是本机备份的位置，换一个别的地方。");
   if (inside(dir, getDataDir())) return fail(400, "same_place", "这里是正在用的数据库，换一个别的地方。");
-  if (targets.some((t) => same(t.dir, dir))) return fail(409, "duplicate", "这个文件夹已经在用了。");
+  if (targets.some((t) => sameText(t.dir, dir) || sameText(t.dir, real(dir)))) return fail(409, "duplicate", "这个文件夹已经在用了。");
 
   const made = await runBackup(client);
   if (!made.ok) return fail(500, "backup_failed", `备份失败，没有开启：${made.message}`);
   try {
-    mkdirSync(folderOf(dir), { recursive: true });
+    await mkdir(folderOf(dir), { recursive: true });
   } catch (err) {
     return fail(400, "bad_folder", `文件夹里建不了子文件夹：${(err as NodeJS.ErrnoException).code || String(err)}`);
   }
@@ -206,7 +292,8 @@ export async function addOffsite(client: PGlite, rawDir: unknown, typedPassword:
   const drill = await tryRestore(join(folderOf(dir), made.file.name), typedPassword.trim());
   if (!drill.ok) return fail(500, "drill_failed", `没有开启，试恢复没通过：${drill.message}`);
   saveOffsiteTargets([...offsiteTargets(), { dir, verifiedAt: new Date().toISOString() }]);
-  lastErrors.delete(dir);
+  seen.delete(dir);
+  await look(dir);
   return { ok: true, dir, orders: drill.orders, sameDisk: !check.cloud && onSameDisk(dir) };
 }
 
@@ -215,7 +302,7 @@ export function removeOffsite(dir: unknown): boolean {
   const next = targets.filter((t) => t.dir !== dir);
   if (next.length === targets.length) return false;
   saveOffsiteTargets(next);
-  lastErrors.delete(String(dir));
+  seen.delete(String(dir));
   return true;
 }
 

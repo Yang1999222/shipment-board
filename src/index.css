@@ -26419,6 +26419,25 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   grid-column: 2;
 }
 
+/* v3.0.2 主界面：异地备份停了 */
+.daily-sync-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+.daily-sync-alert > span {
+  flex: 1 1 16rem;
+}
+
 /* v3：窗口不够宽时顶栏的搜索框自己让位，按钮不变窄，页面不再横向滚动（约 900–1230px 时出现过） */
 @media (min-width: 901px) {
   .stitch-topbar .board-topbar-left,

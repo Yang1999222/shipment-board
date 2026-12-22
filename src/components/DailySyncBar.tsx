@@ -23,6 +23,7 @@ export function DailySyncBar({
   onSynced,
   compact = false,
   onOpenMailSettings,
+  onOpenBackupSettings,
 }: {
   apiOnline: boolean;
   onSynced?: () => void | Promise<void>;
@@ -30,6 +31,8 @@ export function DailySyncBar({
   compact?: boolean;
   /** 打开「设置 → 数据接入」（邮箱没接、登录失败时用）。 */
   onOpenMailSettings?: () => void;
+  /** 打开「设置 → 备份」（异地备份停了时用）。 */
+  onOpenBackupSettings?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -147,6 +150,16 @@ export function DailySyncBar({
             </button>
           </div>
         </div>
+        {status?.backupProblem ? (
+          <div className="daily-sync-alert" role="alert">
+            <span>{status.backupProblem}</span>
+            {onOpenBackupSettings ? (
+              <button type="button" className="btn-secondary btn-sm" onClick={onOpenBackupSettings}>
+                去处理
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <HomeMailPullStatus mail={mail} onOpenSettings={onOpenMailSettings} />
         {msg ? (
           <p className="form-msg" role="status">

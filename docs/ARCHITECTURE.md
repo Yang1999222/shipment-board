@@ -188,7 +188,7 @@ shipment-status/
 | `pages/ProvidersPage` | 侧栏「物流供应商」：按分类列出供应商卡片，填密钥（密码框，保存后不回显）、测试连接、选用、清除 |
 | `pages/SettingsPage` | 侧栏「设置」：数据接入（`DataIntake`：三张卡片「自己粘贴」（按钮直达录入与运维）/「自动读邮箱」（`.env` 有没有配）/「用脚本推送」；接口说明折叠在 `<details>` 里：地址、密码、字段，PowerShell 与 curl 示例切换显示、可复制，示例由 `lib/dataIntake.ts` 生成，测试原样执行）、自动查件（`TrackPollPicker`）、当前物流供应商、数据存放位置（`StorageSettings`）、重开向导、关于与诊断（`AboutCard`：版本、数据量、备份、日志位置、复制诊断信息） |
 | `BackupSettings` / `RestoreFlow` | 设置 →「备份与恢复」：自检、备份加密（设置 / 更换 / 取消备份密码）、备份列表（加密的标 🔒）、恢复（确认 → 需要时输入当时的备份密码 → 重启 → 自动刷新）、版本记录 |
-| `OffsiteBackup` | v3 设置 → 备份「异地备份」：填文件夹 + 备份密码开启（当场备份并试恢复）、每处的份数和上次失败原因、停用；只有管理员看得到路径 |
+| `OffsiteBackup` | v3 设置 → 备份「异地备份」：填文件夹 + 备份密码开启（当场备份并试恢复）、每处的份数和上次失败原因、停用；只有管理员看得到路径；读不出备份密码时标红「已停」 |
 | `pages/RecoveryPage` | 恢复模式页（`main.tsx` 先查 `/api/health`，`recovery: true` 时只渲染它） |
 | `ErrorBoundary` | 每个页面一层、整个应用一层：渲染出错只这一页显示出错面板（重试 / 重新加载 / 复制错误信息），并报给 `POST /api/client-error` 写进日志 |
 | `SetupWizard` | 初始设置向导：首次打开且什么都没设时弹出（邮箱 → 物流供应商 → 自动查件 → 完成，可「现在同步一次邮件」）；每步可跳过，完成或「以后再说」后不再自动弹出 |
@@ -324,7 +324,7 @@ shipment-status/
 | `fxRates.ts` | 汇率：今日价（open.er-api → exchangerate-api）、历史价（frankfurter / 欧洲央行）、存 `fx_rates`、内存索引、按日 / 就近 / 内置取价、订单金额折合人民币（核心算法用 `src/fx/core`）；`FX_REFRESH=0` 关闭联网。v2.3.0：`pickRates` 每个币种建一次有序日期索引（WeakMap 挂在汇率表上）后二分查找，`cachedCnyPerUnit` 缓存单位汇率；`amountToCny` 先用订单的锁定汇率 `orders.fx_rate`（来源 `manual`） |
 | `bill.ts` | 账单：某年按月 / 平台 / 币种合计 + 明细；已取消不计，没金额 / 币种不明列为未计入；`backfillOrderRates` 给外币订单补下单日历史汇率（启动、日同步） |
 | `autoBackup.ts` | 每日备份：`snapshotGzip`（v2.17.3）让运行中的 PGlite 只导出不压缩的 tar，再流式交给 Node zlib 压成 `.tar.gz`（以前 `dumpDataDir("gzip")` 在 JS 里同步压，卡看板 3–4 s）；到点时 3 分钟内有人用过（`server/http/activity.ts`，页面定时拉的不算）就每分钟再看，最多推迟 3 小时（`backupMayRunNow`，状态 `waitingForIdle`）；有备份密码时加密成 `.tar.gz.enc`（`backupPassword()`：`BACKUP_PASSWORD` 优先，其次设置页保存的），先写临时文件再改名，保留最新 `BACKUP_KEEP` 份；按最新备份文件时间排下一次 |
-| `offsiteBackup.ts` | v3 异地备份：每日 / 手动备份成功后（`setAfterBackup`）把最新一份 `.tar.gz.enc` 复制到每处的 `shipment-board-backup/`，先写临时文件、读回逐字节核对再改名，保留份数同本机；子文件夹不在就当对方不在线（不新建），记下原因，每 30 分钟补一次。`addOffsite` = 校验文件夹 → 核对输入的密码 → 备份 → 复制 → 解密后在内存 PGlite 里打开数订单 → 才存进 `app-settings.json` 的 `backup.offsite`。开着时不能取消备份密码 |
+| `offsiteBackup.ts` | v3 异地备份：每日 / 手动备份成功后（`setAfterBackup`）把最新一份 `.tar.gz.enc` 复制到每处的 `shipment-board-backup/`，先写临时文件、读回逐字节核对再改名，保留份数同本机；子文件夹不在就当对方不在线（不新建），记下原因，每 30 分钟补一次。`addOffsite` = 校验文件夹 → 核对输入的密码 → 备份 → 复制 → 解密后在内存 PGlite 里打开数订单 → 才存进 `app-settings.json` 的 `backup.offsite`。开着时不能取消备份密码；v3.0.2 起异地文件夹只用异步读写（连不上的共享要等约 40 秒），页面显示最近一次看到的情况；读不出备份密码、或超过 3 天没更新时 `offsiteProblem()` 给出提醒，经 `/api/sync/status` 的 `backupProblem` 显示在主界面 |
 | `mailSample.ts` | v3 脱敏样本：`shared/domain/mailSample.ts` 的 `buildMailSample` 按规则加库里已知的收件人、单号遮盖，同一个值始终换成同一个编造值 |
 | `../../scripts/lib/backupCrypto.mjs` | 备份加密：文件头 `SSBKENC1` + salt + iv + tag + AES-256-GCM 密文，密钥 scrypt（N=2^15）；服务端、`rollback`、`db:restore` 共用 |
 | `dailySync.ts` | 日同步：邮件 → 查件轮询 → 汇率（尽力而为，不影响结果）→ 自动标签 / 归类，一次一条 `daily_sync` 记录；未配置的步骤跳过；`DAILY_SYNC_MINUTES` 定时（默认 6 小时，按上次运行时间排下一次，手动同步会顺延）。v2.4.0：排程以「设置 → 同步时间」为准（`syncSchedule.ts` 纯函数：每天定时 / 间隔 / 不定时 + 指定日期时间，北京时间，6 小时内错过的补一次），存 `app-settings.json` 的 `dailySync`；定时器最长 1 小时一醒、未到点只重排 |
