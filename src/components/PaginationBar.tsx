@@ -8,6 +8,7 @@ export function PaginationBar({
   onChange,
   label = "清单",
   unitHint,
+  unit = "条台账记录",
 }: {
   page: number;
   totalPages: number;
@@ -17,11 +18,13 @@ export function PaginationBar({
   label?: string;
   /** e.g. "12 运单卡 · 9 单" — clarifies list unit (plan §3.2). */
   unitHint?: string;
+  /** 数的是什么：默认「条台账记录」 */
+  unit?: string;
 }) {
   if (totalItems <= pageSize && totalPages <= 1) {
     return (
       <div className="pager pager-single" aria-live="polite">
-        显示 {totalItems} / {totalItems} 条台账记录
+        显示 {totalItems} / {totalItems} {unit}
       </div>
     );
   }
@@ -33,7 +36,7 @@ export function PaginationBar({
   return (
     <nav className="pager" aria-label={`${label}翻页`}>
       <p className="pager-meta" aria-live="polite">
-        显示 {shown} / {totalItems} 条台账记录 · 第 {page} / {totalPages} 页
+        显示 {shown} / {totalItems} {unit} · 第 {page} / {totalPages} 页
         {unitHint ? ` · ${unitHint}` : ""}
       </p>
       <div className="pager-actions">

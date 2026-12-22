@@ -20,6 +20,8 @@ export type CreateTaskInput = {
   objectType?: string;
   objectId?: string;
   dueAt?: string | null;
+  /** v3.1 工作 / 货物；不填按挂的对象判断（shared/domain/taskKind.ts） */
+  kind?: "work" | "goods";
   source?: string;
   actor?: string;
 };
@@ -196,6 +198,7 @@ export async function createTask(db: AppDb, input: CreateTaskInput) {
       title,
       objectType: input.objectType,
       objectId: input.objectId,
+      kind: input.kind,
       dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
       status: "open",
       source: input.source || "manual",
@@ -307,6 +310,14 @@ export async function reopenTask(db: AppDb, id: string, opts?: { actor?: string 
     objectId: id,
     summary: `恢复待办：${existing.title}`,
   });
+  return { ok: true as const, task: row };
+}
+
+/** 改成工作待办 / 货物待办。 */
+export async function setTaskKind(db: AppDb, id: string, kind: "work" | "goods", opts?: { actor?: string }) {
+  const [row] = await db.update(tasks).set({ kind }).where(eq(tasks.id, id)).returning();
+  if (!row) return { ok: false as const, message: "待办不存在" };
+  await db.insert(auditLogs).values({ actor: opts?.actor || currentActor(), action: "task.set_kind", objectType: "task", objectId: id, summary: `待办改成${kind === "work" ? "工作" : "货物"}：${row.title}`, diff: { kind } });
   return { ok: true as const, task: row };
 }
 

@@ -8,6 +8,8 @@
  * - 一张卡片 = 订单 O 的包裹 P。O 还有别的包裹：只删 P（和 P 的轨迹、待办、图片、转运信息）。
  *   P 是 O 的最后一个包裹（或卡片本来就没有包裹）：O 一起删（orderDeleted）。
  * - P 同时挂在别的订单上：只解除 P 和 O 的关联，不删 P。
+ * - v3.1 库存：要删掉的订单里有件已经上架、出库，或者卖过（取消、退货的也算），就不让删，
+ *   说明是哪几件、先怎么处理；整批里有一单这样，一单都不删。没动过的件连同它的记录、挂在件上的费用一起存、一起恢复。
  * - 账单：订单删了、又没勾「同时删除关联的账单记录」（keepBill），账单仍按存下的金额计入，
  *   标「已删除运单」（bill.ts 读 billKeptOrders）。
  * - 30 天到期（或「永久删除」）清掉 payload；keepBill 的订单那一行留着给账单用（state = purged）。
@@ -35,6 +37,11 @@ import {
   packageInbound,
   packageLegs,
   packages,
+  brands,
+  listings,
+  saleLines,
+  stockMoves,
+  stockUnits,
   tags,
   taskLinks,
   tasks,
@@ -62,6 +69,8 @@ const TABLES = {
   consolidationPackages,
   packageForwarding,
   packageInbound,
+  stockUnits,
+  stockMoves,
   costEntries,
   events,
   tasks,
@@ -161,6 +170,46 @@ function toEntry(r: typeof deletedShipments.$inferSelect, now: number): TrashEnt
   };
 }
 
+async function orderUnitIds(tx: Exec, orderId: string): Promise<string[]> {
+  const rows = await tx.select({ id: stockUnits.id }).from(stockUnits).innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id)).where(eq(orderItems.orderId, orderId));
+  return rows.map((r) => r.id);
+}
+
+type UsedUnit = { name: string; seq: number; why: "sold" | "listed" | "written_off" };
+
+/** 这一单里动过的件：卖过的（取消、退货的也算，利润要靠它算）、已上架、已出库。 */
+async function usedUnits(tx: Exec, orderId: string): Promise<UsedUnit[]> {
+  const rows = await tx
+    .select({
+      name: orderItems.name,
+      seq: stockUnits.seq,
+      state: stockUnits.saleState,
+      soldBefore: sql<boolean>`EXISTS (SELECT 1 FROM ${saleLines} WHERE ${saleLines.stockUnitId} = ${stockUnits.id})`,
+    })
+    .from(stockUnits)
+    .innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id))
+    .where(eq(orderItems.orderId, orderId))
+    .orderBy(orderItems.id, stockUnits.seq);
+  return rows
+    .filter((r) => r.soldBefore || r.state !== "unlisted")
+    .map((r) => ({ name: r.name, seq: r.seq, why: r.soldBefore || r.state === "sold" ? "sold" : r.state === "listed" ? "listed" : "written_off" }));
+}
+
+const USED_TEXT: Record<UsedUnit["why"], [what: string, todo: string]> = {
+  listed: ["已上架", "已上架的先下架"],
+  written_off: ["已出库", "已出库的先撤销出库"],
+  sold: ["有卖出记录", "有卖出记录的订单要留着算利润，不能删"],
+};
+
+function usedMessage(list: UsedUnit[]): string {
+  const names = list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${USED_TEXT[u.why][0]}）`);
+  const todo = (Object.keys(USED_TEXT) as UsedUnit["why"][]).filter((w) => list.some((u) => u.why === w)).map((w) => USED_TEXT[w][1]);
+  return `没有删除：${names.join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}还在库存里用着。${todo.join("；")}。`;
+}
+
+/** 让整批删除回滚。 */
+class StockInUse extends Error {}
+
 async function snapshotRows(tx: Exec, orderId: string, packageId: string | null, opts: { orderDeleted: boolean; packageShared: boolean }) {
   const payload: Payload = {};
   const put = async (key: TableKey, where: SQL | undefined) => {
@@ -183,8 +232,17 @@ async function snapshotRows(tx: Exec, orderId: string, packageId: string | null,
     await put("consolidationPackages", eq(consolidationPackages.packageId, ownPackage));
     await put("packageForwarding", eq(packageForwarding.packageId, ownPackage));
     await put("packageInbound", eq(packageInbound.packageId, ownPackage));
-    await put("costEntries", and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, ownPackage)));
   }
+  // 费用：挂在包裹上的，加上（订单一起删时）挂在件上的
+  const unitIds = opts.orderDeleted ? await orderUnitIds(tx, orderId) : [];
+  if (unitIds.length) {
+    await put("stockUnits", inArray(stockUnits.id, unitIds));
+    await put("stockMoves", inArray(stockMoves.stockUnitId, unitIds));
+  }
+  const costWhere: SQL[] = [];
+  if (ownPackage) costWhere.push(and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, ownPackage))!);
+  if (unitIds.length) costWhere.push(and(eq(costEntries.scopeType, "unit"), inArray(costEntries.scopeId, unitIds))!);
+  await put("costEntries", costWhere.length ? or(...costWhere) : undefined);
   if (packageId) {
     await put("orderPackages", and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, packageId)));
   }
@@ -269,7 +327,7 @@ async function titleFor(tx: Exec, orderId: string): Promise<{ title: string; pla
 
 export type DeleteResult =
   | { ok: true; deleted: TrashEntry[]; missing: TrashTarget[] }
-  | { ok: false; code: "bad_request"; message: string };
+  | { ok: false; code: "bad_request" | "stock_in_use"; message: string };
 
 /**
  * 删除运单卡片。`withBill`：同时删除关联的账单记录（订单一起删了才有意义）。
@@ -291,7 +349,8 @@ export async function deleteShipments(
   const purgeAt = new Date(now.getTime() + TRASH_DAYS * DAY_MS);
   const deleted: TrashEntry[] = [];
   const missing: TrashTarget[] = [];
-  await db.transaction(async (tx) => {
+  const used: UsedUnit[] = [];
+  const run = db.transaction(async (tx) => {
     for (const t of targets) {
       const packageId = t.packageId || null;
       const head = await titleFor(tx, t.orderId);
@@ -321,6 +380,13 @@ export async function deleteShipments(
         continue;
       }
       const orderDeleted = otherPackages === 0;
+      if (orderDeleted) {
+        const list = await usedUnits(tx, t.orderId);
+        if (list.length) {
+          used.push(...list);
+          continue; // 接着看完整批，一次说清
+        }
+      }
       const flags = { orderDeleted, packageShared };
       const payload = await snapshotRows(tx, t.orderId, packageId, flags);
       await removeRows(tx, payload, t.orderId, packageId, flags);
@@ -354,7 +420,14 @@ export async function deleteShipments(
         diff: { trashId: row!.id, orderId: t.orderId, packageId, orderDeleted, keepBill },
       });
     }
+    if (used.length) throw new StockInUse();
   });
+  try {
+    await run;
+  } catch (err) {
+    if (!(err instanceof StockInUse)) throw err;
+    return { ok: false, code: "stock_in_use", message: usedMessage(used) };
+  }
   return { ok: true, deleted, missing };
 }
 
@@ -396,6 +469,19 @@ async function insertPayload(tx: Exec, payload: Payload) {
         return !c || alive.has(String(c));
       });
       if (keep.length) await tx.insert(table).values(keep as never).onConflictDoNothing();
+    } else if (key === "stockUnits") {
+      // 品牌、商家编码、包裹在这期间没了的就空着，对账会重新对上
+      const alive = async (table: typeof packages | typeof brands | typeof listings, col: string) => {
+        const ids = [...new Set(values.map((v) => v[col]).filter(Boolean).map(String))];
+        return ids.length ? new Set((await tx.select({ id: table.id }).from(table).where(inArray(table.id, ids))).map((r) => r.id)) : new Set<string>();
+      };
+      const refs = { packageId: await alive(packages, "packageId"), brandId: await alive(brands, "brandId"), listingId: await alive(listings, "listingId") };
+      const rows = values.map((v) => {
+        const row = { ...v };
+        for (const [col, ids] of Object.entries(refs)) if (row[col] && !ids.has(String(row[col]))) row[col] = null;
+        return row;
+      });
+      await tx.insert(table).values(rows as never).onConflictDoNothing();
     } else if (key === "mediaImages") {
       for (const v of values) await tx.insert(table).values(v as never);
     } else if (key === "consolidationPackages") {

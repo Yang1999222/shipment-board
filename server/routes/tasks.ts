@@ -9,8 +9,10 @@ import {
   ignoreTask,
   reopenTask,
   listTasks,
+  setTaskKind,
   updateTaskDue,
 } from "../services/tasks.ts";
+import { isUuid } from "../services/trash.ts";
 
 export const tasksRoutes: Route[] = [
   {
@@ -48,6 +50,7 @@ export const tasksRoutes: Route[] = [
         objectType,
         objectId,
         dueAt: (body.dueAt as string | null | undefined) ?? null,
+        kind: body.kind === "work" || body.kind === "goods" ? body.kind : undefined,
         source: (body.source as string | undefined) || "manual",
         actor: currentActor(),
       });
@@ -92,6 +95,16 @@ export const tasksRoutes: Route[] = [
       }
       const result = await reopenTask(db, id, { actor: currentActor() });
       send(res, result.ok ? 200 : result.status, result);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/tasks\/([^/]+)\/kind$/,
+    handle: async ({ req, res, db, match }) => {
+      const { kind } = (await readBody(req)) as Record<string, unknown>;
+      if (!isUuid(match[1]) || (kind !== "work" && kind !== "goods")) return send(res, 400, { ok: false, message: "待办要么是工作，要么是货物" });
+      const result = await setTaskKind(db, match[1], kind, { actor: currentActor() });
+      send(res, result.ok ? 200 : 404, result);
     },
   },
   {

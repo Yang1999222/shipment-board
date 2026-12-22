@@ -422,7 +422,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 | 监听 | `API_HOST` · `API_PORT`（默认 `127.0.0.1:43125`）· `VITE_DEV_HOST` |
 | 防护 | `API_ALLOWED_HOSTS` · `VITE_ALLOWED_HOSTS`（Host 白名单）· `API_MAX_BODY_BYTES`（默认 2 MB） |
 | 存放位置 | 推荐在「设置 → 数据存放位置」选（指针 `data/storage-location.json`，`STORAGE_LOCATION_PATH` 可改）；`.env` 的 `PGLITE_DATA_DIR` / `APP_SETTINGS_PATH` / `PROVIDER_SETTINGS_PATH` / `BACKUP_DIR` 优先 |
-| 升级 / 恢复 | 页面「设置 → 版本更新」（v2.6.0，`GET|POST /api/settings/update`）或 `npm run upgrade` / `npm run rollback`（`scripts/upgrade.mjs`、`rollback.mjs`，共用 `scripts/lib/release.mjs`、`restoreSnapshot.mjs`）；启动顺序：数据存放位置 → 日志 → 待恢复 → 开库 → 升级前备份 → 迁移 → 自检（失败 → 恢复模式） |
+| 升级 / 恢复 | 页面「设置 → 版本更新」（v2.6.0，`GET|POST /api/settings/update`）或 `npm run upgrade` / `npm run rollback`（`scripts/upgrade.mjs`、`rollback.mjs`，共用 `scripts/lib/release.mjs`、`restoreSnapshot.mjs`）；回退先列出升级后录了什么（`enteredSince`），再让人选只退代码还是连数据一起退（v3.1.0）；启动顺序：数据存放位置 → 日志 → 待恢复 → 开库 → 升级前备份 → 迁移 → 自检（失败 → 恢复模式） |
 | 日志 | `LOG_KEEP_DAYS`（默认 14）· `LOG_MAX_MB`（默认 20）· `LOG_DIR`（默认数据文件夹下 `logs/`）· `LOG_FILE=0` 关闭 |
 | 备份 | `BACKUP_INTERVAL_HOURS`（默认 24，0 关闭）· `BACKUP_DIR`（默认 `backups/auto`）· `BACKUP_KEEP`（默认 14）· `BACKUP_PASSWORD`（可选，备份加密；优先于设置页） |
 | 容器 | `API_TRUST_CONTAINER_NETWORK`（仅 `compose.yaml` 设置：私网来源按本机处理，前提是端口只绑 127.0.0.1） |
