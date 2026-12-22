@@ -34,7 +34,8 @@ export async function addMarketPrice(db: AppDb, body: Partial<Record<keyof Marke
     const t = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T12:00:00+08:00`) : Number.NaN;
     if (!Number.isFinite(t) || shanghaiDay(new Date(t)) !== day) return bad("日期不对");
     if (day > shanghaiDay(now)) return bad("日期不能晚于今天");
-    if (day !== shanghaiDay(now)) at = new Date(t);
+    // 补记以前的：日期换掉、钟点照现在的，同一天记两条时还分得出先后（定价只看最近一条）
+    if (day !== shanghaiDay(now)) at = new Date(now.getTime() - Math.round((Date.parse(shanghaiDay(now)) - Date.parse(day)) / 86_400_000) * 86_400_000);
   }
   const sku = typeof body.sku === "string" ? skuKey(body.sku) : "";
   const [listing] = sku ? await db.select({ id: listings.id }).from(listings).where(eq(listings.skuCode, sku)) : [];

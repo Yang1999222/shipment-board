@@ -162,6 +162,7 @@ describe("市场价的网址", () => {
   });
   it("贴回来的网址只收这个平台的 https", () => {
     expect(cleanMarketUrl("taobao", "https://item.taobao.com/item.htm?id=1")).toContain("item.taobao.com");
+    expect(cleanMarketUrl("taobao", "https://detail.tmall.com/item.htm?id=1")).toContain("detail.tmall.com"); // 淘宝搜出来的常是天猫
     for (const bad of ["http://item.taobao.com/1", "https://taobao.com.example.com/", "https://eviltaobao.com/", "https://a@taobao.com/", "https://taobao.com:8443/", "javascript:alert(1)", "https://jd.com/1"]) expect(cleanMarketUrl("taobao", bad), bad).toBeNull();
   });
 });

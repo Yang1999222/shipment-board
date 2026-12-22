@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { PGlite } from "@electric-sql/pglite";
+import { shanghaiDay } from "../../server/services/fxRates.ts";
 import { eq } from "drizzle-orm";
 import { COST_KEYS, PROFIT_KEYS, type BoardToday, type SalesPage, type StockPage, type StockUnitDetail } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
@@ -172,7 +173,7 @@ async function seed(db: AppDb) {
   await staff("GET", "/api/stock");
   await sell(await unit("6241.07")); // 还没发货，留在「待发货」里
 
-  await db.insert(aiSummaries).values({ kind: "daily", period: "2026-12-22", content: `占用资金 ${NOTE_AMOUNTS[2]} 元，本月利润 5120.66 元。` });
+  await db.insert(aiSummaries).values({ kind: "daily", period: shanghaiDay(new Date()), content: `占用资金 ${NOTE_AMOUNTS[2]} 元，本月利润 5120.66 元。` });
   const image = { orderId: jp.orderId, mimeType: "image/png", byteSize: 8, data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) };
   const [product, shot] = await db.insert(mediaImages).values([{ ...image, kind: "product", isMain: true }, { ...image, kind: "order_shot" }]).returning();
   return { db, order, unit, sell, staff, channelId, plain, cheap, shared, noCost, soldChanged, transitPackage: (await order("5110.21", { stage: "in_transit" })).packageId, productImage: product!.id, orderShot: shot!.id };
