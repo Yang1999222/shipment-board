@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   backupIntervalHours,
+  checkBackupFile,
   listBackups,
   runBackup,
 } from "../../server/services/autoBackup.ts";
@@ -33,7 +34,7 @@ describe("auto backup", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.file.name).toMatch(/^pglite-.+\.tar\.gz$/);
-    expect(readdirSync(dir).some((n) => n.endsWith(".tmp"))).toBe(false);
+    expect(readdirSync(dir).some((n) => n.startsWith("."))).toBe(false);
 
     await client.exec("insert into orders values (3)"); // still writable
     const restored = new PGlite({
@@ -42,6 +43,39 @@ describe("auto backup", () => {
     const { rows } = await restored.query<{ n: number }>("select count(*)::int as n from orders");
     expect(rows[0]?.n).toBe(2);
     await restored.close();
+  });
+
+  it("v3.1：数据库被两个程序同时开过、日志写坏了，备份照样能打开", async () => {
+    const live = join(dir, "twin");
+    const a = new PGlite(live);
+    await a.exec("create table orders(id int)");
+    await a.close();
+    const [one, two] = [new PGlite(live), new PGlite(live)];
+    await Promise.all([one.waitReady, two.waitReady]);
+    await Promise.all([one.exec("create table m(x int)"), two.exec("create table m(x int)")]);
+    await two.close(); // 第二个发现端口被占，自己退出
+    await one.exec("insert into orders select generate_series(1, 2000)");
+    const out = join(dir, "twin-out");
+    const result = await runBackup(one, { dir: out, keep: 14 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(await checkBackupFile(join(out, result.file.name), null)).toBeNull();
+    await one.close();
+  });
+
+  it("v3.1：打不开的备份不算成功，不留下，也不删旧的", async () => {
+    const out = join(dir, "broken-out");
+    expect((await runBackup(client, { dir: out, keep: 1 })).ok).toBe(true);
+    const before = readdirSync(out);
+    const spy = vi.spyOn(client, "dumpDataDir").mockResolvedValue(new File([new Uint8Array(2048)], "x.tar") as never);
+    try {
+      const result = await runBackup(client, { dir: out, keep: 1 });
+      expect(result).toMatchObject({ ok: false });
+      expect((result as { message: string }).message).toContain("打不开");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readdirSync(out)).toEqual(before);
   });
 
   it("v2.17.3：PGlite 只导出不压缩的 tar，gzip 在 Node 里做；文件仍是标准 gzip", async () => {
