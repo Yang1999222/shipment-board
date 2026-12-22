@@ -179,7 +179,7 @@ shipment-status/
 | `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
 | `NotionSyncBar` / `DailySyncBar` | 同步工具条 |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
-| `RecentUpdates` | 最近动态 |
+| `RecentUpdates` | 最近动态（v2.67.0 起行首显示商品主图，取图同 `fetchMainThumbs`；没有主图显示类型图标） |
 | `pages/ProvidersPage` | 侧栏「物流供应商」：按分类列出供应商卡片，填密钥（密码框，保存后不回显）、测试连接、选用、清除 |
 | `pages/SettingsPage` | 侧栏「设置」：数据接入（`DataIntake`：三张卡片「自己粘贴」（按钮直达录入与运维）/「自动读邮箱」（`.env` 有没有配）/「用脚本推送」；接口说明折叠在 `<details>` 里：地址、密码、字段，PowerShell 与 curl 示例切换显示、可复制，示例由 `lib/dataIntake.ts` 生成，测试原样执行）、自动查件（`TrackPollPicker`）、当前物流供应商、数据存放位置（`StorageSettings`）、重开向导、关于与诊断（`AboutCard`：版本、数据量、备份、日志位置、复制诊断信息） |
 | `BackupSettings` / `RestoreFlow` | 设置 →「备份与恢复」：自检、备份加密（设置 / 更换 / 取消备份密码）、备份列表（加密的标 🔒）、恢复（确认 → 需要时输入当时的备份密码 → 重启 → 自动刷新）、版本记录 |
@@ -445,7 +445,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 |------|------|
 | 领域单测 | `tests/domain/*` |
 | 启动器装依赖 | `scripts/launch.mjs` 的 `dependenciesWork`：缺依赖、或 v2.66.5 起已装版本和 `package-lock.json` 不一致（`scripts/lib/staleDeps.mjs`，测试 `tests/staleDeps.test.ts`）就 `npm install`，装完还原 npm 改写的 lockfile（v2.66.3） |
-| 仓库不放真实资料 | `tests/repoHygiene.test.ts`：数据目录 / 快照 / 数据库 / 设置文件不进 git，大文件拦截，邮件样本必须标 `desensitized`；v2.66.1 起再查文字：数字开头的 QQ / 网易邮箱（真账号）和带真实 ID 的 Notion 链接都不许出现（占位 `0000…`、`0123456789abcdef…` 除外）。只认格式，认不出名字和真单号，新增样本仍要用编造的值 |
+| 仓库不放真实资料 | `tests/repoHygiene.test.ts`：（v2.66.6 加：邮政格式运单号只许编造写法）数据目录 / 快照 / 数据库 / 设置文件不进 git，大文件拦截，邮件样本必须标 `desensitized`；v2.66.1 起再查文字：数字开头的 QQ / 网易邮箱（真账号）和带真实 ID 的 Notion 链接都不许出现（占位 `0000…`、`0123456789abcdef…` 除外）。只认格式，认不出名字和真单号，新增样本仍要用编造的值 |
 | API / 服务 | `tests/server/*` |
 | 前端 lib | `tests/*.test.ts` |
 | 供应商 | `tests/providers.*` |

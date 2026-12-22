@@ -62,4 +62,18 @@ describe.skipIf(!tracked)("仓库里不放真实资料", () => {
     }
     expect(hits).toEqual([]);
   });
+
+  it("postal tracking numbers (EMS / registered mail) are placeholders (v2.66.6)", () => {
+    // Two letters + 9 digits + two letters (EN…JP, EX…HK, RR…CN) is the international
+    // postal format; the first cleanups looked only for the ESECMJ… format and missed these.
+    // Allowed: 123456789, or digits with a run of four zeros (EX000900001HK).
+    const text = files.filter((f) => /\.(ts|tsx|js|mjs|cjs|json|md|css|html|txt|ya?ml|example)$/i.test(f) && f !== "package-lock.json");
+    const hits: string[] = [];
+    for (const f of text) {
+      for (const m of readFileSync(f, "utf8").matchAll(/(?<![0-9A-Za-z])[A-Z]{2}([0-9]{9})[A-Z]{2}(?![0-9A-Za-z])/g)) {
+        if (m[1] !== "123456789" && !m[1].includes("0000")) hits.push(`${f}: 邮政运单号 ${m[0].slice(0, 4)}…`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
 });
