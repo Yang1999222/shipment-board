@@ -26062,3 +26062,82 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .detail-route-pick .detail-wh-auto {
   margin-left: 0;
 }
+
+/* v3 主界面同步栏 · 按日期拉邮件 */
+.mrp-direct {
+  flex: 0 0 auto;
+}
+
+.mrp-direct-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mrp-direct .mrp-caret {
+  padding: 0 0 0 4px;
+}
+
+.mrp-direct .mrp-pop {
+  max-height: max(300px, calc(100dvh - 200px));
+  overflow-y: auto;
+}
+
+.mrp-direct .mrp-foot {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+  background: var(--surface);
+}
+
+.mrp-direct .mrp-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* 手机上只放一个月，这个「上个月」按钮才出现；电脑上占位，标题保持居中。 */
+.mrp-nav-narrow {
+  visibility: hidden;
+}
+
+.home-mail-progress {
+  margin-top: 8px;
+}
+
+.home-mail-progress .mail-progress-head .mono {
+  margin-left: auto;
+}
+
+.home-mail-progress .mail-progress-head .fwd-link {
+  margin-left: 12px;
+}
+
+@media (max-width: 720px) {
+  .mrp-direct {
+    flex: 1 1 auto;
+  }
+
+  .mrp-direct-trigger {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .mrp-direct .mrp-pop {
+    position: fixed;
+    inset: auto 12px 12px;
+    width: auto;
+    max-height: calc(100dvh - 24px);
+  }
+
+  .mrp-direct .mrp-months {
+    grid-template-columns: 1fr;
+  }
+
+  .mrp-direct .mrp-month[data-side="left"] {
+    display: none;
+  }
+
+  .mrp-direct .mrp-nav-narrow {
+    visibility: visible;
+  }
+}

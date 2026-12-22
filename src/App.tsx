@@ -361,6 +361,10 @@ export default function App() {
               apiOnline={apiOnline}
               onSynced={data.refreshAll}
               compact
+              onOpenMailSettings={() => {
+                presetSettingsSection("intake");
+                nav.selectBoardView("settings");
+              }}
             />
           ) : null}
         </header>
