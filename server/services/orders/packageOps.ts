@@ -5,7 +5,7 @@ import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
+import { auditLogs, costEntries, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { and, desc, eq } from "drizzle-orm";
 import { refreshOrderStatus } from "./lifecycle.ts";
@@ -137,6 +137,12 @@ export async function unlinkPackageFromOrder(
     return { ok: false as const, message: resolved.message };
   }
   const orderId = resolved.orderId;
+  const links = await db.select({ orderId: orderPackages.orderId }).from(orderPackages).where(eq(orderPackages.packageId, packageId));
+  if (links.length === 1 && links[0]!.orderId === orderId) {
+    // 解绑后包裹会一起删掉；挂在它上面的费用留着，账单和成本就对不上了
+    const [cost] = await db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, packageId))).limit(1);
+    if (cost) return { ok: false as const, message: "这个包裹记过税费或转运费。先在运单详情里删掉那笔费用（或记到别的包裹上），再解绑。" };
+  }
   const removed = await db
     .delete(orderPackages)
     .where(

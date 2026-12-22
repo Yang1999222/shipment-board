@@ -10,6 +10,7 @@ import {
   siteFromHosts,
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
+import { findQuantity, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
 import { findTotalAmount } from "../../shared/domain/money.ts";
 
 export type MailExtractInput = {
@@ -29,6 +30,8 @@ export type MailExtract = {
   carrier?: string;
   itemName?: string;
   quantity?: number;
+  /** 正文里逐件列出的商品（名字、数量、标价）；没列就没有 */
+  items?: MailLine[];
   amount?: number;
   currency?: string;
   statusHint?: string;
@@ -210,9 +213,9 @@ function extractAmazon(input: MailParts): PartialExtract | null {
   const money = findTotalAmount(full);
   const currency = money?.currency ?? (site && mentionsSiteCurrency(full, site.site) ? site.currency : undefined);
 
-  const qty =
-    full.match(/(?:数量|Quantity|Qty|Menge|×)\s*[:：]?\s*([0-9]{1,3})\b/i) ||
-    full.match(/×\s*([0-9]{1,3})/);
+  // 一封邮件里有几个订单时，分不清哪件是哪单的
+  const oneOrder = new Set(full.match(/\b\d{3}-\d{7}-\d{7}\b/g) ?? []).size <= 1;
+  const items = oneOrder ? readMailLines(input.body).flatMap((l) => (cleanCandidate(l.name) ? [{ ...l, name: cleanCandidate(l.name)! }] : [])) : [];
 
   return {
     // 站点判断不了就留空，交给核实队列，不猜。
@@ -225,7 +228,8 @@ function extractAmazon(input: MailParts): PartialExtract | null {
       quotedItem(input.subject, input.body) ||
       cleanCandidate(input.subject.match(/Ordered:\s*[「"']?([^」"'\n]{2,240})/i)?.[1]) ||
       cleanCandidate(full.match(/Item[:：\s]*([^\n]{2,240})/i)?.[1]),
-    quantity: qty ? Number(qty[1]) : undefined,
+    quantity: items[0]?.quantity ?? findQuantity(full),
+    items: items.length ? items : undefined,
     amount: money?.amount,
     currency,
     statusHint,
@@ -341,6 +345,7 @@ export function extractMail(input: MailExtractInput): MailExtract {
       bodyBullet,
     ),
     quantity: prefer(merchant.quantity, heuristic.quantity),
+    items: merchant.items,
     amount: prefer(merchant.amount, heuristic.amount),
     currency: prefer(merchant.currency, heuristic.currency),
     statusHint: prefer(merchant.statusHint, heuristic.statusHint),

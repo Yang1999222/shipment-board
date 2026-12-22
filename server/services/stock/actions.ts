@@ -9,7 +9,7 @@ import { currentActor } from "../../identity.ts";
 import { normalizeCurrency, shanghaiDay } from "../fxRates.ts";
 
 export type StockFail = { ok: false; status: number; message: string };
-const fail = (status: number, message: string): StockFail => ({ ok: false, status, message });
+export const fail = (status: number, message: string): StockFail => ({ ok: false, status, message });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const BATCH_MAX = 500;
 
@@ -92,7 +92,7 @@ export async function listUnits(db: AppDb, body: ListUnitsBody, now = new Date()
   });
 }
 
-type Done = { ok: true; changed: number };
+export type Done = { ok: true; changed: number };
 
 /** 这几个动作都是「选件 → 能改的改 → 记一笔」。 */
 async function change(

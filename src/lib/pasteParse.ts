@@ -2,6 +2,7 @@ import { buildMergeKey } from "../domain/mergeKey.ts";
 import { guessCarrier, normalizeTrackingNo } from "./tracking.ts";
 import { findUspsImpb } from "../domain/uspsImpb.ts";
 import { detectAmazonSite, isAmazonOrderNo } from "../../shared/domain/amazonSite.ts";
+import { findQuantity } from "../../shared/domain/mailItems.ts";
 
 export type PasteFieldStatus = "ok" | "pending_confirm" | "empty";
 
@@ -149,13 +150,12 @@ function detectOrderedAt(text: string): { value?: string; pending?: boolean } {
 }
 
 function detectItem(text: string): { name?: string; quantity?: number } {
-  const qty = text.match(/(?:数量|Qty|×|x)\s*([0-9]{1,3})/i);
   const name =
     text.match(/(?:商品|Item|品名)[:：\s]*([^\n]{2,80})/i)?.[1]?.trim() ||
     text.match(/「([^」]{2,60})」/)?.[1]?.trim();
   return {
     name,
-    quantity: qty ? Number(qty[1]) : undefined,
+    quantity: findQuantity(text),
   };
 }
 

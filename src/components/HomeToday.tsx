@@ -9,6 +9,7 @@ import { completeTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
 import { PaginationBar } from "./PaginationBar.tsx";
 import { CapitalBar } from "./stock/CapitalBar.tsx";
+import { MailCheckNotice } from "./stock/MailCheck.tsx";
 import { Profit, Thumb, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
@@ -68,6 +69,8 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
       </div>
 
       {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {d.summary.kind === "daily" ? "今日" : "本周"}小结</summary><p>{d.summary.content}</p></details> : null}
+
+      <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
 
       <div className="home-split">
         <section className="trade-panel" id="home-todo" aria-labelledby="home-todo-title">

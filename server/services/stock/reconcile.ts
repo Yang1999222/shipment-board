@@ -27,6 +27,10 @@ const CHUNK = 500;
 
 const done = new WeakMap<object, { epoch: number; day: string }>();
 const locks = new WeakMap<object, Promise<void>>();
+
+/** 卖出后成本又变了的记录；前后值就是成本，看不到钱的角色不给看。 */
+export const COST_MOVE = "成本变动";
+
 export const reconcileStats = { runs: 0, created: 0, changed: 0, removed: 0 };
 
 /** 读写库存之前都先调它；排队执行，同一个库同时只对一次账。不要在事务里调（会等不到数据库）。 */
@@ -220,7 +224,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     if (!Object.keys(diff).length) continue;
     patches.set(u.id, diff as Partial<Unit>);
     if (diff.place) moves.push({ stockUnitId: u.id, from: u.place, to: l.place, reason: l.place === "inhand" ? "签收入库" : "物流更新", actor: "system", at: now });
-    if (diff.costCny !== undefined && u.saleState === "sold") moves.push({ stockUnitId: u.id, from: u.costCny ?? "未填", to: centsText(cost) ?? "未填", reason: "成本变动", actor: "system", at: now });
+    if (diff.costCny !== undefined && u.saleState === "sold") moves.push({ stockUnitId: u.id, from: u.costCny ?? "未填", to: centsText(cost) ?? "未填", reason: COST_MOVE, actor: "system", at: now });
   }
 
   const realizeBefore = new Date(now.getTime() - (settingRows[0]?.realizeDays ?? 10) * 86_400_000);

@@ -27291,3 +27291,33 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     flex: 1;
   }
 }
+
+/* v3.1 按邮件核对 */
+.trade-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.trade-notice p {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 3px;
+  margin: 0;
+}
+
+.trade-notice span {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.trade-fix-line em {
+  margin-right: 8px;
+  font-style: normal;
+}
+
+.trade-fix-line b {
+  color: var(--ink);
+}

@@ -9,6 +9,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import * as schema from "../../server/db/schema.ts";
 import { exportLedgerBackup, importLedgerBackup } from "../../server/services/ledgerBackup.ts";
 import { addCost } from "../../server/services/costs.ts";
+import { unlinkPackageFromOrder } from "../../server/services/orders/packageOps.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
 
@@ -39,6 +40,20 @@ const unitsOf = async (orderId: string) =>
   (await db.select({ u: stockUnits }).from(stockUnits).innerJoin(schema.orderItems, eq(stockUnits.orderItemId, schema.orderItems.id)).where(eq(schema.orderItems.orderId, orderId)).orderBy(stockUnits.seq)).map((r) => r.u);
 const del = (items: any[]) => call(db, "POST", "/api/shipments/delete", { items });
 const restoreAll = async () => call(db, "POST", "/api/trash/restore", { ids: (await call(db, "GET", "/api/trash")).json.items.map((i: any) => i.id) });
+
+describe("解绑包裹", () => {
+  it("包裹上记过费用就先不让解绑，删掉费用后可以", async () => {
+    const o = await make("DEMO 解绑");
+    const cost = await addCost(db, "package", o.pkg, { kind: "import_tax", amount: "12", currency: "CNY" });
+    expect(cost.ok).toBe(true);
+    const no = await unlinkPackageFromOrder(db, o.id, o.pkg);
+    expect(no).toMatchObject({ ok: false });
+    expect((no as { message: string }).message).toContain("税费或转运费");
+    expect(await db.select().from(packages)).toHaveLength(1);
+    await db.delete(costEntries);
+    expect(await unlinkPackageFromOrder(db, o.id, o.pkg)).toMatchObject({ ok: true, packageDeleted: true });
+  });
+});
 
 describe("删除运单和库存", () => {
   it("没动过的件跟着删，记录、件上的费用、品牌一起回来，编号不变，对账后也不多不少", async () => {

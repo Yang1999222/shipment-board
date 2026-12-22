@@ -3,6 +3,7 @@ import { useDeferredValue, useState } from "react";
 import type { StockQuery, StockUnitView } from "../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL, TODO_LABEL, type StockStatus } from "../../shared/domain/stock.ts";
 import { CapitalBar } from "../components/stock/CapitalBar.tsx";
+import { MailCheckNotice } from "../components/stock/MailCheck.tsx";
 import { yuan } from "../components/stock/parts.tsx";
 import { StockTable } from "../components/stock/StockTable.tsx";
 import { useTrade } from "../components/stock/useTrade.tsx";
@@ -63,6 +64,8 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
           <CapitalBar capital={d.capital} onPick={(place) => set({ status: place })} />
         </div>
       ) : null}
+
+      <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
 
       <div className="wh-filters trade-filters">
         <div className="wh-seg trade-tabs" role="group" aria-label="库存状态">

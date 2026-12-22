@@ -13,7 +13,7 @@ export function yuan(v: string | null | undefined): string {
 }
 
 export function Profit({ value }: { value: string | null | undefined }) {
-  return <span className="trade-profit" data-tone={value == null ? undefined : Number(value) < 0 ? "loss" : "gain"}>{yuan(value)}</span>;
+  return <span className="trade-profit" data-tone={!Number(value) ? undefined : Number(value) < 0 ? "loss" : "gain"}>{yuan(value)}</span>;
 }
 
 const SOURCE: Record<string, [string, string]> = {
