@@ -1,7 +1,8 @@
 /** 成员 (v1.7.0): server/routes/members.ts. */
 import { boardFetch } from "./boardFetch.ts";
 
-export type MemberRole = "admin" | "member";
+/** helper = 帮手（v3.1）：能管库存和卖出，看不到成本和利润；服务端保证，页面只是不显示。 */
+export type MemberRole = "admin" | "member" | "helper";
 
 export type Me = {
   kind: "local" | "admin" | "member";

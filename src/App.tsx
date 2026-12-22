@@ -33,6 +33,7 @@ import { useLedgerView } from "./app/useLedgerView.ts";
 import { useOrderActions } from "./app/useOrderActions.ts";
 import { BOARD_VIEW_LABEL, type BoardViewId } from "./lib/boardNav.ts";
 import { PinnedAnalyses } from "./components/PinnedAnalyses.tsx";
+import { SalesImportButton } from "./components/SalesImportButton.tsx";
 import { pickRecentUpdates } from "./lib/recentUpdates.ts";
 import { apiOrderToShipmentsCached } from "./lib/serverOrders.ts";
 import { attachTags, useTags } from "./lib/tagsApi.ts";
@@ -467,7 +468,7 @@ export default function App() {
             />
           ) : null}
           {view === "stock" ? <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
-          {view === "sales" ? <SalesPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
+          {view === "sales" ? <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
           {view === "home" ? (
             <HomeFlowPanel>
             <HomeFlowBoard
