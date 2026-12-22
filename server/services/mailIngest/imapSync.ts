@@ -21,6 +21,7 @@ import {
   setMailLiveTotal,
   tickMailLive,
 } from "./liveState.ts";
+import { linkHostsOf } from "./linkHosts.ts";
 
 export type MailPullRange = "since_last" | "7d" | "30d" | "window";
 
@@ -174,6 +175,8 @@ export async function syncMailInbox(
               receivedAt,
               subject,
               rawText: text,
+              sender: parsed.from?.text,
+              linkHosts: linkHostsOf(parsed.html),
             });
             if (write.inserted) {
               inserted += 1;

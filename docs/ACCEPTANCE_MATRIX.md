@@ -12,7 +12,7 @@
 | T06 | 同时刻不同扫描均保留 | 已覆盖 | eventIdentity · G4 |
 | T07 | 转运仓签收不关单 | 已覆盖 | `at_warehouse`→待集运 · trackRefresh |
 | T08 | 一单两件仅一件签收 | 已覆盖 | `assessFulfillmentCoverage` · confirm-fulfillment · `order_item_allocations` |
-| T09 | 合箱 / 拆箱 | 已覆盖 | `createConsolidation` · `createSplit` · ConsolidationTools · final-delivery 过滤；多单合箱加载全图边（intensity） |
+| T09 | 合箱 / 拆箱 | 已覆盖 | `createBox` / `updateBox` / `undoBox`（`tests/server/boxes.test.ts`）· `createSplit` · BoxList · SplitTools · final-delivery 过滤；旧合箱数据仍能读（`tests/server/helpers/legacyConsolidation.ts`） |
 | T10 | 终态旧轨迹不倒退；更正可审计 | 已覆盖 | `shouldApplyStageProgress`；`correctPackageStage` + 详情更正表单；complete 可撤销 |
 | T11 | 人工锁后重解析 | 已覆盖 | field_locks · mergeFieldsWithLocks · PATCH |
 | T12 | 导入中断重试 | 已覆盖 | import_batches idempotent commit · G2 |

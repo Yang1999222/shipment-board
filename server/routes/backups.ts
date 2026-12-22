@@ -2,7 +2,7 @@
  * 备份与恢复 (设置页): list snapshots, choose one to go back to, restart.
  * The restore itself runs at the next start (server/services/snapshots.ts).
  */
-import { currentActor } from "../identity.ts";
+import { currentActor, currentIdentity } from "../identity.ts";
 import type { Route, RouteContext } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
@@ -12,6 +12,7 @@ import { canRestart, scheduleRestart, scheduleStop } from "../lifecycle.ts";
 import { backupPassword, backupPasswordFromEnv, backupSchedule } from "../services/autoBackup.ts";
 import { saveBackupPassword } from "../services/appSettings.ts";
 import { MIN_PASSWORD } from "../../scripts/lib/backupCrypto.mjs";
+import { OFFSITE_MAX, addOffsite, offsiteSuggestions, offsiteTargets, offsiteView, removeOffsite } from "../services/offsiteBackup.ts";
 import { lastDbCheck } from "../services/dbCheck.ts";
 import {
   cancelRestore,
@@ -37,6 +38,8 @@ export function backupsPayload() {
     check: lastDbCheck(),
     canRestart: canRestart(),
     encryption: backupEncryption(),
+    // 文件夹路径只给管理员看
+    offsite: currentIdentity().role === "admin" ? { targets: offsiteView(), suggestions: offsiteSuggestions(), max: OFFSITE_MAX } : null,
   };
 }
 
@@ -126,12 +129,47 @@ export const backupRoutes: Route[] = [
         send(res, 409, { ok: false, code: "env_locked", message: "备份密码写在 .env（BACKUP_PASSWORD）里，要取消请从 .env 删掉。" });
         return;
       }
+      if (offsiteTargets().length) {
+        send(res, 409, { ok: false, code: "offsite_on", message: "正在用异地备份，放出去的备份必须加密。要取消加密，先停用异地备份。" });
+        return;
+      }
       saveBackupPassword(null);
       await audit(db, "backup.password_removed", "取消了备份密码，之后的备份不再加密");
       send(res, 200, {
         ...backupsPayload(),
         message: "已取消备份加密：之后的备份不再加密。以前加密的备份仍要用原来的密码打开。",
       });
+    },
+  },
+  {
+    // v3 异地备份 { dir, password }：备份一份过去，用输入的密码试恢复，通过才开启
+    method: "POST",
+    pattern: "/api/backups/offsite",
+    handle: async ({ req, res, db }) => {
+      const client = getDbClient();
+      if (currentIdentity().role !== "admin") return send(res, 403, { ok: false, message: "只有管理员能设置异地备份" });
+      if (!client) return send(res, 503, { ok: false, message: "数据库没打开，稍后再试" });
+      const limited = checkRateLimit("restore");
+      if (!limited.ok) return send(res, 429, { ok: false, message: limited.message });
+      const body = ((await readBody(req)) ?? {}) as Record<string, unknown>;
+      const r = await addOffsite(client, body.dir, body.password);
+      if (!r.ok) return send(res, r.status, { ok: false, code: r.code, message: r.message });
+      await audit(db, "backup.offsite_on", "开启了一处异地备份");
+      send(res, 200, { ...backupsPayload(), message:
+          `已开启。用你输的密码试恢复了一次，读出 ${r.orders} 单，没有问题。` +
+          (r.sameDisk ? "注意：这个文件夹和看板在同一块硬盘上，看起来也不是网盘，硬盘坏了两份会一起丢。" : ""),
+      });
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/api/backups/offsite",
+    handle: async ({ req, res, db }) => {
+      if (currentIdentity().role !== "admin") return send(res, 403, { ok: false, message: "只有管理员能设置异地备份" });
+      const body = ((await readBody(req)) ?? {}) as Record<string, unknown>;
+      if (!removeOffsite(body.dir)) return send(res, 404, { ok: false, message: "这处已经停用了" });
+      await audit(db, "backup.offsite_off", "停用了一处异地备份");
+      send(res, 200, { ...backupsPayload(), message: "已停用。以前放过去的备份还在那个文件夹里。" });
     },
   },
   {

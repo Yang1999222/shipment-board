@@ -1,0 +1,119 @@
+import { useState } from "react";
+import { addOffsite, removeOffsite, whenText, type BackupsInfo, type OffsiteTarget } from "../lib/backupsApi.ts";
+import { ConfirmDialog } from "./ConfirmDialog.tsx";
+
+/** v3 设置 → 备份 · 异地备份：把加密的备份再放一份到网盘同步文件夹、NAS。 */
+export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange: (next: BackupsInfo & { message: string }) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [dropping, setDropping] = useState<OffsiteTarget | null>(null);
+  const [dir, setDir] = useState("");
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const off = info.offsite;
+  if (!off) return <span>由管理员设置</span>;
+
+  async function run(job: () => Promise<BackupsInfo & { message: string }>) {
+    setBusy(true);
+    setError("");
+    try {
+      onChange(await job());
+      setAdding(false);
+      setDropping(null);
+      setDir("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setDropping(null);
+    } finally {
+      setPw("");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="backup-password offsite">
+      <span className={off.targets.length ? "backup-ok" : undefined}>
+        {off.targets.length ? `已开启 ${off.targets.length} 处` : "未开启：备份只在这台电脑上，电脑坏了就都没了"}
+      </span>
+      {off.targets.length ? (
+        <ul className="offsite-list">
+          {off.targets.map((t) => (
+            <li key={t.dir}>
+              <code>{t.dir}</code>
+              <small className={t.lastError ? "form-msg-error" : undefined}>
+                {t.lastError
+                  ? `上次没复制成：${t.lastError}。每半小时会再试一次。`
+                  : t.newestAt
+                    ? `${t.files} 份 · 最新 ${whenText(t.newestAt)}${t.upToDate ? "" : " · 下次备份后更新"}`
+                    : "还没有备份"}
+              </small>
+              <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => setDropping(t)}>
+                停用
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!info.encryption.on ? (
+        <small>先在上面设置备份密码。放到网盘和 NAS 的文件里有全部订单和邮件，必须加密。</small>
+      ) : adding ? (
+        <form
+          className="backup-password-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(() => addOffsite(dir, pw));
+          }}
+        >
+          <label className="field">
+            <span>文件夹</span>
+            <input value={dir} disabled={busy} list="offsite-dirs" placeholder="网盘同步文件夹，或 \\NAS\共享\备份" onChange={(e) => setDir(e.target.value)} />
+            <datalist id="offsite-dirs">
+              {off.suggestions.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>备份密码（按你记下来的输一遍）</span>
+            <input type="password" autoComplete="off" value={pw} disabled={busy} onChange={(e) => setPw(e.target.value)} />
+          </label>
+          <p className="field-hint">
+            会马上备份一份过去，再用你输的密码试着恢复一次（不动现在的数据），能打开才算开启。文件放在里面的
+            shipment-board-backup 文件夹，保留最新 {info.schedule.keep} 份。
+          </p>
+          <div className="provider-actions">
+            <button type="submit" className="btn-primary btn-sm" disabled={busy || !dir.trim() || !pw}>
+              {busy ? "正在备份并试恢复…" : "开启"}
+            </button>
+            <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => setAdding(false)}>
+              取消
+            </button>
+          </div>
+        </form>
+      ) : off.targets.length < off.max ? (
+        <div className="provider-actions">
+          <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => setAdding(true)}>
+            {off.targets.length ? "再加一处" : "开启异地备份"}
+          </button>
+        </div>
+      ) : null}
+      {error ? (
+        <small className="form-msg-error" role="alert">
+          {error}
+        </small>
+      ) : null}
+      {dropping ? (
+        <ConfirmDialog
+          title="停用这处异地备份？"
+          confirmLabel="停用"
+          onCancel={() => setDropping(null)}
+          onConfirm={() => {
+            if (!busy) void run(() => removeOffsite(dropping.dir));
+          }}
+        >
+          <p>以后的备份不再复制到这里，已经放过去的文件不删。</p>
+        </ConfirmDialog>
+      ) : null}
+    </div>
+  );
+}

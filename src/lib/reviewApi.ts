@@ -34,6 +34,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   missing_keys: "缺少订单键",
   tracking_key_missing: "缺运单键 / 待补轨迹",
   extract_fail: "抽取失败",
+  unknown_site: "亚马逊站点待定",
   manual: "手动入队",
   domestic_tracking_candidate: "国内段单号候选",
 };
@@ -71,6 +72,7 @@ export async function resolveReviewItem(
     action: ResolveAction;
     targetOrderId?: string;
     note?: string;
+    platform?: string;
   },
 ): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult }> {
   const res = await boardFetch(`/api/review-items/${id}/resolve`, {

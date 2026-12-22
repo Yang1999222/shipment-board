@@ -14,6 +14,7 @@ import { mailSettingsRoutes } from "./mailSettings.ts";
 import { googleRoutes } from "./google.ts";
 import { taskLinkRoutes } from "./taskLinks.ts";
 import { forwardingRoutes } from "./forwarding.ts";
+import { consolidationRoutes } from "./consolidations.ts";
 import { tagRoutes } from "./tags.ts";
 import { warehouseRoutes } from "./warehouses.ts";
 import { etaRoutes } from "./eta.ts";
@@ -42,6 +43,7 @@ export const ROUTES: readonly Route[] = [
   ...googleRoutes,
   ...taskLinkRoutes,
   ...forwardingRoutes,
+  ...consolidationRoutes,
   ...tagRoutes,
   ...trashRoutes,
   ...aiRoutes,

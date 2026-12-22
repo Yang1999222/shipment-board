@@ -48,6 +48,8 @@ export function asFieldLocks(value: unknown): FieldLocks {
 
 export type CreateOrderInput = {
   platform: string;
+  /** 亚马逊站点的判断来源 */
+  siteSource?: string;
   accountKey?: string;
   orderNo?: string;
   orderedAt?: string;
@@ -113,6 +115,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
       .insert(orders)
       .values({
         platform: input.platform,
+        siteSource: input.siteSource,
         accountKey: input.accountKey,
         orderNo: input.orderNo,
         mergeKey: mergeKey ?? undefined,
@@ -465,6 +468,7 @@ export async function patchOrderFields(
     }
     if (has("platform")) {
       patch.platform = platform;
+      if (platform !== existing.platform) patch.siteSource = "manual";
       lockedNow.push("platform");
     }
     if (has("orderNo")) {

@@ -8,6 +8,8 @@ import { mdTime } from "../lib/detailTimes.ts";
 import { etaShort } from "../lib/homeFocus.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
 import { TagChips } from "./TagChips.tsx";
+import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
+import { RouteChip } from "./RouteChip.tsx";
 
 function productTitle(s: Shipment): string {
   return (s.item || s.name || "未命名运单").trim();
@@ -95,6 +97,7 @@ export function LedgerTable({
   onToggleRow,
   onToggleAll,
   onCopy,
+  forwarding,
 }: {
   shipments: Shipment[];
   columns: LedgerColumnId[];
@@ -108,6 +111,8 @@ export function LedgerTable({
   onToggleRow?: (anchor: string) => void;
   onToggleAll?: () => void;
   onCopy: (text: string, what: string) => void;
+  /** 有了就在路线旁显示直邮 / 转运 */
+  forwarding?: ForwardingData;
 }) {
   const show = new Set(columns);
   const selectable = Boolean(selected && onToggleRow);
@@ -157,6 +162,7 @@ export function LedgerTable({
             const legs = trackLegs(shipment);
             const isOn = selected?.has(anchor) ?? false;
             const title = productTitle(shipment);
+            const route = routeFor(shipment, forwarding);
             return (
               <tr
                 key={anchor}
@@ -184,7 +190,10 @@ export function LedgerTable({
                     onClick={() => onSelect?.(shipment)}
                   >
                     <span className="summary-name">{title}</span>
-                    <span className="summary-route">{routeLine(shipment)}</span>
+                    <span className="summary-route">
+                      {route ? <RouteChip view={route} /> : null}
+                      {routeLine(shipment)}
+                    </span>
                   </button>
                   <TagChips tags={shipment.tags} category={shipment.category} />
                 </th>

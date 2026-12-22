@@ -14832,6 +14832,7 @@ button.od-thumb {
 
 .wh-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   padding: 18px;
   border: 1px solid var(--line);
@@ -20179,36 +20180,6 @@ html[data-theme="ink"] .tm-page {
   gap: 16px;
 }
 
-.cpv-banner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--accent-bg);
-  color: var(--ink);
-  font-size: 0.85rem;
-  line-height: 1.5;
-}
-
-.cpv-banner > span:first-child {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.cpv-chip {
-  margin-left: auto;
-  padding: 2px 8px;
-  border: 1px solid var(--warning);
-  border-radius: 999px;
-  background: var(--warning-bg);
-  color: var(--warning);
-  font-size: 0.72rem;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .cpv-sum {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -20375,33 +20346,6 @@ html[data-theme="ink"] .tm-page {
   white-space: nowrap;
 }
 
-.cpv-result {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  border-radius: 10px;
-  background: var(--accent-bg);
-}
-
-.cpv-result > span {
-  color: var(--accent);
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
-.cpv-result > div {
-  flex: 1;
-  min-width: 0;
-}
-
-.cpv-result p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
 .cpv-foot {
   display: flex;
   flex-wrap: wrap;
@@ -20423,14 +20367,6 @@ html[data-theme="ink"] .tm-page {
 }
 
 @media (max-width: 520px) {
-  .cpv-banner {
-    flex-wrap: wrap;
-  }
-
-  .cpv-chip {
-    margin-left: 0;
-  }
-
   .cpv-sum {
     grid-template-columns: 1fr;
   }
@@ -26022,5 +25958,495 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 @media (max-width: 760px) {
   .aiw .aia-main {
     height: 80vh;
+  }
+}
+
+/* v3 待核实：亚马逊站点待定时的选择行 */
+.review-site-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.review-site-pick .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* v3 直邮 / 转运标记（清单、订单抽屉）和运单详情里的到货方式 */
+.route-chip {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.route-chip[data-route="forwarding"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.detail-route-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.detail-route-pick .detail-wh-auto {
+  margin-left: 0;
+}
+
+/* v3 主界面同步栏 · 按日期拉邮件 */
+.mrp-direct {
+  flex: 0 0 auto;
+}
+
+.mrp-direct-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mrp-direct .mrp-caret {
+  padding: 0 0 0 4px;
+}
+
+.mrp-direct .mrp-pop {
+  max-height: max(300px, calc(100dvh - 200px));
+  overflow-y: auto;
+}
+
+.mrp-direct .mrp-foot {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+  background: var(--surface);
+}
+
+.mrp-direct .mrp-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* 手机上只放一个月，这个「上个月」按钮才出现；电脑上占位，标题保持居中。 */
+.mrp-nav-narrow {
+  visibility: hidden;
+}
+
+.home-mail-progress {
+  margin-top: 8px;
+}
+
+.home-mail-progress .mail-progress-head .mono {
+  margin-left: auto;
+}
+
+.home-mail-progress .mail-progress-head .fwd-link {
+  margin-left: 12px;
+}
+
+@media (max-width: 720px) {
+  .mrp-direct {
+    flex: 1 1 auto;
+  }
+
+  .mrp-direct-trigger {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .mrp-direct .mrp-pop {
+    position: fixed;
+    inset: auto 12px 12px;
+    width: auto;
+    max-height: calc(100dvh - 24px);
+  }
+
+  .mrp-direct .mrp-months {
+    grid-template-columns: 1fr;
+  }
+
+  .mrp-direct .mrp-month[data-side="left"] {
+    display: none;
+  }
+
+  .mrp-direct .mrp-nav-narrow {
+    visibility: visible;
+  }
+}
+
+/* v3 合箱：下一段单号和转运费、合好的箱子、费用表单 */
+.cpv-next-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.cpv-next-fields label,
+.cost-form label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.cpv-next-fields input,
+.cost-form input,
+.cpv-next-fields select,
+.cost-form select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.cost-amount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.2rem;
+  gap: 6px;
+}
+
+.cost-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.cost-form > .form-msg,
+.cost-form-actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.cost-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cost-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+}
+
+.cost-row b {
+  font-family: var(--font-mono);
+}
+
+.cost-row small {
+  color: var(--muted);
+}
+
+.cost-row .fwd-link {
+  margin-left: auto;
+}
+
+.box-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.box-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.box-list-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.box-list-head h2 span {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.box-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.box-card[data-packed] {
+  border-left: 3px solid var(--warning);
+}
+
+.box-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.box-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.box-state[data-tone="warn"] {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.box-date {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.box-no,
+.box-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+}
+
+.box-note {
+  color: var(--muted);
+}
+
+.box-pkgs {
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+
+.box-pkgs summary {
+  overflow: hidden;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.box-pkgs ul {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.box-pkgs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+}
+
+.box-pkgs li > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.box-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.wh-panel .box-list {
+  margin: 14px 0 0;
+}
+
+.wh-group-head .btn-sm {
+  float: right;
+  margin-left: 8px;
+}
+
+.wh-pkg-pick {
+  align-self: center;
+  flex: none;
+}
+
+@media (max-width: 900px) {
+  .cpv-next-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .cpv-next-fields,
+  .cost-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* v3 复制脱敏样本 */
+.mail-sample-search {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.mail-sample-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.mail-sample-list {
+  max-height: 220px;
+  margin: 0 0 10px;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.mail-sample-list button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mail-sample-list button:hover {
+  background: var(--surface-2);
+}
+
+.mail-sample-list button[aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.mail-sample-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-sample-list time {
+  color: var(--muted);
+}
+
+.mail-sample-text {
+  max-height: 320px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mail-sample-check {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+
+/* v3 异地备份 */
+.offsite-list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offsite-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.offsite-list code {
+  overflow-wrap: anywhere;
+}
+
+.offsite-list small {
+  grid-column: 1;
+}
+
+.offsite-list button {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+/* v3：窗口不够宽时顶栏的搜索框自己让位，按钮不变窄，页面不再横向滚动（约 900–1230px 时出现过） */
+@media (min-width: 901px) {
+  .stitch-topbar .board-topbar-left,
+  .stitch-topbar .board-topbar-right > :not(.gs) {
+    flex: none;
+  }
+
+  .stitch-topbar .board-topbar-right {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
+  .stitch-topbar .gs {
+    flex: 0 1 380px;
+  }
+
+  .stitch-topbar .gs .board-topbar-search {
+    width: 100%;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1240px) {
+  .stitch-topbar .ai-chat-open kbd,
+  .stitch-topbar .gs-kbd {
+    display: none;
+  }
+
+  .stitch-topbar .gs .board-topbar-search input {
+    padding-right: 12px;
   }
 }

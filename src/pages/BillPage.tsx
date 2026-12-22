@@ -158,6 +158,9 @@ export function BillPage({
 
   const t = bill.total;
   const notes = [
+    bill.fees?.count
+      ? `另有转运费、税费 ${bill.fees.count} 笔，约 ¥${CNY_2DP.format(Number(bill.fees.cny))}（按付款日期，没算进上面的合计${bill.fees.uncounted ? `；${bill.fees.uncounted} 笔没有汇率` : ""}）`
+      : "",
     t.uncounted ? `${t.uncounted} 单没算进去（缺金额或币种认不出，见下方列表）` : "",
     t.cancelledExcluded ? `已取消的 ${t.cancelledExcluded} 单不计` : "",
     t.approximate ? `${t.approximate} 单下单当天没有汇率（周末 / 节假日），用的是最近一天的` : "",

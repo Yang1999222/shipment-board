@@ -3,6 +3,7 @@ import type { Route } from "../http/router.ts";
 import { send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
 import { cachedBill } from "../services/bill.ts";
+import { yearFees } from "../services/costs.ts";
 import { latestRatesView, refreshIfStale } from "../services/fxRates.ts";
 
 export const fxRoutes: Route[] = [
@@ -52,7 +53,9 @@ export const fxRoutes: Route[] = [
           return;
         }
       }
-      send(res, 200, await cachedBill(db, { year }));
+      const bill = await cachedBill(db, { year });
+      // v3 转运费、税费另列一行：不混进订单合计，也不进账单缓存（记一笔费用不改订单）
+      send(res, 200, { ...bill, fees: await yearFees(db, bill.year) });
     },
   },
 ];

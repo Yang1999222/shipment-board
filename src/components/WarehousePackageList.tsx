@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton.tsx";
 import { INBOUND_KEY, STAGE_CHIP, fetchInbound, type PackageInbound } from "../lib/forwardingApi.ts";
 import { MAIN_THUMBS_KEY, fetchMainThumbs, imageUrl } from "../lib/imagesApi.ts";
@@ -30,12 +30,17 @@ export function WarehousePackageList({
   buckets,
   onOpenShipment,
   onViewAll,
+  onBox,
 }: {
   w: Warehouse;
   buckets: WarehouseBuckets;
   onOpenShipment: (pageId: string) => void;
   onViewAll: () => void;
+  /** v3 勾选已入仓的去合箱；没给就不能勾 */
+  onBox?: (shipmentIds: string[]) => void;
 }) {
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const pickedIds = buckets.inbound.filter((p) => picked.has(p.s.id)).map((p) => p.s.id);
   const shown = [...buckets.inbound.slice(0, GROUP_LIMIT), ...buckets.awaiting.slice(0, GROUP_LIMIT)];
   const orderIds = [...new Set(shown.map((p) => p.s.serverOrderId).filter((x): x is string => Boolean(x)))].sort();
   const thumbs = useQuery({
@@ -85,6 +90,25 @@ export function WarehousePackageList({
         nowMs={nowMs}
         onOpenShipment={onOpenShipment}
         onViewAll={onViewAll}
+        picked={picked}
+        onPick={
+          onBox && buckets.inbound.length > 1
+            ? (id, on) =>
+                setPicked((prev) => {
+                  const next = new Set(prev);
+                  if (on) next.add(id);
+                  else next.delete(id);
+                  return next;
+                })
+            : undefined
+        }
+        action={
+          onBox && buckets.inbound.length > 1 ? (
+            <button type="button" className="btn-primary btn-sm" disabled={pickedIds.length < 2} title={pickedIds.length < 2 ? "勾选至少 2 票" : undefined} onClick={() => onBox(pickedIds)}>
+              合箱{pickedIds.length ? `（${pickedIds.length} 票）` : ""}
+            </button>
+          ) : null
+        }
       />
       <Group
         title="待入仓（已填单号，未到仓）"
@@ -116,7 +140,13 @@ function Group({
   nowMs,
   onOpenShipment,
   onViewAll,
+  picked,
+  onPick,
+  action,
 }: {
+  picked?: ReadonlySet<string>;
+  onPick?: (id: string, on: boolean) => void;
+  action?: ReactNode;
   title: string;
   nowMs: number;
   pkgs: WarehousePackage[];
@@ -140,6 +170,7 @@ function Group({
             {sum.known < sum.count ? "+" : ""}
           </span>
         ) : null}
+        {action}
       </h3>
       {pkgs.slice(0, GROUP_LIMIT).map((p) => (
         <PackageRow
@@ -150,6 +181,8 @@ function Group({
           inbound={p.s.serverPackageId ? inbound?.[p.s.serverPackageId] : undefined}
           nowMs={nowMs}
           onOpenShipment={onOpenShipment}
+          picked={picked?.has(p.s.id)}
+          onPick={onPick ? (on) => onPick(p.s.id, on) : undefined}
         />
       ))}
       {more > 0 ? (
@@ -168,7 +201,11 @@ function PackageRow({
   inbound,
   nowMs,
   onOpenShipment,
+  picked,
+  onPick,
 }: {
+  picked?: boolean;
+  onPick?: (on: boolean) => void;
   p: WarehousePackage;
   nowMs: number;
   w: Warehouse;
@@ -204,6 +241,7 @@ function PackageRow({
   return (
     <div className="wh-pkg wh-pkg-rich" data-stage={stage}>
       <div className="wh-pkg-top">
+        {onPick ? <input type="checkbox" className="wh-pkg-pick" aria-label={`勾选 ${name} 去合箱`} checked={Boolean(picked)} onChange={(e) => onPick(e.target.checked)} /> : null}
         {thumbId ? (
           <img className="wh-pkg-thumb" src={imageUrl(thumbId, "thumb")} alt="" loading="lazy" />
         ) : (

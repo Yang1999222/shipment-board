@@ -1,0 +1,65 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { COST_KIND_LABEL } from "../../shared/domain/costs.ts";
+import { addCost, BOXES_KEY, fetchPackageCosts, packageCostsKey, removeCost } from "../lib/boxesApi.ts";
+import { costText } from "../lib/costText.ts";
+import { CostForm } from "./CostForm.tsx";
+
+/** v3 运单详情 · 后来的费用：补税、转运费。所在箱子的转运费也列出来（整箱金额，不分摊）。 */
+export function PackageCostsCard({ packageId, onNotify }: { packageId: string; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: packageCostsKey(packageId), queryFn: () => fetchPackageCosts(packageId), staleTime: 30_000 });
+  const [adding, setAdding] = useState(false);
+  const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY })]);
+
+  async function drop(id: string) {
+    try {
+      await removeCost(id);
+      await reload();
+      onNotify?.("已删除这笔费用", "ok");
+    } catch (e) {
+      onNotify?.((e as Error).message, "error");
+    }
+  }
+
+  return (
+    <section className="detail-stitch-legs" aria-labelledby="detail-costs-h">
+      <header className="detail-stitch-panel-head">
+        <h3 id="detail-costs-h">税费和转运费</h3>
+      </header>
+      {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
+      {q.data && !q.data.length && !adding ? <p className="field-hint">到货被税、付了转运费，在这里记一笔。</p> : null}
+      {(q.data || []).map((c) => (
+        <p key={c.id} className="cost-row">
+          <span>
+            {COST_KIND_LABEL[c.kind]}
+            {c.scopeType === "consolidation" ? "（整箱）" : ""} <b>{costText(c)}</b>
+          </span>
+          <small>{[c.paidDay, c.note].filter(Boolean).join(" · ")}</small>
+          {c.scopeType === "package" ? (
+            <button type="button" className="fwd-link" onClick={() => void drop(c.id)}>
+              删除
+            </button>
+          ) : null}
+        </p>
+      ))}
+      {adding ? (
+        <CostForm
+          kinds={["import_tax", "forwarding_fee", "other"]}
+          currency="CNY"
+          onCancel={() => setAdding(false)}
+          onSubmit={async (body) => {
+            await addCost("packages", packageId, body);
+            setAdding(false);
+            await reload();
+            onNotify?.("已记下", "ok");
+          }}
+        />
+      ) : (
+        <button type="button" className="detail-leg-add" onClick={() => setAdding(true)}>
+          ＋ 记一笔费用
+        </button>
+      )}
+    </section>
+  );
+}

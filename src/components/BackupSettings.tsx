@@ -11,6 +11,7 @@ import {
   whenText,
   type BackupsInfo,
 } from "../lib/backupsApi.ts";
+import { OffsiteBackup } from "./OffsiteBackup.tsx";
 import { SnapshotList } from "./RestoreFlow.tsx";
 
 /**
@@ -89,6 +90,16 @@ export function BackupSettings() {
         <dt>备份加密</dt>
         <dd>
           <BackupPassword
+            info={info}
+            onChange={(next) => {
+              setInfo(next);
+              setMsg(next.message);
+            }}
+          />
+        </dd>
+        <dt>异地备份</dt>
+        <dd>
+          <OffsiteBackup
             info={info}
             onChange={(next) => {
               setInfo(next);

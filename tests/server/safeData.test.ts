@@ -34,6 +34,8 @@ import {
   snapshotFile,
 } from "../../server/services/snapshots.ts";
 import { upgradeSnapshotFor } from "../../scripts/rollback.mjs";
+// @ts-expect-error 纯 JS 脚本没有类型声明
+import { compareVersions as releaseCompare } from "../../scripts/lib/release.mjs";
 
 let tmp = "";
 beforeEach(() => {
@@ -57,6 +59,14 @@ describe("compareVersions", () => {
     expect(compareVersions("1.10.0", "1.9.3")).toBe(1);
     expect(compareVersions("1.2.0", "1.2")).toBe(0);
     expect(compareVersions("1.1.0", "1.2.0")).toBe(-1);
+  });
+
+  it("prerelease comes before the final release", () => {
+    expect(compareVersions("3.0.0-alpha.1", "3.0.0")).toBe(-1);
+    expect(compareVersions("3.0.0-alpha.10", "3.0.0-alpha.9")).toBe(1);
+    expect(compareVersions("3.0.0-alpha.1", "2.66.3")).toBe(1);
+    expect(releaseCompare("3.0.0-alpha.1", "3.0.0")).toBe(-1);
+    expect(releaseCompare("3.0.0", "3.0.0-alpha.2")).toBe(1);
   });
 });
 
@@ -94,6 +104,13 @@ describe("upgrade guard", () => {
     expect(listSnapshots().find((s) => s.name === next.backup)).toMatchObject({ kind: "upgrade", from: "1.2.0", to: "1.3.0" });
     expect(upgradeSnapshotFor(safetyDir(), "1.3.0")?.name).toBe(next.backup);
     expect(upgradeSnapshotFor(safetyDir(), "9.9.9")).toBeNull();
+    // v3 预发布号带横杠：备份名、设置页列表、回退脚本三处要对得上。
+    recordDataVersion(next);
+    const alpha = await guardBeforeMigrations(db, client, "3.0.0-alpha.2");
+    expect(alpha.backup).toMatch(/^pglite-upgrade-1\.3\.0-to-3\.0\.0-alpha\.2-\d{4}-/);
+    expect(listSnapshots().find((s) => s.name === alpha.backup)).toMatchObject({ kind: "upgrade", from: "1.3.0", to: "3.0.0-alpha.2" });
+    expect(upgradeSnapshotFor(safetyDir(), "3.0.0-alpha.2")?.name).toBe(alpha.backup);
+    expect(upgradeSnapshotFor(safetyDir(), "3.0.0")).toBeNull();
     await client.close();
   }, 60_000);
 

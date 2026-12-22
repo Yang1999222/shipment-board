@@ -1,28 +1,24 @@
-/** 与 src/lib/tracking.ts 对齐的 Node 侧承运商辅助（供 Vite 中间件使用） */
+import { UPS_USPS_CARRIER, isUspsImpb } from "../../src/domain/uspsImpb.ts";
 
-function isUspsImpb(raw) {
-  let d = String(raw || "").replace(/[\s-]/g, "");
-  if (!/^\d{22,34}$/.test(d)) return false;
-  if (/^420\d{5}9[2-5]\d{20}(\d{4})?$/.test(d)) d = d.slice(8);
-  else if (/^420\d{9}9[2-5]\d{20}(\d{4})?$/.test(d)) d = d.slice(12);
-  if (!/^9[2-5]\d{20}(\d{4})?$/.test(d)) return false;
-  let sum = 0;
-  const body = d.slice(0, -1);
-  for (let i = 0; i < body.length; i++) sum += (body.charCodeAt(body.length - 1 - i) - 48) * (i % 2 === 0 ? 3 : 1);
-  return (10 - (sum % 10)) % 10 === Number(d[d.length - 1]);
-}
+/** 承运商识别与官方 / 聚合查询链接（不伪造官方进度）。页面和服务端共用这一份（v3 合并，原来各有一份）。 */
+
+export type CarrierGuess = {
+  id: string;
+  name: string;
+  confidence: "high" | "medium" | "low";
+};
 
 /**
  * v2.48.0 12 位纯数字：ヤマト運輸（黑猫）和 FedEx 都用。看校验位分：
  * 黑猫 = 前 11 位 mod 7；FedEx = 前 11 位从右往左乘 1、3、7 循环，和 mod 11（10 算 0）。
  * 只有黑猫对得上 → 黑猫；否则仍按 FedEx（两个都对或都不对时保持以前的判断）。
  */
-export function yamatoCheckOk(n) {
+export function yamatoCheckOk(n: string): boolean {
   if (!/^\d{12}$/.test(n)) return false;
   return Number(n.slice(0, 11)) % 7 === Number(n[11]);
 }
 
-export function fedex12CheckOk(n) {
+export function fedex12CheckOk(n: string): boolean {
   if (!/^\d{12}$/.test(n)) return false;
   const w = [1, 3, 7];
   let sum = 0;
@@ -31,10 +27,17 @@ export function fedex12CheckOk(n) {
   return (sum % 11) % 10 === Number(n[11]);
 }
 
-const CARRIERS = [
+const CARRIERS: {
+  id: string;
+  name: string;
+  test: (n: string) => boolean;
+  confidence: CarrierGuess["confidence"];
+  trackUrl: (n: string) => string;
+}[] = [
   {
     id: "dhl",
     name: "DHL",
+    confidence: "high",
     test: (n) => /^\d{10,11}$/.test(n),
     trackUrl: (n) =>
       `https://www.dhl.com/cn-zh/home/tracking.html?tracking-id=${encodeURIComponent(n)}&submit=1`,
@@ -42,14 +45,16 @@ const CARRIERS = [
   {
     id: "ups",
     name: "UPS",
+    confidence: "high",
     test: (n) => /^1Z[0-9A-Z]{16}$/i.test(n),
     trackUrl: (n) =>
       `https://www.ups.com/track?loc=zh_CN&tracknum=${encodeURIComponent(n)}`,
   },
   {
-    // v2.34.1 UPS Ground Saver（原 SurePost）: USPS barcode number (mirror of src/domain/uspsImpb.ts).
+    // v2.34.1 UPS Ground Saver（原 SurePost）: USPS barcode number, USPS delivers.
     id: "ups-usps",
-    name: "UPS（USPS 派送）",
+    name: UPS_USPS_CARRIER,
+    confidence: "medium",
     test: (n) => isUspsImpb(n),
     trackUrl: (n) =>
       `https://www.ups.com/track?loc=zh_CN&tracknum=${encodeURIComponent(n)}`,
@@ -58,12 +63,14 @@ const CARRIERS = [
     // v2.48.0 12 位纯数字、黑猫校验位对得上而 FedEx 的不对 → 黑猫（要排在 FedEx 前面）
     id: "yamato",
     name: "ヤマト運輸",
+    confidence: "high",
     test: (n) => yamatoCheckOk(n) && !fedex12CheckOk(n),
     trackUrl: (n) => `https://toi.kuronekoyamato.co.jp/cgi-bin/tneko?number01=${encodeURIComponent(n)}`,
   },
   {
     id: "fedex",
     name: "FedEx",
+    confidence: "medium",
     test: (n) => /^\d{12}$|^\d{15}$/.test(n),
     trackUrl: (n) =>
       `https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(n)}`,
@@ -71,6 +78,7 @@ const CARRIERS = [
   {
     id: "sf",
     name: "顺丰",
+    confidence: "high",
     test: (n) => /^SF\d{10,15}$/i.test(n) || /^SF[A-Z0-9]+$/i.test(n),
     trackUrl: (n) =>
       `https://www.sf-express.com/chn/sc/waybill/waybill-detail/?waybillNo=${encodeURIComponent(n)}`,
@@ -78,6 +86,7 @@ const CARRIERS = [
   {
     id: "yamato",
     name: "ヤマト運輸",
+    confidence: "high",
     test: (n) => /^\d{4}-?\d{4}-?\d{4}$/.test(n),
     trackUrl: (n) =>
       `https://toi.kuronekoyamato.co.jp/cgi-bin/tneko?number01=${encodeURIComponent(n.replace(/-/g, ""))}`,
@@ -85,6 +94,7 @@ const CARRIERS = [
   {
     id: "ecms",
     name: "ECMS",
+    confidence: "high",
     test: (n) => /^ESECMJ\d+/i.test(n),
     trackUrl: (n) =>
       `https://www.ecmsglobal.com/zh-CN/tracking.html?number=${encodeURIComponent(n)}`,
@@ -92,40 +102,42 @@ const CARRIERS = [
   {
     id: "china-post",
     name: "中国邮政 / EMS",
+    confidence: "medium",
     test: (n) => /^[A-Z]{2}\d{9}[A-Z]{2}$/i.test(n),
     trackUrl: (n) =>
       `https://www.ems.com.cn/queryListOut?mailNum=${encodeURIComponent(n)}`,
   },
 ];
 
-export function normalizeTrackingNo(raw) {
-  return String(raw || "")
-    .trim()
-    .replace(/\s+/g, "")
-    .toUpperCase();
+export function normalizeTrackingNo(raw: string): string {
+  return raw.trim().replace(/\s+/g, "").toUpperCase();
 }
 
-export function guessCarrier(trackingNo) {
+export function guessCarrier(trackingNo: string): CarrierGuess | null {
   const n = normalizeTrackingNo(trackingNo);
   if (!n) return null;
   for (const c of CARRIERS) {
-    if (c.test(n)) return { id: c.id, name: c.name };
+    if (c.test(n)) {
+      return { id: c.id, name: c.name, confidence: c.confidence };
+    }
   }
   return null;
 }
 
-export function carrierOfficialUrl(trackingNo, carrierHint) {
+export function carrierOfficialUrl(
+  trackingNo: string,
+  carrierHint?: string,
+): string | null {
   const n = normalizeTrackingNo(trackingNo);
   if (!n) return null;
-  const hint = String(carrierHint || "").toLowerCase();
+  const hint = (carrierHint || "").toLowerCase();
   if (hint) {
     const byHint = CARRIERS.find(
       (c) =>
         hint.includes(c.id) ||
         hint.includes(c.name.toLowerCase()) ||
         (c.id === "sf" && hint.includes("顺丰")) ||
-        (c.id === "yamato" &&
-          (hint.includes("yamato") || hint.includes("ヤマト"))),
+        (c.id === "yamato" && (hint.includes("yamato") || hint.includes("ヤマト"))),
     );
     if (byHint) return byHint.trackUrl(n);
   }
@@ -135,7 +147,8 @@ export function carrierOfficialUrl(trackingNo, carrierHint) {
   return c ? c.trackUrl(n) : null;
 }
 
-export function seventeenTrackUrl(trackingNo) {
+/** 17TRACK 聚合查询（多数国际单号可用） */
+export function seventeenTrackUrl(trackingNo: string): string {
   const n = normalizeTrackingNo(trackingNo);
   return `https://t.17track.net/zh-cn#nums=${encodeURIComponent(n)}`;
 }

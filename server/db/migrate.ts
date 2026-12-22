@@ -469,6 +469,51 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`ALTER TABLE ai_calls ADD COLUMN IF NOT EXISTS feedback text`);
     },
   },
+  {
+    id: "0025_mail_sender_site_source",
+    description: "source_records.sender / link_hosts、orders.site_source: 亚马逊四站识别（v3）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE source_records ADD COLUMN IF NOT EXISTS sender text`);
+      await db.execute(sql`ALTER TABLE source_records ADD COLUMN IF NOT EXISTS link_hosts text`);
+      await db.execute(sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS site_source text`);
+    },
+  },
+  {
+    id: "0026_package_route",
+    description: "packages.route: 手动选的直邮 / 转运，NULL = 自动判断（v3）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE packages ADD COLUMN IF NOT EXISTS route text`);
+    },
+  },
+  {
+    id: "0027_consolidation_costs",
+    description: "合箱填单号（consolidations.carrier / tracking_no / note、package_legs.consolidation_id）和费用表 cost_entries（v3）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE consolidations ADD COLUMN IF NOT EXISTS carrier text`);
+      await db.execute(sql`ALTER TABLE consolidations ADD COLUMN IF NOT EXISTS tracking_no text`);
+      await db.execute(sql`ALTER TABLE consolidations ADD COLUMN IF NOT EXISTS note text`);
+      await db.execute(sql`ALTER TABLE package_legs ADD COLUMN IF NOT EXISTS consolidation_id uuid`);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS cost_entries (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          kind text NOT NULL,
+          scope_type text NOT NULL,
+          scope_id uuid NOT NULL,
+          amount numeric(18,4) NOT NULL,
+          currency text NOT NULL,
+          paid_at timestamptz NOT NULL,
+          fx_rate numeric(18,8),
+          note text,
+          created_by text,
+          created_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS cost_entries_scope_idx ON cost_entries (scope_type, scope_id)`);
+    },
+  },
 ];
 
 /**

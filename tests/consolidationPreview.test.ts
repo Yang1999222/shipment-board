@@ -1,6 +1,6 @@
 /** v2.35.0 我的转运 · 合箱预览：合箱条件、重量合计、免费期截止、预览单号、复制文字。 */
 import { describe, expect, it } from "vitest";
-import { buildPreview, freeDeadline, previewText, simSheetId, type PreviewParcel } from "../src/domain/consolidationPreview.ts";
+import { buildPreview, freeDeadline, previewText, type PreviewParcel } from "../src/domain/consolidationPreview.ts";
 
 // 2026-12-14 10:00 Shanghai.
 const NOW = Date.parse("2026-12-14T02:00:00Z");
@@ -81,9 +81,7 @@ describe("合箱预览", () => {
     expect(freeDeadline(parcel("y", { inboundAt: "2026-12-09T17:00:00Z" }), NOW)?.day).toBe("2026-12-25");
   });
 
-  it("numbers the simulated sheets and writes a text to paste", () => {
-    expect(simSheetId(NOW, 1)).toBe("SIM-CON-20261214");
-    expect(simSheetId(NOW, 2)).toBe("SIM-CON-20261214-2");
+  it("writes a text to paste", () => {
     const p = buildPreview(
       [
         parcel("a", { weightKg: 0.42, inboundAt: "2026-12-13T03:00:00Z" }),
@@ -92,7 +90,6 @@ describe("合箱预览", () => {
       NOW,
     );
     const text = previewText(
-      "SIM-CON-20261214",
       [
         { name: "Acme 阅读器", trackingNo: "DEMO-INT-5519", weightKg: 0.42, deadline: p.deadlines.a! },
         { name: "Acme 表带", trackingNo: null, weightKg: null, deadline: p.deadlines.b! },
@@ -101,7 +98,7 @@ describe("合箱预览", () => {
     );
     expect(text).toBe(
       [
-        "模拟合箱预览单 #SIM-CON-20261214（未实际下单）",
+        "合箱清单",
         "Buy&Ship · 日本东京仓（WH-BS-JP01）",
         "2 票 · 重量合计 0.42 kg（1 票没填重量） · 最早免费期截止 12-25",
         "1. Acme 阅读器 · DEMO-INT-5519 · 0.42 kg · 免费期至 12-28",

@@ -26,15 +26,21 @@ export function currentVersion(root) {
   return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 }
 
-/** -1 / 0 / 1 for dotted numeric versions; same as server/services/upgradeGuard.ts. */
+/** -1 / 0 / 1 for dotted numeric versions, prerelease before final; same as server/services/upgradeGuard.ts. */
 export function compareVersions(a, b) {
-  const pa = String(a).split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const pb = String(b).split(".").map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+  const parse = (v) => {
+    const [core = "", ...pre] = String(v).split("-");
+    return { core: core.split(".").map((n) => Number.parseInt(n, 10) || 0), pre: pre.join("-") };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < Math.max(x.core.length, y.core.length); i++) {
+    const d = (x.core[i] ?? 0) - (y.core[i] ?? 0);
     if (d) return d > 0 ? 1 : -1;
   }
-  return 0;
+  if (x.pre === y.pre) return 0;
+  if (!x.pre || !y.pre) return x.pre ? -1 : 1;
+  return Math.sign(x.pre.localeCompare(y.pre, "en", { numeric: true }));
 }
 
 /** Release tags vX.Y.Z, newest first. */

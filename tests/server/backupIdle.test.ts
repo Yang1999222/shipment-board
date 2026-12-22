@@ -13,6 +13,7 @@ describe("有人在用", () => {
   it("页面定时拉的和健康检查不算；别的接口、写操作都算", () => {
     noteRequest("GET", "/api/health", 1_000);
     noteRequest("GET", "/api/sync/notion", 1_000);
+    noteRequest("GET", "/api/sync/status", 1_000);
     noteRequest("GET", "/api/google/status", 1_000);
     noteRequest("GET", "/assets/index.js", 1_000);
     expect(msSinceUserRequest(2_000)).toBe(Infinity);

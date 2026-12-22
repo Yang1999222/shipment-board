@@ -90,3 +90,11 @@ describe("findDuplicateShipments", () => {
     expect(hits.some((h) => h.reason === "merge_key")).toBe(true);
   });
 });
+
+describe("平台关键词", () => {
+  it("HTML 的 target 属性、链接参数不当成 Target 商店", () => {
+    const platform = (t: string) => parsePasteHeuristic(t).candidates[0]?.platform;
+    expect(platform('<a href="https://example.com/x?target_id=1" target="_blank">查看</a> 订单 ABC-1234567 运输中')).not.toBe("Target");
+    expect(platform("Your Target order 1234567890 has shipped")).toBe("Target");
+  });
+});

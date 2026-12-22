@@ -18,6 +18,8 @@ import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
   consolidationPackages,
+  consolidations,
+  costEntries,
   deletedShipments,
   events,
   mediaImages,
@@ -60,6 +62,7 @@ const TABLES = {
   consolidationPackages,
   packageForwarding,
   packageInbound,
+  costEntries,
   events,
   tasks,
   taskLinks,
@@ -180,6 +183,7 @@ async function snapshotRows(tx: Exec, orderId: string, packageId: string | null,
     await put("consolidationPackages", eq(consolidationPackages.packageId, ownPackage));
     await put("packageForwarding", eq(packageForwarding.packageId, ownPackage));
     await put("packageInbound", eq(packageInbound.packageId, ownPackage));
+    await put("costEntries", and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, ownPackage)));
   }
   if (packageId) {
     await put("orderPackages", and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, packageId)));
@@ -220,6 +224,8 @@ async function removeRows(tx: Exec, payload: Payload, orderId: string, packageId
   if (taskIds.length) await tx.delete(tasks).where(inArray(tasks.id, taskIds));
   const eventIds = ids("events");
   if (eventIds.length) await tx.delete(events).where(inArray(events.id, eventIds));
+  const costIds = ids("costEntries");
+  if (costIds.length) await tx.delete(costEntries).where(inArray(costEntries.id, costIds));
   const mediaIds = ids("mediaImages");
   if (mediaIds.length) await tx.delete(mediaImages).where(inArray(mediaImages.id, mediaIds));
   for (const a of payload.orderItemAllocations || []) {
@@ -362,6 +368,13 @@ export async function listTrash(db: AppDb, opts: { now?: Date } = {}): Promise<{
   return { ok: true, days: TRASH_DAYS, items: rows.map((r) => toEntry(r, now)) };
 }
 
+/** 这些行提到的箱子里还在的。 */
+async function aliveBoxes(tx: Exec, rows: Record<string, unknown>[]): Promise<Set<string>> {
+  const ids = [...new Set(rows.map((r) => r.consolidationId).filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  return new Set((await tx.select({ id: consolidations.id }).from(consolidations).where(inArray(consolidations.id, ids))).map((r) => r.id));
+}
+
 async function insertPayload(tx: Exec, payload: Payload) {
   for (const key of Object.keys(TABLES) as TableKey[]) {
     const rows = payload[key];
@@ -386,8 +399,14 @@ async function insertPayload(tx: Exec, payload: Payload) {
     } else if (key === "mediaImages") {
       for (const v of values) await tx.insert(table).values(v as never);
     } else if (key === "consolidationPackages") {
-      // 合箱那一单若已经不在，就不挂回去。
-      for (const v of values) await tx.insert(table).values(v as never).onConflictDoNothing().catch(() => undefined);
+      // 箱子在这期间拆开了，就不挂回去。先查再插：插失败会让整个恢复回滚。
+      const alive = await aliveBoxes(tx, values);
+      const keep = values.filter((v) => alive.has(String(v.consolidationId)));
+      if (keep.length) await tx.insert(table).values(keep as never).onConflictDoNothing();
+    } else if (key === "packageLegs") {
+      const alive = await aliveBoxes(tx, values);
+      const rows = values.map((v) => (v.consolidationId && !alive.has(String(v.consolidationId)) ? { ...v, consolidationId: null } : v));
+      await tx.insert(table).values(rows as never).onConflictDoNothing();
     } else {
       await tx.insert(table).values(values as never).onConflictDoNothing();
     }
