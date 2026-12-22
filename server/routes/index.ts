@@ -25,9 +25,11 @@ import { imageRoutes } from "./images.ts";
 import { tableImportRoutes } from "./tableImport.ts";
 import { syncRoutes } from "./sync.ts";
 import { tasksRoutes } from "./tasks.ts";
+import { taskSyncRoutes } from "./taskSync.ts";
 import { trackRoutes } from "./track.ts";
 import { trashRoutes } from "./trash.ts";
 import { aiRoutes } from "./ai.ts";
+import { aiStockRoutes } from "./aiStock.ts";
 import { stockRoutes } from "./stock.ts";
 import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
@@ -51,6 +53,7 @@ export const ROUTES: readonly Route[] = [
   ...tagRoutes,
   ...trashRoutes,
   ...aiRoutes,
+  ...aiStockRoutes,
   ...warehouseRoutes,
   ...etaRoutes,
   ...categoryRoutes,
@@ -64,6 +67,7 @@ export const ROUTES: readonly Route[] = [
   ...ordersRoutes,
   ...packagesRoutes,
   ...tasksRoutes,
+  ...taskSyncRoutes,
   ...reviewRoutes,
   ...ledgerRoutes,
   ...syncRoutes,

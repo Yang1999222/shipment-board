@@ -1,8 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { summaryName } from "../../shared/domain/aiSummary.ts";
 import type { StockQuery } from "../../shared/contracts/stock.ts";
 import { TODO_LABEL } from "../../shared/domain/stock.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
+import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { fetchStock, fetchToday, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
 import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
 import { completeTask, type ApiTask } from "../lib/tasksApi.ts";
@@ -64,7 +66,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
         </div>
       </div>
 
-      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {d.summary.kind === "daily" ? "今日" : "本周"}小结</summary><p>{d.summary.content}</p></details> : null}
+      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{shanghaiMinute(Date.parse(d.summary.createdAt)).slice(5)} 写的</small></summary><p>{d.summary.content}</p></details> : null}
 
       <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
 

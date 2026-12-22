@@ -1,6 +1,6 @@
 /**
  * v2.53.0 设置 · AI 模型（Stitch「设置 · AI 模型」）：模型提供方（Claude / DeepSeek /
- * OpenAI 兼容接口 / 本地 Ollama）、按功能选择模型（含备用模型）、隐私与脱敏、用量与预算。
+ * OpenAI 兼容接口 / 本地 Ollama）、按功能选择模型（含备用模型）、隐私与脱敏、用量与预算。v3 P5 加「自动写小结」的开关。
  *
  * Key 只写不读：输入框永远是空的，保存后只显示尾号；留空保存 = 不改。
  */
@@ -44,12 +44,13 @@ type Draft = {
   routes: Record<AiFeatureId, { model: string | null; fallback: string | null }>;
   privacy: AiPrivacy;
   monthly: string;
+  summary: AiSettingsView["summary"];
 };
 
 function draftOf(v: AiSettingsView): Draft {
   const routes = {} as Draft["routes"];
   for (const f of v.features) routes[f.id] = { model: f.model, fallback: f.fallback };
-  return { routes, privacy: { ...v.privacy }, monthly: String(v.budget.monthlyCny) };
+  return { routes, privacy: { ...v.privacy }, monthly: String(v.budget.monthlyCny), summary: { ...v.summary } };
 }
 
 export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
@@ -87,7 +88,7 @@ export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => v
     setSaving(true);
     setMsg(null);
     try {
-      const next = await saveAiSettings({ routes: draft.routes, privacy: draft.privacy, budget: { monthlyCny: monthly } });
+      const next = await saveAiSettings({ routes: draft.routes, privacy: draft.privacy, budget: { monthlyCny: monthly }, summary: draft.summary });
       applied(next, false);
       setMsg({ tone: "ok", text: "已保存" });
       onNotify?.("AI 模型设置已保存");
@@ -156,6 +157,22 @@ export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => v
           </tbody>
         </table>
         <p className="field-hint">每项可单独更换模型；不支持工具调用的模型会置灰并说明原因。可为每项设置备用模型：主模型限流、超时或拒答时自动接管。</p>
+      </section>
+
+      <section className="ai-block" aria-labelledby="ai-summary-h">
+        <header className="ai-block-head">
+          <h4 id="ai-summary-h">自动写小结</h4>
+          <p>数字由看板算好，AI 只写成话。没接 AI、预算用完或 AI 写错数字时，由规则生成。用哪个模型在上面选。</p>
+        </header>
+        <div className="ai-privacy">
+          {([["daily", "每天早上 8 点写今天的小结"], ["weekly", "每周一早上 8 点写上一周的小结"]] as const).map(([k, label]) => (
+            <label key={k} className="ai-check">
+              <input type="checkbox" checked={draft.summary[k]} onChange={(e) => setDraft({ ...draft, summary: { ...draft.summary, [k]: e.target.checked } })} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+        <p className="field-hint">到点时电脑没开，下次打开会补最近的一份。</p>
       </section>
 
       <section className="ai-block" aria-labelledby="ai-privacy-h">

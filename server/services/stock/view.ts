@@ -3,7 +3,7 @@
  * 筛选、分页、首页三个数、待处理、汇总都从这一份里算，数字不会各说各话。
  * 这里返回的都带成本和利润，出接口前由路由过 projectForRole。
  */
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type {
   OrderCosts,
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
@@ -345,11 +345,23 @@ export function salesSummary(data: StockData, year?: number): SalesSummary {
 const TODO_ORDER: TodoKind[] = ["stale", "arriving", "check", "unlisted", "unsold", "toship"];
 export const TODO_TOP = 20;
 
+/**
+ * 首页放哪份小结：今天的每日小结；还没到点就看昨天那份；没有每日的（关掉了）看上一周的。
+ * 更早的不放：里面的「要处理」「占用资金」早就不对了。
+ */
+async function homeSummary(db: AppDb, today: string) {
+  const back = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+  const [daily] = await db.select().from(aiSummaries).where(and(eq(aiSummaries.kind, "daily"), gte(aiSummaries.period, back(1)))).orderBy(desc(aiSummaries.period)).limit(1);
+  if (daily) return daily;
+  const [weekly] = await db.select().from(aiSummaries).where(and(eq(aiSummaries.kind, "weekly"), gte(aiSummaries.createdAt, new Date(`${back(7)}T00:00:00+08:00`)))).orderBy(desc(aiSummaries.period)).limit(1);
+  return weekly ?? null;
+}
+
 /** 首页：三个数 + 六类待处理（每类前 20 条和总数）+ 最近一份 AI 小结。 */
 export async function boardToday(db: AppDb): Promise<BoardToday> {
   const data = await loadStock(db);
   const now = Date.now();
-  const [summary] = await db.select().from(aiSummaries).orderBy(desc(aiSummaries.createdAt)).limit(1);
+  const summary = await homeSummary(db, data.day);
   const todos = TODO_ORDER.map((kind): TodoGroup => {
     let items: TodoItem[];
     if (kind === "toship") {

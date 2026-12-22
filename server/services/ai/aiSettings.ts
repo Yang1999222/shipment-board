@@ -48,6 +48,8 @@ export type StoredAi = {
   privacy: AiPrivacy;
   /** monthlyCny = 0：不设上限 */
   budget: { monthlyCny: number; warnAt: number };
+  /** v3 P5 自动写的小结，每日、每周分别开关 */
+  summary: { daily: boolean; weekly: boolean };
   updatedAt: string | null;
 } & Record<PresetProviderId, CompatStored>;
 
@@ -80,6 +82,7 @@ function empty(): StoredAi {
     routes: {},
     privacy: { ...DEFAULT_PRIVACY },
     budget: { monthlyCny: DEFAULT_BUDGET_CNY, warnAt: 0.8 },
+    summary: { daily: true, weekly: true },
     updatedAt: null,
   };
 }
@@ -123,6 +126,11 @@ export function cleanPrivacy(raw: unknown, base: AiPrivacy = DEFAULT_PRIVACY): A
   const r = obj(raw);
   const pick = (k: keyof AiPrivacy) => (typeof r[k] === "boolean" ? (r[k] as boolean) : base[k]);
   return { hideRecipient: pick("hideRecipient"), cityOnly: pick("cityOnly"), allowProductName: pick("allowProductName"), allowAmount: pick("allowAmount") };
+}
+
+export function cleanSummary(raw: unknown, base: StoredAi["summary"]): StoredAi["summary"] {
+  const r = obj(raw);
+  return { daily: typeof r.daily === "boolean" ? r.daily : base.daily, weekly: typeof r.weekly === "boolean" ? r.weekly : base.weekly };
 }
 
 function sanitize(raw: unknown): StoredAi {
@@ -175,6 +183,7 @@ function sanitize(raw: unknown): StoredAi {
   out.privacy = cleanPrivacy(r.privacy);
   const b = obj(r.budget);
   out.budget = { monthlyCny: num(b.monthlyCny, 0, 1_000_000) ?? DEFAULT_BUDGET_CNY, warnAt: num(b.warnAt, 0.1, 1) ?? 0.8 };
+  out.summary = cleanSummary(r.summary, out.summary);
   out.updatedAt = str(r.updatedAt, 40);
   return out;
 }

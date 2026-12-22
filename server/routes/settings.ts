@@ -5,6 +5,8 @@
  * authorization code is sealed in data/app-settings.json and never returned.
  * Changes are audited without values.
  */
+import { lastRemoteVisit } from "../forwarded.ts";
+import { configuredAllowedHosts } from "../requestGuard.ts";
 import { currentActor, requireAdmin } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
@@ -44,6 +46,17 @@ import { checkForUpdate, lastUpdateStatus, startUpgrade } from "../services/self
 import { configuredBoardToken, trustContainerNetwork } from "../auth.ts";
 import { lanUrls, listensBeyondThisComputer } from "../../scripts/lib/lanUrls.mjs";
 
+/** 外网访问: which names are allowed, and how it looked the last time someone came through a proxy. */
+function remotePayload() {
+  const hosts = configuredAllowedHosts();
+  return {
+    port: Number(process.env.API_PORT || 43125),
+    anyHost: hosts === "any",
+    hosts: hosts === "any" ? [] : [...hosts].filter((h) => !/^(localhost|127\.0\.0\.1|\[?::1\]?)$/.test(h)),
+    lastVisit: lastRemoteVisit(),
+  };
+}
+
 /**
  * 访问与登录: who can open the board. Never the password; only whether one is
  * set and whether it is short.
@@ -60,6 +73,7 @@ export function accessPayload() {
     lan,
     urls: lan ? lanUrls(host, port) : [],
     weakPassword: Boolean(password) && password.length < 12,
+    remote: remotePayload(),
   };
 }
 

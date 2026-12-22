@@ -24,6 +24,9 @@ import {
   shanghaiDateKey,
   type ApiTask,
 } from "../lib/tasksApi.ts";
+import { TASK_PROVIDER_LABEL, isTaskProvider } from "../../shared/contracts/taskSync.ts";
+import { fetchAllTaskLinks } from "../lib/taskLinksApi.ts";
+import { safeExternalUrl } from "../lib/safeUrl.ts";
 import type { Shipment } from "../types.ts";
 import { TASK_KIND_LABEL, taskKind, type TaskKind } from "../../shared/domain/taskKind.ts";
 
@@ -185,6 +188,29 @@ export function TodayTasks({
       .filter((t) => !reopened.has(t.id) && (kind === "all" || taskKind(t) === kind) && !liveTasks.some((o) => o.id === t.id))
       .sort((a, b) => (Date.parse(b.completedAt || "") || 0) - (Date.parse(a.completedAt || "") || 0));
   }, [doneToday, sessionDone, reopened, liveTasks, kind]);
+
+  // 从飞书、Notion、Google Tasks 拉来的：⋯ 里可以打开原文
+  const [originals, setOriginals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const pulledIds = useMemo(() => tasks.filter((t) => isTaskProvider(t.source)).map((t) => t.id).join(), [tasks]);
+  useEffect(() => {
+    if (!pulledIds) return;
+    let cancelled = false;
+    const pulled = new Set(pulledIds.split(","));
+    fetchAllTaskLinks()
+      .then((links) => {
+        // 同步时先放原文链接，手动加的在后面：每条取第一个
+        const map = new Map<string, string>();
+        for (const l of links) {
+          const url = pulled.has(l.taskId) && !map.has(l.taskId) ? safeExternalUrl(l.url) : null;
+          if (url) map.set(l.taskId, url);
+        }
+        if (!cancelled) setOriginals(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [pulledIds]);
 
   const counts = useMemo(() => viewCounts(liveTasks, completed, nowMs), [liveTasks, completed, nowMs]);
 
@@ -488,6 +514,8 @@ export function TodayTasks({
                     const busy = busyIds.has(task.id) || isLeaving;
                     const badge = taskBadge(task, card.typeLabel, ship, nowMs);
                     const cta = resolveCta(task, card, ship);
+                    const from = isTaskProvider(task.source) ? TASK_PROVIDER_LABEL[task.source] : null;
+                    const original = originals.get(task.id);
                     const note = card.snippet || ship?.latest || "";
                     return (
                       <li
@@ -512,6 +540,7 @@ export function TodayTasks({
                         <div className="nt-main">
                           <div className="nt-title-line">
                             <span className="nt-title">{card.title}</span>
+                            {from ? <span className="nt-badge" data-tone="neutral">{from}</span> : null}
                             {badge ? (
                               <span className="nt-badge" data-tone={badge.tone}>
                                 {badge.icon === "clock" ? <SymbolIcon name="clock" /> : null}
@@ -544,6 +573,11 @@ export function TodayTasks({
                               <span aria-hidden="true">⋯</span>
                             </summary>
                             <div className="nt-menu-pop">
+                              {from && original ? (
+                                <a className="nt-menu-item" href={original} target="_blank" rel="noreferrer">
+                                  在{from}里打开
+                                </a>
+                              ) : null}
                               <button
                                 type="button"
                                 className="nt-menu-item"

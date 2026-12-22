@@ -13,6 +13,7 @@ import type { AppDb } from "../../db/client.ts";
 import { aiCalls, aiExplanations, events, orderItems, orderPackages, orders, packageLegs, packages, taskLinks, tasks } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { createTask } from "../tasks.ts";
+import { escapeUntrustedTags } from "./untrusted.ts";
 import { listPackageForwarding, forwarderName } from "../forwarding.ts";
 import { packageEta } from "../eta.ts";
 import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
@@ -78,8 +79,7 @@ export async function explainContext(db: AppDb, packageId: string): Promise<Expl
 }
 
 export function wrapUntrustedData(text: string): string {
-  const safe = text.replace(/<\/?untrusted_data>/gi, (m) => m.replace("<", "&lt;").replace(">", "&gt;"));
-  return `<untrusted_data>\n${safe}\n</untrusted_data>`;
+  return `<untrusted_data>\n${escapeUntrustedTags(text)}\n</untrusted_data>`;
 }
 
 export const EXPLAIN_SYSTEM = `你是跨境转运物流助手，帮用户解读一票包裹的物流轨迹。

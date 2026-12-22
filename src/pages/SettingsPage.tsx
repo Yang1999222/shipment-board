@@ -13,6 +13,7 @@ import { StorageSettings } from "../components/StorageSettings.tsx";
 import { ThemePicker } from "../components/ThemePicker.tsx";
 import { TrackPollPicker } from "../components/TrackPollPicker.tsx";
 import { TrashSettings } from "../components/TrashSettings.tsx";
+import { TaskSyncSettings } from "../components/TaskSyncSettings.tsx";
 import { TagSettings } from "../components/TagSettings.tsx";
 import { AiModelSettings } from "../components/AiModelSettings.tsx";
 import { AiLogSettings } from "../components/AiLogSettings.tsx";
@@ -36,7 +37,8 @@ type SettingsSectionId =
   | "about"
   | "ai"
   | "ailog"
-  | "channels";
+  | "channels"
+  | "tasksync";
 
 const SETTINGS_DIR: {
   id: SettingsSectionId;
@@ -171,6 +173,13 @@ const SETTINGS_DIR: {
     title: "销售渠道",
     blurb: () => "闲鱼、淘宝、京东等卖货的渠道：手续费率、有没有商家编码、导入表格的列对应。",
     cta: () => "管理渠道",
+  },
+  {
+    id: "tasksync",
+    index: 14,
+    title: "待办对接",
+    blurb: () => "把飞书、Notion、Google Tasks 里没完成的待办拉进看板，完成和截止两边同步。",
+    cta: () => "管理对接",
   },
 ];
 
@@ -359,6 +368,7 @@ export function SettingsPage({
                       />
                     ) : null}
                     {item.id === "ailog" ? <AiLogSettings /> : null}
+                    {item.id === "tasksync" ? <TaskSyncSettings onChanged={onOrdersChanged} /> : null}
                     {item.id === "channels" ? <SalesChannelsSettings /> : null}
                     {item.id === "tags" ? (
                       <>
