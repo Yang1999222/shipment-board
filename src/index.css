@@ -26882,7 +26882,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .trade-latest {
-  max-width: 200px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -27834,4 +27834,74 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .si-lines {
     max-height: none;
   }
+}
+
+/* v3.1 操作列贴右边：窄屏横向滚动时按钮一直点得到 */
+.trade-table th:last-child,
+.trade-table td:last-child {
+  position: sticky;
+  right: 0;
+  border-left: 1px solid var(--line);
+}
+
+.trade-table th:last-child {
+  z-index: 3;
+}
+
+/* v3.1 清单成本列、运单详情库存卡 */
+.ledger-table .ledger-col-cost {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-cost small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.detail-stock {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.detail-stock li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.detail-stock-name {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.detail-stock small {
+  margin-left: 6px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.detail-stock-cost {
+  font-variant-numeric: tabular-nums;
+}
+
+.bill-profit-wrap {
+  overflow-x: auto;
 }

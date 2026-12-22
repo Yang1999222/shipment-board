@@ -79,6 +79,8 @@ export type StockQuery = {
   category?: string;
   channel?: string;
   route?: PackageRoute;
+  /** 只看这一单的 */
+  order?: string;
   /** 没填成本的 */
   uncosted?: boolean;
   /** 不含旧货 */
@@ -171,6 +173,9 @@ export type SalesPage = { ok: true; sales: SaleView[]; total: number; page: numb
 
 export type MonthProfit = { month: string; expected: string; realized: string; loss: string; revenue: string; count: number; /** 有几笔没填成本，没算进来 */ unknown: number };
 export type GroupProfit = { key: string; name: string; revenue: string; profit: string; count: number; /** 含组合卖出，按成本比例拆的 */ combined: boolean };
+/** 清单上每单的成本：几件加起来；uncosted = 里面没填成本的件数。 */
+export type OrderCosts = Record<string, { cost: string | null; units: number; uncosted: number; approx: boolean }>;
+
 export type SalesSummary = { ok: true; year: number; years: number[]; months?: MonthProfit[]; byChannel?: GroupProfit[]; byBrand?: GroupProfit[] };
 
 /** 导入表格：每行已经按渠道的列对应读成这几个字段（文字原样）。 */

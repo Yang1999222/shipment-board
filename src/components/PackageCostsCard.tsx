@@ -3,6 +3,7 @@ import { useState } from "react";
 import { COST_KIND_LABEL } from "../../shared/domain/costs.ts";
 import { addCost, BOXES_KEY, fetchPackageCosts, packageCostsKey, removeCost } from "../lib/boxesApi.ts";
 import { costText } from "../lib/costText.ts";
+import { TRADE_KEY } from "../lib/stockApi.ts";
 import { CostForm } from "./CostForm.tsx";
 
 /** v3 运单详情 · 后来的费用：补税、转运费。所在箱子的转运费也列出来（整箱金额，不分摊）。 */
@@ -10,7 +11,7 @@ export function PackageCostsCard({ packageId, onNotify }: { packageId: string; o
   const qc = useQueryClient();
   const q = useQuery({ queryKey: packageCostsKey(packageId), queryFn: () => fetchPackageCosts(packageId), staleTime: 30_000 });
   const [adding, setAdding] = useState(false);
-  const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY })]);
+  const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: TRADE_KEY })]);
 
   async function drop(id: string) {
     try {
@@ -28,7 +29,7 @@ export function PackageCostsCard({ packageId, onNotify }: { packageId: string; o
         <h3 id="detail-costs-h">税费和转运费</h3>
       </header>
       {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
-      {q.data && !q.data.length && !adding ? <p className="field-hint">到货被税、付了转运费，在这里记一笔。</p> : null}
+      {q.data && !q.data.length && !adding ? <p className="field-hint">到货被税、付了转运费，在这里记一笔，会分到这个包裹里每件货的成本上。预收的税后来退了，选「押金退回」。</p> : null}
       {(q.data || []).map((c) => (
         <p key={c.id} className="cost-row">
           <span>
@@ -45,7 +46,7 @@ export function PackageCostsCard({ packageId, onNotify }: { packageId: string; o
       ))}
       {adding ? (
         <CostForm
-          kinds={["import_tax", "forwarding_fee", "other"]}
+          kinds={["import_tax", "forwarding_fee", "deposit_refund", "other"]}
           currency="CNY"
           onCancel={() => setAdding(false)}
           onSubmit={async (body) => {

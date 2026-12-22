@@ -5,6 +5,7 @@
  */
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
+  OrderCosts,
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
 } from "../../../shared/contracts/stock.ts";
 import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
@@ -203,10 +204,26 @@ export function matchesTodo(u: StockUnitView, kind: TodoKind, data: StockData, n
 
 const fold = (s: string) => s.normalize("NFKC").toLowerCase();
 
+/** 每单几件的成本加起来（清单、运单详情用）。 */
+export function orderCostsOf(data: StockData): OrderCosts {
+  const out: OrderCosts = {};
+  for (const u of data.units) {
+    if (u.surplus) continue;
+    const o = (out[u.orderId] ??= { cost: null, units: 0, uncosted: 0, approx: false });
+    o.units++;
+    const cents = toCents(u.cost?.total);
+    if (cents == null) o.uncosted++;
+    else o.cost = centsText((toCents(o.cost) ?? 0) + cents);
+    if (u.cost?.approx) o.approx = true;
+  }
+  return out;
+}
+
 export function queryStock(data: StockData, q: StockQuery): StockPage {
   const words = fold(q.q ?? "").split(/\s+/).filter(Boolean);
   const now = Date.now();
   const base = data.units.filter((u) => {
+    if (q.order && u.orderId !== q.order) return false;
     if (q.site && u.platform !== q.site) return false;
     if (q.route && u.route !== q.route) return false;
     if (q.brand && (q.brand === "none" ? u.brand : u.brand?.id !== q.brand)) return false;

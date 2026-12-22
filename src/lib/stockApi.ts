@@ -1,6 +1,6 @@
 /** v3 进销存接口（类型在 shared/contracts/stock.ts）。所有查询的 key 都以 TRADE_KEY 开头，改完一次全刷新。 */
 import type {
-  BoardToday, ListUnitsBody, ListUnitsResult, MailFix, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail,
+  BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail,
 } from "../../shared/contracts/stock.ts";
 import { boardFetch } from "./boardFetch.ts";
 
@@ -31,10 +31,15 @@ const enc = encodeURIComponent;
 
 export const fetchStock = (q: StockQuery) => call<StockPage>(`/api/stock${query(q)}`);
 export const fetchUnit = (id: string) => call<StockUnitDetail>(`/api/stock/units/${enc(id)}`);
+export const ORDER_COSTS_KEY = [...TRADE_KEY, "order-costs"] as const;
+export const fetchOrderCosts = () => call<{ orders: OrderCosts }>("/api/stock/order-costs").then((r) => r.orders);
 export const MAIL_CHECK_KEY = [...TRADE_KEY, "mail-check"] as const;
 export const fetchMailFixes = () => call<{ fixes: MailFix[] }>("/api/stock/mail-check").then((r) => r.fixes);
 /** 按邮件改（apply），或以后不再提示（keep）。 */
 export const resolveMailFixes = (body: { apply: string[] } | { keep: string[] }) => call<{ changed: number }>("/api/stock/mail-check", "POST", body);
+export type StockSettings = { realizeDays: number; unsoldDays: number };
+export const fetchStockSettings = () => call<StockSettings>("/api/stock/settings");
+export const saveStockSettings = (body: StockSettings) => call<StockSettings>("/api/stock/settings", "PUT", body);
 export const fetchToday = () => call<BoardToday>("/api/board/today");
 export const fetchChannels = () => call<{ channels: SalesChannelView[] }>("/api/sales-channels").then((r) => r.channels);
 export const listUnits = (body: ListUnitsBody) => call<ListUnitsResult>("/api/stock/list", "POST", body);
