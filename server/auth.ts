@@ -70,7 +70,7 @@ export function insecureRemote(req: IncomingMessage): AuthDecision | null {
   const host = req.headers.host ? hostnameOf(req.headers.host) : "";
   const marked = viaLocalProxy(req);
   // A tunnel that adds no headers still shows the outside name in Host.
-  if (!marked && !(isLoopbackRemote(req) && host && !isInsideHost(host))) return null;
+  if (!marked && !(host && !isInsideHost(host) && isLoopbackRemote(req))) return null;
   noteRemoteVisit(req);
   const https = forwardedHttps(req);
   if (https) return null;
