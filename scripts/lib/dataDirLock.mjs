@@ -8,9 +8,11 @@ import {
   linkSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
@@ -83,21 +85,45 @@ function createLock(path, info) {
 
 const pause = (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** 挪走过期的锁。挪到手才发现是别人刚建的，就放回去。 */
-function clearStale(path, stale) {
-  const aside = `${path}.${process.pid}.old`;
+const readText = (path) => {
   try {
-    renameSync(path, aside);
+    return readFileSync(path, "utf8");
   } catch {
-    return; // 别人先挪走了
+    return null;
+  }
+};
+/** 主人已经不在了；内容读不出来的可能正写到一半，放了一会儿还这样才算坏的。 */
+function isStale(path, text) {
+  try {
+    return !pidAlive(Number(JSON.parse(text).pid));
+  } catch {
+    try {
+      return Math.abs(Date.now() - statSync(path).mtimeMs) > 1_000;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/**
+ * 清掉一把过期的锁（内容正好是 text 的那把）。不能看到过期就删：删的那一刻，那里可能已经是别人刚建的新锁。
+ * 所以先抢「清这把锁」的资格（名字由旧锁的内容决定，同一把只有一个人抢得到），再核对一遍内容，还是它才删。
+ * 旧锁的主人已经不在，别人又没有资格，核对完到删掉之间它不会变。抢到资格的人中途退出了，资格文件也是一把过期的锁，照样清。
+ */
+function clearStale(path, target, text, info) {
+  const claim = `${path}.${createHash("sha256").update(text).digest("hex").slice(0, 16)}.claim`;
+  if (!createLock(claim, info)) {
+    const other = readText(claim);
+    if (other !== null && isStale(claim, other)) clearStale(path, claim, other, info);
+    return;
   }
   try {
-    const moved = JSON.parse(readFileSync(aside, "utf8"));
-    if (moved.pid !== stale?.pid && pidAlive(Number(moved.pid))) createLock(path, moved);
+    if (readText(target) === text) unlinkSync(target);
   } catch {
-    /* 内容坏了的锁，不要了 */
+    /* Windows 上别人正读着：下一轮再清 */
+  } finally {
+    rmSync(claim, { force: true });
   }
-  rmSync(aside, { force: true });
 }
 
 function busy(message, current) {
@@ -135,10 +161,11 @@ export function acquireDataDirLock(dataDir, input) {
         current,
       );
     }
-    if (tries >= 20) throw busy("数据库的占用标记一直建不好，关掉其他看板窗口后再打开一次。", current);
-    // 读不出内容的，可能是别人正在写，先等等
-    if (!current && tries < 5) pause(40);
-    else clearStale(path, current);
+    if (tries >= 50) throw busy("数据库的占用标记一直建不好，关掉其他看板窗口后再打开一次。", current);
+    const text = readText(path);
+    if (text === null) continue; // 刚放掉，再抢一次
+    if (isStale(path, text)) clearStale(path, path, text, info);
+    pause(tries < 10 ? 5 : 40);
   }
 }
 
