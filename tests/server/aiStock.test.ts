@@ -232,10 +232,10 @@ describe("选品和压货接口", () => {
     const sum = (f: (x: StockInsights["rows"][number]) => string | null) => r.rows.reduce((a, x) => a + Math.round(Number(f(x) ?? 0) * 100), 0);
     expect(sum((x) => x.profit)).toBe(Math.round(Number(r.total.profit) * 100));
     expect(sum((x) => x.revenue)).toBe(95_001);
-    const page = await get<SalesSummary>(`/api/sales/summary?year=${today.slice(0, 4)}`).catch(() => null);
-    if (page?.byBrand && ago(3).slice(0, 4) === today.slice(0, 4)) {
+    const page = await get<SalesSummary>(`/api/sales/summary?year=${today.slice(0, 4)}`);
+    if (ago(3).slice(0, 4) === today.slice(0, 4)) {
       const mine = Object.fromEntries(r.rows.filter((x) => x.profit != null).map((x) => [x.name, [x.revenue, x.profit]]));
-      expect(Object.fromEntries(page.byBrand.map((x) => [x.name, [x.revenue, x.profit]]))).toEqual(mine);
+      expect(Object.fromEntries(page.byBrand!.map((x) => [x.name, [x.revenue, x.profit]]))).toEqual(mine);
     }
     expect(r.total).toMatchObject({ profit: "550.01", pieces: 4, unknown: 1 });
     expect(r.unsold).toMatchObject([{ listedDays: 45, action: "cut", listPrice: "120.00", cost: "80.00", target: "108.00", belowBreakEven: false }]);
