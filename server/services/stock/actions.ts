@@ -1,4 +1,4 @@
-/** v3 库存动作（M14）：上架、下架、验货、手动出库、补填成本。调之前先 ensureStock(db)。 */
+/** v3 库存动作（M14）：上架、下架、验货、手动出库。改订单的金额和件数在 services/orders/。调之前先 ensureStock(db)。 */
 import { and, eq, inArray, like } from "drizzle-orm";
 import type { ListUnitsBody, ListUnitsResult } from "../../../shared/contracts/stock.ts";
 import { centsText, toCents } from "../../../shared/domain/costing.ts";
@@ -6,10 +6,11 @@ import { nameKey, skuCode, skuPrefix, WRITE_OFF_REASONS } from "../../../shared/
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, listings, orderItems, orders, salesChannels, stockMoves, stockUnits } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
-import { normalizeCurrency, shanghaiDay } from "../fxRates.ts";
+import { fail, type Done, type StockFail } from "../actionResult.ts";
+import { shanghaiDay } from "../fxRates.ts";
 
-export type StockFail = { ok: false; status: number; message: string };
-export const fail = (status: number, message: string): StockFail => ({ ok: false, status, message });
+export { fail, type Done, type StockFail };
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const BATCH_MAX = 500;
 
@@ -92,7 +93,6 @@ export async function listUnits(db: AppDb, body: ListUnitsBody, now = new Date()
   });
 }
 
-export type Done = { ok: true; changed: number };
 
 /** 这几个动作都是「选件 → 能改的改 → 记一笔」。 */
 async function change(
@@ -138,27 +138,3 @@ export const markCheck = (db: AppDb, ids: unknown, state: unknown, now = new Dat
   state === "need" ? change(db, ids, now, () => true, { needsCheck: true, checkedAt: null }, "check", "标记需验货")
   : state === "done" ? change(db, ids, now, () => true, { needsCheck: false, checkedAt: now }, "checked", "验货完成")
   : Promise.resolve(fail(400, "不认识这个操作"));
-
-/** 补填没登记金额的订单：写订单实付（按商品行摊到件）。只补空的，不覆盖已有的。 */
-export async function fillOrderCosts(db: AppDb, raw: unknown, now = new Date()): Promise<Done | StockFail> {
-  const items = Array.isArray(raw) ? raw : [];
-  if (!items.length || items.length > BATCH_MAX) return fail(400, "没有要补填的订单");
-  const clean: { id: string; amount: string; currency: string }[] = [];
-  for (const it of items as Record<string, unknown>[]) {
-    const amount = String(it?.amount ?? "").replace(/[,，\s]/g, "");
-    const currency = normalizeCurrency(String(it?.currency ?? ""));
-    if (!UUID.test(String(it?.orderId)) || !currency || !/^\d{1,12}(\.\d{1,4})?$/.test(amount) || Number(amount) <= 0) return fail(400, "金额要大于 0，并选好币种");
-    clean.push({ id: String(it.orderId), amount, currency });
-  }
-  return db.transaction(async (tx) => {
-    let changed = 0;
-    for (const c of clean) {
-      const [o] = await tx.select({ amount: orders.amount, v: orders.rowVersion }).from(orders).where(eq(orders.id, c.id));
-      if (!o || (o.amount != null && Number(o.amount) > 0)) continue;
-      await tx.update(orders).set({ amount: c.amount, currency: c.currency, rowVersion: o.v + 1, updatedAt: now }).where(eq(orders.id, c.id));
-      await tx.insert(auditLogs).values({ actor: currentActor(), action: "order.fill_cost", objectType: "order", objectId: c.id, summary: `补填采购金额 ${c.amount} ${c.currency}`, diff: c });
-      changed++;
-    }
-    return { ok: true as const, changed };
-  });
-}
