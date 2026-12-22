@@ -34,7 +34,6 @@ describe.skipIf(!win && !hasCurl)(`数据接入 examples (${win ? "PowerShell" :
     it(`${auth ? "with" : "without"} an access password: the mail arrives with its Chinese intact`, async () => {
       const server = await startTestServer({
         name: `intake-${auth ? "auth" : "open"}`,
-        portBase: auth ? 43620 : 43540,
         env: auth ? { BOARD_API_TOKEN: TOKEN } : {},
       });
       servers.push(server);

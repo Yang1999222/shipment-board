@@ -14,7 +14,7 @@ import * as schema from "../../server/db/schema.ts";
 import type { AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { createOrder } from "../../server/services/orders.ts";
-import { spawnTestServer, stopProcessTree, testServerEnv } from "./helpers/testServer.ts";
+import { freePort, spawnTestServer, stopProcessTree, testServerEnv } from "./helpers/testServer.ts";
 
 describe("恢复模式 and restore over HTTP (supervised)", () => {
   let dir = "";
@@ -83,7 +83,7 @@ describe("恢复模式 and restore over HTTP (supervised)", () => {
     // …then the database gets damaged.
     writeFileSync(join(pglite, "global", "pg_control"), Buffer.alloc(8192, 7));
 
-    const port = 43700 + Math.floor(Math.random() * 80);
+    const port = await freePort();
     base = `http://127.0.0.1:${port}`;
     startSupervised(port);
     await waitBoot();

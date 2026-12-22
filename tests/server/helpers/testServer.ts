@@ -12,6 +12,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,11 +90,18 @@ export async function stopProcessTree(child: ChildProcess | null | undefined): P
   }
 }
 
+/** A port nobody uses, given out by the system: test files run side by side and must not pick the same one. */
+export async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((ok, bad) => probe.once("error", bad).listen(0, "127.0.0.1", ok));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((ok) => probe.close(ok));
+  return port;
+}
+
 export async function startTestServer(opts: {
   /** Prefix of the temporary home folder. */
   name: string;
-  /** Ports are picked at random in [portBase, portBase + 80). */
-  portBase: number;
   /** Extra / overriding variables; `undefined` removes one. */
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
@@ -103,7 +111,7 @@ export async function startTestServer(opts: {
   onHealth?: (body: Record<string, unknown>) => void;
 }): Promise<TestServer> {
   const home = mkdtempSync(join(tmpdir(), `wuliu-${opts.name}-`));
-  const port = opts.portBase + Math.floor(Math.random() * 80);
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const env = testServerEnv(home, port, opts.env);
   opts.prepare?.(home);
@@ -124,7 +132,7 @@ export async function startTestServer(opts: {
   const server: TestServer = { base, home, child, output: () => out, stop };
   const start = Date.now();
   let last = "";
-  while (Date.now() - start < (opts.timeoutMs ?? 60_000)) {
+  while (Date.now() - start < (opts.timeoutMs ?? 55_000)) {
     if (child.exitCode !== null) break;
     try {
       const res = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(2_000) });

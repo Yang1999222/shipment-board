@@ -13,8 +13,7 @@ describe("T14 board auth over HTTP", () => {
   beforeAll(async () => {
     server = await startTestServer({
       name: "t14",
-      portBase: 43210,
-      timeoutMs: 25_000,
+      
       env: {
         BOARD_API_TOKEN: TOKEN,
         TRACK_WEBHOOK_TOKEN: HOOK,
@@ -30,7 +29,7 @@ describe("T14 board auth over HTTP", () => {
       },
     });
     base = server.base;
-  }, 30_000);
+  });
 
   afterAll(async () => {
     await server?.stop();
