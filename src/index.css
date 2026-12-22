@@ -27356,6 +27356,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-fix-line b {
   color: var(--ink);
+}
 
 /* v3.1 设置 · 销售渠道 */
 .sch-form {
