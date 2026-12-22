@@ -1,7 +1,8 @@
 /** v3.1 设置 · 销售渠道：新建、改名、手续费率、有没有商家编码、导入的列对应、顺序、停用。 */
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { IMPORT_FIELDS } from "../../shared/domain/salesImport.ts";
+import { fetchStockSettings, saveStockSettings, TRADE_KEY } from "../lib/stockApi.ts";
 import { createSalesChannel, NO_RATE_HINT, patchSalesChannel, SALES_CHANNELS_KEY, useSalesChannels, type ChannelResult, type SalesChannelView } from "../lib/salesChannelsApi.ts";
 
 type Draft = { name: string; feeRate: string; hasSkuField: boolean };
@@ -26,6 +27,35 @@ function ChannelFields({ value, onChange, disabled }: { value: Draft; onChange: 
 }
 
 const EMPTY: Draft = { name: "", feeRate: "", hasSkuField: true };
+
+/** 发货满几天没退货就自动算交易成功（利润从预计变成已实现）。 */
+function RealizeDays() {
+  const q = useQuery({ queryKey: [...TRADE_KEY, "settings"], queryFn: fetchStockSettings });
+  const qc = useQueryClient();
+  const [text, setText] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  if (!q.data) return null;
+  const save = async () => {
+    try {
+      await saveStockSettings({ unsoldDays: q.data.unsoldDays, realizeDays: Number(text) });
+      await qc.invalidateQueries({ queryKey: TRADE_KEY });
+      setText(null);
+      setMsg({ text: "已保存" });
+    } catch (e) {
+      setMsg({ text: (e as Error).message, warn: true });
+    }
+  };
+  return (
+    <form className="sch-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <label className="sch-field">
+        发货几天后算交易成功
+        <input value={text ?? String(q.data.realizeDays)} inputMode="numeric" maxLength={3} onChange={(e) => setText(e.target.value)} />
+      </label>
+      <button type="submit" className="btn-secondary btn-sm" disabled={text == null || !/^\d+$/.test(text)}>保存</button>
+      <p className={msg ? (msg.warn ? "form-msg form-msg-warn" : "form-msg") : "field-hint"} role="status">{msg?.text ?? "到这天还没退货，就从预计利润转成已实现；也可以在卖出页手动点「交易成功」。"}</p>
+    </form>
+  );
+}
 
 export function SalesChannelsSettings() {
   const qc = useQueryClient();
@@ -53,6 +83,8 @@ export function SalesChannelsSettings() {
       <p className="field-hint">
         卖出时选渠道，手续费按这里的费率自动填，也可以每笔单独改。费率空着和填 0 不一样：空着表示还没设，会一直提醒你。用不到的渠道停用就行，以前的卖出记录还在。
       </p>
+
+      <RealizeDays />
 
       <form
         className="sch-form"

@@ -2,7 +2,7 @@ import { categoryBrandPath } from "../../../shared/domain/brand.ts";
 import type { MouseEvent } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
-import { DateTag, Profit, StatusChip, Thumb, useNarrow, yuan } from "./parts.tsx";
+import { Cost, DateTag, paidText, Profit, StatusChip, Thumb, useNarrow, yuan } from "./parts.tsx";
 
 /** 这一件现在最该做的事。 */
 export function nextStep(u: StockUnitView): "list" | "sell" | "ship" | null {
@@ -12,13 +12,6 @@ export function nextStep(u: StockUnitView): "list" | "sell" | "ship" | null {
 }
 const STEP_LABEL = { list: "上架", sell: "卖出", ship: "记发货" } as const;
 
-const paidText = (u: StockUnitView) => (u.paid ? `${Number(u.paid.amount).toLocaleString("zh-CN")} ${u.paid.currency}` : null);
-
-function Cost({ u }: { u: StockUnitView }) {
-  if (!u.cost) return null;
-  if (u.cost.total == null) return <span className="trade-missing">未填</span>;
-  return <span title={u.cost.approx ? "旧货按登记的采购金额算，或有笔费用当天没有汇率" : undefined}>{u.cost.approx ? "约 " : ""}{yuan(u.cost.total)}</span>;
-}
 const priceOf = (u: StockUnitView) => (u.sale ? (u.sale.units === 1 ? { text: yuan(u.sale.price), note: "成交" } : { text: yuan(u.sale.price), note: `${u.sale.units} 件一起卖` }) : u.listPrice ? { text: yuan(u.listPrice), note: "挂牌" } : null);
 
 export type StockTableProps = {

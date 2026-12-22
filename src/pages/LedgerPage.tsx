@@ -28,6 +28,7 @@ import type { BoardViewId } from "../lib/boardNav.ts";
 import { runDailySync } from "../lib/dailySync.ts";
 import type { Shipment } from "../types.ts";
 import { FORWARDING_KEY, fetchForwarding } from "../lib/forwardingApi.ts";
+import { fetchOrderCosts, ORDER_COSTS_KEY } from "../lib/stockApi.ts";
 
 /** 清单: Stitch filter card + bordered ledger table (server-backed). */
 /** v2.29.0「只在备注 / 物流信息里提到」最多列几票 */
@@ -124,6 +125,8 @@ export function LedgerPage({
     enabled: view.mentions.concat(pageShipments).some((s) => Boolean(s.serverPackageId)),
     staleTime: 30_000,
   }).data;
+  const showCost = columns.includes("cost");
+  const costs = useQuery({ queryKey: ORDER_COSTS_KEY, queryFn: fetchOrderCosts, enabled: apiOnline && showCost, staleTime: 60_000 }).data;
   const [classifying, setClassifying] = useState(false);
   async function classifySelected(value: string) {
     const orderIds = [...new Set(selectedShipments.map((s) => s.serverOrderId).filter((x): x is string => Boolean(x)))];
@@ -365,6 +368,7 @@ export function LedgerPage({
             onToggleAll={toggleAll}
             onCopy={(text, what) => void copyAndTell(text, what)}
             forwarding={forwarding}
+            costs={costs}
           />
           {pager("运单清单")}
         </>
@@ -386,6 +390,7 @@ export function LedgerPage({
             busyKeys={actions.busyKeys}
             onCopy={(text, what) => void copyAndTell(text, what)}
             forwarding={forwarding}
+            costs={costs}
           />
           {view.mentions.length > MENTIONS_SHOWN ? (
             <p className="field-hint">只显示前 {MENTIONS_SHOWN} 票，搜索词再长一点可以缩小范围。</p>

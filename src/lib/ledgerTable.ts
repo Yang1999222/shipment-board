@@ -5,13 +5,14 @@
 import { homeColumnForShipment } from "./homePipeline.ts";
 import type { Shipment } from "../types.ts";
 
-export type LedgerColumnId = "intl" | "cn" | "stage" | "latest" | "eventAt" | "eta" | "remark";
+export type LedgerColumnId = "intl" | "cn" | "stage" | "latest" | "eventAt" | "eta" | "remark" | "cost";
 
 export const LEDGER_COLUMNS: { id: LedgerColumnId; label: string; defaultOn: boolean }[] = [
   { id: "intl", label: "国际段单号", defaultOn: true },
   { id: "cn", label: "国内段单号", defaultOn: true },
   { id: "stage", label: "当前阶段", defaultOn: true },
   { id: "latest", label: "核实与更新", defaultOn: true },
+  { id: "cost", label: "成本", defaultOn: true },
   { id: "eventAt", label: "物流时间", defaultOn: false },
   { id: "eta", label: "预计送达", defaultOn: false },
   { id: "remark", label: "备注", defaultOn: false },

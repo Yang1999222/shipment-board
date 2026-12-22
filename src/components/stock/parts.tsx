@@ -16,6 +16,15 @@ export function Profit({ value }: { value: string | null | undefined }) {
   return <span className="trade-profit" data-tone={!Number(value) ? undefined : Number(value) < 0 ? "loss" : "gain"}>{yuan(value)}</span>;
 }
 
+/** 买入价（原币）。 */
+export const paidText = (u: StockUnitView) => (u.paid ? `${Number(u.paid.amount).toLocaleString("zh-CN")} ${u.paid.currency}` : null);
+
+/** 这一件的成本；没填写「未填」，不写 0。帮手的数据里没有这一项，什么都不显示。 */
+export function Cost({ u }: { u: StockUnitView }) {
+  if (!u.cost) return null;
+  if (u.cost.total == null) return <span className="trade-missing">未填</span>;
+  return <span title={u.cost.approx ? "旧货按登记的采购金额算，或有笔费用当天没有汇率" : undefined}>{u.cost.approx ? "约 " : ""}{yuan(u.cost.total)}</span>;
+}
 const SOURCE: Record<string, [string, string]> = {
   manual: ["手", "你手动定的"],
   mail: ["邮", "邮件里写的"],

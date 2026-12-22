@@ -4,6 +4,7 @@
  *   GET  /api/stock?status&q&todo&site&brand&category&channel&route&uncosted&hideOld&sort&page&size
  *   GET  /api/stock/units/:id            成本组成、状态记录、卖出记录
  *   POST /api/stock/units/:id/costs      {kind, amount, currency, paidDay?, note?} 只算在这一件上的费用（改 / 删走 /api/costs/:id）
+ *   GET  /api/stock/order-costs          每单的成本（清单用）
  *   GET  /api/stock/thumb/:id            商品图缩略图（只给商品图，单据截图不给）
  *   GET  /api/board/today                首页三个数 + 今天要处理
  *   POST /api/stock/list                 {unitIds, price?, channelIds?} 上架 / 改价
@@ -37,7 +38,7 @@ import { fillOrderCosts, listUnits, markCheck, restoreUnits, unlistUnits, writeO
 import { COST_MOVE, ensureStock } from "../services/stock/reconcile.ts";
 import { applyMailFixes, keepAsIs, mailFixes } from "../services/stock/mailCheck.ts";
 import { projectForRole, seesMoney } from "../services/stock/redact.ts";
-import { boardToday, loadStock, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
+import { boardToday, loadStock, orderCostsOf, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
 import { isUuid } from "../services/trash.ts";
 
 type Body = Record<string, unknown>;
@@ -51,7 +52,7 @@ function stockQuery(p: URLSearchParams): StockQuery {
   const sort = s("sort") as StockQuery["sort"];
   return {
     q: s("q")?.slice(0, 200), status: s("status") as StockQuery["status"], todo: todo && Object.hasOwn(TODO_LABEL, todo) ? (todo as TodoKind) : undefined,
-    site: s("site"), brand: s("brand"), category: s("category"), channel: s("channel"), route: s("route") as StockQuery["route"],
+    order: s("order"), site: s("site"), brand: s("brand"), category: s("category"), channel: s("channel"), route: s("route") as StockQuery["route"],
     uncosted: money && p.get("uncosted") === "1", hideOld: p.get("hideOld") === "1", sort: !money && sort === "cost" ? undefined : sort, page: Number(p.get("page")) || 1, size: Number(p.get("size")) || 50,
   };
 }
@@ -153,6 +154,7 @@ export const stockRoutes: Route[] = [
     },
     true,
   ),
+  { method: "GET", pattern: "/api/stock/order-costs", handle: async (ctx) => reply(ctx, { ok: true, orders: orderCostsOf(await loadStock(ctx.db)) } as { ok: boolean }) },
   { method: "GET", pattern: "/api/stock/mail-check", handle: async (ctx) => reply(ctx, { ok: true, fixes: await mailFixes(ctx.db) } as { ok: boolean }) },
   {
     method: "POST",

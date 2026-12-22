@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { CNY_2DP, SKIP_LABEL, billToCsv, fetchBill, formatCny, rateLabel, type Bill, type BillOrder } from "../lib/fxApi.ts";
 import { formatIn } from "../lib/fxCalc.ts";
+import { useQuery } from "@tanstack/react-query";
+import { Profit, yuan } from "../components/stock/parts.tsx";
+import { fetchSummary, summaryKey } from "../lib/stockApi.ts";
 import { normalizeCurrency } from "../fx/currencyCode.ts";
 
 const BILL_ROWS_FIRST = 100;
@@ -53,6 +56,38 @@ function MoreRows({ total, shown, onMore }: { total: number; shown: number; onMo
     <button type="button" className="btn-ghost btn-sm bill-more" onClick={onMore}>
       还有 {rest} 笔 · 再显示 {Math.min(rest, BILL_ROWS_MORE)} 笔
     </button>
+  );
+}
+
+/** 卖出和利润（进销存算好的）；和上面的采购花费分开，不混在一个合计里。 */
+function BillProfit({ year, month }: { year: number; month: string | null }) {
+  const q = useQuery({ queryKey: summaryKey(year), queryFn: () => fetchSummary(year), staleTime: 60_000 });
+  const months = q.data?.months;
+  if (!months?.some((m) => m.count)) return null;
+  const sum = (list: typeof months, k: "revenue" | "realized" | "expected") => list.reduce((a, m) => a + Number(m[k]), 0).toFixed(2);
+  const row = (label: string, list: typeof months) => {
+    const unknown = list.reduce((a, m) => a + m.unknown, 0);
+    return (
+      <tr>
+        <th scope="row">{label}</th>
+        <td>{list.reduce((a, m) => a + m.count, 0)} 笔</td>
+        <td>{yuan(sum(list, "revenue"))}</td>
+        <td><Profit value={sum(list, "realized")} /></td>
+        <td>{yuan(sum(list, "expected"))}{unknown ? <small> · {unknown} 笔没填成本，没算</small> : null}</td>
+      </tr>
+    );
+  };
+  const now = months.filter((m) => m.month === month);
+  return (
+    <div className="settings-card">
+      <div className="settings-card-head"><h3>卖出和利润</h3><span className="field-hint">利润 = 卖价 − 成本 − 手续费 − 运费，每笔明细在「卖出」页</span></div>
+      <div className="bill-profit-wrap">
+        <table className="bill-table bill-profit">
+          <thead><tr><th scope="col">时间</th><th scope="col">卖出</th><th scope="col">成交额</th><th scope="col">已实现利润</th><th scope="col">预计还有</th></tr></thead>
+          <tbody>{month && now.length ? row(`${Number(month.slice(5))} 月`, now) : null}{row(`${year} 年`, months)}</tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -210,6 +245,8 @@ export function BillPage({
           </button>
         ) : null}
       </article>
+
+      <BillProfit year={bill.year} month={focusMonth} />
 
       {monthSummary.orders.length ? (
         <div className="settings-card bill-fee-table-card">

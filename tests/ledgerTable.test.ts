@@ -44,9 +44,9 @@ function memStore(init: Record<string, string> = {}) {
 }
 
 describe("ledgerTable columns", () => {
-  it("defaults to the four main columns, keeps order, ignores junk", () => {
-    expect(readLedgerColumns(memStore())).toEqual(["intl", "cn", "stage", "latest"]);
-    expect(readLedgerColumns(memStore({ [LEDGER_COLUMNS_KEY]: "not json" }))).toEqual(["intl", "cn", "stage", "latest"]);
+  it("defaults to the main columns, keeps order, ignores junk", () => {
+    expect(readLedgerColumns(memStore())).toEqual(["intl", "cn", "stage", "latest", "cost"]);
+    expect(readLedgerColumns(memStore({ [LEDGER_COLUMNS_KEY]: "not json" }))).toEqual(["intl", "cn", "stage", "latest", "cost"]);
     expect(readLedgerColumns(memStore({ [LEDGER_COLUMNS_KEY]: '["remark","intl","bogus",3]' }))).toEqual(["intl", "remark"]);
     expect(readLedgerColumns(memStore({ [LEDGER_COLUMNS_KEY]: "[]" }))).toEqual([]);
   });
