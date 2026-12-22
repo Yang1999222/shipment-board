@@ -7,7 +7,7 @@ import { AiResultTable } from "../src/components/AiResultTable.tsx";
 import { Answer } from "../src/components/AiChatParts.tsx";
 import { ProfitTable, UnsoldList } from "../src/components/AiStockAdvice.tsx";
 import { SummaryBody } from "../src/components/AiSummaryCard.tsx";
-import { Advice } from "../src/components/MarketPricePanel.tsx";
+import { Advice, UnsoldNow } from "../src/components/MarketPricePanel.tsx";
 import { splitCites } from "../src/lib/aiChat.ts";
 
 const cites: AiCite[] = [
@@ -70,9 +70,16 @@ describe("小结、建议", () => {
     const html = renderToStaticMarkup(h(ProfitTable, { d }));
     for (const x of ["含组合", "样本少", "没填成本", "3.5 天", "另有 2 件没填成本"]) expect(html).toContain(x);
     expect(html).not.toContain("¥0.00");
-    const row = { unitId: "u", name: "DEMO 壶", sku: null, pieces: 2, listedDays: 40, limit: 30, action: "cut" as const, listPrice: null, cost: null, target: null, belowBreakEven: false, reasons: ["没填成本"] };
+    const row = { unitId: "u", name: "DEMO 壶", sku: null, pieces: 2, listedDays: 40, limit: 30, action: "cut" as const, listPrice: null, cost: null, target: null, ref: null, loss: null, conclusion: "建议降价，但给不出价", reasons: ["没填成本"] };
     const list = renderToStaticMarkup(h(UnsoldList, { rows: [row], onOpen: vi.fn(), onPrice: vi.fn() }));
     expect(list).toContain("DEMO 壶 × 2");
     expect(list).toContain("给不出价");
+    // 先别降的：标题和说明都不提降价；「该卖多少钱」用同一句
+    const hold = { ...row, action: "hold" as const, listPrice: "150.00", ref: "302.00", conclusion: "价格已经偏低：挂牌 ¥150.00，比参考价 ¥302.00 低，先别降，换渠道或重拍图片再试", reasons: ["上架 40 天没卖出"] };
+    const held = renderToStaticMarkup(h(UnsoldList, { rows: [hold], onOpen: vi.fn(), onPrice: vi.fn() }));
+    expect(held).toContain("<b>价格已经偏低</b>");
+    expect(held).toContain(hold.conclusion);
+    expect(held).not.toContain("降到");
+    expect(renderToStaticMarkup(h(UnsoldNow, { rows: [hold] }))).toContain(`上架 40 天没卖出（2 件），${hold.conclusion}。`);
   });
 });

@@ -26,7 +26,7 @@ export function AiResultTable({ table: t, cites, onOpen }: { table: ResultTable;
           <tbody>
             {t.rows.map((r, i) => (
               <tr key={i}>
-                {t.columns.map((c, j) => (j === 0 ? <th key={j} scope="row">{r.cells[0] ?? "—"}</th> : <td key={j} data-align={align(c)}><Value kind={c.kind} v={r.cells[j] ?? null} /></td>))}
+                {t.columns.map((c, j) => (j === 0 ? <th key={j} scope="row">{r.cells[0] ?? "—"}</th> : <td key={j} data-align={align(c)} data-long={String(r.cells[j] ?? "").length > 16 || undefined}><Value kind={c.kind} v={r.cells[j] ?? null} /></td>))}
                 {sources ? (
                   <td data-align="text" className="ai-result-cites">
                     {r.cites.map((label) => (of.has(label) ? <CiteLink key={label} cite={of.get(label)!} onOpen={onOpen} /> : null))}

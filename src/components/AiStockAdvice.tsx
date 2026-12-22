@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
 import type { StockInsights, UnsoldRowView } from "../../shared/contracts/aiStock.ts";
 import { nameKey } from "../../shared/domain/stock.ts";
-import { PERIOD_LABEL, periodRange, PROFIT_DIM_LABEL, type ProfitDim, type ProfitPeriod } from "../../shared/domain/stockInsights.ts";
+import { PERIOD_LABEL, periodRange, PROFIT_DIM_LABEL, unsoldHeadline, type ProfitDim, type ProfitPeriod } from "../../shared/domain/stockInsights.ts";
 import { fetchInsights, insightsKey } from "../lib/aiStockApi.ts";
 import { todayBeijing } from "../lib/costText.ts";
 import { fetchStock, stockKey } from "../lib/stockApi.ts";
@@ -87,10 +87,10 @@ export function UnsoldList({ rows, onOpen, onPrice }: { rows: UnsoldRowView[]; o
         <li key={u.unitId}>
           <span>
             <button type="button" className="od-link" onClick={() => onOpen(u.unitId)}>{u.name}{u.pieces > 1 ? ` × ${u.pieces}` : ""}</button>
-            <small>{u.reasons.join("；")}</small>
+            <small>{[u.conclusion, ...u.reasons].join("；")}</small>
           </span>
           <span className="aib-target">
-            <b>{u.target == null ? "给不出价" : `${u.action === "clear" ? "清货" : "降到"} ${yuan(u.target)}`}</b>
+            <b>{unsoldHeadline(u)}</b>
             <small>{u.listPrice ? `挂牌 ${yuan(u.listPrice)}` : "没有挂牌价"}</small>
             <button type="button" className="btn-secondary btn-sm" onClick={() => onPrice(u.unitId)}>改价</button>
           </span>

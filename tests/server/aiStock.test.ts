@@ -14,6 +14,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { aiCalls, aiSummaries, auditLogs, brands, events, orderItems, orderPackages, orders, packages, salesChannels, stockSettings, stockUnits } from "../../server/db/schema.ts";
 import { LOCAL_IDENTITY, runAs, type Identity } from "../../server/identity.ts";
+import { resetRateLimits } from "../../server/rateLimit.ts";
 import { shanghaiDay } from "../../server/services/fxRates.ts";
 import { AiCallError, setAiTransportForTests, type AiRequest } from "../../server/services/ai/providers.ts";
 import { runTool } from "../../server/services/ai/chat.ts";
@@ -281,7 +282,7 @@ describe("选品和压货接口", () => {
       expect(Object.fromEntries(page.byBrand!.map((x) => [x.name, [x.revenue, x.profit]]))).toEqual(mine);
     }
     expect(r.total).toMatchObject({ profit: "550.01", pieces: 4, unknown: 1 });
-    expect(r.unsold).toMatchObject([{ listedDays: 45, action: "cut", listPrice: "120.00", cost: "80.00", target: "108.00", belowBreakEven: false }]);
+    expect(r.unsold).toMatchObject([{ listedDays: 45, action: "cut", listPrice: "120.00", cost: "80.00", target: "108.00", ref: null, loss: null, conclusion: "建议降价到 ¥108.00" }]);
     expect((await get<StockInsights>(`/api/ai/insights?dim=channel&from=${ago(1)}`)).total.profit).toBe("250.01");
   });
   it("分组、日期不对 400", async () => {
@@ -391,6 +392,56 @@ describe("对话里查进销存", () => {
     const mixed = (await ask("product_history", { query: "Acme" })).out;
     expect(mixed).not.toContain("soldPriceMedian");
     expect(mixed).toContain("differentProducts");
+  });
+
+  it("同一件压货：「压货怎么办」「该卖多少钱」、小结、AI 工具四处一个结论", async () => {
+    const title = "DEMO 四处一致的壶";
+    const id = await buy(title, null, "200.00");
+    const everywhere = async (days: number, price: string) => {
+      await listed(id, days, price);
+      resetRateLimits();
+      setAiTransportForTests(null);
+      const row = (await get<StockInsights>("/api/ai/insights?dim=brand")).unsold.find((u) => u.name === title)!;
+      const page = await get<MarketPricePage>(`/api/market-prices?title=${encodeURIComponent(title)}`);
+      expect(page.unsold).toEqual([row]);
+      if (page.advice.low != null && row.action !== "clear") {
+        // 降价的目标落在建议价区间里；先别降的，挂牌价确实不高于区间
+        if (row.action === "hold") expect(Number(row.listPrice)).toBeLessThanOrEqual(Number(page.advice.low));
+        else expect(Number(row.target)).toBeGreaterThanOrEqual(Number(page.advice.low));
+      }
+      reply(`${title}：${row.conclusion}。`);
+      const s = await regenerate("daily");
+      expect([s.model !== null, s.reason]).toEqual([true, null]); // 照结论写的，核对放行
+      expect(s.facts!.unsold.top[0]).toMatchObject({ title, action: row.action, conclusion: row.conclusion });
+      expect(sent()).toContain(row.conclusion);
+      for (const [name, input] of [["unsold_list", {}], ["price_advice", { query: "四处一致" }]] as const) {
+        const { json, out } = await ask(name, input);
+        expect(JSON.stringify(json.tables), name).toContain(row.conclusion);
+        expect(out, name).toContain(row.conclusion);
+      }
+      return row;
+    };
+    await connect(true);
+    // 没有参考价：照旧按挂牌价打折
+    expect(await everywhere(45, "150")).toMatchObject({ action: "cut", target: "135.00", ref: null });
+    for (const [source, price] of [["xianyu", "320"], ["taobao", "350"]]) expect((await call(db, "POST", "/api/market-prices", { title, source, price })).status).toBe(200);
+    expect(await everywhere(45, "150")).toMatchObject({ action: "hold", target: null });
+    expect(await everywhere(45, "400")).toMatchObject({ action: "cut" });
+    expect(await everywhere(61, "150")).toMatchObject({ action: "clear", target: "120.00", loss: expect.any(String) });
+
+    // 先别降的，AI 写成降价：不用，改由规则写
+    const row = await everywhere(45, "150");
+    reply(`${title}压太久了，建议降价。`);
+    const wrong = await regenerate("daily");
+    expect(wrong.model).toBeNull();
+    expect(wrong.content).toContain(row.conclusion);
+    // 不让发金额：做法照样说，没有金额
+    await connect(false);
+    for (const name of ["unsold_list", "price_advice"]) {
+      const { out } = await ask(name, { query: "四处一致" });
+      expect(out, name).toContain("价格已经偏低，先别降");
+      expect(out, name).not.toContain("¥");
+    }
   });
 
   it("帮手：接口 403；就算走到工具里也不给成本和利润", async () => {

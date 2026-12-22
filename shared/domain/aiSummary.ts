@@ -71,7 +71,7 @@ export function ruleText(f: SummaryFacts): string {
   const top = f.kind === "daily" ? 2 : 5;
   const lines = [f.todoTotal ? `要处理 ${f.todoTotal} 件：${todo.map((t) => `${t.label} ${t.count}`).join("、")}。` : "没有要处理的。", moneyText(f)];
   if (f.unsold.count) {
-    lines.push(`压货 ${f.unsold.count} 件，最久的：${f.unsold.top.slice(0, top).map((u) => `${u.title}（上架 ${u.days} 天，建议${u.action === "clear" ? "清货" : "降价"}${u.target ? `到 ${yuan(u.target)}` : ""}${u.belowBreakEven ? "，会亏" : ""}）`).join("、")}。`);
+    lines.push(`压货 ${f.unsold.count} 件，最久的：${f.unsold.top.slice(0, top).map((u) => `${u.title}（上架 ${u.days} 天，${u.conclusion}）`).join("、")}。`);
   } else if (f.kind === "weekly") lines.push("没有压货。");
   if (f.logistics.stale || f.logistics.flagged) {
     const list = f.logistics.top.slice(0, top).map((x) => `${x.title}（${x.days} 天没更新）`).join("、");
@@ -142,8 +142,11 @@ const MONEY_SAID: readonly (readonly [RegExp, (f: SummaryFacts, when: string | n
   [/在手/g, (f) => [f.capital.inhand]],
   [/已实现的?(?:利润)?/g, profitSaid(["realized"])],
   [/预计的?(?:利润)?/g, profitSaid(["expected"])],
+  [/(?:卖|卖出|卖掉|每)一?件[^¥\d]{0,4}亏(?:了|损|掉)?|[会要]亏(?:损|掉)?/g, (f) => f.unsold.top.map((u) => u.loss && negate(u.loss))],
   [/利润|赚|亏/g, profitSaid(["realized", "expected"])],
   [/收入|销售额|卖了|卖出/g, (f) => [f.profit.revenue]],
+  [/挂牌价?|标价|现价/g, (f) => f.unsold.top.map((u) => u.listPrice)],
+  [/参考价/g, (f) => f.unsold.top.map((u) => u.ref)],
   [/建议|降价|降到|清货|改到/g, (f) => f.unsold.top.map((u) => u.target)],
 ];
 
@@ -185,7 +188,7 @@ export function ungroundedNumber(text: string, f: SummaryFacts, money: boolean):
   const days = new Set<number>([...f.unsold.top.flatMap((u) => [u.days, u.limit]), ...f.logistics.top.map((x) => x.days)]);
   const amounts = new Set<number>();
   if (money) {
-    const all = [...Object.values(f.capital), f.capitalChange?.amount, f.profit.expected, f.profit.realized, f.profit.revenue, f.month.expected, f.month.realized, ...f.unsold.top.map((u) => u.target), ...f.topBrands.map((b) => b.profit)];
+    const all = [...Object.values(f.capital), f.capitalChange?.amount, f.profit.expected, f.profit.realized, f.profit.revenue, f.month.expected, f.month.realized, ...f.unsold.top.flatMap((u) => [u.target, u.listPrice, u.ref, u.loss && negate(u.loss)]), ...f.topBrands.map((b) => b.profit)];
     for (const v of all) {
       const c = toCents(v);
       if (c != null) amounts.add(c);
@@ -243,6 +246,26 @@ export function ungroundedNumber(text: string, f: SummaryFacts, money: boolean):
     else if (unit === "小时") ok = n === 48; // 停更的定义
     else ok = counts.has(n) || days.has(n) || near(n, before, amounts);
     if (!ok) return whole.trim();
+  }
+  return null;
+}
+
+/**
+ * 模型写的压货做法和算好的结论对不对得上：先别降的不能写成降价、清货，没到清货线的不能写清货。
+ * 一句里点了名的只看那几件，没点名的看全部；有一件说得通就算对。返回写错的那个词。
+ */
+export function wrongAdvice(text: string, f: SummaryFacts): string | null {
+  const top = f.unsold.top;
+  if (!top.length) return null;
+  for (const line of text.split(/[。；;！!\n]/)) {
+    const named = top.filter((u) => u.title && line.includes(u.title));
+    const about = named.length ? named : top;
+    let rest = line;
+    for (const u of named) rest = rest.replaceAll(u.title, " ");
+    for (const m of rest.matchAll(/降价|降到|降低?价格|清货|清仓|甩卖|打折/g)) {
+      if (/(?:别|不要|不用|不必|不能|不该|不宜|不建议|不需要|没必要|没有必要|无需|暂不|先不|没到|不再)[^，,、]{0,4}$|不$/.test(rest.slice(0, m.index))) continue;
+      if (!about.some((u) => u.action === "clear" || (u.action === "cut" && !/清|甩/.test(m[0])))) return m[0];
+    }
   }
   return null;
 }

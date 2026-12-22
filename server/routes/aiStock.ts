@@ -15,7 +15,7 @@ import type { Route } from "../http/router.ts";
 import { currentActor } from "../identity.ts";
 import { checkRateLimit } from "../rateLimit.ts";
 import { addMarketPrice, deleteMarketPrice } from "../services/ai/marketPrices.ts";
-import { adviceView, insightData, marketHistory, pricer, stockInsights } from "../services/ai/stockData.ts";
+import { adviceView, insightData, marketHistory, pricer, stockInsights, unsoldView } from "../services/ai/stockData.ts";
 import { latestSummaries, regenerateSummary } from "../services/ai/summary.ts";
 import { loadStock } from "../services/stock/view.ts";
 import { isUuid } from "../services/trash.ts";
@@ -58,8 +58,8 @@ export const aiStockRoutes: Route[] = [
       if (!title && !sku) return send(res, 400, { ok: false, message: "缺商品名" });
       const data = insightData(await loadStock(db));
       const { rows, same } = await marketHistory(db, data, { title, sku });
-      const advice = (await pricer(db, data)).forUnits(same, title);
-      send(res, 200, { ok: true, prices: rows, advice: adviceView(advice), pieces: same.length } satisfies MarketPricePage);
+      const price = await pricer(db, data);
+      send(res, 200, { ok: true, prices: rows, advice: adviceView(price.forUnits(same, title)), unsold: price.unsoldOf(same, sku).map(unsoldView), pieces: same.length } satisfies MarketPricePage);
     },
   },
   {

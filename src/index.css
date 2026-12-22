@@ -28038,6 +28038,12 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   text-align: left;
 }
 
+/* 一整句话的格子（压货的结论）换行，不把表格撑宽 */
+.ai-result .aia-table td[data-long] {
+  min-width: 190px;
+  white-space: normal;
+}
+
 .ai-result figcaption {
   margin-top: 6px;
 }

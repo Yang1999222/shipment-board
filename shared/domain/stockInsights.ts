@@ -343,23 +343,76 @@ export function adviceForProduct(data: InsightData, same: readonly InsightUnit[]
 
 // ── 压货 ────────────────────────────────────────────────────────────────
 
+/**
+ * 压货怎么处理。「压货怎么办」「该卖多少钱」、小结、AI 工具四处都从 unsoldAdvice 拿同一条，不各算各的。
+ * cut = 降价；clear = 清货（上架超过上限两倍）；hold = 挂牌价已经不高于参考价下限，先别降。
+ */
+export type UnsoldAction = "cut" | "clear" | "hold";
+export const UNSOLD_ACTION_LABEL: Record<UnsoldAction, string> = { cut: "降价", clear: "清货", hold: "价格已经偏低" };
+
+type Concluded = { action: UnsoldAction; /** 下面都是人民币文字，如 "135.00" */ target: string | null; listPrice: string | null; ref: string | null; loss: string | null };
+const grouped = (v: string) => `¥${v.replace(/\B(?=(\d{3})+(?!\d)(?=\.|$))/g, ",")}`;
+
+/** 最短的说法，放在标题位置。 */
+export function unsoldHeadline(u: Pick<Concluded, "action" | "target">): string {
+  if (u.action === "hold") return UNSOLD_ACTION_LABEL.hold;
+  return u.target == null ? "给不出价" : `${u.action === "clear" ? "清货" : "降到"} ${grouped(u.target)}`;
+}
+
+/** 一句话结论。money = false：不让把金额发给 AI 时用，只说怎么做、会不会亏。 */
+export function unsoldConclusion(u: Concluded, money = true): string {
+  if (u.action === "hold") {
+    const why = money ? `：挂牌 ${grouped(u.listPrice!)}，${u.listPrice === u.ref ? `已经是参考价 ${grouped(u.ref!)} 的最低` : `比参考价 ${grouped(u.ref!)} 低`}` : "";
+    return `${UNSOLD_ACTION_LABEL.hold}${why}，先别降，换渠道或重拍图片再试${u.loss == null ? "" : money ? `；按挂牌价卖一件亏 ${grouped(u.loss)}` : "；按挂牌价卖会亏"}`;
+  }
+  const act = `建议${UNSOLD_ACTION_LABEL[u.action]}`;
+  if (u.target == null) return `${act}，但给不出价`;
+  if (!money) return `${act}${u.loss == null ? "" : "，会亏"}`;
+  return `${act}到 ${grouped(u.target)}${u.loss == null ? "" : `，低于保本价，卖一件亏 ${grouped(u.loss)}`}`;
+}
+
 export type UnsoldAdvice = {
   name: string;
   sku: string | null;
   unitIds: string[];
   listedDays: number;
   limit: number;
-  /** cut = 降价；clear = 清货（超过上限两倍） */
-  action: "cut" | "clear";
+  action: UnsoldAction;
   listPrice: number | null;
   /** 每件成本，几件不一样取最高；没填 null */
   cost: number | null;
-  /** 建议改成多少；没成本，或者没挂牌价又没参考时 null */
+  /** 建议改成多少；先别降的、没成本的、没挂牌价又没参考的是 null */
   target: number | null;
+  /** 参考价下限（「该卖多少钱」区间低的那头）；没有参考是 null */
+  ref: number | null;
   breakEven: number | null;
-  belowBreakEven: boolean;
+  /** 按建议的价（先别降的按现在的挂牌价）卖一件亏多少；不亏是 null */
+  loss: number | null;
+  conclusion: string;
+  /** 为什么，不重复结论 */
   reasons: string[];
 };
+
+/** 改成多少：now = 现在的挂牌价。规则见 v3 文档 §10。 */
+function unsoldTarget(now: number | null, clear: boolean, a: PriceAdvice): { action: UnsoldAction; target: number | null; why: string | null } {
+  const be = a.breakEven!;
+  const { low, high } = a;
+  const off = now == null ? null : roundPrice((now * (clear ? 80 : 90)) / 100);
+  const byList = `比挂牌价 ${now == null ? "" : yuan(now)} 低 ${clear ? 20 : 10}%`;
+  if (low == null || high == null) {
+    // 没有参考价：只能按挂牌价打折；挂牌价还没到保本价时最低降到保本
+    if (off == null) return { action: clear ? "clear" : "cut", target: null, why: "没有挂牌价，也没有卖价参考，给不出价钱" };
+    if (!clear && off < be && be < now!) return { action: "cut", target: be, why: "最低降到保本价" };
+    return { action: clear ? "clear" : "cut", target: off, why: byList };
+  }
+  if (clear) return off != null && off < low ? { action: "clear", target: off, why: byList } : { action: "clear", target: low, why: "按以前的卖价和市场价" };
+  if (now != null && now <= low) return { action: "hold", target: null, why: null };
+  let target = Math.min(high, off ?? high);
+  let why = target === off ? byList : "按以前的卖价和市场价";
+  if (target < low) [target, why] = [low, "最低降到参考价"];
+  if (target < be && (now == null || be < now)) [target, why] = [be, "最低降到保本价"];
+  return { action: "cut", target, why };
+}
 
 /** 上架超过上限还没卖出的（和首页「压货」同一批），同一个商家编码合成一条，最久的在前。 */
 export function unsoldAdvice(data: InsightData, adviceOf: (u: InsightUnit) => PriceAdvice): UnsoldAdvice[] {
@@ -378,27 +431,24 @@ export function unsoldAdvice(data: InsightData, adviceOf: (u: InsightUnit) => Pr
       const now = toCents(u.listPrice);
       const costs = list.map((x) => toCents(x.cost?.total)).filter((c): c is number => c != null);
       const be = advice.breakEven;
-      const reasons = [`上架 ${days} 天没卖出，超过 ${u.unsoldLimit} 天${clear ? "的两倍，建议清货" : "，建议降价"}`];
+      const reasons = [`上架 ${days} 天没卖出，超过 ${u.unsoldLimit} 天${clear ? "的两倍" : ""}`];
+      let action: UnsoldAction = clear ? "clear" : "cut";
       let target: number | null = null;
+      let loss: number | null = null;
       if (be == null) reasons.push("没填成本，先补上成本才能给价");
       else {
         if (!costs.length) reasons.push(`${list.length > 1 ? "这几件" : "这件"}没填成本，按同款填过的成本 ${yuan(advice.cost!)} 算`);
-        const off = now == null ? null : roundPrice((now * (clear ? 80 : 90)) / 100);
-        const ref = clear ? advice.low : advice.high;
-        target = ref != null && off != null ? Math.min(ref, off) : (ref ?? off);
-        if (target == null) reasons.push("没有挂牌价，也没有卖价参考，给不出价钱");
-        else if (!clear && target < be && (now == null || be < now)) {
-          target = be;
-          reasons.push("最低降到保本价");
-        } else if (target === off) reasons.push(`比挂牌价 ${yuan(now!)} 低 ${clear ? 20 : 10}%`);
-        else reasons.push("按以前的卖价和市场价");
+        const t = unsoldTarget(now, clear, advice);
+        ({ action, target } = t);
+        if (t.why) reasons.push(t.why);
+        const price = action === "hold" ? now : target;
+        if (price != null && price < be) {
+          loss = -saleProfit({ status: "expected", price, platformFee: feeFromRate(price, advice.feeRate), shippingFee: advice.shipping ?? 0, costs: [advice.cost] })!;
+          reasons.push(`保本价 ${yuan(be)}`);
+        }
       }
-      const belowBreakEven = target != null && be != null && target < be;
-      if (belowBreakEven) {
-        const lost = saleProfit({ status: "expected", price: target!, platformFee: feeFromRate(target!, advice.feeRate), shippingFee: advice.shipping ?? 0, costs: [advice.cost] })!;
-        reasons.push(`低于保本价 ${yuan(be!)}，卖一件亏 ${yuan(-lost)}`);
-      }
-      return { name: u.name, sku: u.sku, unitIds: list.map((x) => x.id), listedDays: days, limit: u.unsoldLimit, action: clear ? "clear" : "cut", listPrice: now, cost: costs.length ? Math.max(...costs) : null, target, breakEven: be, belowBreakEven, reasons };
+      const conclusion = unsoldConclusion({ action, target: centsText(target), listPrice: centsText(now), ref: centsText(advice.low), loss: centsText(loss) });
+      return { name: u.name, sku: u.sku, unitIds: list.map((x) => x.id), listedDays: days, limit: u.unsoldLimit, action, listPrice: now, cost: costs.length ? Math.max(...costs) : null, target, ref: advice.low, breakEven: be, loss, conclusion, reasons };
     })
     .sort((a, b) => b.listedDays - a.listedDays || a.name.localeCompare(b.name));
 }
