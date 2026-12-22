@@ -39,6 +39,12 @@ export function isPrivateAddress(ip: string): boolean {
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 
+/** 只在自己家里、公司里或这台电脑上才有的名字和地址；其余的 Host 都是从外面打开的。 */
+export function isInsideHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  return isIP(h) ? isPrivateAddress(h) : !h.includes(".") || /\.(localhost|local|lan|home|internal|home\.arpa)$/.test(h);
+}
+
 export type RemoteVisit = { at: string; host: string; https: boolean | null };
 let last: RemoteVisit | null = null;
 /** 设置页「外网访问」：最近一次经代理打开的样子。只记在内存里，不记来访地址。 */

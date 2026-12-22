@@ -34,15 +34,17 @@
 
 > **AI 小结、建议、定价（v3.2.0）**：规则在 `shared/domain/stockInsights.ts`（利润排名、压货、定价）和 `aiSummary.ts`（到点判断、规则版正文、核对数字）。`services/ai/stockData.ts` 从 `loadStock` 取数；`summary.ts` 的 `buildFacts` 先算好数字，`factsForModel` 按隐私设置去掉商品名或金额再交给模型，`checkReply` 逐个核对数字，不过就存规则版。`startSummaryScheduler` 每 10 分钟看一次有没有到点的，同一份只写一次（`ai_summaries` 按 `kind + period` 唯一）。`stockTools.ts` 是对话用的只读工具，结果是表格加出处（`AiCite`），发给模型的只有「卖出 1」这样的代号。接口在 `routes/aiStock.ts`，都没有 `helper: true`，帮手一律 403。
 
-> **外网访问（v3.2.0）**：`server/forwarded.ts` 从代理加的请求头认出经代理进来的请求；`auth.ts` 的 `insecureRemote` 拒绝从外网来的 http，`checkGuess` 按来访地址限流并给所有经代理的加一个总上限。请求头只用来让检查更严，伪造没有好处。没设访问密码时，经代理的、或 Host 不是本机名字的都拒绝。设置页的四项检查在 `src/lib/remoteAccess.ts`。
+> **外网访问（v3.2.0）**：`server/forwarded.ts` 从代理加的请求头认出经代理进来的请求；`auth.ts` 的 `insecureRemote` 拒绝从外网来的 http；代理没带 `X-Forwarded-Proto`、来访地址和 Host（`isInsideHost`）又都不是内网的，当 http 处理（v3.2.1）。`checkGuess` 按来访地址限流并给所有经代理的加一个总上限。请求头只用来让检查更严，伪造没有好处。没设访问密码时，经代理的、或 Host 不是本机名字的都拒绝。设置页的四项检查在 `src/lib/remoteAccess.ts`。
 
-> **待办对接（v3.2.0）**：`services/taskSync/`：`types.ts` 是每家都要做的四件事（列没完成的、看一条、改完成、改截止），`feishu.ts`、`notion.ts`、`googleTasks.ts` 各一份；`sync.ts` 用 `task_externals`（迁移 `0030`）里上次两边一致的样子判断是谁改的，先读外面、一个事务写看板、最后写外面，每写成一条记一条。密钥和授权在数据文件夹的 `task-sync.json`，用 `secret.key` 加密。定时间隔 `TASK_SYNC_MINUTES`（默认 10，0 关闭），看板改动后 10 秒写出去。
+> **待办对接（v3.2.0）**：`services/taskSync/`：`types.ts` 是每家都要做的四件事（列没完成的、看一条、改完成、改截止），`feishu.ts`、`notion.ts`、`googleTasks.ts` 各一份；`sync.ts` 用 `task_externals`（迁移 `0030`）里上次两边一致的样子判断是谁改的，先读外面、一个事务写看板、最后写外面，每写成一条记一条。密钥和授权在数据文件夹的 `task-sync.json`，用 `secret.key` 加密。定时间隔 `TASK_SYNC_MINUTES`（默认 10，0 关闭），看板改动后 10 秒写出去。Notion 的日期是一段时用结束那天当截止，`setDue` 先读一次再写，只挪结束那天（`movedDue`，v3.2.1）；完成栏依次认「状态」、叫「完成」的勾选框、有「完成」选项的单选、别的勾选框。恢复过旧备份时按 `mark`（迁移 `0031`）认出来，第一轮只读不写。
 
 > **数据库占用和备份检查（v3.1.0）**：`server/db/dataDirLock.ts`（和 `scripts/lib/dataDirLock.mjs` 同一套）用硬链接建锁，已有文件就失败；锁过期时先建一个由旧锁内容决定名字的 `.claim` 文件抢到清理资格，核对内容没变才删，再重新抢（v3.1.1）。`snapshotGzip` 先 `CHECKPOINT` 再导出。`runBackup` 写好临时文件后用 `scripts/check-backup.mjs`（单独进程）在内存里打开、逐表读一遍，通过才改成正式名字、清旧备份；失败的原因进 `autoBackupProblem()`，和异地备份的提醒共用主界面那一条。
 
 > **进销存（v3.1.0）**：表在迁移 `0028`，只有 `server/services/stock/` 和 `services/sales/` 写。`stock/reconcile.ts` 的 `ensureStock` 在读写库存前对账（按 `writeEpoch` + 北京日期判断要不要跑，排队执行，不能在事务里调）：生成 / 去掉件，投影位置、包裹和成本，把发货满 N 天的卖出转已实现。`stock/view.ts` 的 `loadStock` 把全部件读进内存并按同样的键缓存，`queryStock`、`boardToday`、`salesSummary`、`orderCostsOf` 都从它算；利润不入库，用 `shared/domain/costing.ts` 的 `saleProfit` 现算。动作在 `stock/actions.ts` 和 `sales/sales.ts`，导入在 `sales/import.ts`（规则 `shared/domain/salesImport.ts`）。改订单的「补填金额」「按邮件改」在 `services/orders/fillAmounts.ts`、`orders/mailCheck.ts`。前端 `src/pages/StockPage.tsx`、`SalesPage.tsx`、`components/HomeToday.tsx`，抽屉都由 `components/stock/useTrade.tsx` 打开，接口在 `src/lib/stockApi.ts`（写完让 `TRADE_KEY` 失效）。
 
-> **帮手（v3.1.0）**：路由要写 `helper: true` 帮手才能调，其余 403；`stock/redact.ts` 在转 JSON 前按字段名去掉成本和利润，读缓存的键带角色。`tests/server/helperRedaction.test.ts` 遍历路由表核对。前端登录后按 `src/helper/role.ts` 走 `HelperShell`，页面用 lazy 引入。帮手账号存成 `disabled = true` + `helper_active`，旧版本里登录不了。
+> **卖出表格导入的规则（v3.1.0）**：一次最多 1000 行，全部成功或全部不写（约 6 秒，期间别的请求要等）。同一渠道同一订单号再导是更新；同一商家编码先进先出；人手改过的金额不覆盖；已退货、已取消的不倒回；发过货又退款的，要勾「货已收到」才记成退货；一单几行金额都相同时当成整单金额，只算一次。渠道费率空着时手续费按 0 记并提醒；渠道只停用不删除，增改限管理员。淘宝、京东的列名还没用真实导出文件核对过，对不上可以在「销售渠道」里改。
+
+> **帮手（v3.1.0）**：路由要写 `helper: true` 帮手才能调，其余 403；`stock/redact.ts` 在转 JSON 前按字段名去掉成本和利润，读缓存的键带角色。`tests/server/helperRedaction.test.ts` 遍历路由表核对。前端登录后按 `src/helper/role.ts` 走 `HelperShell`，页面用 lazy 引入。帮手账号存成 `disabled = true` + `helper_active`，旧版本里登录不了。认不出的角色不能登录。新接口标了 `helper: true`，要在 `helperRedaction.test.ts` 的 `CASES` 里登记怎么请求（固定地址、不带参数的 GET 不用）。卖出备注是自由文字，帮手看得到，别写成本。
 
 > **邮件逐件读（v3.1.0）**：`shared/domain/mailItems.ts` 的 `readMailLines` 逐行读「* 名字 / 数量 / 价格」，合并同名同价的行，按订单合计判断写的是单价还是小计；`findQuantity` 只认「数量:」标签和单独的 `×N`。`applyMailExtractUpdate` 用 `sameItem` 对上已有的行，只补空的单价和总额。
 

@@ -47,6 +47,14 @@ describe("设了访问密码", () => {
     expect(ask({ ...token, "x-forwarded-proto": "http" })).toMatchObject({ code: "https_required" });
     for (const ip of ["192.168.1.8", "100.101.1.2"]) expect(ask({ ...token, ...from(ip, "http") }).ok, ip).toBe(true);
   });
+  it("代理没说是不是 https：从外面来的拒绝，并写明怎么改；家里的和这台电脑上的照常", () => {
+    for (const h of [{ "x-forwarded-for": "203.0.113.9" }, { "x-forwarded-for": "2001:db8::1" }, { host: "board.example.com", "x-real-ip": "乱写" }, { host: "board.example.com" }, { host: "203.0.113.5:43125" }] as Record<string, string>[])
+      expect(ask({ ...token, ...h }), JSON.stringify(h)).toMatchObject({ code: "https_required", message: expect.stringContaining("X-Forwarded-Proto") });
+    for (const h of [{}, { host: "localhost:43125" }, { host: "nas:43125" }, { host: "board.home.arpa" }, { host: "192.168.1.5:43125" }, { host: "board.example.com", "x-forwarded-for": "192.168.1.8" }, { host: "board.example.com", "x-forwarded-proto": "https" }] as Record<string, string>[])
+      expect(ask({ ...token, ...h }).ok, JSON.stringify(h)).toBe(true);
+    // 局域网里直接打开（不经代理）不受影响
+    expect(ask({ ...token, host: "board.example.com" }, "192.168.1.8").ok).toBe(true);
+  });
   it("一个人猜错不影响别人；换着假地址猜，合起来也有上限", () => {
     const via = (ip: string) => req({ "x-forwarded-for": ip });
     for (let i = 0; i < 10; i++) expect(checkGuess("login", via("203.0.113.1")).ok).toBe(true);
