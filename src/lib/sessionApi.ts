@@ -3,7 +3,9 @@
  * a wrong password is a 401 too, and must not count as "login expired".
  */
 
-export type SessionUser = { kind: "local" | "admin" | "member"; name: string; role: "admin" | "member" };
+import type { MemberRole } from "./membersApi.ts";
+
+export type SessionUser = { kind: "local" | "admin" | "member"; name: string; role: MemberRole };
 export type SessionInfo = { ok: true; authRequired: boolean; loggedIn: boolean; user?: SessionUser | null };
 
 export async function fetchSession(signal?: AbortSignal): Promise<SessionInfo | null> {

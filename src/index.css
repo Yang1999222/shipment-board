@@ -26469,3 +26469,39 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     padding-right: 12px;
   }
 }
+
+/* 帮手外壳（v3.1，src/helper/HelperShell.tsx）：手机 375 宽优先，宽屏时和 .page 一样宽 */
+.helper-top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: 0 16px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.helper-top > *,
+.helper-main {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.helper-top .theme-picker {
+  margin: 0;
+}
+
+.helper-top .theme-menu-trigger,
+.helper-top .btn-sm {
+  white-space: nowrap;
+}
+
+.helper-top .fwd-tab {
+  min-height: 40px;
+}
+
+.helper-main {
+  /* 左右各 16px 算在外面，内容和上面的页名对齐 */
+  max-width: calc(1080px + 32px);
+  padding: 16px 16px 56px;
+}
