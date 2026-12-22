@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "./schema.ts";
@@ -67,7 +67,9 @@ export async function createMemoryDb(): Promise<{
   db: AppDb;
   client: PGlite;
 }> {
-  const client = new PGlite();
+  // 测试里从现成的空库打开（tests/globalSetup.ts 做好的），省掉每次 2–3 秒的初始化
+  const template = process.env.PGLITE_EMPTY_TEMPLATE;
+  const client = template && existsSync(template) ? new PGlite({ loadDataDir: new Blob([readFileSync(template)]) }) : new PGlite();
   await client.waitReady;
   const db = drizzlePglite({ client, schema });
   trackWrites(client, db);
