@@ -1,0 +1,183 @@
+/**
+ * v3 进销存（M14）。返回的都过 projectForRole：帮手看不到成本和利润。
+ *
+ *   GET  /api/stock?status&q&todo&site&brand&category&channel&route&uncosted&hideOld&sort&page&size
+ *   GET  /api/stock/units/:id            成本组成、状态记录、卖出记录
+ *   GET  /api/stock/thumb/:id            商品图缩略图（只给商品图，单据截图不给）
+ *   GET  /api/board/today                首页三个数 + 今天要处理
+ *   POST /api/stock/list                 {unitIds, price?, channelIds?} 上架 / 改价
+ *   POST /api/stock/unlist | /check | /write-off | /restore
+ *   POST /api/stock/receive              {packageId} 这个包裹全部到手
+ *   POST /api/stock/order-cost           {items: [{orderId, amount, currency}]} 补填没登记的金额
+ *   GET|PUT /api/stock/settings          {realizeDays, unsoldDays}
+ *   GET  /api/sales?status&q&channel&month&page&size
+ *   GET  /api/sales/summary?year
+ *   POST /api/sales                      SellBody
+ *   PATCH /api/sales/:id                 PatchSaleBody
+ *   POST /api/sales/:id/ship | /cancel | /return | /realize
+ */
+import { and, eq } from "drizzle-orm";
+import type { PatchSaleBody, ReturnBody, SellBody, StockQuery } from "../../shared/contracts/stock.ts";
+import type { SaleStatus } from "../../shared/domain/costing.ts";
+import { TODO_LABEL, type TodoKind } from "../../shared/domain/stock.ts";
+import { mediaImages, stockSettings } from "../db/schema.ts";
+import type { AppDb } from "../db/client.ts";
+import { readBody, send } from "../http/respond.ts";
+import type { Route, RouteContext } from "../http/router.ts";
+import { currentActor } from "../identity.ts";
+import { readImageBytes } from "../services/mediaImages.ts";
+import { completePackage } from "../services/orders.ts";
+import { cancelSale, createSale, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
+import { fillOrderCosts, listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
+import { ensureStock } from "../services/stock/reconcile.ts";
+import { projectForRole } from "../services/stock/redact.ts";
+import { boardToday, loadStock, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
+import { isUuid } from "../services/trash.ts";
+
+type Body = Record<string, unknown>;
+const bodyOf = async (ctx: RouteContext) => ((await readBody(ctx.req)) || {}) as Body;
+const reply = (ctx: RouteContext, r: { ok: boolean; status?: number }) => send(ctx.res, r.ok ? 200 : (r.status ?? 400), projectForRole(r));
+
+function stockQuery(p: URLSearchParams): StockQuery {
+  const s = (k: string) => p.get(k) || undefined;
+  const todo = s("todo");
+  return {
+    q: s("q")?.slice(0, 200), status: s("status") as StockQuery["status"], todo: todo && Object.hasOwn(TODO_LABEL, todo) ? (todo as TodoKind) : undefined,
+    site: s("site"), brand: s("brand"), category: s("category"), channel: s("channel"), route: s("route") as StockQuery["route"],
+    uncosted: p.get("uncosted") === "1", hideOld: p.get("hideOld") === "1", sort: s("sort") as StockQuery["sort"], page: Number(p.get("page")) || 1, size: Number(p.get("size")) || 50,
+  };
+}
+
+/** 库存动作：对账 → 做 → 返回。 */
+const action = (pattern: string, run: (db: AppDb, body: Body) => Promise<{ ok: boolean; status?: number }>, helper?: true): Route => ({
+  method: "POST",
+  pattern,
+  helper,
+  handle: async (ctx) => {
+    const body = await bodyOf(ctx);
+    await ensureStock(ctx.db);
+    reply(ctx, await run(ctx.db, body));
+  },
+});
+
+/** 卖出动作：做完把这一笔最新的样子带回去。 */
+async function saleReply(ctx: RouteContext, r: SaleOk | SaleFail) {
+  if (!r.ok) return reply(ctx, r);
+  const data = await loadStock(ctx.db);
+  const row = data.sales.find((s) => s.id === r.id);
+  reply(ctx, { ok: true, sale: row ? saleViewOf(data, row) : null } as { ok: boolean });
+}
+const saleAction = (verb: string, run: (db: AppDb, id: string, body: Body) => Promise<SaleOk | SaleFail>, helper?: true): Route => ({
+  method: "POST",
+  pattern: new RegExp(`^/api/sales/([0-9a-f-]{36})/${verb}$`),
+  helper,
+  handle: async (ctx) => {
+    const body = await bodyOf(ctx);
+    await ensureStock(ctx.db);
+    await saleReply(ctx, await run(ctx.db, ctx.match[1]!, body));
+  },
+});
+
+const dayCount = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 365 ? (v as number) : null);
+
+export const stockRoutes: Route[] = [
+  { method: "GET", pattern: "/api/stock", helper: true, handle: async (ctx) => reply(ctx, queryStock(await loadStock(ctx.db), stockQuery(ctx.url.searchParams))) },
+  { method: "GET", pattern: "/api/board/today", helper: true, handle: async (ctx) => reply(ctx, await boardToday(ctx.db)) },
+  {
+    method: "GET",
+    pattern: /^\/api\/stock\/units\/([^/]+)$/,
+    helper: true,
+    handle: async (ctx) => {
+      const d = isUuid(ctx.match[1]) ? await stockUnitDetail(ctx.db, ctx.match[1]) : null;
+      reply(ctx, d ?? ({ ok: false, status: 404, message: "这件货不在库存里了" } as { ok: boolean; status: number }));
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/api\/stock\/thumb\/([^/]+)$/,
+    helper: true,
+    handle: async ({ res, db, match }) => {
+      const id = match[1]!;
+      const [hit] = isUuid(id) ? await db.select({ id: mediaImages.id }).from(mediaImages).where(and(eq(mediaImages.id, id), eq(mediaImages.kind, "product"))) : [];
+      const img = hit ? await readImageBytes(db, id, "thumb") : null;
+      if (!img) return send(res, 404, { ok: false, message: "图片不存在" });
+      res.statusCode = 200;
+      res.setHeader("Content-Type", img.mimeType);
+      res.setHeader("Content-Length", String(img.bytes.length));
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.end(img.bytes);
+    },
+  },
+  action("/api/stock/list", (db, b) => listUnits(db, b as never), true),
+  action("/api/stock/unlist", (db, b) => unlistUnits(db, b.unitIds), true),
+  action("/api/stock/check", (db, b) => markCheck(db, b.unitIds, b.state), true),
+  action("/api/stock/write-off", (db, b) => writeOffUnits(db, b.unitIds, b.reason, b.note)),
+  action("/api/stock/restore", (db, b) => restoreUnits(db, b.unitIds)),
+  action("/api/stock/order-cost", (db, b) => fillOrderCosts(db, b.items)),
+  action(
+    "/api/stock/receive",
+    async (db, b) => {
+      if (!isUuid(b.packageId)) return { ok: false, status: 400, message: "没有选包裹" };
+      const r = await completePackage(db, b.packageId, { actor: currentActor() });
+      return r.ok ? { ok: true } : { ...r, status: 409 };
+    },
+    true,
+  ),
+  {
+    method: "GET",
+    pattern: "/api/stock/settings",
+    handle: async ({ res, db }) => {
+      const [s] = await db.select().from(stockSettings);
+      send(res, 200, { ok: true, realizeDays: s?.realizeDays ?? 10, unsoldDays: s?.unsoldDays ?? 30 });
+    },
+  },
+  {
+    method: "PUT",
+    pattern: "/api/stock/settings",
+    role: "admin",
+    handle: async (ctx) => {
+      const b = await bodyOf(ctx);
+      const realizeDays = dayCount(b.realizeDays);
+      const unsoldDays = dayCount(b.unsoldDays);
+      if (!realizeDays || !unsoldDays) return send(ctx.res, 400, { ok: false, message: "天数要是 1 到 365 的整数" });
+      await ctx.db.update(stockSettings).set({ realizeDays, unsoldDays, updatedAt: new Date() }).where(eq(stockSettings.id, 1));
+      send(ctx.res, 200, { ok: true, realizeDays, unsoldDays });
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/api/sales",
+    helper: true,
+    handle: async (ctx) => {
+      const p = ctx.url.searchParams;
+      reply(ctx, querySales(await loadStock(ctx.db), { q: p.get("q") ?? undefined, status: (p.get("status") as SaleStatus) || undefined, channel: p.get("channel") || undefined, month: p.get("month") || undefined, page: Number(p.get("page")) || 1, size: Number(p.get("size")) || 50 }));
+    },
+  },
+  { method: "GET", pattern: "/api/sales/summary", handle: async (ctx) => reply(ctx, salesSummary(await loadStock(ctx.db), Number(ctx.url.searchParams.get("year")) || undefined)) },
+  {
+    method: "POST",
+    pattern: "/api/sales",
+    helper: true,
+    handle: async (ctx) => {
+      const body = await bodyOf(ctx);
+      await ensureStock(ctx.db);
+      await saleReply(ctx, await createSale(ctx.db, body as unknown as SellBody));
+    },
+  },
+  {
+    method: "PATCH",
+    pattern: /^\/api\/sales\/([0-9a-f-]{36})$/,
+    helper: true,
+    handle: async (ctx) => {
+      const body = await bodyOf(ctx);
+      if (!Number.isInteger(body.rowVersion)) return send(ctx.res, 400, { ok: false, message: "缺少版本号，刷新后再改。" });
+      await saleReply(ctx, await patchSale(ctx.db, ctx.match[1]!, body as unknown as PatchSaleBody));
+    },
+  },
+  saleAction("ship", (db, id, b) => shipSale(db, id, b), true),
+  saleAction("cancel", (db, id) => cancelSale(db, id), true),
+  saleAction("return", (db, id, b) => returnSale(db, id, b as ReturnBody), true),
+  saleAction("realize", (db, id) => realizeSale(db, id)),
+];
