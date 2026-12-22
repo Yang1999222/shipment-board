@@ -1,0 +1,91 @@
+/** v3 P5 小结的纯函数（R5.1）：北京零点、跨年的周、到点判断、规则版、模型数字核对。 */
+import { describe, expect, it } from "vitest";
+import type { SummaryFacts } from "../../shared/contracts/aiStock.ts";
+import { chineseNumber, currentSlot, dueSlots, isoWeek, moneyText, ruleText, ungroundedNumber } from "../../shared/domain/aiSummary.ts";
+
+const at = (bj: string) => Date.parse(`${bj}:00+08:00`);
+const on = { daily: true, weekly: true };
+
+const facts: SummaryFacts = {
+  v: 1, kind: "daily", period: "2026-12-22", day: "2026-12-22", from: "2026-12-21", to: "2026-12-21", todoTotal: 7,
+  todos: [{ kind: "stale", label: "物流停更", count: 2 }, { kind: "arriving", label: "今天明天到", count: 0 }, { kind: "check", label: "需验货", count: 0 }, { kind: "unlisted", label: "到手没上架", count: 5 }, { kind: "unsold", label: "压货", count: 0 }, { kind: "toship", label: "待发货", count: 0 }],
+  capital: { transit: "1200.00", warehouse: "0.00", inhand: "3456.78", total: "4656.78" }, uncosted: 3, capitalChange: { since: "2026-12-21", amount: "-320.50" },
+  profit: { from: "2026-12-21", to: "2026-12-21", expected: "88.00", realized: "-12.34", loss: "12.34", revenue: "300.00", sales: 2, pieces: 4, returned: 1, unknown: 0 },
+  month: { month: "2026-12", expected: "188.00", realized: "15234.00", unknown: 1 },
+  unsold: { count: 6, top: [{ unitId: "u1", title: "DEMO 65W 充电器", pieces: 1, days: 45, limit: 30, action: "cut", target: "99.00", belowBreakEven: false }] },
+  logistics: { stale: 2, flagged: 0, top: [{ packageId: "p1", orderId: "o1", title: "DEMO 杯子", days: 9 }] },
+  topBrands: [],
+};
+
+describe("哪一份、到没到点", () => {
+  it("按北京日期换天，不按 UTC", () => {
+    expect(currentSlot("daily", at("2026-12-22T23:59"))).toMatchObject({ period: "2026-12-22", from: "2026-12-21", to: "2026-12-21" });
+    expect(currentSlot("daily", at("2026-12-23T00:00"))).toMatchObject({ period: "2026-12-23", from: "2026-12-22" });
+  });
+  it("跨年的周算到周四所在的年", () => {
+    expect(isoWeek("2026-12-28")).toBe("2026-W53");
+    expect(isoWeek("2027-01-03")).toBe("2026-W53");
+    expect(isoWeek("2027-01-04")).toBe("2027-W01");
+    expect(isoWeek("2025-12-29")).toBe("2026-W01");
+    expect(currentSlot("weekly", at("2027-01-04T09:00"))).toMatchObject({ period: "2026-W53", from: "2026-12-28", to: "2027-01-03", day: "2027-01-04" });
+    expect(currentSlot("weekly", at("2027-01-03T23:00"))).toMatchObject({ period: "2026-W52", from: "2026-12-21", to: "2026-12-27" });
+  });
+  it("8 点前不出；周一 8 点前不出周报；其他日子可以补上周的；关掉的不出", () => {
+    const kinds = (bj: string, o = on) => dueSlots(at(bj), o).map((s) => `${s.kind}:${s.period}`);
+    expect(kinds("2026-12-21T07:59")).toEqual([]);
+    expect(kinds("2026-12-21T08:00")).toEqual(["weekly:2026-W51", "daily:2026-12-21"]);
+    expect(kinds("2026-12-23T07:00")).toEqual(["weekly:2026-W51"]);
+    expect(kinds("2026-12-23T09:00", { daily: true, weekly: false })).toEqual(["daily:2026-12-23"]);
+    expect(kinds("2026-12-23T09:00", { daily: false, weekly: false })).toEqual([]);
+  });
+});
+
+describe("规则版", () => {
+  it("只列有数的；金额、变化、没填成本都写出来；自己也过得了核对", () => {
+    const t = ruleText(facts);
+    expect(t).toContain("要处理 7 件：物流停更 2、到手没上架 5。");
+    expect(t).toContain("占用资金 ¥4,656.78");
+    expect(t).toContain("比 12 月 21 日少 ¥320.50");
+    expect(t).toContain("另有 3 件没填成本");
+    expect(t).toContain("已实现利润 −¥12.34");
+    expect(t).toContain("DEMO 65W 充电器（上架 45 天，建议降价到 ¥99.00）");
+    expect(ungroundedNumber(t.replace("已实现利润 −¥12.34", "亏了 ¥12.34"), facts, true)).toBeNull();
+    expect(ruleText({ ...facts, todoTotal: 0, unsold: { count: 0, top: [] }, logistics: { stale: 0, flagged: 0, top: [] } })).toContain("没有要处理的。");
+    expect(moneyText({ ...facts, capitalChange: null })).not.toContain("比 ");
+  });
+});
+
+describe("核对模型写的数字", () => {
+  const ok = (t: string, money = true) => expect(ungroundedNumber(t, facts, money), t).toBeNull();
+  const bad = (t: string, money = true) => expect(ungroundedNumber(t, facts, money), t).not.toBeNull();
+  it("事实里有的放过", () => {
+    ok("今天先处理 7 件，其中 5 件还没上架，2 个包裹停更。");
+    ok("占用资金 ¥4,656.78，比 12 月 21 日少了 ¥320.50。");
+    ok("占用资金约 4657 元。");
+    ok("本月已实现约 1.5 万元。");
+    ok("DEMO 65W 充电器上架 45 天了，建议降到 99 元。");
+    ok("昨天亏了 12.34 元。");
+    ok("还有七件要处理，两个包裹停更。");
+    ok("DEMO 杯子 9 天没更新，超过 48 小时了。");
+  });
+  it("编的、错位的、自己算的都不行", () => {
+    bad("今天要处理 8 件。");
+    bad("占用资金 ¥4,666.78。");
+    bad("压货 45 件。"); // 45 是天数
+    bad("DEMO 杯子 6 天没更新。"); // 6 是件数
+    bad("昨天赚了 12.34 元。"); // 账上是亏的
+    bad("利润率 12%。");
+    bad("占了三成资金。");
+    bad("还有八件要处理。");
+    bad("12 月 25 日再看。");
+    bad("本月已实现 1.6 万元。");
+  });
+  it("没给金额时，正文一提钱就不行", () => {
+    ok("先处理 5 件没上架的。", false);
+    bad("占用资金 ¥4,656.78。", false);
+    bad("大概几百元。", false);
+  });
+  it("中文数字", () => {
+    expect([chineseNumber("二十三"), chineseNumber("十"), chineseNumber("一千二百"), chineseNumber("两万"), chineseNumber("一百零五")]).toEqual([23, 10, 1200, 20_000, 105]);
+  });
+});

@@ -116,11 +116,13 @@ export function ungroundedNumber(text: string, f: SummaryFacts, money: boolean):
   const days = new Set<number>([...f.unsold.top.flatMap((u) => [u.days, u.limit]), ...f.logistics.top.map((x) => x.days)]);
   const amounts = new Set<number>();
   if (money) {
-    const all = [...Object.values(f.capital), f.capitalChange?.amount, f.profit.expected, f.profit.realized, f.profit.loss, f.profit.revenue, f.month.expected, f.month.realized, ...f.unsold.top.map((u) => u.target), ...f.topBrands.map((b) => b.profit)];
+    const all = [...Object.values(f.capital), f.capitalChange?.amount, f.profit.expected, f.profit.realized, f.profit.revenue, f.month.expected, f.month.realized, ...f.unsold.top.map((u) => u.target), ...f.topBrands.map((b) => b.profit)];
     for (const v of all) {
       const c = toCents(v);
       if (c != null) amounts.add(c);
     }
+    // 退货亏的钱存的是正数，写成赚的不行
+    amounts.add(-(toCents(f.profit.loss) ?? 0));
   }
   let t = text.normalize("NFKC").replace(/−/g, "-").replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
   // 商品名、品牌名里的数字不是账上的数

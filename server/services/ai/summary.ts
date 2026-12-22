@@ -191,7 +191,8 @@ export async function runDueSummaries(db: AppDb, now = Date.now(), stopped: () =
   for (const slot of dueSlots(now, readAiSettings().summary)) {
     if (stopped() || (await find(db, slot))) continue;
     if (!(await loadStock(db)).units.length) return out;
-    const v = await generateSummary(db, slot, { actor: "system", now, stopped });
+    // 首页显示写得最晚的那一份：同一次补两份时让每日的晚一点
+    const v = await generateSummary(db, slot, { actor: "system", now: slot.kind === "daily" ? now + 1 : now, stopped });
     if (v) out.push(v);
   }
   return out;

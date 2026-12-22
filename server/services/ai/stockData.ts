@@ -1,5 +1,5 @@
 /** 把库存总表那一份数据接到选品、压货、定价的规则上（shared/domain/stockInsights.ts）；数字和库存页、卖出页同一个来源。 */
-import { and, desc, eq, gte, inArray, or } from "drizzle-orm";
+import { desc, eq, gte, inArray, or } from "drizzle-orm";
 import type { MarketPriceView, PriceAdviceView, StockInsights } from "../../../shared/contracts/aiStock.ts";
 import { centsText, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { marketSource, type MarketSource } from "../../../shared/domain/marketSearch.ts";
@@ -83,4 +83,4 @@ export async function stockInsights(db: AppDb, stock: StockData, q: { dim: Profi
   };
 }
 
-export const marketById = async (db: AppDb, id: string) => (await db.select().from(marketPrices).where(and(eq(marketPrices.id, id))))[0] ?? null;
+export const marketById = async (db: AppDb, id: string) => (await db.select().from(marketPrices).where(eq(marketPrices.id, id)))[0] ?? null;
