@@ -101,3 +101,14 @@ export async function confirm(question, yes) {
     rl.close();
   }
 }
+
+/** 问一句，返回输入的内容（去空格）；不是在窗口里运行时返回空串。 */
+export async function ask(question) {
+  if (!process.stdin.isTTY) return "";
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
