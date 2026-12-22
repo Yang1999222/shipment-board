@@ -27421,6 +27421,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .tsync-form .gcal-field { width: 100%; }
 .tsync summary, .remote-guide summary { cursor: pointer; }
 .remote-guide { margin: 12px 0; }
+.settings-compact-body > .provider-badge { justify-self: start; }
 .remote-guide h4 { margin: 12px 0 4px; }
 .remote-checks { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
 .remote-checks li { display: grid; grid-template-columns: 18px 1fr; overflow-wrap: anywhere; }

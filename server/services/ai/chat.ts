@@ -359,14 +359,15 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       return c ? explainPrompt(c, privacy, nowMs) : json({ error: "读不到这票的资料" });
     }
     case "list_tasks": {
-      const list = await rows<{ title: string; due_at: string | Date | null; tracking_no: string | null }>(
+      const list = await rows<{ title: string; due_at: string | Date | null; tracking_no: string | null; total: number }>(
         db,
-        sql`SELECT t.title, t.due_at, p.tracking_no FROM tasks t
+        sql`SELECT t.title, t.due_at, p.tracking_no, (count(*) OVER ())::int AS total FROM tasks t
             LEFT JOIN packages p ON t.object_type = 'package' AND p.id = t.object_id
             WHERE t.status = 'open' ORDER BY t.due_at ASC NULLS LAST LIMIT 30`,
       );
       return json({
-        count: list.length,
+        total: list[0]?.total ?? 0,
+        shown: list.length,
         tasks: list.map((t) => ({ title: inlineUntrusted(redactText(t.title, privacy)), dueAt: t.due_at ? md(t.due_at) : null, trackingNo: t.tracking_no })),
       });
     }

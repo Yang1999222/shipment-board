@@ -188,6 +188,7 @@ describe("applyStorageLocation (startup)", () => {
     writeFileSync(join(a, "provider-settings.json"), JSON.stringify({ active: "mock" }));
     writeFileSync(join(a, "data-version.json"), JSON.stringify({ version: "1.2.0", history: [] }));
     writeFileSync(join(a, "secret.key"), `${"cd".repeat(32)}\n`);
+    writeFileSync(join(a, "task-sync.json"), JSON.stringify({ feishu: { mark: 7 } }));
 
     pointer({ dataDir: a });
     expect(saveStorageLocation({ dataDir: b })).toMatchObject({ ok: true, restartNeeded: true });
@@ -205,6 +206,8 @@ describe("applyStorageLocation (startup)", () => {
     expect(JSON.parse(readFileSync(join(b, "app-settings.json"), "utf8")).mail.user).toBe("me@qq.com");
     // v2.27.0 设置页授权码的加密钥匙跟着设置文件走
     expect(readFileSync(join(b, "secret.key"), "utf8").trim()).toBe("cd".repeat(32));
+    // 待办对接的同步序号跟着走，搬家后不会被当成恢复过旧备份
+    expect(JSON.parse(readFileSync(join(b, "task-sync.json"), "utf8")).feishu.mark).toBe(7);
     // The version record travels with the database (no needless 升级前 backup after a move).
     expect(JSON.parse(readFileSync(join(b, "data-version.json"), "utf8")).version).toBe("1.2.0");
     // Old files untouched, with a note.

@@ -8,7 +8,13 @@ import type { TaskProvider } from "../../../shared/contracts/taskSync.ts";
 import { appSettingsPath } from "../appSettings.ts";
 import { openField, seal, secretKeyPath } from "../secretBox.ts";
 
-type Common = { enabled: boolean; lastSyncAt: string | null; lastError: string | null };
+type Common = {
+  enabled: boolean;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  /** 第几次有变动的同步，和 task_externals.mark 对照；null = 这份设置还没同步过 */
+  mark: number | null;
+};
 
 export type TaskSyncFile = {
   feishu: Common & {
@@ -30,7 +36,7 @@ const keyPath = () => secretKeyPath(appSettingsPath());
 
 const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 const secret = (v: unknown) => text(openField(v, keyPath()).text, 8192);
-const common = (r: any): Common => ({ enabled: r?.enabled !== false, lastSyncAt: text(r?.lastSyncAt, 40), lastError: text(r?.lastError, 500) });
+const common = (r: any): Common => ({ enabled: r?.enabled !== false, lastSyncAt: text(r?.lastSyncAt, 40), lastError: text(r?.lastError, 500), mark: Number.isInteger(r?.mark) ? r.mark : null });
 
 export function readTaskSync(): TaskSyncFile {
   let raw: any = {};
