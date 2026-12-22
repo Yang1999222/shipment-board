@@ -2,6 +2,7 @@ import { boardFetch } from "./boardFetch.ts";
 import { FORWARDER_TABS, forwardingFor, stageOf, type ForwardingData } from "./forwardingApi.ts";
 import type { Shipment } from "../types.ts";
 import type { ShippingRate } from "../domain/shippingRate.ts";
+import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import { freeDeadline } from "../domain/consolidationPreview.ts";
 
 /** 转运仓库（v2.18.0）。和 server/services/warehouses.ts 对应。 */
@@ -85,11 +86,8 @@ export function renderInboundNote(w: Pick<Warehouse, "noteTemplate" | "recipient
 
 const norm = (s: string) => s.trim().toLowerCase();
 
-/** 包裹记的仓库文字（编码或名称）对应哪个仓库；对不上 null。编码优先。 */
 export function warehouseFor(text: string | null | undefined, list: Warehouse[] | undefined): Warehouse | null {
-  if (!text || !list?.length) return null;
-  const t = norm(text);
-  return list.find((w) => norm(w.code) === t) || list.find((w) => norm(w.name) === t) || null;
+  return matchWarehouse(text, list);
 }
 
 /** 在仓 = 还没从仓库发出：待入仓、已入仓。 */

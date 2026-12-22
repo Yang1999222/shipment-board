@@ -29,7 +29,7 @@ type Shot = {
 /** 切到别的页面再回来还在（按表单各存一份）；刷新浏览器清空。 */
 const store = new Map<string, Shot | null>();
 
-const PLATFORMS = ["Amazon.co.jp", "Amazon.com", "Buy&Ship", "MyUS", "iHerb", "其他平台"];
+const PLATFORMS = ["Amazon.co.jp", "Amazon.de", "Amazon.co.uk", "Amazon.com", "Buy&Ship", "MyUS", "iHerb", "其他平台"];
 
 function statusText(s: Shot): string {
   if (s.status === "failed") return s.error || "识别失败";

@@ -69,7 +69,7 @@ const SETTINGS_DIR: {
     title: "同步时间",
     blurb: (s) =>
       s.sync
-        ? `系统同步（邮件 + 查件 + 汇率 + 镜像）：${s.sync.label}${s.sync.nextAt ? ` · 下次 ${formatSyncClock(s.sync.nextAt)}` : ""}`
+        ? `系统同步（邮件 + 查件 + 汇率）：${s.sync.label}${s.sync.nextAt ? ` · 下次 ${formatSyncClock(s.sync.nextAt)}` : ""}`
         : "选择系统什么时候自动同步。",
     cta: () => "选择时间",
   },
@@ -103,7 +103,7 @@ const SETTINGS_DIR: {
     id: "backup",
     index: 6,
     title: "备份",
-    blurb: () => "支持导出 JSON 备份包，可一键备份或按计划恢复。",
+    blurb: () => "每天自动备份，可加密、可再放一份到网盘或 NAS；也能恢复到某一份。",
     cta: () => "立即备份",
   },
   {

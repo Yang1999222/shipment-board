@@ -8,6 +8,7 @@ import {
   auditLogs,
   consolidations,
   consolidationPackages,
+  costEntries,
   events,
   notionImportRows,
   notionMirrors,
@@ -70,6 +71,8 @@ export type LedgerBackupPayload = {
   reviewItems: (typeof reviewItems.$inferSelect)[];
   consolidations: (typeof consolidations.$inferSelect)[];
   consolidationPackages: (typeof consolidationPackages.$inferSelect)[];
+  /** v3 费用；旧备份没有 */
+  costEntries?: (typeof costEntries.$inferSelect)[];
   notionMirrors: (typeof notionMirrors.$inferSelect)[];
   notionImportRows: (typeof notionImportRows.$inferSelect)[];
   syncRuns: (typeof syncRuns.$inferSelect)[];
@@ -107,6 +110,7 @@ export async function exportLedgerBackup(
     reviewRows,
     consolidationRows,
     consolidationLinkRows,
+    costRows,
     mirrorRows,
     importRows,
     runRows,
@@ -135,6 +139,7 @@ export async function exportLedgerBackup(
     db.select().from(reviewItems),
     db.select().from(consolidations),
     db.select().from(consolidationPackages),
+    db.select().from(costEntries),
     db.select().from(notionMirrors),
     db.select().from(notionImportRows),
     db.select().from(syncRuns),
@@ -167,6 +172,7 @@ export async function exportLedgerBackup(
     reviewItems: reviewRows,
     consolidations: consolidationRows,
     consolidationPackages: consolidationLinkRows,
+    costEntries: costRows,
     notionMirrors: mirrorRows,
     notionImportRows: importRows,
     syncRuns: runRows,
@@ -251,6 +257,15 @@ export async function importLedgerBackup(
   }
   if (payload.consolidationPackages.length) {
     await db.insert(consolidationPackages).values(payload.consolidationPackages);
+  }
+  if (payload.costEntries?.length) {
+    await db.insert(costEntries).values(
+      payload.costEntries.map((row) => ({
+        ...row,
+        paidAt: asDate(row.paidAt) || new Date(),
+        createdAt: asDate(row.createdAt) || new Date(),
+      })),
+    );
   }
   if (payload.sourceRecords.length) {
     await db.insert(sourceRecords).values(

@@ -32,7 +32,7 @@ export function upgradeSnapshotFor(safetyDir, version) {
   } catch {
     return null;
   }
-  const re = new RegExp(`^pglite-upgrade-([0-9A-Za-z.]+)-to-${version.replace(/\./g, "\\.")}-\\d{4}-.*\\.tar\\.gz(\\.enc)?$`);
+  const re = new RegExp(`^pglite-upgrade-([0-9A-Za-z.-]+)-to-${version.replace(/\./g, "\\.")}-\\d{4}-.*\\.tar\\.gz(\\.enc)?$`);
   const hits = names
     .filter((n) => re.test(n))
     .map((n) => ({ name: n, file: join(safetyDir, n), at: statSync(join(safetyDir, n)).mtime }))

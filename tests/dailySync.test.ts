@@ -13,7 +13,7 @@ describe("runDailySync (client)", () => {
       json: async () => ({
         ok: true,
         runStatus: "ok",
-        steps: { mail: "skipped", track: "ok", notion: "skipped" },
+        steps: { mail: "skipped", track: "ok" },
         summary: "邮件未配置，跳过 · 查件 轮询2/新事件0 · 镜像未配置",
       }),
     });

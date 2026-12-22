@@ -8,7 +8,7 @@ import { PaginationBar } from "../components/PaginationBar.tsx";
 import { PlatformFilter } from "../components/PlatformFilter.tsx";
 import { TagFilter } from "../components/TagFilter.tsx";
 import { CategoryFilter } from "../components/CategoryFilter.tsx";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CATEGORIES_KEY, applyCategory, categoryTree } from "../lib/categoriesApi.ts";
 import { LedgerTable } from "../components/LedgerTable.tsx";
 import { copyText } from "../lib/aboutApi.ts";
@@ -27,6 +27,7 @@ import type { OrderActions } from "../app/useOrderActions.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import { runDailySync } from "../lib/dailySync.ts";
 import type { Shipment } from "../types.ts";
+import { FORWARDING_KEY, fetchForwarding } from "../lib/forwardingApi.ts";
 
 /** 清单: Stitch filter card + bordered ledger table (server-backed). */
 /** v2.29.0「只在备注 / 物流信息里提到」最多列几票 */
@@ -116,6 +117,13 @@ export function LedgerPage({
 
   // v2.47.0 所选运单一起归到某个二级分类（或设成未分类）
   const qc = useQueryClient();
+  // v3 每票标直邮 / 转运
+  const forwarding = useQuery({
+    queryKey: FORWARDING_KEY,
+    queryFn: fetchForwarding,
+    enabled: view.mentions.concat(pageShipments).some((s) => Boolean(s.serverPackageId)),
+    staleTime: 30_000,
+  }).data;
   const [classifying, setClassifying] = useState(false);
   async function classifySelected(value: string) {
     const orderIds = [...new Set(selectedShipments.map((s) => s.serverOrderId).filter((x): x is string => Boolean(x)))];
@@ -356,6 +364,7 @@ export function LedgerPage({
             onToggleRow={toggleRow}
             onToggleAll={toggleAll}
             onCopy={(text, what) => void copyAndTell(text, what)}
+            forwarding={forwarding}
           />
           {pager("运单清单")}
         </>
@@ -376,6 +385,7 @@ export function LedgerPage({
             onUndoComplete={actions.undoCompleteShipment}
             busyKeys={actions.busyKeys}
             onCopy={(text, what) => void copyAndTell(text, what)}
+            forwarding={forwarding}
           />
           {view.mentions.length > MENTIONS_SHOWN ? (
             <p className="field-hint">只显示前 {MENTIONS_SHOWN} 票，搜索词再长一点可以缩小范围。</p>

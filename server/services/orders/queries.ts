@@ -307,11 +307,13 @@ export async function healthCheck(db: AppDb) {
 /** Candidates for decideMatch: order merge keys + linked package tracking keys. */
 export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> {
   const orderRows = await db
-    .select({ id: orders.id, mergeKey: orders.mergeKey })
+    .select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform })
     .from(orders);
   const candidates: MatchCandidate[] = orderRows.map((o) => ({
     id: o.id,
     mergeKey: o.mergeKey,
+    orderNo: o.orderNo,
+    platform: o.platform,
   }));
 
   const linked = await db

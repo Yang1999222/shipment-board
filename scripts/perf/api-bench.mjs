@@ -8,7 +8,7 @@ const ENDPOINTS = [
   "/api/orders",
   "/api/tasks?status=open",
   "/api/review-items?status=open",
-  "/api/sync/notion",
+  "/api/sync/status",
   "/api/mail/status",
   "/api/ops/health",
 ];

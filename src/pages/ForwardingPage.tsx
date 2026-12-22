@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { AddPackageDrawer } from "../components/AddPackageDrawer.tsx";
+import { BoxList } from "../components/BoxList.tsx";
 import { ConsolidationPreviewPanel } from "../components/ConsolidationPreviewPanel.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { DeleteShipmentsDialog, TrashIcon } from "../components/DeleteShipmentsDialog.tsx";
@@ -402,11 +403,11 @@ export function ForwardingPage({
 
   if (previewing) {
     return (
-      <section className="fwd-page" aria-label="我的转运 · 合箱预览">
+      <section className="fwd-page" aria-label="我的转运 · 合箱">
         <header className="fwd-head">
           <div>
-            <h1>我的转运 · 合箱预览</h1>
-            <p>核对勾选的包裹能不能合成一箱</p>
+            <h1>我的转运 · 合箱</h1>
+            <p>核对勾选的包裹，填上转运商给的下一段单号</p>
           </div>
         </header>
         <ConsolidationPreviewPanel
@@ -423,6 +424,11 @@ export function ForwardingPage({
                 }
               : undefined
           }
+          onBoxed={async () => {
+            await onPolled?.();
+            clearPicked();
+            setPreviewing(false);
+          }}
           notify={actions?.notify}
         />
       </section>
@@ -471,6 +477,8 @@ export function ForwardingPage({
       {msg ? <p className="form-msg" role="status">{msg}</p> : null}
       {!apiOnline ? <p className="form-msg form-msg-error">服务端未连接：我的转运只显示服务端里的包裹。</p> : null}
       {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
+
+      <BoxList apiOnline={apiOnline} shipments={shipments} warehouses={whs.data} onChanged={() => onPolled?.()} notify={actions?.notify} />
 
       <div className="fwd-tabs" role="tablist" aria-label="转运商">
         {[{ id: "all" as const, name: "全部" }, ...FORWARDER_TABS].map((t) => (
@@ -682,10 +690,10 @@ export function ForwardingPage({
               className="btn-primary btn-sm"
               disabled={!apiOnline || !gate.ok}
               aria-describedby="fwd-gate"
-              title="同一转运商、同一仓库、已入仓的包裹，核对重量合计和免费期（不实际下单）"
+              title="同一转运商、同一仓库、已入仓的包裹合成一箱"
               onClick={() => setPreviewing(true)}
             >
-              ▣ 合箱预览
+              ▣ 合箱
             </button>
             <button type="button" className="btn-ghost btn-sm" onClick={() => void copyPickedNos()}>
               复制单号
@@ -896,7 +904,7 @@ function FwdRow({
           ) : (
             <span className="field-hint">没有单号</span>
           )}
-          {f.domesticTrackingNo ? (
+          {f.domesticTrackingNo === s.trackingNo && s.trackingNo ? null : f.domesticTrackingNo ? (
             <span className="fwd-no">
               <code>{f.domesticTrackingNo}</code>
               <CopyButton text={f.domesticTrackingNo} />

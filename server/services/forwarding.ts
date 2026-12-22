@@ -98,7 +98,7 @@ export async function listPackageForwarding(db: AppDb): Promise<Map<string, Pack
           ) ot ON ot.package_id = p.id
           LEFT JOIN (
             SELECT l.package_id, string_agg(l.carrier, E'\n') AS carriers,
-              json_agg(json_build_object('seq', l.seq, 'carrier', l.carrier, 'tracking_no', l.tracking_no, 'destination', l.destination) ORDER BY l.seq) AS legs,
+              json_agg(json_build_object('seq', l.seq, 'carrier', l.carrier, 'tracking_no', l.tracking_no, 'destination', l.destination, 'box', l.consolidation_id IS NOT NULL) ORDER BY l.seq) AS legs,
               count(*) AS n,
               bool_or(l.seq >= 2 AND coalesce(l.tracking_no, '') <> '') AS dom
             FROM package_legs l
@@ -118,7 +118,8 @@ export async function listPackageForwarding(db: AppDb): Promise<Map<string, Pack
     const id = String(r.id);
     const legList = ((typeof r.legs === "string" ? JSON.parse(r.legs) : r.legs) || []) as Row[];
     const first = legList[0];
-    const domestic = legList.find((l) => Number(l.seq) >= 2 && l.tracking_no);
+    // 合箱发出的那段是跨境运输，不是国内派送
+    const domestic = legList.find((l) => Number(l.seq) >= 2 && l.tracking_no && !l.box);
     let forwarder: ForwarderId | null = null;
     let how: PackageForwarding["how"] = "text";
     let warehouse: string | null = null;

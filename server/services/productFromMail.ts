@@ -46,6 +46,8 @@ export async function resolveFullProductFromMail(
   for (const src of sources) {
     const extracted = extractMail({
       subject: src.subject,
+      from: src.sender,
+      linkHosts: src.linkHosts,
       bodyText: src.rawText,
     });
     best =

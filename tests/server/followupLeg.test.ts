@@ -6,7 +6,8 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, packages } from "../../server/db/schema.ts";
 import { correctPackageStage, createOrder } from "../../server/services/orders.ts";
-import { addFollowupLeg, listPackageLegs, normalizeTrackingNo, removeLastPackageLeg } from "../../server/services/packageLegs.ts";
+import { normalizeTrackingNo } from "../../shared/domain/tracking.ts";
+import { addFollowupLeg, listPackageLegs, removeLastPackageLeg } from "../../server/services/packageLegs.ts";
 import { call } from "./googleFake.ts";
 
 describe("手动加入后续转运单", () => {
@@ -65,6 +66,14 @@ describe("手动加入后续转运单", () => {
     const after = await listPackageLegs(db, id);
     expect(after[0]!.closedAt).not.toBeNull();
     expect((await pkg(id)).stage).toBe("at_warehouse");
+  });
+
+  it("不填承运商：按单号认；认不出就清空，不拿上一段的承运商去查新单号", async () => {
+    const id = await mk("DEMO-JP-0009");
+    await addFollowupLeg(db, id, { trackingNo: "SF1234567890123" });
+    expect(await pkg(id)).toMatchObject({ trackingNo: "SF1234567890123", carrier: "顺丰" });
+    await addFollowupLeg(db, id, { trackingNo: "DEMO-UNKNOWN-1" });
+    expect(await pkg(id)).toMatchObject({ trackingNo: "DEMO-UNKNOWN-1", carrier: null, carrierTrackingKey: null });
   });
 
   it("校验：空、非法字符、太长、重复（含第一段）；只能删最后一段、第一段不能删", async () => {

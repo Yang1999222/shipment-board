@@ -3,8 +3,7 @@ import { currentActor } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 // Plain ESM provider adapters / helpers (no TypeScript declarations).
 import { publicProviderStatus, queryWithActiveProvider } from "../../scripts/providers/index.mjs";
-// @ts-expect-error local .mjs without declarations
-import { carrierOfficialUrl, guessCarrier, seventeenTrackUrl } from "../../scripts/track-helpers.mjs";
+import { carrierOfficialUrl, guessCarrier, seventeenTrackUrl } from "../../shared/domain/tracking.ts";
 import { readBody, send } from "../http/respond.ts";
 import { remoteKey, tokensMatch } from "../auth.ts";
 import { checkRateLimit, peekRateLimit, recordRateLimitHit } from "../rateLimit.ts";

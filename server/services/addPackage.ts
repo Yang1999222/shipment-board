@@ -9,7 +9,7 @@
  * - v2.28.0 复用商品信息：reuseImageId = 复制那张商品图给新商品行；savePreset = 存为常用商品。
  */
 import { and, eq } from "drizzle-orm";
-import { guessCarrier, normalizeTrackingNo } from "../../src/lib/tracking.ts";
+import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orderPackages, orders, packageLegs, packages } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";

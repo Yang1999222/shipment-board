@@ -43,7 +43,8 @@ async function call(db: AppDb, method: string, path: string, body?: unknown) {
 }
 
 const bump = (v: string, i: number) => {
-  const p = v.split(".").map(Number);
+  // 开发中的版本号带预发布后缀（3.0.0-alpha.N），正式版标签不带
+  const p = v.split("-")[0]!.split(".").map(Number);
   p[i]! += 1;
   for (let k = i + 1; k < 3; k++) p[k] = 0;
   return p.join(".");

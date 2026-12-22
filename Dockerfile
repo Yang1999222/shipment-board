@@ -26,9 +26,10 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
-# The server imports shared domain code from src/ and track providers from scripts/.
+# The server imports shared domain code from src/ and shared/, and track providers from scripts/.
 COPY server ./server
 COPY src ./src
+COPY shared ./shared
 COPY scripts ./scripts
 COPY --from=build /app/dist ./dist
 RUN mkdir -p /app/data /app/backups && chown -R node:node /app/data /app/backups

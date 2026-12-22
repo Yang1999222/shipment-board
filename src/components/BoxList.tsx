@@ -1,0 +1,301 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import type { BoxView } from "../../shared/domain/boxes.ts";
+import { addCost, BOXES_KEY, fetchBoxes, numberBox, removeCost, undoBox } from "../lib/boxesApi.ts";
+import { costText } from "../lib/costText.ts";
+import { FORWARDER_TABS } from "../lib/forwardingApi.ts";
+import { checkTrackingNo, FOLLOWUP_CARRIERS } from "../lib/legsApi.ts";
+import { packageStageLabel } from "../lib/syncHealth.ts";
+import { warehouseFor, type Warehouse } from "../lib/warehousesApi.ts";
+import type { Shipment } from "../types.ts";
+import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { CopyButton } from "./CopyButton.tsx";
+import { CostForm } from "./CostForm.tsx";
+
+/** 都签收了的箱子默认收起。 */
+const isDone = (b: BoxView) => b.packages.every((p) => p.stage === "delivered" || p.stage === "cancelled");
+
+/**
+ * v3 合好的箱子：待填单号的在前。填单号 / 改单号 / 记转运费 / 拆开都在这里。
+ * 我的转运列全部，转运仓库只列选中的那个仓。没有箱子时什么也不显示。
+ */
+export function BoxList({
+  apiOnline,
+  shipments,
+  warehouses,
+  warehouse,
+  onChanged,
+  notify,
+}: {
+  apiOnline: boolean;
+  /** 商品名跟看板别处用同一个标题 */
+  shipments: Shipment[];
+  warehouses: Warehouse[] | undefined;
+  /** 只看这个仓库的 */
+  warehouse?: Warehouse;
+  /** 单号变了：重读订单和转运信息 */
+  onChanged: () => Promise<unknown> | void;
+  notify?: (text: string, tone?: "ok" | "error") => void;
+}) {
+  const q = useQuery({ queryKey: BOXES_KEY, queryFn: fetchBoxes, enabled: apiOnline, staleTime: 30_000 });
+  const [showDone, setShowDone] = useState(false);
+  const titles = useMemo(() => new Map(shipments.map((s) => [s.serverPackageId, s.item || s.name])), [shipments]);
+  const all = (q.data || []).filter((b) => !warehouse || warehouseFor(b.warehouse, warehouses)?.id === warehouse.id);
+  const done = all.filter(isDone);
+  const shown = showDone ? all : all.filter((b) => !isDone(b));
+  if (q.error) return <p className="form-msg form-msg-error">读不到箱子：{(q.error as Error).message}</p>;
+  if (!all.length) return null;
+  return (
+    <section className="box-list" aria-label="合好的箱子">
+      <header className="box-list-head">
+        <h2>
+          合好的箱子 <span>{all.length - done.length} 箱在途</span>
+        </h2>
+        {done.length ? (
+          <button type="button" className="fwd-link" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
+            {showDone ? "收起已签收的" : `已签收 ${done.length} 箱`}
+          </button>
+        ) : null}
+      </header>
+      {shown.map((b) => (
+        <BoxCard key={b.id} b={b} titles={titles} warehouses={warehouses} onChanged={onChanged} notify={notify} />
+      ))}
+    </section>
+  );
+}
+
+function BoxCard({
+  b,
+  titles,
+  warehouses,
+  onChanged,
+  notify,
+}: {
+  b: BoxView;
+  titles: ReadonlyMap<string | undefined, string>;
+  warehouses: Warehouse[] | undefined;
+  onChanged: () => Promise<unknown> | void;
+  notify?: (text: string, tone?: "ok" | "error") => void;
+}) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState<"number" | "cost" | "undo" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const w = warehouseFor(b.warehouse, warehouses);
+  const forwarder = FORWARDER_TABS.find((t) => t.id === b.forwarder)?.name;
+  const packed = b.status === "packed";
+  const delivered = b.packages.filter((p) => p.stage === "delivered").length;
+
+  async function refresh(numberChanged: boolean) {
+    await qc.invalidateQueries({ queryKey: BOXES_KEY });
+    if (numberChanged) await onChanged();
+  }
+
+  async function runUndo() {
+    setBusy(true);
+    try {
+      const r = await undoBox(b.id);
+      notify?.(`已拆开，${r.packages} 票退回合箱前`);
+      await refresh(true);
+    } catch (e) {
+      notify?.((e as Error).message, "error");
+      setOpen(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function dropCost(id: string) {
+    try {
+      await removeCost(id);
+      await refresh(false);
+      notify?.("已删除这笔费用");
+    } catch (e) {
+      notify?.((e as Error).message, "error");
+    }
+  }
+
+  return (
+    <article className="box-card" data-packed={packed || undefined}>
+      <div className="box-top">
+        <strong>{[forwarder, w?.name || b.warehouse].filter(Boolean).join(" · ") || "没记仓库"}</strong>
+        <span className="box-state" data-tone={packed ? "warn" : "ok"}>
+          {packed ? "待填单号" : delivered ? `已签收 ${delivered} / ${b.packages.length} 票` : packageStageLabel(b.packages[0]!.stage)}
+        </span>
+        <span className="box-date">{new Date(Date.parse(b.createdAt) + 8 * 3_600_000).toISOString().slice(5, 10)} 合箱</span>
+      </div>
+      {b.trackingNo ? (
+        <p className="box-no">
+          <code>{b.trackingNo}</code> <CopyButton text={b.trackingNo} />
+          {b.carrier ? <span>{b.carrier}</span> : null}
+        </p>
+      ) : null}
+      <details className="box-pkgs">
+        <summary>
+          {b.packages.length} 票：{b.packages.map((p) => titles.get(p.id) || p.name).join("、")}
+        </summary>
+        <ul>
+          {b.packages.map((p) => (
+            <li key={p.id}>
+              <span>{titles.get(p.id) || p.name}</span>
+              <code>{p.inboundNo || "没有入仓单号"}</code>
+              <span>{packageStageLabel(p.stage)}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+      {b.note ? <p className="box-note">备注：{b.note}</p> : null}
+      {b.costs.map((c) => (
+        <p key={c.id} className="cost-row">
+          <span>
+            转运费 <b>{costText(c)}</b>
+          </span>
+          <small>{[c.paidDay, c.note].filter(Boolean).join(" · ")}</small>
+          <button type="button" className="fwd-link" onClick={() => void dropCost(c.id)}>
+            删除
+          </button>
+        </p>
+      ))}
+
+      {open === "number" ? (
+        <NumberForm
+          b={b}
+          onCancel={() => setOpen(null)}
+          onDone={async (no) => {
+            setOpen(null);
+            notify?.(`${b.packages.length} 票都换成 ${no}，开始按它查件`);
+            await refresh(true);
+          }}
+        />
+      ) : open === "cost" ? (
+        <CostForm
+          kinds={["forwarding_fee"]}
+          currency={w?.rate?.currency || "CNY"}
+          onCancel={() => setOpen(null)}
+          onSubmit={async (body) => {
+            await addCost("consolidations", b.id, body);
+            setOpen(null);
+            await refresh(false);
+          }}
+        />
+      ) : (
+        <div className="box-actions">
+          <button type="button" className={packed ? "btn-primary btn-sm" : "btn-ghost btn-sm"} onClick={() => setOpen("number")}>
+            {packed ? "填单号" : "改单号"}
+          </button>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen("cost")}>
+            记转运费
+          </button>
+          {delivered ? null : (
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen("undo")}>
+              拆开
+            </button>
+          )}
+        </div>
+      )}
+      {open === "undo" ? (
+        <ConfirmDialog
+          title="拆开这一箱？"
+          confirmLabel={busy ? "正在拆…" : "拆开"}
+          onCancel={() => setOpen(null)}
+          onConfirm={() => {
+            if (!busy) void runUndo();
+          }}
+        >
+          <p>
+            {b.packages.length} 票退回合箱前的单号和状态。
+            {b.costs.length ? `这一箱记的 ${b.costs.length} 笔转运费会一起删掉。` : ""}
+          </p>
+        </ConfirmDialog>
+      ) : null}
+    </article>
+  );
+}
+
+function NumberForm({ b, onDone, onCancel }: { b: BoxView; onDone: (no: string) => Promise<void>; onCancel: () => void }) {
+  const [no, setNo] = useState(b.trackingNo || "");
+  const [carrier, setCarrier] = useState(b.carrier || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit() {
+    const c = checkTrackingNo(no);
+    if (c.error) {
+      setError(c.error);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      // 换了单号、承运商没动：旧承运商多半不对，交给服务端按新单号认
+      const kept = c.value !== b.trackingNo && carrier.trim() === (b.carrier || "") ? "" : carrier.trim();
+      await numberBox(b.id, { trackingNo: c.value, carrier: kept });
+      await onDone(c.value);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="cost-form"
+      aria-label="箱子的下一段单号"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <BoxNumberFields id={b.id} no={no} carrier={carrier} busy={busy} onNo={setNo} onCarrier={setCarrier} autoFocus />
+      {error ? (
+        <p className="form-msg form-msg-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="cost-form-actions">
+        <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={onCancel}>
+          取消
+        </button>
+        <button type="submit" className="btn-primary btn-sm" disabled={busy || !no.trim()}>
+          {busy ? "保存中…" : "保存"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** 单号 + 承运商两个输入框：合箱时和之后补填用同一份。 */
+export function BoxNumberFields({
+  id,
+  no,
+  carrier,
+  busy,
+  onNo,
+  onCarrier,
+  autoFocus,
+}: {
+  id: string;
+  no: string;
+  carrier: string;
+  busy: boolean;
+  onNo: (v: string) => void;
+  onCarrier: (v: string) => void;
+  autoFocus?: boolean;
+}) {
+  return (
+    <>
+      <label>
+        <span>下一段单号</span>
+        <input className="mono-track" autoFocus={autoFocus} value={no} maxLength={80} disabled={busy} placeholder="转运商给的单号" onChange={(e) => onNo(e.target.value)} />
+      </label>
+      <label>
+        <span>承运商</span>
+        <input list={`box-carriers-${id}`} value={carrier} maxLength={60} disabled={busy} placeholder="可不填，按单号识别" onChange={(e) => onCarrier(e.target.value)} />
+        <datalist id={`box-carriers-${id}`}>
+          {FOLLOWUP_CARRIERS.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+      </label>
+    </>
+  );
+}

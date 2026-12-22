@@ -1,6 +1,7 @@
 import { buildMergeKey } from "../domain/mergeKey.ts";
 import { guessCarrier, normalizeTrackingNo } from "./tracking.ts";
 import { findUspsImpb } from "../domain/uspsImpb.ts";
+import { detectAmazonSite, isAmazonOrderNo } from "../../shared/domain/amazonSite.ts";
 
 export type PasteFieldStatus = "ok" | "pending_confirm" | "empty";
 
@@ -33,13 +34,16 @@ export type PasteParseResult = {
 };
 
 const PLATFORM_PATTERNS: { name: string; re: RegExp }[] = [
-  { name: "Amazon.co.jp", re: /Amazon\.co\.jp|亚马逊日本|アマゾン/i },
-  { name: "Amazon.com", re: /Amazon\.com|亚马逊美国/i },
+  { name: "Amazon.co.jp", re: /Amazon\.co\.jp|亚马逊日本|日亚|アマゾン/i },
+  { name: "Amazon.co.uk", re: /Amazon\.co\.uk|亚马逊英国|英亚/i },
+  { name: "Amazon.de", re: /Amazon\.de(?![a-z])|亚马逊德国|德亚/i },
+  { name: "Amazon.com", re: /Amazon\.com(?!\.[a-z])|亚马逊美国|美亚/i },
   { name: "Buy&Ship", re: /Buy\s*&\s*Ship|BuyandShip/i },
   { name: "MyUS", re: /MyUS|Access USA/i },
   { name: "唯品会", re: /唯品会|VIP\.COM/i },
   { name: "iHerb", re: /iHerb/i },
-  { name: "Target", re: /Target/i },
+  // HTML 的 target="_blank"、链接里的 target_id= 都不是店名
+  { name: "Target", re: /(?<![\w=&?.\/-])Target(?![\w=-])|(?<![\w-])target\.com(?![\w.])/ },
   { name: "Google Store", re: /Google Store|Google ストア/i },
   { name: "Apple Store", re: /Apple Store|Apple Gift Card/i },
   { name: "Hume Health", re: /Hume Health|Hume Band/i },
@@ -50,8 +54,7 @@ const ORDER_NO_PATTERNS: RegExp[] = [
   /Order\s*#?\s*([0-9]{3}-[0-9]{7}-[0-9]{7})/i,
   /订单号[:：\s]*([0-9]{10,20})/i,
   /订单\s*#?\s*([0-9A-Z.#-]{6,32})/i,
-  /\b(1[0-9]{2}-[0-9]{7}-[0-9]{7})\b/,
-  /\b(250-[0-9]{7}-[0-9]{7})\b/,
+  /\b([0-9]{3}-[0-9]{7}-[0-9]{7})\b/,
   /\b(GS\.[0-9]{4}-[0-9]{4}-[0-9]{4})\b/i,
   /\b(SH-[0-9]{5,})\b/i,
   /\b(SHHUME#[0-9]+)\b/i,
@@ -211,7 +214,10 @@ function buildCandidate(
   trackingNo?: string,
   index = 0,
 ): PasteCandidate {
-  const platform = detectPlatform(block);
+  // 亚马逊格式的订单号：文字里没写站点时按四站规则判断，判断不了留空。
+  const platform =
+    detectPlatform(block) ??
+    (isAmazonOrderNo(orderNo) ? detectAmazonSite({ text: block, orderNo })?.platform : undefined);
   const currency = detectCurrency(block);
   const { amount, pending: amountPending } = detectAmount(block);
   const ordered = detectOrderedAt(block);

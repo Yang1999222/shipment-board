@@ -8,9 +8,9 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { replaceOrderAllocations } from "../../server/services/allocations.ts";
 import {
-  createConsolidation,
   createSplit,
 } from "../../server/services/consolidations.ts";
+import { createConsolidation } from "./helpers/legacyConsolidation.ts";
 import {
   completePackage,
   correctPackageStage,

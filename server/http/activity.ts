@@ -4,7 +4,7 @@
  * 页面开着时自己定时拉的几个接口（同步状态 2 分钟一次、Google 状态 1 分钟一次）
  * 和健康检查不算，不然只要页面开着就永远「有人在用」。
  */
-const BACKGROUND_GETS = new Set(["/api/health", "/api/sync/notion", "/api/google/status"]);
+const BACKGROUND_GETS = new Set(["/api/health", "/api/sync/status", "/api/sync/notion", "/api/google/status"]);
 
 let lastUserRequest = 0;
 

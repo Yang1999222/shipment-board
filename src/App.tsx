@@ -157,8 +157,7 @@ export default function App() {
 
   /**
    * The server ledger is the only source (方案 13). Old browser drafts are a
-   * read-only archive that 「试导入对照」 imports; the Notion snapshot is
-   * imported on the server, never merged here.
+   * read-only archive that LocalDraftsBar (录入与运维) imports once.
    */
   const tagList = useTags(apiOnline);
   const categoryList = useCategories(apiOnline);
@@ -361,6 +360,10 @@ export default function App() {
               apiOnline={apiOnline}
               onSynced={data.refreshAll}
               compact
+              onOpenMailSettings={() => {
+                presetSettingsSection("intake");
+                nav.selectBoardView("settings");
+              }}
             />
           ) : null}
         </header>
@@ -606,6 +609,8 @@ export default function App() {
               apiOnline={apiOnline}
               onOpenShipment={(pageId) => openShipment(pageId, "warehouses")}
               onOpenForwarding={() => nav.selectBoardView("forwarding")}
+              onChanged={data.refreshAll}
+              notify={actions.notify}
             />
           ) : null}
 

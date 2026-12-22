@@ -3,9 +3,9 @@ import type { PGlite } from "@electric-sql/pglite";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import {
-  createConsolidation,
   createSplit,
 } from "../../server/services/consolidations.ts";
+import { createConsolidation } from "./helpers/legacyConsolidation.ts";
 import {
   createOrder,
   getOrder,

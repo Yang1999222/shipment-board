@@ -1,6 +1,6 @@
 /**
- * v2.35.0 我的转运 · 合箱预览（Stitch）：只是在本地核对能不能合箱、重量合计、
- * 最早的免费存放截止日，不下单、不调用转运商接口。
+ * 合箱前的核对（v2.35.0，Stitch）：能不能合箱、重量合计、最早的免费存放截止日。
+ * v3 起核对完可以直接合箱（server/services/consolidations.ts）；不替用户向转运商下单。
  *
  * 能合箱 = 同一家转运商、同一个仓库、都已入仓，并且至少 2 票。
  * 免费期截止 = 入仓日 + 仓库的免费存放天数（「转运仓库」里设的）。日期按上海时间。
@@ -155,11 +155,6 @@ export function consolidateGate(
   return { ok: true, reason: `可合箱：${fwd[0]} · ${names[0]} · ${parcels.length} 票` };
 }
 
-/** 「#SIM-CON-20261214-2」: the n-th simulated sheet of the day. */
-export function simSheetId(nowMs: number, n: number): string {
-  return `SIM-CON-${shDay(nowMs).replace(/-/g, "")}${n > 1 ? `-${n}` : ""}`;
-}
-
 /** 「12-25」. */
 export function shortDay(day: string): string {
   return day.slice(5);
@@ -167,12 +162,11 @@ export function shortDay(day: string): string {
 
 /** Plain text to paste into a forwarder's site or a chat. */
 export function previewText(
-  sheet: string,
   rows: { name: string; trackingNo: string | null; weightKg: number | null; deadline: ParcelDeadline }[],
   p: ConsolidationPreview,
 ): string {
   const lines = [
-    `模拟合箱预览单 #${sheet}（未实际下单）`,
+    "合箱清单",
     p.head ? `${p.head.forwarderName} · ${p.head.warehouseName}${p.head.warehouseCode ? `（${p.head.warehouseCode}）` : ""}` : "",
     `${p.count} 票 · 重量合计 ${p.weightKg.toFixed(2)} kg${p.weightMissing ? `（${p.weightMissing} 票没填重量）` : ""}${p.earliest ? ` · 最早免费期截止 ${shortDay(p.earliest.day)}` : ""}`,
     ...rows.map(

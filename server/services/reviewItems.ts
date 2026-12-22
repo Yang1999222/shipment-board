@@ -91,6 +91,7 @@ export type ReviewReason =
   | "ambiguous_tracking"
   | "missing_keys"
   | "extract_fail"
+  | "unknown_site"
   | "manual";
 
 export type CreateReviewInput = {
@@ -116,6 +117,8 @@ export type ResolveInput = {
   resolvedBy?: string;
   /** Optimistic concurrency (T11); omit to skip check. */
   expectedVersion?: number;
+  /** 用户在待核实里选的购物平台（亚马逊站点判断不了时必填） */
+  platform?: string;
 };
 
 async function withSourceMail<T extends { sourceRecordId: string | null }>(
@@ -455,7 +458,15 @@ export async function resolveReviewItem(
     }
   } else if (input.action === "confirm_create" || input.action === "split") {
     const norm = normalizeReviewProposed(proposed);
-    const platform = norm.platform;
+    const extract = asProposedRecord(asProposedRecord(proposed).extract);
+    const picked = input.platform?.trim();
+    if (!picked && extract.merchant === "amazon_unknown") {
+      return {
+        ok: false as const,
+        message: "请先选是哪个亚马逊站",
+      };
+    }
+    const platform = picked || norm.platform;
     if (!platform) {
       return {
         ok: false as const,
@@ -477,6 +488,7 @@ export async function resolveReviewItem(
         ? `review|${input.action}|${id.slice(0, 8)}`
         : `trk|${input.action}|${id.slice(0, 8)}`);
     const created = await createOrder(db, {
+      siteSource: picked ? "manual" : (asProposedRecord(proposed).siteSource as string | undefined),
       platform,
       accountKey,
       orderNo,

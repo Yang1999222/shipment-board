@@ -1,12 +1,12 @@
 /**
- * Daily sync (方案 14 · D3): mail → track poll → due Notion mirror jobs, run by
- * the server on a schedule instead of by the page on open. The board's
- * 「立刻同步」 calls the same chain through POST /api/sync/daily.
+ * Daily sync (方案 14 · D3): mail → track poll, run by the server on a schedule
+ * instead of by the page on open. The board's 「立刻同步」 calls the same chain
+ * through POST /api/sync/daily. v3 (R1.8): the Notion mirror step is gone.
  *
- * Steps that are not configured (no mailbox, no Notion token) are skipped and
- * do not count as failures, so an unconfigured board stays quiet.
+ * A step that is not configured (no mailbox) is skipped and does not count as
+ * a failure, so an unconfigured board stays quiet.
  * Each run is one sync_runs row (kind daily_sync); the per-step runs
- * (mail_sync / track_poll / notion_mirror) are still written by the steps.
+ * (mail_sync / track_poll) are still written by the steps.
  */
 import { autoTagOrders } from "./tags.ts";
 import { autoClassifyOrders } from "./categories.ts";
@@ -15,8 +15,6 @@ import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
 import { syncMailInbox } from "./mailIngest/imapSync.ts";
-import { notionConfigured } from "./notionClient.ts";
-import { runNotionMirrorSync } from "./notionSync.ts";
 import {
   finishSyncRun,
   latestSyncRun,
@@ -43,7 +41,7 @@ export type DailySyncResult = {
   ok: boolean;
   runId: string;
   runStatus: SyncRunStatus;
-  steps: { mail: DailyStep; track: DailyStep; notion: DailyStep };
+  steps: { mail: DailyStep; track: DailyStep };
   summary: string;
 };
 
@@ -75,7 +73,6 @@ export async function runDailySync(
     const steps: DailySyncResult["steps"] = {
       mail: "skipped",
       track: "skipped",
-      notion: "skipped",
     };
 
     try {
@@ -124,24 +121,6 @@ export async function runDailySync(
       // v2.47.0 按关键词归货物分类（只动还没归过类的单）
       const cls = await autoClassifyOrders(db, "all").catch(() => null);
       if (cls?.classified) parts.push(`自动归类 ${cls.classified} 单`);
-
-      if (!notionConfigured()) {
-        parts.push("镜像未配置");
-      } else {
-        // Only drain due jobs — never a blind mode=all from the daily path.
-        const notion = await runNotionMirrorSync(db, {
-          mode: "due",
-          actor,
-          requireClient: false,
-          limit: 20,
-        });
-        steps.notion = notion.ok ? "ok" : "failed";
-        parts.push(
-          notion.ok
-            ? `镜像到期 同步${"synced" in notion ? notion.synced : 0}/失败${"failed" in notion ? notion.failed : 0}`
-            : `镜像失败：${("message" in notion && notion.message) || "未知错误"}`,
-        );
-      }
     } catch (err) {
       parts.push(`中断：${err instanceof Error ? err.message : String(err)}`);
       const summary = parts.join(" · ");
@@ -149,7 +128,7 @@ export async function runDailySync(
       return { ok: false, runId: run.id, runStatus: "failed", steps, summary };
     }
 
-    const runStatus = overall([steps.mail, steps.track, steps.notion]);
+    const runStatus = overall([steps.mail, steps.track]);
     const summary = parts.join(" · ");
     const ran = Object.values(steps).filter((s) => s !== "skipped");
     await finishSyncRun(db, run.id, {
@@ -157,7 +136,7 @@ export async function runDailySync(
       total: ran.length,
       synced: ran.filter((s) => s === "ok").length,
       failed: ran.filter((s) => s === "failed").length,
-      skipped: 3 - ran.length,
+      skipped: 2 - ran.length,
       // sync_runs has no summary column; keep the text for failed runs only.
       error: runStatus === "ok" ? null : summary,
     });

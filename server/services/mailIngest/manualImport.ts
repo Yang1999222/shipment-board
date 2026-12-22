@@ -95,6 +95,7 @@ export async function importManualSources(
       receivedAt: new Date(),
       subject,
       rawText: body,
+      sender: item.from || undefined,
     });
     if (write.inserted) {
       inserted += 1;

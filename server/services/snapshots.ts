@@ -78,7 +78,8 @@ function lastPath(): string {
   return join(dataHome(), "restore-last.json");
 }
 
-const UPGRADE = /^pglite-upgrade-([0-9A-Za-z.]+)-to-([0-9A-Za-z.]+)-\d{4}-\d{2}-\d{2}T/;
+// 版本号里可以有横杠（3.0.0-alpha.2）
+const UPGRADE = /^pglite-upgrade-([0-9A-Za-z.-]+?)-to-([0-9A-Za-z.-]+?)-\d{4}-\d{2}-\d{2}T/;
 
 function describe(prefix: "auto" | "safety", f: BackupFile): Snapshot {
   const base = { id: `${prefix}/${f.name}`, name: f.name, bytes: f.bytes, at: f.at, encrypted: f.name.endsWith(".enc") };

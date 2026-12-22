@@ -56,15 +56,24 @@ export function readDataVersion(): DataVersion | null {
   }
 }
 
-/** -1 / 0 / 1 for dotted numeric versions ("1.10.0" > "1.9.3"). */
+/**
+ * -1 / 0 / 1 for dotted numeric versions ("1.10.0" > "1.9.3").
+ * 预发布号按 semver：3.0.0-alpha.2 > 3.0.0-alpha.1，且都比正式版 3.0.0 旧。
+ */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.split(".").map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+  const parse = (v: string) => {
+    const [core = "", ...pre] = v.split("-");
+    return { core: core.split(".").map((n) => Number.parseInt(n, 10) || 0), pre: pre.join("-") };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < Math.max(x.core.length, y.core.length); i++) {
+    const d = (x.core[i] ?? 0) - (y.core[i] ?? 0);
     if (d) return d > 0 ? 1 : -1;
   }
-  return 0;
+  if (x.pre === y.pre) return 0;
+  if (!x.pre || !y.pre) return x.pre ? -1 : 1;
+  return Math.sign(x.pre.localeCompare(y.pre, "en", { numeric: true }));
 }
 
 async function rows<T>(db: AppDb, query: ReturnType<typeof sql>): Promise<T[]> {
@@ -99,7 +108,7 @@ export async function guardBeforeMigrations(db: AppDb, client: PGlite | null, cu
   const plan = await planUpgrade(db, current);
   const changed = plan.from !== current;
   if (plan.fresh || (!changed && plan.pending.length === 0) || !client) return { ...plan, backup: null };
-  const label = `upgrade-${(plan.from ?? "unknown").replace(/[^0-9A-Za-z.]/g, "")}-to-${current.replace(/[^0-9A-Za-z.]/g, "")}`;
+  const label = `upgrade-${(plan.from ?? "unknown").replace(/[^0-9A-Za-z.-]/g, "")}-to-${current.replace(/[^0-9A-Za-z.-]/g, "")}`;
   const r = await runBackup(client, { dir: safetyDir(), keep: SAFETY_KEEP, label });
   if (!r.ok) {
     if (plan.pending.length) {
