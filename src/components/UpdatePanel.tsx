@@ -146,7 +146,7 @@ export function UpdatePanel({ settings, looking = false }: { settings: BoardSett
       </div>
 
       <p className="field-hint">
-        升级前会自动备份一份数据（备份文件夹 / safety）。升级后不满意，可以关掉看板双击「回到上个版本.bat」。看板开着时每 12 小时会自己检查一次。
+        升级前会自动备份一份数据（备份文件夹 / safety）。升级后不满意，可以关掉看板双击「回到上个版本.bat」。看板开着时每 12 小时会自己检查一次，打开设置页时也会查。
       </p>
 
       {msg ? (
