@@ -44,6 +44,7 @@ function ImportWindow({ onClose, onImported, file: dropped = null, loadUnits = l
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [picks, setPicks] = useState<Picks>({});
   const [returns, setReturns] = useState<ReadonlySet<string>>(new Set());
+  const [same, setSame] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ImportCommitResult | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -84,6 +85,8 @@ function ImportWindow({ onClose, onImported, file: dropped = null, loadUnits = l
     setPreview(p);
     setPicks(startPicks(p));
     setReturns(new Set());
+    // 问过的那一笔已经不在了，回答作废
+    setSame((old) => Object.fromEntries(Object.entries(old).filter(([no]) => p.lines.some((l) => l.externalOrderNo === no && l.twin))));
     setStep("preview");
   }
 
@@ -105,6 +108,7 @@ function ImportWindow({ onClose, onImported, file: dropped = null, loadUnits = l
     if (!list.length) throw new Error("选的这几列里没有内容，看看列选得对不对。");
     if (list.length > MAX_SALES_IMPORT_ROWS) throw new Error(`一次最多导入 ${MAX_SALES_IMPORT_ROWS} 行，这份有 ${list.length} 行。导出时把时间段选短一些，分几次导。`);
     const p = await previewSalesImport({ channelId: c.id, rows: list });
+    setSame({});
     setRows(list);
     setNote("");
     show(p);
@@ -116,12 +120,22 @@ function ImportWindow({ onClose, onImported, file: dropped = null, loadUnits = l
     }
   }
 
+  /** 回答「是不是同一笔」：带着手选的件重新算一遍预览。 */
+  const answer = (next: Record<string, string>) =>
+    work("正在重新核对…", async () => {
+      if (!channel) return;
+      const p = await previewSalesImport({ channelId: channel.id, rows, same: next, choices: Object.fromEntries(Object.entries(picks).map(([no, units]) => [no, units.map((u) => u.id)])) });
+      setSame(next);
+      setPreview(p);
+      setPicks(startPicks(p));
+    });
+
   const ready = preview ? readyWork(preview, picks, returns) : null;
   const total = ready ? ready.create + ready.update + ready.returns : 0;
   const submit = () =>
     work("正在记到看板…", async () => {
       if (!channel || !ready) return;
-      const r = await commitSalesImport({ channelId: channel.id, fileName: file?.name, rows, choices: ready.choices, returns: [...returns] });
+      const r = await commitSalesImport({ channelId: channel.id, fileName: file?.name, rows, choices: ready.choices, returns: [...returns], same });
       setResult(r);
       setStep("done");
       onImported?.(r);
@@ -166,6 +180,8 @@ function ImportWindow({ onClose, onImported, file: dropped = null, loadUnits = l
               onPick={(no, units) => setPicks({ ...picks, [no]: units })}
               returns={returns}
               onReturn={(no, on) => setReturns(new Set(on ? [...returns, no] : [...returns].filter((x) => x !== no)))}
+              same={same}
+              onSame={(next) => void answer(next)}
               loadUnits={loadUnits}
               disabled={Boolean(busy)}
             />
@@ -184,7 +200,7 @@ function ImportWindow({ onClose, onImported, file: dropped = null, loadUnits = l
 
         <footer className="img-dialog-foot ti-foot">
           <span className="ti-foot-note" role="status">
-            {busy || (ready?.waiting ? `还有 ${ready.waiting} 笔没选件，先不记也行，以后再导一次接着选。` : "")}
+            {busy || (step === "preview" && preview?.counts.confirm_same ? `还有 ${preview.counts.confirm_same} 笔没确认是不是同一笔，这次不会记。` : ready?.waiting ? `还有 ${ready.waiting} 笔没选件，先不记也行，以后再导一次接着选。` : "")}
           </span>
           {step === "file" ? (
             <button type="button" className="btn-primary" disabled={Boolean(busy) || !file || !channel} onClick={() => void read()}>
@@ -362,17 +378,20 @@ export function ImportColumnsStep({
 /* ---------------- 3. 预览 ---------------- */
 
 /** 要人处理的排前面。 */
-const ORDER: ImportAction[] = ["unmatched", "confirm_return", "invalid", "create", "update", "skip"];
+const ORDER: ImportAction[] = ["confirm_same", "unmatched", "confirm_return", "invalid", "create", "update", "skip"];
 const SHOWN = 100;
 
 export function ImportPreviewStep({
-  preview, picks, onPick, returns, onReturn, loadUnits, disabled,
+  preview, picks, onPick, returns, onReturn, same, onSame, loadUnits, disabled,
 }: {
   preview: ImportPreview;
   picks: Picks;
   onPick: (no: string, units: PickUnit[]) => void;
   returns: ReadonlySet<string>;
   onReturn: (no: string, on: boolean) => void;
+  /** 订单号 → 就是看板里的哪一笔，"new" = 不是 */
+  same: Readonly<Record<string, string>>;
+  onSame: (next: Record<string, string>) => void;
   loadUnits: UnitLoader;
   disabled?: boolean;
 }) {
@@ -381,6 +400,7 @@ export function ImportPreviewStep({
   const [picking, setPicking] = useState<string | null>(null);
   const lines = useMemo(() => [...preview.lines].sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action)), [preview]);
   const used = useMemo(() => usedUnits(preview, picks), [preview, picks]);
+  const asking = lines.filter((l) => l.action === "confirm_same" && l.twin);
   const list = only === "all" ? lines : lines.filter((l) => l.action === only);
   return (
     <div className="si-body">
@@ -391,6 +411,12 @@ export function ImportPreviewStep({
           </button>
         ))}
       </div>
+      {asking.length > 1 && (only === "all" || only === "confirm_same") ? (
+        <p className="si-same-all">
+          <span>{asking.length} 笔可能已经手动记过。逐笔看一下，都对的话可以一次确认。</span>
+          <button type="button" className="btn-secondary btn-sm" disabled={disabled} onClick={() => onSame({ ...same, ...Object.fromEntries(asking.map((l) => [l.externalOrderNo, l.twin!.saleId])) })}>都是同一笔</button>
+        </p>
+      ) : null}
       <ul className="si-lines">
         {list.slice(0, limit).map((l) => {
           const no = l.externalOrderNo;
@@ -407,6 +433,19 @@ export function ImportPreviewStep({
                   {l.soldDay ? <span>{l.soldDay}</span> : null}
                 </span>
                 <LineReason line={l} />
+                {l.twin ? (
+                  <div className="si-same">
+                    <span>看板里：{l.twin.soldDay} 卖出「{l.twin.name}」</span>
+                    {l.action === "confirm_same" ? (
+                      <>
+                        <button type="button" className="btn-secondary btn-sm" disabled={disabled} onClick={() => onSame({ ...same, [no]: l.twin!.saleId })}>是同一笔</button>
+                        <button type="button" className="btn-ghost btn-sm" disabled={disabled} onClick={() => onSame({ ...same, [no]: "new" })}>不是，另记一笔</button>
+                      </>
+                    ) : same[no] ? (
+                      <button type="button" className="od-link" disabled={disabled} onClick={() => onSame(Object.fromEntries(Object.entries(same).filter(([k]) => k !== no)))}>重新选</button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {l.action === "unmatched" ? (
                   <UnitPicker
                     label={no}

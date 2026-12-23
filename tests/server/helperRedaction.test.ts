@@ -71,6 +71,12 @@ const CASES: Record<string, (w: World) => Req[] | Promise<Req[]>> = {
     const body = { unitIds, channelId: w.channelId, price: "19002", platformFee: "12" };
     return [{ path: "/api/sales", body }, { path: "/api/sales", body, status: 409 }, { path: "/api/sales", body: { ...body, price: "-1" }, status: 400 }];
   },
+  "POST /api/sales/batch": async (w) => {
+    const rows = [{ unitId: await w.unit("5116.27"), price: "9101" }, { unitId: await w.unit("5117.28"), price: "9102", platformFee: "3" }];
+    const body = { channelId: w.channelId, state: "shipped", rows };
+    const path = "/api/sales/batch";
+    return [{ path, body: { ...body, state: "done" }, status: 403 }, { path, body }, { path, body, status: 409 }, { path, body: { ...body, rows: [] }, status: 400 }];
+  },
   "POST /api/sales/import/preview": async (w) => {
     await w.unit("5113.24");
     const rows = [{ row: 2, externalOrderNo: "900000000001", price: "9100", title: "DEMO" }];

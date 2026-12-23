@@ -14,6 +14,7 @@ import { currentActor } from "../identity.ts";
 import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { backfillMailArrivals } from "./mailIngest/arrivals.ts";
+import { settleReviews } from "./mailIngest/reviewSweep.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
 import { syncMailInbox, type MailboxOutcome } from "./mailIngest/imapSync.ts";
 import { mailErrorKind } from "./mailIngest/liveState.ts";
@@ -162,6 +163,9 @@ export async function runDailySync(
       // 以前处理过的发货邮件里写了到货日的，补给还空着的订单（每封只读一次，不联网）
       const dates = isWriteFrozen() ? null : await backfillMailArrivals(db).catch(() => null);
       if (dates?.filled) parts.push(`从旧邮件补到货日 ${dates.filled} 单`);
+      // 待核实的信里，单号后来进了看板的并进去
+      const settled = isWriteFrozen() ? 0 : await settleReviews(db).catch(() => 0);
+      if (settled) parts.push(`核实队列自动并入 ${settled} 封`);
 
       // v2.44.0 按关键词给新订单打转运标签（邮件、导入进来的也算）；出错不影响这次同步的结果
       const auto = await autoTagOrders(db, "all").catch(() => null);

@@ -7,14 +7,15 @@
  * - 函数都可以传事务进来；调之前先 ensureStock(db)（不能在事务里调它）。
  */
 import { and, eq, inArray } from "drizzle-orm";
-import type { PatchSaleBody, ReturnBody, SellBody } from "../../../shared/contracts/stock.ts";
+import type { BatchSellBody, PatchSaleBody, ReturnBody, SellBody, SoldState } from "../../../shared/contracts/stock.ts";
+import { readFee, readPrice } from "../../../shared/domain/batchSell.ts";
 import { centsText, feeFromRate, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, saleLines, sales, salesChannels, stockMoves, stockUnits } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { shanghaiDay } from "../fxRates.ts";
 
-export type SaleFail = { ok: false; status: number; message: string };
+export type SaleFail = { ok: false; status: number; message: string; /** 一次记一批时：第几行、哪一件、原因 */ row?: number; unitId?: string; reason?: string };
 export type SaleOk = { ok: true; id: string };
 type SaleRow = typeof sales.$inferSelect;
 
@@ -120,6 +121,61 @@ export async function createSale(db: AppDb, body: SellBody, opts: CreateSaleOpti
     for (const state of ["listed", "unlisted"]) await moveUnits(tx, units.filter((u) => u.saleState === state).map((u) => u.id), state, "sold", "卖出", channel.name, now);
     await audit(tx, "sale.create", row!.id, `卖出 ${ids.length} 件：${channel.name} ${centsText(price)}`, { unitIds: ids, price: centsText(price), fee: centsText(fee) });
     return { ok: true as const, id: row!.id };
+  });
+}
+
+const SOLD_STATES: readonly SoldState[] = ["unshipped", "shipped", "done"];
+
+/**
+ * 一次记一批：每件各是一笔，都走 createSale。一个事务，有一行不行就全部不写，并说清是哪一行。
+ * 重复提交：第二次那些件已经卖出了，整批被挡，不会记两遍。
+ */
+export async function createSales(db: AppDb, body: BatchSellBody, now = new Date()): Promise<{ ok: true; ids: string[] } | SaleFail> {
+  return atomically(db, async (tx) => {
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    if (!rows.length) stop(400, "还没有填卖价的件");
+    if (rows.length > SELL_MAX_UNITS) stop(400, `一次最多记 ${SELL_MAX_UNITS} 件，分几次保存`);
+    if (!SOLD_STATES.includes(body.state)) stop(400, "请选择卖到哪一步了");
+    const [channel] = UUID.test(String(body.channelId)) ? await tx.select().from(salesChannels).where(eq(salesChannels.id, body.channelId)) : [];
+    if (!channel) return stop(400, "请选择渠道");
+    if (channel.disabled) stop(400, `渠道「${channel.name}」已经停用，先到设置里启用`);
+    const soldAt = dayAt(body.soldDay, "成交日期", now);
+    const shipped = body.state !== "unshipped";
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    let total = 0;
+    for (const [i, raw] of rows.entries()) {
+      const row = (raw ?? {}) as Partial<BatchSellBody["rows"][number]>;
+      const unitId = String(row.unitId ?? "");
+      const refuse = (status: number, reason: string): never => {
+        throw new Stop({ ok: false, status, message: `第 ${i + 1} 行：${reason.replace(/。$/, "")}。这次一笔都没有记。`, row: i + 1, unitId, reason });
+      };
+      if (seen.has(unitId)) refuse(400, "这一件在前面已经填过了");
+      seen.add(unitId);
+      const price = readPrice(String(row.price ?? ""));
+      const fee = readFee(String(row.platformFee ?? ""));
+      const shipping = readFee(String(row.shippingFee ?? ""));
+      if (price == null) return refuse(400, "成交价要是大于 0 的数字，最多 2 位小数");
+      if (fee === undefined) return refuse(400, "手续费要是不小于 0 的数字，最多 2 位小数");
+      if (shipping === undefined) return refuse(400, "运费要是不小于 0 的数字，最多 2 位小数");
+      if (shipping && !shipped) refuse(400, "没发货的先不填运费，发货时再填");
+      const r = await createSale(
+        tx,
+        {
+          unitIds: [unitId], channelId: channel.id, price: centsText(price)!,
+          ...(fee == null ? {} : { platformFee: centsText(fee)! }), ...(shipped ? { shippingFee: centsText(shipping ?? 0)!, shippedDay: shanghaiDay(soldAt) } : {}),
+        },
+        { soldAt, status: body.state === "done" ? "realized" : "expected", now },
+      );
+      if (!r.ok) return refuse(r.status, r.message);
+      ids.push(r.id);
+      total += price;
+    }
+    await tx.insert(auditLogs).values({
+      actor: currentActor(), action: "sale.batch", objectType: "sale", objectId: ids[0]!,
+      summary: `一次记 ${ids.length} 笔卖出：${channel.name}，共 ${centsText(total)}`, diff: { saleIds: ids, state: body.state, soldDay: shanghaiDay(soldAt) },
+    });
+    return { ok: true as const, ids };
   });
 }
 

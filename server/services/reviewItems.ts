@@ -7,9 +7,12 @@ import {
   reviewProposedHasTracking,
 } from "../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../db/client.ts";
+import { isDeadEnd } from "./mailIngest/deadEnd.ts";
 import {
   auditLogs,
   events,
+  orderItems,
+  orders,
   reviewItems,
   sourceRecords,
   tasks,
@@ -19,7 +22,10 @@ import {
   createOrder,
   linkPackage,
   resolveOrderRef,
+  trackingOwners,
+  trackingText,
 } from "./orders.ts";
+import type { TrackingOwner } from "./orders.ts";
 import { createTask } from "./tasks.ts";
 
 function asProposedRecord(value: unknown): Record<string, unknown> {
@@ -185,7 +191,51 @@ export async function listReviewItems(
       .where(eq(reviewItems.status, "open"))
       .orderBy(desc(reviewItems.createdAt));
   }
-  return withSourceMail(db, rows);
+  return withHints(db, await withSourceMail(db, rows));
+}
+
+export type ReviewHints = {
+  /** 看板里已经有的单：自己的单号对上的，或者信里提到的包裹 */
+  known: { orderId: string; packageId: string; name: string }[];
+  /** 是它自己的单号对上了（不只是信里提到） */
+  sameTracking: boolean;
+  /** 没单号、没订单号，也没说要办什么：留着建不了单、对不上单 */
+  deadEnd: boolean;
+};
+
+/** 每条待核实的旁边写明看板里有没有：有就并进去，不用人自己去找。 */
+async function withHints<T extends { status: string; proposed: unknown; sourceRecordId: string | null; sourceMail: { subject: string | null } | null }>(db: AppDb, rows: T[]): Promise<(T & ReviewHints)[]> {
+  const open = rows.filter((r) => r.status === "open");
+  if (!open.length) return rows.map((r) => ({ ...r, known: [], sameTracking: false, deadEnd: false }));
+  const owners = await trackingOwners(db);
+  const ids = open.map((r) => r.sourceRecordId).filter((x): x is string => Boolean(x));
+  const texts = new Map(ids.length ? (await db.select({ id: sourceRecords.id, text: sourceRecords.rawText }).from(sourceRecords).where(inArray(sourceRecords.id, ids))).map((r) => [r.id, r.text]) : []);
+  const found = new Map<T, { own: TrackingOwner[]; all: TrackingOwner[] }>();
+  for (const r of open) {
+    const norm = normalizeReviewProposed(r.proposed);
+    const own = norm.orderNo ? [] : (owners.get(trackingText(norm.trackingNo)) ?? []);
+    const words = own.length ? [] : ((texts.get(r.sourceRecordId ?? "") ?? "").match(/[A-Za-z0-9-]{10,40}/g) ?? []);
+    found.set(r, { own, all: own.length ? own : words.flatMap((w) => owners.get(trackingText(w)) ?? []) });
+  }
+  const orderIds = [...new Set([...found.values()].flatMap((f) => f.all.map((o) => o.orderId)))];
+  const names = new Map<string, string>();
+  if (orderIds.length) {
+    for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, o.notes || o.no || "没有名字的单");
+    for (const i of await db.select({ id: orderItems.orderId, name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, orderIds))) names.set(i.id, i.name);
+  }
+  return rows.map((r) => {
+    const f = found.get(r);
+    if (!f) return { ...r, known: [], sameTracking: false, deadEnd: false };
+    const one = [...new Map(f.all.map((o) => [o.orderId, o])).values()];
+    const norm = normalizeReviewProposed(r.proposed);
+    const merchant = String(asProposedRecord(asProposedRecord(r.proposed).extract).merchant ?? "");
+    return {
+      ...r,
+      known: one.map((o) => ({ orderId: o.orderId, packageId: o.packageId, name: names.get(o.orderId) ?? "" })),
+      sameTracking: f.own.length > 0,
+      deadEnd: r.sourceRecordId !== null && !norm.orderNo && !norm.trackingNo && !one.length && isDeadEnd({ merchant, subject: r.sourceMail?.subject }),
+    };
+  });
 }
 
 export async function createReviewItem(db: AppDb, input: CreateReviewInput) {
@@ -303,10 +353,10 @@ export async function ignoreNonLogisticsReviews(
   let ignored = 0;
   const ids: string[] = [];
   for (const item of open) {
-    if (!reviewLooksNonLogistics(item.proposed)) continue;
+    if (!item.deadEnd && !reviewLooksNonLogistics(item.proposed)) continue;
     const result = await resolveReviewItem(db, item.id, {
       action: "ignore",
-      note: "批量清理：非物流/支付类",
+      note: item.deadEnd ? "批量收起：信里没有单号" : "批量清理：非物流/支付类",
       actor,
     });
     if (result.ok) {
@@ -409,8 +459,21 @@ export async function resolveReviewItem(
   const resolvedBy = input.resolvedBy || actor;
   const proposed = asProposed(item.proposed);
   let sideEffect: Record<string, unknown> | undefined;
+  /** 只有单号、又已经在看板里的，「新建」改成并进去：再建一单就重复了。真要另建走「拆分新建」。 */
+  let merged = false;
 
-  if (input.action === "ignore") {
+  if (input.action === "confirm_create") {
+    const norm = normalizeReviewProposed(proposed);
+    const owner = norm.orderNo ? undefined : (await trackingOwners(db)).get(trackingText(norm.trackingNo))?.[0];
+    if (owner) {
+      merged = true;
+      sideEffect = { orderId: owner.orderId, packageId: owner.packageId };
+    }
+  }
+
+  if (merged) {
+    // 包裹已经在那一单上，不用再写
+  } else if (input.action === "ignore") {
     // no side effect
   } else if (input.action === "link_existing") {
     if (!input.targetOrderId) {
@@ -527,50 +590,35 @@ export async function resolveReviewItem(
     return { ok: false as const, message: `未知 action：${input.action}` };
   }
 
-  const resolution = {
+  const updated = await closeReviewItem(db, item, {
     action: input.action,
-    targetOrderId: input.targetOrderId || null,
-    note: input.note || null,
-    sideEffect: sideEffect || null,
-    at: new Date().toISOString(),
-  };
+    targetOrderId: input.targetOrderId,
+    note: merged ? "单号已经在看板里，并进那一单" : input.note,
+    sideEffect,
+    actor,
+    resolvedBy,
+  });
+  return { ok: true as const, item: updated, sideEffect, ...(merged ? { merged: true as const } : {}) };
+}
 
+/** 收起一条核实项：改状态、记审计、关掉它的待办。 */
+export async function closeReviewItem(
+  db: AppDb,
+  item: { id: string; rowVersion: number },
+  input: { action: ResolveAction | "auto_link"; targetOrderId?: string; note?: string; sideEffect?: Record<string, unknown>; actor: string; resolvedBy: string },
+) {
+  const at = new Date();
+  const resolution = { action: input.action, targetOrderId: input.targetOrderId || null, note: input.note || null, sideEffect: input.sideEffect || null, at: at.toISOString() };
   const status = input.action === "ignore" ? "ignored" : "resolved";
   const [updated] = await db
     .update(reviewItems)
-    .set({
-      status,
-      resolution,
-      resolvedBy,
-      resolvedAt: new Date(),
-      rowVersion: item.rowVersion + 1,
-    })
-    .where(eq(reviewItems.id, id))
+    .set({ status, resolution, resolvedBy: input.resolvedBy, resolvedAt: at, rowVersion: item.rowVersion + 1 })
+    .where(eq(reviewItems.id, item.id))
     .returning();
-
-  await db.insert(auditLogs).values({
-    actor,
-    action: "review.resolve",
-    objectType: "review_item",
-    objectId: id,
-    summary: `核实${status}：${input.action}`,
-    diff: resolution,
-  });
-
-  // Close linked 今日待办 entries for this review item.
+  await db.insert(auditLogs).values({ actor: input.actor, action: "review.resolve", objectType: "review_item", objectId: item.id, summary: `核实${status}：${input.action}`, diff: resolution });
   await db
     .update(tasks)
-    .set({
-      status: input.action === "ignore" ? "ignored" : "done",
-      completedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(tasks.objectType, "review_item"),
-        eq(tasks.objectId, id),
-        eq(tasks.status, "open"),
-      ),
-    );
-
-  return { ok: true as const, item: updated, sideEffect };
+    .set({ status: input.action === "ignore" ? "ignored" : "done", completedAt: at })
+    .where(and(eq(tasks.objectType, "review_item"), eq(tasks.objectId, item.id), eq(tasks.status, "open")));
+  return updated;
 }

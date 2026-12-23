@@ -9,6 +9,7 @@ import {
   listReviewItems,
   resolveReviewItem,
 } from "../services/reviewItems.ts";
+import { reviewAuto } from "../services/mailIngest/reviewSweep.ts";
 import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 
 export const reviewRoutes: Route[] = [
@@ -22,6 +23,11 @@ export const reviewRoutes: Route[] = [
       send(res, 200, { ok: true, reviewItems: rows });
       return;
     },
+  },
+  {
+    method: "GET",
+    pattern: "/api/review-items/auto",
+    handle: async ({ res, db }) => send(res, 200, { ok: true, ...(await reviewAuto(db)) }),
   },
   {
     method: "POST",

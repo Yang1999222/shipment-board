@@ -49,7 +49,7 @@ describe("buildReviewTaskTitle", () => {
         },
       },
     });
-    expect(title).toContain("缺少订单键");
+    expect(title).toContain("没有订单号");
     expect(title).toContain("货件可进行集运操作提示");
   });
 });
@@ -75,7 +75,7 @@ describe("buildTaskCard", () => {
       nowMs: Date.parse("2026-12-01T16:00:00.000Z"),
     });
     expect(card.title).toContain("货件可进行集运操作提示");
-    expect(card.typeLabel).toBe("缺少订单键");
+    expect(card.typeLabel).toBe("没有订单号");
     expect(card.trackingNo).toBe("123456789012");
     expect(card.queuedAtLabel).toContain("入队");
     expect(card.missing).toContain("缺订单号");

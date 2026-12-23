@@ -308,11 +308,16 @@ export type ImportSale = {
 /** 要对数据库做的一步，由 server/services/sales/import.ts 照着调 sales.ts。 */
 export type ImportStep =
   | { kind: "create"; unitIds: string[]; price: string; platformFee: string; soldAt: number; shippedDay: string | null; status: "expected" | "realized" }
-  | { kind: "patch"; price?: string; platformFee?: string }
+  | { kind: "patch"; price?: string; platformFee?: string; /** 手动记的那笔补上订单号 */ externalOrderNo?: string }
   | { kind: "ship" }
   | { kind: "realize" }
   | { kind: "cancel" }
   | { kind: "return"; platformFee?: string };
+
+/** 同一个渠道里手动记的、没填订单号的一笔。 */
+export type LooseSale = Omit<ImportSale, "externalOrderNo" | "seen"> & { soldDay: string };
+/** 成交日期差这么多天以内才问是不是同一笔 */
+export const TWIN_DAYS = 31;
 
 export type PlannedLine = ImportLine & {
   steps: ImportStep[];
@@ -331,6 +336,10 @@ export type PlanInput = {
   elsewhere?: ReadonlyMap<string, string>;
   choices?: ReadonlyMap<string, readonly string[]>;
   returns?: ReadonlySet<string>;
+  /** 手动记过、没填订单号的：同价、日期相近的先问，不自动再记一笔 */
+  loose?: readonly LooseSale[];
+  /** 问过的回答：订单号 → 卖出编号（是同一笔）或 "new"（不是） */
+  same?: ReadonlyMap<string, string>;
   now: number;
 };
 
@@ -411,7 +420,7 @@ export function planSalesImport(input: PlanInput): PlannedLine[] {
   };
 
   // 2. 逐笔判断：已有的更新，新的留到第 3 步一起配件
-  type Fresh = { g: Group; m: Money & { price: number }; state: OrderState | "none"; soldAt: number; notes: string[]; wants: { key: string; sku: string; qty: number }[]; total: number; picked: string[]; problems: string[]; asked: boolean };
+  type Fresh = { g: Group; m: Money & { price: number }; state: OrderState | "none"; soldAt: number; dated: boolean; notes: string[]; wants: { key: string; sku: string; qty: number }[]; total: number; picked: string[]; problems: string[]; asked: boolean; twin?: ImportLine["twin"] };
   const fresh: Fresh[] = [];
   for (const g of list) {
     const texts = uniq(g.rows.map((r) => cleanCell(r.status)).filter(Boolean));
@@ -481,14 +490,14 @@ export function planSalesImport(input: PlanInput): PlannedLine[] {
       if (input.feeRate == null) notes.push("渠道没设费率，手续费按 0 记");
     }
     if (m.price > 0 && m.fee! > m.price) notes.push("手续费比成交价还高，请核对列选得对不对");
-    return { g, m: m as Fresh["m"], state, soldAt: Math.min(soldAt, now), notes: [...notes, ...m.notes], wants, total, picked: [], problems: [], asked: input.choices?.has(g.no) ?? false };
+    return { g, m: m as Fresh["m"], state, soldAt: Math.min(soldAt, now), dated: times.some((t) => t != null), notes: [...notes, ...m.notes], wants, total, picked: [], problems: [], asked: input.choices?.has(g.no) ?? false };
   }
 
-  function planUpdate(g: Group, had: ImportSale, state: OrderState | "none", notes: string[]) {
+  function planUpdate(g: Group, had: ImportSale, state: OrderState | "none", notes: string[], twin?: NonNullable<ImportLine["twin"]>) {
     const text = base(g).statusText;
     const cur = { price: toCents(had.price)!, fee: toCents(had.platformFee)! };
     const more: Partial<PlannedLine> = {
-      saleId: had.id, price: yuan(cur.price), platformFee: yuan(cur.fee),
+      saleId: had.id, price: yuan(cur.price), platformFee: yuan(cur.fee), ...(twin ? { twin } : {}),
       units: had.unitIds.map((id) => byId.get(id)).filter((u): u is ImportUnit => Boolean(u)).map(({ id, name, sku }) => ({ id, name, sku })),
     };
     const alive = state === "none" || state === "paid" || state === "shipped" || state === "success";
@@ -512,8 +521,12 @@ export function planSalesImport(input: PlanInput): PlannedLine[] {
     if (typeof m === "string") return push(g, "invalid", m, more);
 
     const seen: SeenMoney = { price: m.price ?? had.seen?.price ?? null, fee: had.seen?.fee ?? null, byRate: had.seen?.byRate ?? false };
-    const patch: { price?: string; platformFee?: string } = {};
+    const patch: { price?: string; platformFee?: string; externalOrderNo?: string } = {};
     const did: string[] = [];
+    if (twin) {
+      patch.externalOrderNo = g.no;
+      did.push("就是手动记的那一笔，填上订单号");
+    }
     if (m.price != null && m.price !== cur.price) {
       if (had.seen?.price === cur.price) {
         patch.price = yuan(m.price);
@@ -543,6 +556,53 @@ export function planSalesImport(input: PlanInput): PlannedLine[] {
     }
     if (steps.length) notes.push(...m.notes);
     push(g, steps.length ? "update" : "skip", [did.join("，") || "已经是最新", ...notes].join("；"), { ...more, steps, seen, price: patch.price ?? more.price!, platformFee: patch.platformFee ?? more.platformFee! });
+  }
+
+  // 手动记过的先问一句：一笔最多对一行，按「编码一样 → 日期最近」配
+  const twins = pairTwins();
+  for (const f of [...fresh]) {
+    const t = twins.get(f.g.no);
+    const said = input.same?.get(f.g.no);
+    if (!t) {
+      // 说过是同一笔，那一笔却没了：停下来重新看，不悄悄另记一笔
+      if (said && said !== "new") {
+        f.asked = true;
+        f.problems.push("你选的那一笔卖出已经变了，请重新选");
+      }
+      continue;
+    }
+    const twin = { saleId: t.id, soldDay: t.soldDay, name: t.unitIds.map((id) => byId.get(id)?.name).filter(Boolean)[0] ?? "" };
+    if (said === "new") {
+      f.twin = twin;
+      continue;
+    }
+    fresh.splice(fresh.indexOf(f), 1);
+    if (said === t.id) planUpdate(f.g, { ...t, externalOrderNo: f.g.no, seen: null }, f.state, f.dated && shanghaiDayOf(f.soldAt) !== t.soldDay ? [`成交日期你记的是 ${t.soldDay}，表格是 ${shanghaiDayOf(f.soldAt)}，没有动`] : [], twin);
+    else push(f.g, "confirm_same", "价格一样、日期相近，看板里那笔没填订单号。是同一笔就填上订单号，不会重复记", { price: yuan(f.m.price), platformFee: yuan(f.m.fee!), soldDay: shanghaiDayOf(f.soldAt), twin });
+  }
+
+  function pairTwins(): Map<string, LooseSale> {
+    const pairs: { f: Fresh; s: LooseSale; other: number; days: number }[] = [];
+    for (const f of fresh)
+      for (const s of input.loose ?? []) {
+        if (toCents(s.price) !== f.m.price || s.unitIds.length !== f.total) continue;
+        const days = f.dated ? Math.abs(Date.parse(shanghaiDayOf(f.soldAt)) - Date.parse(s.soldDay)) / 86_400_000 : 0;
+        if (days > TWIN_DAYS) continue;
+        const have = s.unitIds.map((id) => skuKey(byId.get(id)?.sku)).filter(Boolean);
+        const want = f.wants.map((w) => w.key).filter(Boolean);
+        const known = have.length > 0 && want.length > 0;
+        if (known && !want.some((k) => have.includes(k))) continue;
+        pairs.push({ f, s, other: known ? 0 : 1, days });
+      }
+    pairs.sort((a, b) => a.other - b.other || a.days - b.days || a.f.g.rows[0]!.row - b.f.g.rows[0]!.row || a.s.id.localeCompare(b.s.id));
+    const out = new Map<string, LooseSale>();
+    const used = new Set<string>();
+    for (const { f, s } of pairs) {
+      if (out.has(f.g.no) || used.has(s.id)) continue;
+      out.set(f.g.no, s);
+      used.add(s.id);
+    }
+    return out;
   }
 
   // 3. 配件：先把手选的占住，再按成交先后、先进先出自动配
@@ -604,6 +664,7 @@ export function planSalesImport(input: PlanInput): PlannedLine[] {
       price, platformFee, soldDay, need,
       units: f.picked.map((id) => byId.get(id)!).map(({ id, name, sku }) => ({ id, name, sku })),
       choiceFailed: f.asked && (need > 0 || f.problems.length > 0),
+      ...(f.twin ? { twin: f.twin } : {}),
     };
     if (need || f.problems.length) {
       if (!f.problems.length && f.wants.some((w) => !w.key)) lack.push("没有商家编码，请选是哪件");
@@ -624,7 +685,7 @@ export function planSalesImport(input: PlanInput): PlannedLine[] {
   return out.sort((a, b) => a.rows[0]! - b.rows[0]!);
 }
 
-export const IMPORT_ACTIONS: readonly ImportAction[] = ["create", "update", "unmatched", "confirm_return", "skip", "invalid"];
+export const IMPORT_ACTIONS: readonly ImportAction[] = ["create", "update", "unmatched", "confirm_same", "confirm_return", "skip", "invalid"];
 
 /** 去掉内部字段，变成给页面的预览。 */
 export function toPreview(lines: readonly PlannedLine[]): ImportPreview {

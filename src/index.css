@@ -8190,6 +8190,90 @@ button.track-watch-thumb:focus-visible {
   margin-bottom: 8px;
 }
 
+/* v3.6.0 没单号的信：一句话 + 一键收起；系统自己收好的信默认收着 */
+.review-dead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--accent-bg);
+}
+
+.review-dead > p {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.review-dead small,
+.review-auto small {
+  color: var(--muted);
+}
+
+.review-dead > details {
+  flex: 1 0 100%;
+}
+
+.review-dead summary,
+.review-auto > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.review-dead ul,
+.review-auto ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.review-dead li {
+  overflow-wrap: anywhere;
+}
+
+.review-auto {
+  margin-top: 16px;
+}
+
+.review-auto h3 {
+  margin: 14px 0 0;
+  font-size: 0.875rem;
+}
+
+.review-auto li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.review-auto li > span {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-auto .od-link,
+.review-known .od-link {
+  padding: 0;
+  text-align: left;
+}
+
+.review-known {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
 .review-detail-subject {
   font-weight: 650;
   color: var(--muted);
@@ -8383,6 +8467,10 @@ button.track-watch-thumb:focus-visible {
 
 .review-rail-top strong {
   font-size: 0.92rem;
+}
+
+.review-rail-tail {
+  white-space: nowrap;
 }
 
 .review-rail-tail,
@@ -28018,6 +28106,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .si-line[data-action="unmatched"],
+.si-line[data-action="confirm_same"],
 .si-line[data-action="confirm_return"] {
   border-left-color: var(--warning);
 }
@@ -28045,6 +28134,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .si-line[data-action="unmatched"] .si-badge,
+.si-line[data-action="confirm_same"] .si-badge,
 .si-line[data-action="confirm_return"] .si-badge {
   background: var(--warning-bg);
   color: var(--warning);
@@ -28074,6 +28164,28 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .si-reason {
   margin: 0;
   font-size: 0.85rem;
+}
+
+/* v3.6.0：可能已经手动记过的那一笔 */
+.si-same,
+.si-same-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.si-same > span,
+.si-same-all > span {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.si-same-all {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-bg);
 }
 
 .si-money {
@@ -28548,4 +28660,54 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .price-paste textarea {
     font-size: 16px;
   }
+}
+
+/* v3.6 分别卖出（一次记一批） */
+.sell-day {
+  max-width: 340px;
+}
+
+.sell-error {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.trade-picked > .price-row.sell-row > .sell-boxes {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 8px;
+}
+
+.sell-boxes label {
+  display: grid;
+  flex: 1 1 0;
+  gap: 3px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.sell-boxes input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 720px) {
+  .sell-boxes input {
+    height: 42px;
+    font-size: 16px;
+  }
+}
+
+/* v3.6.0：手机上标题不拆成两行 */
+.review-stitch > .section-label h2 {
+  white-space: nowrap;
 }

@@ -2,6 +2,7 @@
 import { currentActor } from "../../identity.ts";
 import { parseEventTime } from "../../../src/domain/eventTime.ts";
 import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
+import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -55,7 +56,9 @@ export async function linkPackage(
   });
   if (existing) {
     const stage = pkgInput.stage;
-    if (stage && stage !== existing.pkg.stage) {
+    // 从邮件、核实队列来的默认写「运输中」，不能把已签收的改回去；人手动改的照办
+    const auto = pkgInput.linkSource === "auto" || pkgInput.linkSource === "review";
+    if (stage && stage !== existing.pkg.stage && !(auto && stageGoesBack(existing.pkg.stage, stage))) {
       await db
         .update(packages)
         .set({ stage, updatedAt: new Date() })

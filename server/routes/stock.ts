@@ -19,11 +19,12 @@
  *   GET  /api/sales/summary?year
  *   GET  /api/sales/:id
  *   POST /api/sales                      SellBody
+ *   POST /api/sales/batch                BatchSellBody 一次记一批，每件各一笔；有一行不行就全不记，返回 row / unitId / reason
  *   PATCH /api/sales/:id                 PatchSaleBody
  *   POST /api/sales/:id/ship | /cancel | /return | /realize
  */
 import { and, eq } from "drizzle-orm";
-import type { PatchSaleBody, ReturnBody, SellBody, StockQuery } from "../../shared/contracts/stock.ts";
+import type { BatchSellBody, PatchSaleBody, ReturnBody, SellBody, StockQuery } from "../../shared/contracts/stock.ts";
 import type { SaleStatus } from "../../shared/domain/costing.ts";
 import { TODO_LABEL, type TodoKind } from "../../shared/domain/stock.ts";
 import { mediaImages, stockSettings } from "../db/schema.ts";
@@ -34,7 +35,7 @@ import { currentActor } from "../identity.ts";
 import { readImageBytes } from "../services/mediaImages.ts";
 import { addCost } from "../services/costs.ts";
 import { completePackage } from "../services/orders.ts";
-import { cancelSale, createSale, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
+import { cancelSale, createSale, createSales, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
 import { listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
 import { COST_MOVE, ensureStock } from "../services/stock/reconcile.ts";
 import { fillOrderCosts, unpricedOrders } from "../services/orders/fillAmounts.ts";
@@ -208,6 +209,22 @@ export const stockRoutes: Route[] = [
       const body = await bodyOf(ctx);
       await ensureStock(ctx.db);
       await saleReply(ctx, await createSale(ctx.db, body as unknown as SellBody));
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/api/sales/batch",
+    helper: true,
+    handle: async (ctx) => {
+      const body = (await bodyOf(ctx)) as unknown as BatchSellBody;
+      // 「交易成功」帮手单笔点不了，成批也一样
+      if (body.state === "done" && !seesMoney()) return send(ctx.res, 403, { ok: false, message: "帮手账号不能记「交易成功」，请选「已经发货」" });
+      await ensureStock(ctx.db);
+      const r = await createSales(ctx.db, body);
+      if (!r.ok) return reply(ctx, r);
+      const data = await loadStock(ctx.db);
+      const made = new Set(r.ids);
+      reply(ctx, { ok: true, sales: data.sales.filter((s) => made.has(s.id)).map((s) => saleViewOf(data, s)) } as { ok: boolean });
     },
   },
   {

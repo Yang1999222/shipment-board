@@ -262,6 +262,6 @@ describe("再次导入 = 更新", () => {
 
 it("给页面的预览不带内部字段，件数按类别数好", () => {
   const p = toPreview(plan({ units: [unit("JP2612-001")], rows: [row("1001"), row("1002"), row("")] }));
-  expect(p.counts).toEqual({ create: 1, update: 0, skip: 0, confirm_return: 0, unmatched: 1, invalid: 1 });
+  expect(p.counts).toEqual({ create: 1, update: 0, skip: 0, confirm_same: 0, confirm_return: 0, unmatched: 1, invalid: 1 });
   expect(Object.keys(p.lines[0]!).sort()).toEqual(["action", "externalOrderNo", "need", "platformFee", "price", "reason", "rows", "saleId", "soldDay", "statusText", "title", "units"]);
 });

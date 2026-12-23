@@ -2,15 +2,18 @@
 import { isActionableMailClassification } from "../../../src/domain/classify.ts";
 import { extractHasKeys, extractMail, preferFullerProductName, type MailExtract } from "../../../src/domain/extract.ts";
 import { decideMatch } from "../../../src/domain/match.ts";
-import type { MailClassification } from "../../../src/domain/types.ts";
+import type { MailClassification, MatchDecision } from "../../../src/domain/types.ts";
 import { isOrderConfirmation } from "../../../shared/domain/mailItems.ts";
 import type { AppDb } from "../../db/client.ts";
 import { sourceRecords } from "../../db/schema.ts";
-import { applyMailExtractUpdate, createOrder, listMatchCandidates } from "../orders.ts";
+import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
+import { applyKnownTracking } from "./knownTracking.ts";
+import { isDeadEnd, NO_KEYS } from "./deadEnd.ts";
+import { isTrustedSender } from "./senders.ts";
 import { getSourceRecord, keepsMailBody } from "./sourceStore.ts";
 
 function mapMatchReviewReason(
@@ -159,33 +162,6 @@ export async function processSourceRecord(db: AppDb, id: string) {
 
 type SourceRow = NonNullable<Awaited<ReturnType<typeof getSourceRecord>>>;
 
-function trustedSenders(): string[] {
-  return String(process.env.MAIL_TRUSTED_SENDERS || "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-function extractSenderAddress(from?: string | null): string {
-  if (!from) return "";
-  const angle = /<([^>]+)>/.exec(from);
-  return (angle ? angle[1]! : from).trim().toLowerCase();
-}
-
-function isTrustedSender(from?: string | null): boolean {
-  const allow = trustedSenders();
-  if (!allow.length) return true;
-  const addr = extractSenderAddress(from);
-  if (!addr) return false;
-  const at = addr.lastIndexOf("@");
-  const domain = at >= 0 ? addr.slice(at + 1) : "";
-  return allow.some((entry) => {
-    if (entry.includes("@")) return addr === entry;
-    const clean = entry.replace(/^@/, "").replace(/^\./, "");
-    return domain === clean || domain.endsWith(`.${clean}`);
-  });
-}
-
 async function applySourceRecord(db: AppDb, row: SourceRow) {
   const id = row.id;
   const classified =
@@ -268,6 +244,19 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     },
   };
 
+  // 没单号、没订单号，也没说要人去办什么：进了核实队列也建不了单、对不上单，另外列着给人翻
+  if (!hasKeys && isDeadEnd({ merchant: extracted.merchant, subject: row.subject })) {
+    await db
+      .update(sourceRecords)
+      .set({
+        processStatus: "ignored",
+        processResult: { arrivalDay, reason: NO_KEYS, classification: classified, warnings: [], extractEngine: extracted.engine, merchant: extracted.merchant },
+        classification: classified,
+      })
+      .where(eq(sourceRecords.id, id));
+    return { ok: true as const, action: "ignored" as const };
+  }
+
   // Actionable logistics mail without extractable keys → human review
   if (!hasKeys) {
     const review = await createReviewItem(db, {
@@ -309,9 +298,11 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     };
   }
 
+  // 只有单号的信（快递公司发的）：单号在看板里就并进去，一箱挂着几单的也认
+  const known = extracted.orderNo ? [] : ((await trackingOwners(db)).get(trackingText(extracted.trackingNo)) ?? []);
   // P2-4: match against existing orders (merge / review / create)
-  const matchExisting = await listMatchCandidates(db);
-  const decision = decideMatch({
+  const matchExisting = known.length ? [] : await listMatchCandidates(db);
+  const decision: MatchDecision = known.length ? { result: "update", reason: "tracking_fallback", targetId: known[0]!.orderId, candidateIds: [...new Set(known.map((k) => k.orderId))] } : decideMatch({
     platform: extracted.platform,
     orderNo: extracted.orderNo,
     carrier: extracted.carrier,
@@ -325,9 +316,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   ) {
     const review = await createReviewItem(db, {
       reason: "untrusted_sender",
-      candidates: decision.targetId
-        ? [{ id: decision.targetId }]
-        : (decision.candidateIds || []).map((oid) => ({ id: oid })),
+      candidates: (decision.candidateIds ?? (decision.targetId ? [decision.targetId] : [])).map((oid) => ({ id: oid })),
       proposed,
       sourceRecordId: row.id,
       actor: "mail_job",
@@ -357,7 +346,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   }
 
   if (decision.result === "update" && decision.targetId) {
-    const updated = await applyMailExtractUpdate(db, decision.targetId, {
+    const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject
       notes: extracted.itemName || undefined,

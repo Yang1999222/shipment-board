@@ -19,7 +19,26 @@ export type ApiReviewItem = {
   createdAt: string;
   /** Joined from source_records when sourceRecordId is set. */
   sourceMail?: ApiReviewSourceMail | null;
+  /** 看板里已经有的单：自己的单号对上的，或信里提到的包裹（v3.6.0） */
+  known?: { orderId: string; packageId: string; name: string }[];
+  /** 是它自己的单号对上了，不只是信里提到 */
+  sameTracking?: boolean;
+  /** 没单号也没说要办什么：建不了单、对不上单 */
+  deadEnd?: boolean;
 };
+
+/** 最近 30 天系统自己收好的信。 */
+export type ReviewAuto = {
+  days: number;
+  linked: { total: number; items: { subject: string; at: string; orderId: string; packageId: string }[] };
+  skipped: { total: number; items: { subject: string; at: string; source: string }[] };
+};
+
+export async function fetchReviewAuto(): Promise<ReviewAuto> {
+  const res = await boardFetch("/api/review-items/auto", { cache: "no-store" });
+  if (!res.ok) throw new Error(`没拿到自动收好的信：HTTP ${res.status}`);
+  return (await res.json()) as ReviewAuto;
+}
 
 export type ResolveAction =
   | "ignore"
@@ -28,15 +47,15 @@ export type ResolveAction =
   | "split";
 
 export const REVIEW_REASON_LABEL: Record<string, string> = {
-  duplicate_merge_key: "合并键重复",
-  ambiguous_merge_key: "合并键多条碰撞",
-  ambiguous_tracking: "运单匹配不清",
-  missing_keys: "缺少订单键",
+  duplicate_merge_key: "和已有的单重复",
+  ambiguous_merge_key: "对上好几单",
+  ambiguous_tracking: "单号对上好几单",
+  missing_keys: "没有订单号",
   untrusted_sender: "发件人不在白名单",
   tracking_key_missing: "缺运单键 / 待补轨迹",
-  extract_fail: "抽取失败",
+  extract_fail: "没认出单号",
   unknown_site: "亚马逊站点待定",
-  manual: "手动入队",
+  manual: "手动加的",
   domestic_tracking_candidate: "国内段单号候选",
 };
 
@@ -75,7 +94,7 @@ export async function resolveReviewItem(
     note?: string;
     platform?: string;
   },
-): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult }> {
+): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean }> {
   const res = await boardFetch(`/api/review-items/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -86,6 +105,7 @@ export async function resolveReviewItem(
     message?: string;
     sideEffect?: unknown;
     track?: ReviewTrackResult;
+    merged?: boolean;
   };
 }
 

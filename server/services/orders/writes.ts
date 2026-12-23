@@ -5,7 +5,7 @@ import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import { lockFields, mergeFieldsWithLocks, unlockFields } from "../../../src/domain/fields.ts";
 import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
-import { mapOrderStatusToStage } from "../../../src/domain/status.ts";
+import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { sameItem } from "../../../shared/domain/mailItems.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -254,7 +254,7 @@ export async function applyMailExtractUpdate(
           ? String(input.amount)
           : undefined,
       expectedDeliveryDate: input.expectedDeliveryDate,
-      latestSummary: input.latestSummary || fullerNotes,
+      latestSummary: input.latestSummary || (input.notes ? fullerNotes : undefined),
       orderedAt: input.orderedAt,
     },
     locks,
@@ -331,7 +331,8 @@ export async function applyMailExtractUpdate(
       linkedPackageId = already.pkg.id;
       const stage =
         input.package.stage || statusToStage(input.status) || undefined;
-      if (stage && stage !== already.pkg.stage) {
+      // 信到得晚不代表事情发生得晚：阶段只往前走，已签收的不会被一封发货邮件改回运输中
+      if (stage && stage !== already.pkg.stage && !stageGoesBack(already.pkg.stage, stage)) {
         await db
           .update(packages)
           .set({ stage, updatedAt: new Date() })

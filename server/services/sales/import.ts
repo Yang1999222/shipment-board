@@ -22,7 +22,7 @@ import { cancelSale, createSale, patchSale, realizeSale, returnSale, shipSale, t
 /** preview：库存和预览时不一样了，带上最新的预览给页面换上。 */
 export type ImportFail = { ok: false; status: number; code: string; message: string; preview?: ImportPreview };
 type Channel = typeof salesChannels.$inferSelect;
-type Request = { channel: Channel; rows: ImportRow[]; choices: Map<string, string[]>; returns: Set<string>; fileName: string | null };
+type Request = { channel: Channel; rows: ImportRow[]; choices: Map<string, string[]>; returns: Set<string>; same: Map<string, string>; fileName: string | null };
 
 const fail = (status: number, code: string, message: string): ImportFail => ({ ok: false, status, code, message });
 const TEXT_FIELDS = ["externalOrderNo", "price", "sku", "title", "platformFee", "status", "soldAt", "quantity"] as const;
@@ -60,7 +60,9 @@ async function readRequest(db: AppDb, body: Record<string, unknown>): Promise<Re
   }
   const returns = body.returns ?? [];
   if (!Array.isArray(returns) || returns.length > MAX_SALES_IMPORT_ROWS || !returns.every((r) => typeof r === "string")) return fail(400, "invalid_field", "确认退货的格式不对");
-  return { channel, rows, choices, returns: new Set(returns as string[]), fileName: typeof body.fileName === "string" ? cleanCell(body.fileName).slice(0, 120) || null : null };
+  const same = body.same ?? {};
+  if (typeof same !== "object" || Array.isArray(same) || !Object.values(same).every((v) => v === "new" || isUuid(v))) return fail(400, "invalid_field", "「是不是同一笔」的格式不对，刷新后重选");
+  return { channel, rows, choices, returns: new Set(returns as string[]), same: new Map(Object.entries(same as Record<string, string>)), fileName: typeof body.fileName === "string" ? cleanCell(body.fileName).slice(0, 120) || null : null };
 }
 
 /**
@@ -81,12 +83,15 @@ async function plan(db: AppDb, req: Request, now: Date): Promise<Planned> {
   const wanted = new Set(planKeys(req.rows));
   const mine = data.sales.filter((s) => s.channelId === req.channel.id && s.externalOrderNo && wanted.has(s.externalOrderNo));
   const elsewhere = new Map(data.sales.filter((s) => s.channelId !== req.channel.id && s.externalOrderNo && wanted.has(s.externalOrderNo)).map((s) => [s.externalOrderNo!, s.channelName ?? "没选渠道"]));
+  // 手动记过、没填订单号的：可能和表格里的是同一笔，先问再记
+  const loose = data.sales.filter((s) => s.channelId === req.channel.id && !s.externalOrderNo && (s.status === "expected" || s.status === "realized"));
   const seen = await lastSeen(db, mine.map((s) => s.id));
   const lines = planSalesImport({
-    rows: req.rows, feeRate: req.channel.defaultFeeRate, units: data.units, elsewhere, choices: req.choices, returns: req.returns, now: now.getTime(),
+    rows: req.rows, feeRate: req.channel.defaultFeeRate, units: data.units, elsewhere, choices: req.choices, returns: req.returns, same: req.same, now: now.getTime(),
+    loose: loose.map((s) => ({ id: s.id, status: s.status as SaleStatus, price: s.price, platformFee: s.platformFee, shipped: Boolean(s.shippedAt), unitIds: s.unitIds, soldDay: shanghaiDayOf(s.soldAt.getTime()) })),
     sales: mine.map((s) => ({ id: s.id, externalOrderNo: s.externalOrderNo!, status: s.status as SaleStatus, price: s.price, platformFee: s.platformFee, shipped: Boolean(s.shippedAt), unitIds: s.unitIds, seen: seen.get(s.id) ?? null })),
   });
-  return { lines, saleOf: new Map(mine.map((s) => [s.id, s])) };
+  return { lines, saleOf: new Map([...mine, ...loose].map((s) => [s.id, s])) };
 }
 const planKeys = (rows: readonly ImportRow[]) => rows.map((r) => readOrderNo(r.externalOrderNo).no).filter((n): n is string => n != null);
 
@@ -124,7 +129,7 @@ async function apply(tx: AppDb, line: PlannedLine, req: Request, sale: SaleRow |
       );
     } else if (s.kind === "patch") {
       // 每笔最多改一次金额，而且排在最前面，所以用读到的版本号就对
-      must(await patchSale(tx, id!, { rowVersion: sale!.rowVersion, ...(s.price ? { price: s.price } : {}), ...(s.platformFee ? { platformFee: s.platformFee } : {}) }, now));
+      must(await patchSale(tx, id!, { rowVersion: sale!.rowVersion, ...(s.price ? { price: s.price } : {}), ...(s.platformFee ? { platformFee: s.platformFee } : {}), ...(s.externalOrderNo ? { externalOrderNo: s.externalOrderNo } : {}) }, now));
     } else if (s.kind === "ship") {
       // 不给运费会被写成 0，把用户填过的冲掉
       must(await shipSale(tx, id!, { shippingFee: sale!.shippingFee, shippedDay: today }, now));

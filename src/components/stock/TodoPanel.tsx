@@ -37,7 +37,7 @@ export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }:
           {group.total > group.items.length || all ? <button type="button" className="od-link" onClick={() => (kind === "toship" ? goSales("toship") : goStock({ todo: kind, status: "all" }))}>去批量处理（共 {group.total}）</button> : null}
         </p>
       ) : null}
-      {d?.oldUnsorted ? <p className="field-hint">另有旧货 {d.oldUnsorted} 件在手上没上架，没列进来。<button type="button" className="od-link" onClick={() => goStock({ status: "inhand" })}>去整理</button></p> : null}
+      {d?.oldUnsorted ? <p className="field-hint">另有旧货 {d.oldUnsorted} 件在手上没上架，没列进来。<button type="button" className="od-link" onClick={() => goStock({ status: "inhand" })}>去整理</button> <button type="button" className="od-link" onClick={() => trade.open({ kind: "batchsell" })}>已经卖掉的，一次补记</button></p> : null}
     </section>
   );
 }
