@@ -8,6 +8,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, consolidationPackages, consolidations, costEntries, orderItems, orderPackages, orders, packages, sourceRecords } from "../../server/db/schema.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { call } from "./googleFake.ts";
+import { forwarderBill } from "./moneyDemo.ts";
 
 let db: AppDb;
 let client: PGlite;
@@ -30,9 +31,9 @@ async function box(...ids: string[]) {
   await db.insert(consolidationPackages).values(ids.map((packageId) => ({ consolidationId: b!.id, packageId, role: "inbound" })));
   return b!.id;
 }
-async function mail(body: string, o: { subject?: string; from?: string; status?: string } = {}) {
+async function mail(body: string, o: { subject?: string; from?: string | null; status?: string } = {}) {
   const [r] = await db.insert(sourceRecords).values({
-    source: "qq_mail", externalId: `f${++n}`, dedupeKey: `f${n}`, receivedAt: new Date(Date.UTC(2026, 11, 2, 0, n)), subject: o.subject ?? "货物已准备好派送", sender: o.from ?? "Buy&Ship <notify@buyandship.example>",
+    source: "qq_mail", externalId: `f${++n}`, dedupeKey: `f${n}`, receivedAt: new Date(Date.UTC(2026, 11, 2, 0, n)), subject: o.subject ?? "货物已准备好派送", sender: o.from === undefined ? "Buy&Ship <notify@buyandship.example>" : o.from,
     rawText: body, processStatus: o.status ?? "processed", processResult: { action: "order_updated" },
   }).returning();
   return r!.id;
@@ -133,6 +134,37 @@ describe("建议", () => {
     await mail(`运单号 ${T1}\n合计 CNY 80`, { subject: "已发货：转运包", from: "shipment-tracking@amazon.co.jp" });
     await mail(`运单号 ${T1}\n合计 CNY 80`, { from: "noreply@courier.example" });
     expect(await list()).toEqual([]);
+  });
+
+  describe("以前存下的「已发出」信：没有发件人，正文里才有转运商的网址", () => {
+    const old = { subject: "货物已準備好派送", from: null };
+
+    it("一箱两个包裹：70 CNY 记在箱子上；派送单号登记过也不影响", async () => {
+      const [a, b] = [await parcel(T1, "DEMO A"), await parcel(T2, "DEMO B")];
+      const boxId = await box(a.packageId, b.packageId);
+      await parcel("EX000900001HK", "DEMO 合箱后的");
+      const id = await mail(forwarderBill([T1, T2], 70), old);
+      expect(await list()).toMatchObject([{ mailId: id, kind: "shipped", forwarder: "Buy&Ship", amount: "70", currency: "CNY", trackingNos: [T1, T2], weightText: "3 磅", reason: null, note: null }]);
+      expect((await post({ apply: [id] })).json.added).toBe(1);
+      expect(await db.select().from(costEntries)).toMatchObject([{ scopeType: "consolidation", scopeId: boxId, amount: "70.0000", currency: "CNY" }]);
+      expect(await list()).toEqual([]);
+    });
+
+    it("两个数不一样：列出来，但不能记", async () => {
+      await parcel(T1);
+      const id = await mail(forwarderBill([T1], 70, 60), old);
+      expect(await list()).toMatchObject([{ amount: null, reason: expect.stringContaining("不一样") }]);
+      expect((await post({ apply: [id] })).status).toBe(400);
+    });
+
+    it("只有网址、版式对不上，或者只有版式、没有网址：不认", async () => {
+      await parcel(T1);
+      await mail(`运单号 ${T1}\n运费 CNY 80\nhttps://www.buyandship.cn/demo`, old);
+      await mail(forwarderBill([T1], 70).replace("https://www.buyandship.cn/demo", ""), old);
+      await mail(forwarderBill([T1], 71).replace("https://www.buyandship.cn/demo", "service@buyandship.cn"), old);
+      await mail(forwarderBill([T1], 72), { ...old, from: "auto-confirm@amazon.co.jp" });
+      expect(await list()).toEqual([]);
+    });
   });
 
   it("空的、不认识的请求", async () => {

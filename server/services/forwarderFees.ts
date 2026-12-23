@@ -1,7 +1,8 @@
 /**
  * 转运商信里写的费用 → 建议记成转运费，点了才记（R1.4 的录入仍归 services/costs.ts）。
  *
- * - 只看转运商发的信；信里写的单号要在看板里对得上包裹。
+ * - 只看转运商发的信；早先存下的信没有发件人，正文里有转运商的网址、又正好是账单版式的也算。
+ * - 信里写的单号要在看板里对得上包裹。
  * - 一个包裹记在包裹上；几个包裹正好是看板里的一箱，记在那一箱上，照原来的规则分摊。
  * - 同一个包裹（箱子）已经有一样金额、币种的费用，算记过了，不再列。
  * - 处理过的信在 source_records.process_result.forwarderFee 留记号；同一笔的另一封信也跟着不列。
@@ -22,8 +23,12 @@ import { trackingOwners, trackingText } from "./orders.ts";
 
 const done = sql<{ did: "add" | "skip"; key: string } | null>`${sourceRecords.processResult}->'forwarderFee'`;
 /** 库里先粗筛，认不认由下面的 readMail 定 */
-const HINT = "(my ?us|buy ?(&|and|＆) ?ship|buyandship|jchere|日本代购网|集运|转运)";
+const HINT = "(my ?us|buy ?(&|and|＆) ?ship|buyandship|jchere|日本代购网|集运|转运|集運|轉運)";
 const looksForwarder = or(sql`${sourceRecords.sender} ~* ${HINT}`, sql`${sourceRecords.subject} ~* ${HINT}`, sql`${sourceRecords.linkHosts} ~* ${HINT}`);
+
+/** 正文里转运商的网址（邮箱地址不算） */
+const SITE = /(?<![\w@.-])(?:[\w-]+\.)*(?:buyandship|myus|jchere)\.[a-z]{2,}/i;
+const mentionsSite = sql`${sourceRecords.rawText} ~* '(buyandship|myus|jchere)[.][a-z]'`;
 
 type Fee = ForwarderFee & { scope: { type: CostScope; id: string } | null; key: string };
 type Read = ForwarderMail & { forwarder: string | null };
@@ -32,24 +37,36 @@ const known = new WeakMap<object, Map<string, Read | null>>();
 
 function readMail(m: { subject: string | null; sender: string | null; linkHosts: string | null; body: string | null }): Read | null {
   if (/@[a-z0-9.-]*amazon\./i.test(m.sender ?? "") || !isTrustedSender(m.sender)) return null;
-  const who = detectForwarder(`${m.sender ?? ""}\n${m.subject ?? ""}\n${m.linkHosts ?? ""}`);
-  if (!who && !/集运|转运/.test(m.subject ?? "")) return null;
+  const named = detectForwarder(`${m.sender ?? ""}\n${m.subject ?? ""}\n${m.linkHosts ?? ""}`);
+  const site = named ? null : SITE.exec(m.body ?? "")?.[0];
+  const titled = /集运|转运|集運|轉運/.test(m.subject ?? "");
+  if (!named && !titled && !site) return null;
   const read = readForwarderMail({ subject: m.subject, body: m.body });
+  // 只在正文里提到转运商网址的，版式也要对得上：别的信也可能贴一个链接
+  if (!named && !titled && !read?.bill) return null;
+  const who = named ?? detectForwarder(site);
   // 没写钱的信（只说到仓了）不用列
   return read && (read.amount != null || read.problem) ? { ...read, forwarder: who ? forwarderName(who) : null } : null;
 }
 
 async function pending(db: AppDb): Promise<Fee[]> {
+  const kept = and(inArray(sourceRecords.processStatus, ["processed", "ignored"]), isNotNull(sourceRecords.rawText));
+  let memo = known.get(db);
+  if (!memo) known.set(db, (memo = new Map()));
+  const fresh = (await db.select({ id: sourceRecords.id }).from(sourceRecords).where(kept)).flatMap((m) => (memo.has(m.id) ? [] : [m.id]));
+  for (let i = 0; i < fresh.length; i += 200) {
+    const part = fresh.slice(i, i + 200);
+    for (const m of await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, body: sourceRecords.rawText }).from(sourceRecords).where(and(inArray(sourceRecords.id, part), or(looksForwarder, mentionsSite)))) memo.set(m.id, readMail(m));
+    // 不相干的也记住，正文只扫一遍
+    for (const id of part) if (!memo.has(id)) memo.set(id, null);
+  }
+  const useful = [...memo].flatMap(([id, read]) => (read ? [id] : []));
+  if (!useful.length) return [];
   const mails = await db
     .select({ id: sourceRecords.id, subject: sourceRecords.subject, receivedAt: sourceRecords.receivedAt, done })
     .from(sourceRecords)
-    .where(and(inArray(sourceRecords.processStatus, ["processed", "ignored"]), isNotNull(sourceRecords.rawText), looksForwarder))
+    .where(and(inArray(sourceRecords.id, useful), kept))
     .orderBy(desc(sourceRecords.receivedAt), sourceRecords.id);
-  let memo = known.get(db);
-  if (!memo) known.set(db, (memo = new Map()));
-  const fresh = mails.filter((m) => !memo.has(m.id)).map((m) => m.id);
-  for (let i = 0; i < fresh.length; i += 200)
-    for (const m of await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, body: sourceRecords.rawText }).from(sourceRecords).where(inArray(sourceRecords.id, fresh.slice(i, i + 200)))) memo.set(m.id, readMail(m));
   const open = mails.flatMap((m) => {
     const read = memo.get(m.id);
     return read && !m.done ? [{ ...m, read }] : [];
@@ -70,7 +87,10 @@ async function pending(db: AppDb): Promise<Fee[]> {
   const today = shanghaiDay();
   const out: Fee[] = [];
   for (const { read, ...m } of open) {
-    const hits = read.trackingNos.map((no) => ({ no, owners: owners.get(trackingText(no)) ?? [] })).filter((h) => h.owners.length);
+    const found = (nos: string[]) => nos.map((no) => ({ no, owners: owners.get(trackingText(no)) ?? [] })).filter((h) => h.owners.length);
+    // 写明是包裹的优先：信里的派送单号可能也登记在看板上，那是合箱以后的，不是要分摊的货
+    const inbound = found(read.parcels);
+    const hits = inbound.length ? inbound : found(read.trackingNos);
     const packageIds = [...new Set(hits.flatMap((h) => h.owners.map((o) => o.packageId)))].sort();
     const inOrders = [...new Set(hits.flatMap((h) => h.owners.map((o) => o.orderId)))];
     const mine = [...boxes].filter(([, pkgs]) => pkgs.some((p) => packageIds.includes(p)));
