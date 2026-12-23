@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
 import type { StockQuery, StockUnitView } from "../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL, TODO_LABEL, type StockStatus } from "../../shared/domain/stock.ts";
+import { CategoryStarter } from "../components/CategoryStarter.tsx";
 import { CapitalBar } from "../components/stock/CapitalBar.tsx";
 import { MailCheckNotice } from "../components/stock/MailCheck.tsx";
 import { yuan } from "../components/stock/parts.tsx";
@@ -16,11 +17,13 @@ const TAB_LABEL = { ...STOCK_STATUS_LABEL, instock: "在库", all: "全部" };
 const SIZE = 50;
 
 /** 库存总表（R2.1–R2.4、R3.3）：每件货一行，勾选后批量上架、卖出、到手。 */
-export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, full = true }: {
+export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, onOpenUncategorized, full = true }: {
   apiOnline: boolean;
   notify: (text: string, tone?: "error") => void;
   onOrdersChanged?: () => void;
   onOpenShipment?: (orderId: string, packageId: string) => void;
+  /** 打开清单并筛出未分类的 */
+  onOpenUncategorized?: () => void;
   /** 帮手 = false：没有出库、补成本 */
   full?: boolean;
 }) {
@@ -66,6 +69,7 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
         </div>
       ) : null}
 
+      {full && onOpenUncategorized ? <CategoryStarter enabled={apiOnline} onChanged={onOrdersChanged} onOpenUncategorized={onOpenUncategorized} /> : null}
       <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
 
       <div className="wh-filters trade-filters">

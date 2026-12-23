@@ -14,7 +14,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { aiCalls, events, orderItems, orderPackages, orders, packages, tasks } from "../../server/db/schema.ts";
 import { AiCallError, setAiTransportForTests, type AiMessage, type AiRequest } from "../../server/services/ai/providers.ts";
-import { MAX_TOOL_STEPS, pendingActionCount } from "../../server/services/ai/chat.ts";
+import { MAX_TOOL_STEPS, pendingActionCount, runTool } from "../../server/services/ai/chat.ts";
 import { call } from "./googleFake.ts";
 
 type Seen = { ref: string; req: AiRequest };
@@ -147,6 +147,27 @@ describe("AI 对话抽屉", () => {
     expect(detail).toContain("事件 1 ·");
     expect(detail).toContain("进口清关处理中");
     expect(r.json.refs[0].trackingNo).toBe("1234567890");
+  });
+
+  it("走转运的：邮件给的日期说成到转运仓，不说成到手；手动定过的才是到手", async () => {
+    const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const ask = async () => {
+      const refs = new Map();
+      const out = JSON.parse(await runTool({ db, privacy: { allowProductName: false, allowAmount: false } as never, nowMs: Date.now(), model: "m", refs, actions: [] }, "list_shipments", { filter: "due_soon" }));
+      return { row: out.shipments[0], ref: refs.get(pkgA) };
+    };
+    await db.update(orders).set({ expectedDeliveryDate: day });
+    expect((await ask()).row).toMatchObject({ expectedDelivery: day });
+    await db.update(packages).set({ route: "forwarding" }).where(eq(packages.id, pkgA));
+    const mail = await ask();
+    expect(mail.row).toMatchObject({ expectedAtForwarderWarehouse: day, expectedDelivery: null });
+    expect(mail.ref.eta).toBeNull();
+    await db.update(orders).set({ fieldLocks: { expectedDeliveryDate: { locked: true } } as never });
+    const manual = await ask();
+    expect(manual.row).toMatchObject({ expectedDelivery: day });
+    expect(manual.ref.eta).toBe(day.slice(5));
+    await db.update(packages).set({ route: null }).where(eq(packages.id, pkgA));
+    await db.update(orders).set({ expectedDeliveryDate: null, fieldLocks: {} as never });
   });
 
   it("确认卡：提议不建；确认后建待办 + 写操作日志；不能重复确认；撤销删掉", async () => {

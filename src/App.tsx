@@ -230,6 +230,16 @@ export default function App() {
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
 
+  /** 到清单里看没分类的：别的筛选都放开，不然会看不全 */
+  function openUncategorized() {
+    ledger.setFilter("all");
+    ledger.setPlatform("");
+    ledger.setTag("");
+    ledger.setQuery("");
+    ledger.setCategory("__none");
+    nav.selectBoardView("ledger");
+  }
+
   /** 清单搜索框填上关键词（原来顶栏回车的做法；全局搜索的 Shift+Enter / 订单「清单中查看」也用它） */
   function locateInLedger(q?: string) {
     nav.focusBoardSearch();
@@ -457,7 +467,7 @@ export default function App() {
             <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} />
             </>
           ))}
-          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
+          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} onOpenUncategorized={openUncategorized} />)}
           {page("sales", () => <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
 
           {page("aiAssistant", () => (
@@ -676,10 +686,7 @@ export default function App() {
               onOpenProviders={() => nav.selectBoardView("providers")}
               onOpenWizard={() => setWizardOpen(true)}
               onOpenTools={() => nav.selectBoardView("tools")}
-              onOpenUncategorized={() => {
-                ledger.setCategory("__none");
-                nav.selectBoardView("ledger");
-              }}
+              onOpenUncategorized={openUncategorized}
               onRestoreDeleted={(ids) =>
                 actions.restoreDeleted(ids, (orderId, packageId) =>
                   openShipment(`server-${orderId}-${packageId || `${orderId}-none`}`),

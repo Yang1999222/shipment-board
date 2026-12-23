@@ -14,6 +14,7 @@ import { packages } from "../../db/schema.ts";
 import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
 import { cachedBill } from "../bill.ts";
+import { listPackageRoutes } from "../packageRoute.ts";
 import { currentActor, currentIdentity } from "../../identity.ts";
 import { allCustomModels, availability, anyProviderReady, readAiSettings, routeFor } from "./aiSettings.ts";
 import { createTaskWithAiLog, explainContext, explainPrompt, md } from "./explain.ts";
@@ -49,7 +50,7 @@ export const CHAT_TOOLS: AiTool[] = [
   {
     name: "list_shipments",
     description:
-      "按状态列出包裹。filter：open=未签收的全部；stale=超过 hours 小时（默认 72）没有新轨迹；customs=清关中；exception=有异常标记；due_soon=3 天内预计送达；delivered_recent=最近 7 天签收。",
+      "按状态列出包裹。filter：open=未签收的全部；stale=超过 hours 小时（默认 72）没有新轨迹；customs=清关中；exception=有异常标记；due_soon=3 天内预计送达（走转运的是预计到转运仓，看 expectedAtForwarderWarehouse）；delivered_recent=最近 7 天签收。",
     parameters: {
       type: "object",
       properties: {
@@ -169,6 +170,10 @@ type PkgRow = {
   anomaly_flags: string[] | null;
   last_at: string | Date | null;
   eta: string | null;
+  /** eta 是手动定的 */
+  eta_manual?: boolean;
+  /** 走转运、没手动定过：eta 是到转运仓那天，不是到手 */
+  to_warehouse?: boolean;
   product: string | null;
   platform: string | null;
 };
@@ -182,12 +187,21 @@ const PKG_SELECT = sql`
   SELECT p.id, p.tracking_no, p.carrier, p.stage, p.latest_summary, p.anomaly_flags,
     (SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id) AS last_at,
     COALESCE(o.expected_delivery_date::text, p.expected_delivery_date::text) AS eta,
+    COALESCE((o.field_locks->'expectedDeliveryDate'->>'locked')::boolean, false) AS eta_manual,
     (SELECT i.name FROM order_items i WHERE i.order_id = o.id ORDER BY i.id LIMIT 1) AS product,
     o.platform
   FROM packages p
   LEFT JOIN LATERAL (
     SELECT o2.* FROM order_packages op JOIN orders o2 ON o2.id = op.order_id WHERE op.package_id = p.id LIMIT 1
   ) o ON true`;
+
+/** 查包裹，并标出预计日期说的是到仓还是到手（和库存总表、运单详情同一口径）。 */
+async function pkgRows(db: AppDb, q: ReturnType<typeof sql>): Promise<PkgRow[]> {
+  const list = await rows<PkgRow>(db, q);
+  if (!list.some((r) => r.eta && !r.eta_manual)) return list;
+  const routes = await listPackageRoutes(db);
+  return list.map((r) => (r.eta && !r.eta_manual && routes[r.id]?.route === "forwarding" ? { ...r, to_warehouse: true } : r));
+}
 
 function pkgView(r: PkgRow, privacy: AiPrivacy, nowMs: number) {
   const last = r.last_at ? new Date(r.last_at) : null;
@@ -199,7 +213,7 @@ function pkgView(r: PkgRow, privacy: AiPrivacy, nowMs: number) {
     latest: r.latest_summary ? inlineUntrusted(redactText(r.latest_summary, privacy).slice(0, 160)) : null,
     lastEventAt: last ? md(last) : null,
     hoursSinceLastEvent: quietH,
-    expectedDelivery: r.eta,
+    ...(r.to_warehouse ? { expectedAtForwarderWarehouse: r.eta, expectedDelivery: null } : { expectedDelivery: r.eta }),
     anomalies: r.anomaly_flags?.length ? r.anomaly_flags : undefined,
     ...(privacy.allowProductName && r.product ? { product: inlineUntrusted(redactText(r.product, privacy)) } : {}),
     ...(r.platform ? { platform: r.platform } : {}),
@@ -281,7 +295,7 @@ function addRefs(ctx: ToolCtx, list: PkgRow[], explicit = false) {
       trackingNo: r.tracking_no,
       label: ctx.privacy.allowProductName && r.product ? r.product : r.carrier || "包裹",
       stage: packageStageLabel(r.stage),
-      eta: r.eta ? r.eta.slice(5, 10) : null,
+      eta: r.eta && !r.to_warehouse ? r.eta.slice(5, 10) : null,
       staleHours: open && quietH !== null && quietH >= 48 ? quietH : null,
       explicit: explicit || Boolean(prev?.explicit),
     });
@@ -291,7 +305,7 @@ function addRefs(ctx: ToolCtx, list: PkgRow[], explicit = false) {
 async function findByTracking(db: AppDb, trackingNo: string): Promise<PkgRow | null> {
   const t = trackingNo.trim();
   if (!t) return null;
-  const [r] = await rows<PkgRow>(db, sql`${PKG_SELECT} WHERE upper(p.tracking_no) = upper(${t}) LIMIT 1`);
+  const [r] = await pkgRows(db, sql`${PKG_SELECT} WHERE upper(p.tracking_no) = upper(${t}) LIMIT 1`);
   return r ?? null;
 }
 
@@ -313,7 +327,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       const q = String(input.query ?? "").trim().slice(0, 80);
       if (!q) return json({ error: "query 不能为空" });
       const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      const list = await rows<PkgRow>(
+      const list = await pkgRows(
         db,
         sql`${PKG_SELECT}
           WHERE p.tracking_no ILIKE ${like} OR p.carrier ILIKE ${like} OR o.platform ILIKE ${like}
@@ -341,7 +355,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
                   ? sql`p.stage = 'delivered' AND p.updated_at > ${new Date(nowMs - 7 * DAY)}`
                   : open;
       const [cnt] = await rows<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM (${PKG_SELECT} WHERE ${cond}) x`);
-      const list = await rows<PkgRow>(db, sql`${PKG_SELECT} WHERE ${cond} ORDER BY last_at ASC NULLS FIRST LIMIT ${limit}`);
+      const list = await pkgRows(db, sql`${PKG_SELECT} WHERE ${cond} ORDER BY last_at ASC NULLS FIRST LIMIT ${limit}`);
       addRefs(ctx, list);
       return json({
         filter: f,
@@ -388,7 +402,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       const r = await purchaseSummary(db, { days: input.days, groupBy: input.groupBy, allowAmount: privacy.allowAmount, nowMs });
       ctx.analysis = r.data;
       const ids = r.attention.map((a) => a.packageId);
-      const list = ids.length ? await rows<PkgRow>(db, sql`${PKG_SELECT} WHERE p.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`) : [];
+      const list = ids.length ? await pkgRows(db, sql`${PKG_SELECT} WHERE p.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`) : [];
       addRefs(ctx, list, true);
       const byId = new Map(list.map((x) => [x.id, x]));
       return summaryForModel(
