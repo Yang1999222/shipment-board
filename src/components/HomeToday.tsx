@@ -48,7 +48,11 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   return (
     <div className="home-today" aria-busy={!d || undefined}>
       <div className="home-numbers">
-        <a className="trade-panel home-number" href="#home-todo">
+        <a className="trade-panel home-number" href="#home-todo" onClick={(e) => {
+          // 只滚下去，不改网址：改了会在浏览器历史里多一条，按后退像没反应
+          e.preventDefault();
+          document.getElementById("home-todo")?.scrollIntoView({ behavior: "smooth" });
+        }}>
           <span>今天要处理</span>
           <strong>{d ? d.todoTotal : "…"}<small> 件</small></strong>
           <small>{d ? d.todos.filter((t) => t.total).map((t) => `${TODO_LABEL[t.kind]} ${t.total}`).join(" · ") || "都处理完了" : ""}</small>

@@ -31,6 +31,7 @@ import {
   type FxHistoryEntry,
 } from "../lib/fxHistory.ts";
 import { formatMoney, mul, roundTo } from "../fx/core/money/index.ts";
+import { dialogOpen } from "../lib/dialogOpen.ts";
 
 const PREFS_KEY = "fx.calc.v1";
 const QUICK_CODES = ["USD", "EUR", "GBP", "JPY"] as const;
@@ -373,7 +374,7 @@ export function FxPage({
     let timer: number | undefined;
     function onKey(e: KeyboardEvent) {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      if (document.querySelector("[role=dialog]")) return;
+      if (dialogOpen()) return;
       const k = keyToCalcKey(e.key, e.code, e.shiftKey);
       if (!k) return;
       const t = e.target instanceof HTMLElement ? e.target : null;

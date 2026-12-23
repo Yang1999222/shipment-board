@@ -123,8 +123,18 @@ export function AddPackageDrawer({
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [saving, onClose, suggestOpen]);
-  useEffect(() => () => {
-    if (image) URL.revokeObjectURL(image.preview);
+  // 离开这一页时回收预览地址；回来时（v3.4.0 页面留在后台）重新做一份
+  const revoked = useRef("");
+  useEffect(() => {
+    if (!image) return;
+    if (revoked.current === image.preview) {
+      setImage({ file: image.file, preview: URL.createObjectURL(image.file) });
+      return;
+    }
+    return () => {
+      revoked.current = image.preview;
+      URL.revokeObjectURL(image.preview);
+    };
   }, [image]);
 
   const normalized = normalizeTrackingNo(trackingNo);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchServerOrderDetail, refreshServerPackage } from "../lib/ordersApi.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
 import { formatProviderFailure } from "../lib/providerErrors.ts";
@@ -130,15 +130,22 @@ export function ShipmentDetailPage({
   // 备注 edits do not bump rowVersion (no field lock), so key on the text too.
   const remarkKey = shipment?.remark || "";
 
+  // 从别的页面回来时会再跑一次（v3.4.0 页面留在后台）：内容没变就悄悄重读，不先清空，页面不跳。
+  const contentKey = JSON.stringify([pageKey, orderId, packageId, latestKey, statusKey, fulfillKey, lockKey, versionKey, remarkKey]);
+  const shownContent = useRef<string | null>(null);
   useEffect(() => {
-    setDisplay(shipment);
-    setEvents([]);
-    setMsg("");
+    const again = shownContent.current === contentKey;
+    shownContent.current = contentKey;
+    if (!again) {
+      setDisplay(shipment);
+      setEvents([]);
+      setMsg("");
+    }
     if (!shipment) return;
     if (shipment.source !== "server" || !shipment.serverOrderId) return;
 
     let cancelled = false;
-    setLoading(true);
+    if (!again) setLoading(true);
     (async () => {
       try {
         const detail = await fetchServerOrderDetail(shipment.serverOrderId!);
@@ -177,12 +184,6 @@ export function ShipmentDetailPage({
     versionKey,
     remarkKey,
   ]);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" as ScrollBehavior : "auto" });
-    }
-  }, [shipment?.pageId, shipment?.id]);
 
   const showConfirm =
     display && onConfirmFulfillment && canConfirmFulfillment(display);

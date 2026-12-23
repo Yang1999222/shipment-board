@@ -4,6 +4,7 @@ import type { Shipment } from "../types.ts";
 import type { ShippingRate } from "../domain/shippingRate.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import { freeDeadline } from "../domain/consolidationPreview.ts";
+import { markFreshPage } from "./freshPage.ts";
 
 /** 转运仓库（v2.18.0）。和 server/services/warehouses.ts 对应。 */
 export type Warehouse = {
@@ -246,6 +247,7 @@ export function updateWarehouse(id: string, patch: Partial<WarehouseInput>): Pro
 let selectPreset: string | null = null;
 export function presetWarehouseSelected(id: string): void {
   selectPreset = id;
+  markFreshPage("warehouses");
 }
 export function takeWarehouseSelected(): string | null {
   const v = selectPreset;
@@ -257,6 +259,7 @@ export function takeWarehouseSelected(): string | null {
 let newPreset = false;
 export function presetWarehouseNew(): void {
   newPreset = true;
+  markFreshPage("warehouses");
 }
 export function takeWarehouseNew(): boolean {
   const v = newPreset;

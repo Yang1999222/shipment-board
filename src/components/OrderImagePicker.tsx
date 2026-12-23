@@ -11,6 +11,7 @@ import {
   type OrderImageKind,
   type Rejected,
 } from "../lib/orderImageDraft.ts";
+import { dialogOpen } from "../lib/dialogOpen.ts";
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
 
@@ -93,7 +94,7 @@ export function OrderImagePicker({
   useEffect(() => {
     if (!pasteActive || disabled) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (e.defaultPrevented || document.querySelector("[role=dialog],[role=alertdialog]")) return;
+      if (e.defaultPrevented || dialogOpen()) return;
       const got = extractImages(e.clipboardData);
       if (!got.files.length) return;
       const text = e.clipboardData?.getData("text/plain") || "";

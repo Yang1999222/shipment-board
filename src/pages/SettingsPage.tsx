@@ -1,6 +1,6 @@
 import { BrandSettings } from "../components/BrandSettings.tsx";
 import { CategorySettings } from "../components/CategorySettings.tsx";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { UpdatePanel } from "../components/UpdatePanel.tsx";
 import { SyncSchedulePicker } from "../components/SyncSchedulePicker.tsx";
 import { formatSyncClock } from "../lib/syncHealth.ts";
@@ -215,7 +215,11 @@ export function SettingsPage({
   const [active, setActive] = useState<SettingsSectionId>(preset || "intake");
   const [expanded, setExpanded] = useState<SettingsSectionId | null>(preset);
 
+  const scrolledTo = useRef<SettingsSectionId | null>(null);
   useEffect(() => {
+    // 从别的页面回来时不再滚：回到离开时的位置
+    if (scrolledTo.current === expanded) return;
+    scrolledTo.current = expanded;
     if (!expanded) return;
     const el = document.getElementById(`settings-panel-${expanded}`);
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });

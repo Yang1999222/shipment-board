@@ -3,6 +3,7 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { ArrivalDate, StockUnitView } from "../../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { SALE_STATUS_LABEL, type SaleStatus } from "../../../shared/domain/costing.ts";
+import { dialogOpen } from "../../lib/dialogOpen.ts";
 
 const fmt = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** 人民币金额；null = 不知道，写「—」不写 0。 */
@@ -86,7 +87,7 @@ export function Drawer({ title, sub, onClose, children, foot, busy }: { title: R
     const prev = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(".confirm-backdrop")) close.current();
+      if (e.key === "Escape" && !dialogOpen(".confirm-backdrop")) close.current();
     };
     document.addEventListener("keydown", onKey);
     return () => {
