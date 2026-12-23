@@ -11,6 +11,7 @@
  *   POST /api/stock/unlist | /check | /write-off | /restore
  *   POST /api/stock/receive              {packageIds} 这些包裹全部到手（走原来的「完成」）
  *   POST /api/stock/order-cost           {items: [{orderId, amount, currency}]} 补填没登记的金额
+ *   GET  /api/stock/unpriced             没登记金额的订单（补价格窗口用；帮手没有）
  *   GET  /api/stock/mail-check           件数、商品、金额和邮件对不上的订单
  *   POST /api/stock/mail-check           {apply?: orderIds, keep?: orderIds} 按邮件改 / 不用改
  *   GET|PUT /api/stock/settings          {realizeDays, unsoldDays}
@@ -36,7 +37,7 @@ import { completePackage } from "../services/orders.ts";
 import { cancelSale, createSale, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
 import { listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
 import { COST_MOVE, ensureStock } from "../services/stock/reconcile.ts";
-import { fillOrderCosts } from "../services/orders/fillAmounts.ts";
+import { fillOrderCosts, unpricedOrders } from "../services/orders/fillAmounts.ts";
 import { applyMailFixes, keepAsIs, mailFixes } from "../services/orders/mailCheck.ts";
 import { projectForRole, seesMoney } from "../services/stock/redact.ts";
 import { boardToday, loadStock, orderCostsOf, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
@@ -156,6 +157,7 @@ export const stockRoutes: Route[] = [
     true,
   ),
   { method: "GET", pattern: "/api/stock/order-costs", handle: async (ctx) => reply(ctx, { ok: true, orders: orderCostsOf(await loadStock(ctx.db)) } as { ok: boolean }) },
+  { method: "GET", pattern: "/api/stock/unpriced", handle: async (ctx) => reply(ctx, await unpricedOrders(ctx.db, await loadStock(ctx.db))) },
   { method: "GET", pattern: "/api/stock/mail-check", handle: async (ctx) => reply(ctx, { ok: true, fixes: await mailFixes(ctx.db) } as { ok: boolean }) },
   {
     method: "POST",

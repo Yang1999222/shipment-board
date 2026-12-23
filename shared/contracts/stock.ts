@@ -112,6 +112,19 @@ export type StockMove = { at: string; from: string | null; to: string; reason: s
 export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null };
 export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string } | null };
 
+/** 没登记金额、算不出成本的一单（补价格窗口的一行）。只有能看成本的角色拿得到。 */
+export type UnpricedOrder = {
+  orderId: string; orderNo: string | null; platform: string; name: string;
+  /** 商品有几种、整单一共几件 */
+  kinds: number; pieces: number;
+  thumb: string | null; orderedDay: string;
+  /** 站点默认币种；不是亚马逊的用登记的 */
+  currency: string;
+  /** 里面有没卖出的件，补了会算进占用资金；false = 都卖出了，补了只影响利润 */
+  held: boolean;
+};
+export type UnpricedOrders = { ok: true; orders: UnpricedOrder[]; /** 有金额、只是那天没有汇率的单数，不用补 */ noRate: number };
+
 export type StockUnitDetail = {
   ok: true;
   unit: StockUnitView;

@@ -60,7 +60,7 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
       {d?.capital ? (
         <div className="trade-panel">
           <div className="trade-panel-head"><span>占用资金</span><strong>{yuan(d.capital.total)}</strong>
-            {d.uncosted ? <button type="button" className="od-link" onClick={() => set({ uncosted: true, status: "instock" })}>另有 {d.uncosted} 件没填成本，没算进去</button> : null}
+            {d.uncosted ? <button type="button" className="od-link" onClick={() => trade.open({ kind: "prices" })}>另有 {d.uncosted} 件没填成本，没算进去，去补价格</button> : null}
           </div>
           <CapitalBar capital={d.capital} onPick={(place) => set({ status: place })} />
         </div>
