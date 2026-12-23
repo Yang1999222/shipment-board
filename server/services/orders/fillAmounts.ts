@@ -1,5 +1,5 @@
 /** 补填没登记的采购金额（M1）。入口在进销存页面，但订单归这里写。 */
-import type { UnpricedOrder, UnpricedOrders } from "../../../shared/contracts/stock.ts";
+import type { MailedAmount, UnpricedOrder, UnpricedOrders } from "../../../shared/contracts/stock.ts";
 import { defaultCurrency } from "../../../shared/domain/orderPaste.ts";
 import { holdsMoney } from "../../../shared/domain/stock.ts";
 import { eq } from "drizzle-orm";
@@ -8,16 +8,17 @@ import { auditLogs, orders } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { normalizeCurrency } from "../fxRates.ts";
+import { keptOrders, mailAmounts } from "../mailIngest/amounts.ts";
 import type { StockData } from "../stock/view.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 哪些单没登记金额：件的成本是空的，订单上也没有金额。最近下单在前，和亚马逊的订单页一个顺序。 */
 export async function unpricedOrders(db: AppDb, data: StockData): Promise<UnpricedOrders> {
-  const rows = new Map((await db.select({ id: orders.id, amount: orders.amount, currency: orders.currency }).from(orders)).map((o) => [o.id, o]));
+  const rows = new Map((await db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, currency: orders.currency }).from(orders)).map((o) => [o.id, o]));
   const groups = new Map<string, StockData["units"]>();
   for (const u of data.units) if (!u.surplus) groups.set(u.orderId, [...(groups.get(u.orderId) ?? []), u]);
-  const list: UnpricedOrder[] = [];
+  const list: Omit<UnpricedOrder, "mailed">[] = [];
   let noRate = 0;
   for (const [orderId, units] of groups) {
     const missing = units.filter((u) => u.cost?.total == null && u.saleState !== "written_off");
@@ -33,7 +34,12 @@ export async function unpricedOrders(db: AppDb, data: StockData): Promise<Unpric
       thumb: u.thumb, orderedDay: u.orderedDay, currency: defaultCurrency(u.platform, normalizeCurrency(o.currency)), held: missing.some(holdsMoney),
     });
   }
-  return { ok: true, orders: list, noRate };
+  const [mailed, kept] = await Promise.all([mailAmounts(db, list.map((o) => rows.get(o.orderId)!)), keptOrders(db)]);
+  const clues = (id: string): MailedAmount[] => {
+    const v = kept.has(id) ? undefined : mailed.get(id);
+    return [...(v?.paid ? [{ ...v.paid, what: "合计" }] : []), ...(v?.maybe ?? [])].map((m) => ({ amount: String(m.amount), currency: m.currency, what: m.what }));
+  };
+  return { ok: true, orders: list.map((o) => ({ ...o, mailed: clues(o.orderId) })), noRate };
 }
 
 /** 补填没登记金额的订单：写订单实付（按商品行摊到件）。只补空的，不覆盖已有的。 */

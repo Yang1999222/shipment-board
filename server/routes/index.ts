@@ -34,6 +34,7 @@ import { stockRoutes } from "./stock.ts";
 import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
 import { brandRoutes } from "./brands.ts";
+import { forwarderFeeRoutes } from "./forwarderFees.ts";
 import { tidyRoutes } from "./tidy.ts";
 import { tidyNamesRoutes } from "./tidyNames.ts";
 
@@ -78,5 +79,6 @@ export const ROUTES: readonly Route[] = [
   ...salesChannelRoutes,
   ...salesImportRoutes,
   ...brandRoutes,
+  ...forwarderFeeRoutes,
   ...tidyNamesRoutes,
 ];
