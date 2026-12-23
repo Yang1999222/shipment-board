@@ -122,7 +122,11 @@ export type UnpricedOrder = {
   currency: string;
   /** 里面有没卖出的件，补了会算进占用资金；false = 都卖出了，补了只影响利润 */
   held: boolean;
+  /** 邮件里写过、但拿不准是不是整单实付的金额（拿得准的已经自动补了） */
+  mailed: MailedAmount[];
 };
+/** `what` = 邮件里管它叫什么，如「小计加进口费押金」 */
+export type MailedAmount = { amount: string; currency: string; what: string };
 export type UnpricedOrders = { ok: true; orders: UnpricedOrder[]; /** 有金额、只是那天没有汇率的单数，不用补 */ noRate: number };
 
 export type StockUnitDetail = {

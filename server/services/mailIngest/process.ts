@@ -9,6 +9,7 @@ import { sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
 import { and, eq, inArray } from "drizzle-orm";
+import { fillFromMail, keptOrders } from "./amounts.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
@@ -140,9 +141,12 @@ export async function processSourceRecord(db: AppDb, id: string) {
   // source-record outcome commit together. A crash or error rolls all of it
   // back, so the lease-based retry never sees a half-applied mail.
   try {
-    return await db.transaction(async (tx) =>
-      applySourceRecord(tx as unknown as AppDb, row),
-    );
+    return await db.transaction(async (raw) => {
+      const tx = raw as unknown as AppDb;
+      const done = await applySourceRecord(tx, row);
+      if (done.ok && done.action !== "ignored") await fillFromMail(tx, id);
+      return done;
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await db
@@ -346,12 +350,14 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   }
 
   if (decision.result === "update" && decision.targetId) {
+    // 发货信的合计可能只是一个包裹的；空着的金额由 fillFromMail 看过这单所有的信再补
+    const wholeOrder = isOrderConfirmation(row.subject) && !(await keptOrders(db)).has(decision.targetId);
     const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject
       notes: extracted.itemName || undefined,
-      currency: extracted.currency,
-      amount: extracted.amount,
+      currency: wholeOrder || extracted.amount == null ? extracted.currency : undefined,
+      amount: wholeOrder ? extracted.amount : undefined,
       orderedAt: extracted.orderedAt,
       // 旧信后进来（补拉更早的邮件）不能把新信改过的日期盖回去
       expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, decision.targetId, row.receivedAt)) ? extracted.eta : undefined,
@@ -361,7 +367,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         row.subject ||
         undefined,
       items: proposed.items,
-      amountIfEmpty: !isOrderConfirmation(row.subject),
+      amountIfEmpty: !wholeOrder,
       package: proposed.package as
         | {
             carrier?: string;

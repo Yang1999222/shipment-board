@@ -3,7 +3,7 @@
  * 旧版本把网址里的「x7」当过件数，一单多件的只记了第一件，日亚中文邮件的「总价」没读到。
  *
  * - 件数、少记的商品：只查收邮件自动建的单；手动录入的件数以人填的为准。
- * - 金额：只补空的。
+ * - 金额：只补空的。拿得准的平时已经自动补了（mailIngest/amounts.ts），这里是剩下的。
  * - 点过「不用改」的单不再列。
  */
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
@@ -15,10 +15,10 @@ import { auditLogs, orderItems, orders, sourceRecords } from "../../db/schema.ts
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
+import { MAIL_KEEP as KEEP, mailAmounts } from "../mailIngest/amounts.ts";
 import { asFieldLocks } from "./writes.ts";
 
-const KEEP = "order.mail_keep";
-type Read = { confirmed: boolean; items: MailLine[]; amount: number | null; currency: string | null };
+type Read = { confirmed: boolean; items: MailLine[] };
 /** 邮件正文存下后不变，读过一次就记住。 */
 const readOf = new WeakMap<object, Map<string, Read>>();
 const cache = new WeakMap<object, { epoch: number; value: Promise<MailFix[]> }>();
@@ -48,7 +48,7 @@ async function readMails(db: AppDb, orderIds: string[]): Promise<Map<string, Rea
       .where(inArray(sourceRecords.id, fresh.slice(i, i + 100)));
     for (const r of rows) {
       const e = extractMail(r);
-      known.set(r.id, { confirmed: isOrderConfirmation(r.subject), items: e.items ?? [], amount: e.amount ?? null, currency: e.currency ?? null });
+      known.set(r.id, { confirmed: isOrderConfirmation(r.subject), items: e.items ?? [] });
     }
   }
   const out = new Map<string, Read[]>();
@@ -56,9 +56,9 @@ async function readMails(db: AppDb, orderIds: string[]): Promise<Map<string, Rea
   return out;
 }
 
-/** 下单邮件列的是整单，以它为准；只有发货邮件时把各包裹的合起来，合计各不相同就不给金额。 */
-function wholeOrder(reads: Read[]): { items: MailLine[]; amount: number | null; currency: string | null } {
-  const useful = reads.filter((r) => r.items.length || r.amount != null);
+/** 下单邮件列的是整单，以它为准；只有发货邮件时把各包裹的合起来。 */
+function wholeOrder(reads: Read[]): MailLine[] {
+  const useful = reads.filter((r) => r.items.length);
   const confirmed = useful.filter((r) => r.confirmed);
   const from = confirmed.length ? confirmed : useful;
   const items: MailLine[] = [];
@@ -71,13 +71,12 @@ function wholeOrder(reads: Read[]): { items: MailLine[]; amount: number | null; 
       had.unitPrice ??= l.unitPrice;
     }
   }
-  const totals = [...new Map(from.filter((r) => r.amount != null && r.currency).map((r) => [`${r.amount} ${r.currency}`, r])).values()];
-  return { items, amount: totals.length === 1 ? totals[0]!.amount : null, currency: totals.length === 1 ? totals[0]!.currency : null };
+  return items;
 }
 
 async function findFixes(db: AppDb): Promise<MailFix[]> {
   const [rows, logs] = await Promise.all([
-    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, locks: orders.fieldLocks, status: orders.status }).from(orders),
+    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, currency: orders.currency, locks: orders.fieldLocks, status: orders.status }).from(orders),
     db.select({ id: auditLogs.objectId, action: auditLogs.action, actor: auditLogs.actor }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), inArray(auditLogs.action, ["order.create", KEEP]))),
   ]);
   const kept = new Set(logs.filter((l) => l.action === KEEP).map((l) => l.id));
@@ -85,23 +84,24 @@ async function findFixes(db: AppDb): Promise<MailFix[]> {
   const wanted = rows.filter((o) => !kept.has(o.id) && !/取消/.test(o.status ?? "") && (byMail.has(o.id) || o.amount == null));
   if (!wanted.length) return [];
   const ids = wanted.map((o) => o.id);
-  const [mails, items] = await Promise.all([readMails(db, ids), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
+  const [mails, paid, items] = await Promise.all([readMails(db, ids), mailAmounts(db, wanted.filter((o) => o.amount == null)), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
   return wanted.flatMap((o): MailFix[] => {
-    const mail = wholeOrder(mails.get(o.id) ?? []);
+    const listed = wholeOrder(mails.get(o.id) ?? []);
     const own = items.filter((i) => i.orderId === o.id && !i.cancelled);
     const locks = asFieldLocks(o.locks);
     const lines: MailFixLine[] = [];
     if (byMail.has(o.id)) {
       const used = new Set<string>();
-      for (const l of mail.items) {
-        const hit = own.find((i) => !used.has(i.id) && sameItem(i.name, l.name)) ?? (own.length === 1 && mail.items.length === 1 ? own[0] : undefined);
+      for (const l of listed) {
+        const hit = own.find((i) => !used.has(i.id) && sameItem(i.name, l.name)) ?? (own.length === 1 && listed.length === 1 ? own[0] : undefined);
         if (hit) used.add(hit.id);
         if (hit ? hit.quantity === l.quantity : locks.itemName?.locked) continue;
         lines.push({ itemId: hit?.id ?? null, name: hit?.name ?? l.name, from: hit?.quantity ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice) });
       }
     }
-    const amount = o.amount == null && !locks.amount?.locked && mail.amount != null && mail.amount > 0 ? { amount: String(mail.amount), currency: mail.currency! } : null;
-    return lines.length || amount ? [{ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: own[0]?.name ?? mail.items[0]?.name ?? "", lines, amount }] : [];
+    const sure = locks.amount?.locked ? null : paid.get(o.id)?.paid;
+    const amount = sure ? { amount: String(sure.amount), currency: sure.currency } : null;
+    return lines.length || amount ? [{ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: own[0]?.name ?? listed[0]?.name ?? "", lines, amount }] : [];
   });
 }
 

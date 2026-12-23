@@ -53,6 +53,7 @@ import { lanUrls, listensBeyondThisComputer } from "../scripts/lib/lanUrls.mjs";
 import { ROUTES } from "./routes/index.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
+import { backfillMailAmounts } from "./services/mailIngest/amounts.ts";
 import { backfillMailArrivals } from "./services/mailIngest/arrivals.ts";
 import { settleReviews } from "./services/mailIngest/reviewSweep.ts";
 import { startBackupScheduler } from "./services/autoBackup.ts";
@@ -316,7 +317,13 @@ async function main() {
     // 订单列表预热：打开看板时直接命中缓存（server/http/orderListWarmer.ts）。
     startOrderListWarmer(db, (d) => orderListBody(d, "board"));
     // Exchange rates: today's quote and order-date history, in the background.
-    void refreshIfStale(db).then(() => backfillOrderRates(db));
+    // 邮件里写了实付、订单还空着的先补上，再取汇率，这样补出来的单也有下单那天的汇率。
+    const pricesFilled = isWriteFrozen()
+      ? Promise.resolve()
+      : backfillMailAmounts(db)
+          .then((r) => void (r.filled && console.log(`[邮件] 从邮件补了 ${r.filled} 单的采购金额`)))
+          .catch((err) => console.warn("[邮件] 补采购金额没做成，下次同步再试：", err instanceof Error ? err.message : err));
+    void Promise.all([refreshIfStale(db), pricesFilled]).then(() => backfillOrderRates(db));
     // 升级后第一次打开：旧邮件里写的到货日补给还空着的订单（每封只读一次，不联网）。
     if (!isWriteFrozen()) {
       void backfillMailArrivals(db)
