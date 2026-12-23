@@ -6,7 +6,7 @@
  * 页面和服务端共用。
  */
 import { categoryMatcher } from "./categoryMatch.ts";
-import { CATEGORY_PRESETS, type CategoryPreset } from "./categoryPresets.ts";
+import { CATEGORY_PRESETS, SERIES_KEYS, type CategoryPreset } from "./categoryPresets.ts";
 import { normalizeTagName, tagNameKey } from "./tags.ts";
 
 export const CATEGORY_TOP_MAX = 8;
@@ -72,7 +72,7 @@ export function categoryColor(list: readonly CategoryLike[], id: string | null |
 /** 按关键词认分类（规则见 categoryMatch.ts）：只看开了自动归类、有关键词的二级。认很多单时先建一次再用。 */
 export function categoryPicker<T extends CategoryLike>(list: readonly T[]): (names: readonly string[]) => T | null {
   const leaves = categoryTree(list).flatMap((t) => t.children);
-  return categoryMatcher(leaves.filter((c) => c.auto && c.keywords?.length).map((c) => ({ owner: c, keywords: c.keywords! })));
+  return categoryMatcher(leaves.filter((c) => c.auto && c.keywords?.length).map((c) => ({ owner: c, keywords: c.keywords! })), SERIES_KEYS);
 }
 
 export function pickCategory<T extends CategoryLike>(names: readonly string[], list: readonly T[]): T | null {

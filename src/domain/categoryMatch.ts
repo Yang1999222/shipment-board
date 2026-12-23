@@ -5,6 +5,9 @@
  * 2. 商品名按标点切成几段，从前往后找，第一段有关键词的算；括号里的放到最后看。
  * 3. 几个关键词紧挨着时看最后一个：「耳机收纳盒」是收纳，不是耳机。
  * 4. 关键词后面紧跟「支架 / stand / ケース」这类配件词，而配件词自己不是关键词：说不准，空着。
+ * 5. 系列名（weak）最弱：整个商品名里没有任何品类词、也没有「电池 / 保护壳 / 替换」这类配件词，才看第一段里的；
+ *    列了两种以上系列的是在说支持哪些设备，空着。
+ *    「某系列 + 替换表带」不是那件主机。
  */
 
 const LATIN = /[a-z0-9]/;
@@ -77,8 +80,16 @@ export function categoryChunks(name: string): string[] {
     .filter(Boolean);
 }
 
-const ACCESSORY =
-  /^(?:[ -]?(?:case|cover|stand|holder|mount|bracket|strap|sleeve|pouch|sticker|skin|protector|pad|mat|adapter|parts?|accessor(?:y|ies)|replacement|hulle|tasche|stander|halter|halterung|beutel|zubehor|ersatz)s?(?![a-z0-9])|(?:の|的)?(?:ケース|カバー|スタンド|ホルダー|フィルム|シート|ストラップ|バッグ|ポーチ|パーツ|部品|アクセサリー|支架|保护|保護|贴|套|包|盒|配件|挂绳|底座|垫|架))/;
+const PART_LATIN =
+  "cases?|covers?|stands?|holders?|mounts?|brackets?|straps?|bands?|sleeves?|pouch(?:es)?|stickers?|skins?|protectors?|pads?|mats?|adapters?|parts?|accessor(?:y|ies)|replacements?|spare|refills?|capsules?|pods|batter(?:y|ies)|akkus?|bags?|hullen?|tasche|stander|halter|halterung|beutel|zubehor|folie|kapseln|ersatz[a-z]*";
+const PART_CJK =
+  "ケース|カバー|スタンド|ホルダー|フィルム|シート|ストラップ|バンド|ベルト|バッグ|ポーチ|パーツ|部品|アクセサリー|バッテリー|電池|充電|交換|替え|支架|保护|保護|贴|套(?!装|裝)|包(?!邮)|盒|壳|膜|配件|挂绳|表带|腕带|底座|垫|架|电池|充电|替换|耗材";
+/** 紧跟在关键词后面的配件词 */
+const ACCESSORY = new RegExp(`^(?:[ -]?(?:${PART_LATIN})(?![a-z0-9])| ?(?:の|的)?(?:${PART_CJK}))`);
+/** 一段的最后一个词是配件词：「カメラ ABC-1 バッテリー」 */
+const ENDS_WITH_PART = new RegExp(`(?:(?<![a-z0-9])(?:${PART_LATIN})|(?:${PART_CJK}))$`);
+/** 商品名里任何地方的配件词（只用来否决系列名） */
+const ANY_PART = new RegExp(`(?<![a-z0-9])(?:${PART_LATIN})(?![a-z0-9])|${PART_CJK}`);
 
 type Word<T> = { key: string; latin: boolean; owner: T };
 type Hit<T> = { start: number; end: number; owner: T };
@@ -102,6 +113,18 @@ function hitsIn<T>(chunk: string, words: readonly Word<T>[]): Hit<T>[] {
   return out;
 }
 
+/** 互不重叠的几处（「nintendo switch 2」里重叠的两个词算一处）。 */
+function apart<T>(chunk: string, hits: Hit<T>[]): string[] {
+  const out: string[] = [];
+  let end = -1;
+  for (const h of hits.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    if (h.start < end) continue;
+    out.push(chunk.slice(h.start, h.end));
+    end = h.end;
+  }
+  return out;
+}
+
 /** 两个词算不算紧挨着：英文隔一个空格或连字号，中日文直接相连或隔「の / 的」。 */
 function touches(chunk: string, a: number, b: number): boolean {
   if (b <= a) return true;
@@ -120,26 +143,38 @@ function pickInChunk<T>(chunk: string, words: readonly Word<T>[]): { owner: T | 
     if (!next) break;
     cur = next;
   }
-  return { owner: ACCESSORY.test(chunk.slice(cur.end)) ? null : cur.owner };
+  const rest = chunk.slice(cur.end);
+  return { owner: ACCESSORY.test(rest) || ENDS_WITH_PART.test(rest) ? null : cur.owner };
 }
 
 /**
  * 先建一次，再拿去认很多单。owners 要按分类树的顺序给（一样长的关键词，排前面的算）。
  * 一单里几件货认出来的分类不一样就空着，不猜。
  */
-export function categoryMatcher<T>(owners: readonly { owner: T; keywords: readonly string[] }[]): (names: readonly string[]) => T | null {
+export function categoryMatcher<T>(
+  owners: readonly { owner: T; keywords: readonly string[] }[],
+  weak: ReadonlySet<string> = new Set(),
+): (names: readonly string[]) => T | null {
   const words: Word<T>[] = owners.flatMap(({ owner, keywords }) =>
     keywords.flatMap((k) => {
       const key = matchText(k).trim();
       return key ? [{ key, latin: LATIN.test(key[0]!) && LATIN.test(key.at(-1)!), owner }] : [];
     }),
   );
+  const strong = words.filter((x) => !weak.has(x.key));
+  const series = words.filter((x) => weak.has(x.key));
   const one = (name: string): T | null => {
-    for (const chunk of categoryChunks(name)) {
-      const r = pickInChunk(chunk, words);
+    const chunks = categoryChunks(name);
+    for (const chunk of chunks) {
+      const r = pickInChunk(chunk, strong);
       if (r) return r.owner;
     }
-    return null;
+    if (!series.length || chunks.some((c) => ANY_PART.test(c))) return null;
+    // 只看第一段：后面几段里的多半是「支持哪些设备」；整个名字里出现两种以上，也是在列设备
+    const head = hitsIn(chunks[0] ?? "", series).sort((a, b) => a.start - b.start || b.end - a.end)[0];
+    if (!head) return null;
+    const heads = new Set(chunks.flatMap((c) => apart(c, hitsIn(c, series))));
+    return heads.size === 1 ? head.owner : null;
   };
   return (names) => {
     let found: T | null = null;

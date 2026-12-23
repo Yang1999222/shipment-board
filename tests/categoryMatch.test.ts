@@ -1,6 +1,6 @@
 /** 按商品名认分类：四种语言的预设、适用机型不算、紧挨着看最后一个、认不准就空着（商品名全部编造）。 */
 import { describe, expect, it } from "vitest";
-import { CATEGORY_PRESETS } from "../src/domain/categoryPresets.ts";
+import { CATEGORY_PRESETS, SERIES_KEYS } from "../src/domain/categoryPresets.ts";
 import { CATEGORY_CHILD_MAX, CATEGORY_KEYWORD_MAX, categoryNameProblem, categoryPicker, planPresets, type CategoryLike } from "../src/domain/categories.ts";
 import { categoryChunks, matchText } from "../src/domain/categoryMatch.ts";
 import { KEYWORD_LEN_MAX, parseKeywords } from "../src/domain/shippingTags.ts";
@@ -54,7 +54,33 @@ describe("预设按商品名归类", () => {
     expect(of("Demo Mouse Pad XL")).toBe("电脑周边");
     expect(of("Demo Headphone Stand")).toBeNull();
     expect(of("Demo カメラケース")).toBeNull();
+    expect(of("Demo カメラ バッテリー")).toBeNull();
+    expect(of("Demo カメラ ABC-1 バッテリー")).toBeNull();
+    expect(of("Demo Camera X100 Battery")).toBeNull();
     expect(of("Demo Kopfhörerständer Holz")).toBeNull();
+  });
+
+  it("系列名：没写品类词也认得出；配件、替换件和适用机型不算", () => {
+    expect(of("Demo Apple Watch Series 99")).toBe("智能穿戴");
+    expect(of("Demo Lego Technic 00000")).toBe("模型手办");
+    expect(of("Demo PS5 Headset")).toBe("耳机音频");
+    expect(of("Demo Kindle Paperwhite ケース")).toBeNull();
+    expect(of("Demo GoPro Hero 99 Akku")).toBeNull();
+    expect(of("Demo Roomba 000 交換ブラシ")).toBeNull();
+    expect(of("Demo Hülle für Galaxy Tab")).toBeNull();
+    expect(of("Demo AirPods + Lego City")).toBeNull();
+    // 后面列的是支持的设备
+    expect(of("Demo Capture X1, 4K, PS5")).toBeNull();
+    expect(of("Demo X1 PS5 Xbox Series")).toBeNull();
+    expect(of("Demo Nintendo Switch 2")).toBe("游戏");
+    // 光有牌子不算；「高达」多半是「最高到」
+    expect(of("Sony DEMO-1")).toBeNull();
+    expect(of("Demo 高达 500W")).toBeNull();
+  });
+
+  it("各类的系列名一样多，看不出偏哪一类", () => {
+    const n = CATEGORY_PRESETS.flatMap((p) => p.children.map((c) => c.keywords.filter((k) => SERIES_KEYS.has(matchText(k))).length));
+    expect(new Set(n)).toEqual(new Set([7]));
   });
 
   it("英文按整词比，不从别的词里认出来", () => {
