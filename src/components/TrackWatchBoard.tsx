@@ -1,6 +1,6 @@
 import { carrierMismatch, isMismatchDismissed } from "../lib/carrierCheck.ts";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { pollActiveTracks } from "../lib/dailySync.ts";
 import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
 import { fetchSyncStatus } from "../lib/syncStatusApi.ts";
@@ -104,7 +104,6 @@ export function TrackWatchBoard({
   onKindFilterChange,
   page = 1,
   onPageChange,
-  restoreScrollY,
 }: {
   shipments: Shipment[];
   apiOnline: boolean;
@@ -116,13 +115,10 @@ export function TrackWatchBoard({
   /** Controlled page (1-based), so returning from detail lands on the same page. */
   page?: number;
   onPageChange?: (next: number) => void;
-  /** Scroll Y to restore after returning from detail. */
-  restoreScrollY?: number | null;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const restored = useRef(false);
   const { data: syncStatus } = useQuery({
     queryKey: boardKeys.syncStatus,
     queryFn: fetchSyncStatus,
@@ -269,19 +265,6 @@ export function TrackWatchBoard({
   });
   const [image, setImage] = useState<ImageTarget | null>(null);
   const closeImage = useCallback(() => setImage(null), []);
-
-  useEffect(() => {
-    if (restoreScrollY == null || restored.current) return;
-    restored.current = true;
-    const y = restoreScrollY;
-    requestAnimationFrame(() => {
-      window.scrollTo({ top: y, behavior: "auto" });
-    });
-  }, [restoreScrollY]);
-
-  useEffect(() => {
-    restored.current = false;
-  }, [kindFilter]);
 
   async function runPoll() {
     if (!apiOnline || busy) return;

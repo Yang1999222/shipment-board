@@ -48,7 +48,12 @@ export function AiAssistantPage({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const count = s.messages.length + (c.pending ? 1 : 0) + (c.error ? 1 : 0);
+  const scrolledFor = useRef("");
   useEffect(() => {
+    // 从别的页面回来不滚：可能正往上翻看旧的
+    const key = `${count}|${s.id}|${tab}`;
+    if (scrolledFor.current === key) return;
+    scrolledFor.current = key;
     requestAnimationFrame(() => {
       const el = listRef.current;
       if (el) el.scrollTop = el.scrollHeight;

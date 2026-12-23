@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchServerOrderDetail, refreshServerPackage } from "../lib/ordersApi.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
 import { formatProviderFailure } from "../lib/providerErrors.ts";
@@ -21,6 +21,7 @@ import { ShipmentDetail } from "./ShipmentDetail.tsx";
 import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
 import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
 import { downloadText, trackCsv, trackFileName } from "../lib/exportTrack.ts";
+import { useNow } from "../lib/useNow.ts";
 
 function canConfirmFulfillment(shipment: Shipment): boolean {
   if (shipment.source !== "server" || !shipment.serverOrderId) return false;
@@ -90,7 +91,7 @@ export function ShipmentDetailPage({
   const [display, setDisplay] = useState<Shipment | null>(shipment);
   const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
   // v2.40.0 时间概览：「首条轨迹」= 时间线里最早的一条
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   const firstEventAt = useMemo(() => {
     let min: number | null = null;
     let iso: string | null = null;
@@ -130,15 +131,30 @@ export function ShipmentDetailPage({
   // 备注 edits do not bump rowVersion (no field lock), so key on the text too.
   const remarkKey = shipment?.remark || "";
 
+  // 从别的页面回来时会再跑一次（v3.4.0 页面留在后台）：内容没变就悄悄重读，不先清空，页面不跳。
+  const contentKey = JSON.stringify([pageKey, orderId, packageId, latestKey, statusKey, fulfillKey, lockKey, versionKey, remarkKey]);
+  const shownContent = useRef<string | null>(null);
+  // 提示只在换了一单时清掉；重读成功只收起「读不出来」那一句，同步结果留着给用户看。
+  const packageKey = JSON.stringify([pageKey, orderId, packageId]);
+  const shownPackage = useRef<string | null>(null);
+  const loadError = useRef("");
   useEffect(() => {
-    setDisplay(shipment);
-    setEvents([]);
-    setMsg("");
+    const again = shownContent.current === contentKey;
+    shownContent.current = contentKey;
+    if (!again) {
+      setDisplay(shipment);
+      setEvents([]);
+    }
+    if (shownPackage.current !== packageKey) {
+      shownPackage.current = packageKey;
+      loadError.current = "";
+      setMsg("");
+    }
     if (!shipment) return;
     if (shipment.source !== "server" || !shipment.serverOrderId) return;
 
     let cancelled = false;
-    setLoading(true);
+    if (!again) setLoading(true);
     (async () => {
       try {
         const detail = await fetchServerOrderDetail(shipment.serverOrderId!);
@@ -151,11 +167,14 @@ export function ShipmentDetailPage({
           ? group.events
           : detail?.timeline || [];
         setEvents(list);
-        setMsg("");
+        const failed = loadError.current;
+        loadError.current = "";
+        if (failed) setMsg((m) => (m === failed ? "" : m));
       } catch (err) {
         if (!cancelled) {
-          setMsg(err instanceof Error ? err.message : String(err));
-          setDisplay(shipment);
+          loadError.current = err instanceof Error ? err.message : String(err);
+          setMsg(loadError.current);
+          if (!again) setDisplay(shipment);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -177,12 +196,6 @@ export function ShipmentDetailPage({
     versionKey,
     remarkKey,
   ]);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" as ScrollBehavior : "auto" });
-    }
-  }, [shipment?.pageId, shipment?.id]);
 
   const showConfirm =
     display && onConfirmFulfillment && canConfirmFulfillment(display);

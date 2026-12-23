@@ -29,6 +29,7 @@ import { fetchAllTaskLinks } from "../lib/taskLinksApi.ts";
 import { safeExternalUrl } from "../lib/safeUrl.ts";
 import type { Shipment } from "../types.ts";
 import { TASK_KIND_LABEL, taskKind, type TaskKind } from "../../shared/domain/taskKind.ts";
+import { useNow } from "../lib/useNow.ts";
 
 const PAGE_SIZE = 30;
 
@@ -111,12 +112,7 @@ export function TodayTasks({
   const [doneToday, setDoneToday] = useState<ApiTask[]>([]);
   const [sessionDone, setSessionDone] = useState<ApiTask[]>([]);
   const [reopened, setReopened] = useState<ReadonlySet<string>>(() => new Set());
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const t = window.setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => window.clearInterval(t);
-  }, []);
+  const nowMs = useNow();
 
   // ⋯ menus are <details>: close them on an outside click or Esc, like a popover.
   useEffect(() => {

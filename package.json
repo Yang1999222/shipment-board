@@ -1,7 +1,7 @@
 {
   "name": "wuliu-jindu",
   "private": true,
-  "version": "3.3.0",
+  "version": "3.4.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"npm run server\"",
@@ -76,6 +76,9 @@
   "overrides": {
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.12"
+    },
+    "htmlparser2": {
+      "domutils": "^4.1.2"
     }
   }
 }

@@ -14,7 +14,7 @@ import { currentActor } from "../identity.ts";
 import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
-import { syncMailInbox } from "./mailIngest/imapSync.ts";
+import { syncMailInbox, type MailboxOutcome } from "./mailIngest/imapSync.ts";
 import {
   finishSyncRun,
   latestSyncRun,
@@ -61,6 +61,13 @@ function overall(steps: DailyStep[]): SyncRunStatus {
   return failed === ran.length ? "failed" : "partial";
 }
 
+/** 好几个邮箱时，哪几个这次没读成。 */
+function mailTrouble(mailboxes: MailboxOutcome[]): string {
+  const bad = mailboxes.filter((m) => !m.ok);
+  if (!bad.length) return "";
+  return `（${bad.map((m) => `${m.label} ${m.paused ? "登录失败暂停中" : "没读成"}`).join("，")}）`;
+}
+
 export async function runDailySync(
   db: AppDb,
   opts?: { mode?: string; actor?: string },
@@ -89,7 +96,7 @@ export async function runDailySync(
         steps.mail = mail.ok ? "ok" : "failed";
         parts.push(
           mail.ok
-            ? `邮件 拉${mail.fetched ?? 0}/新${mail.inserted ?? 0}/处理${mail.processed ?? 0}`
+            ? `邮件 拉${mail.fetched ?? 0}/新${mail.inserted ?? 0}/处理${mail.processed ?? 0}${mailTrouble(mail.mailboxes)}`
             : `邮件失败：${mail.message || "未知错误"}`,
         );
       }

@@ -16,6 +16,7 @@ import { Profit, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
 import { TodoPanel } from "./stock/TodoPanel.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
+import { useNow } from "../lib/useNow.ts";
 
 const ROWS = 20;
 
@@ -48,7 +49,11 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   return (
     <div className="home-today" aria-busy={!d || undefined}>
       <div className="home-numbers">
-        <a className="trade-panel home-number" href="#home-todo">
+        <a className="trade-panel home-number" href="#home-todo" onClick={(e) => {
+          // 只滚下去，不改网址：改了会在浏览器历史里多一条，按后退像没反应
+          e.preventDefault();
+          document.getElementById("home-todo")?.scrollIntoView({ behavior: "smooth" });
+        }}>
           <span>今天要处理</span>
           <strong>{d ? d.todoTotal : "…"}<small> 件</small></strong>
           <small>{d ? d.todos.filter((t) => t.total).map((t) => `${TODO_LABEL[t.kind]} ${t.total}`).join(" · ") || "都处理完了" : ""}</small>
@@ -93,7 +98,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 
 /** 工作待办单独一栏（R3.5），和货物的事分开。 */
 function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; notify: (t: string, tone?: "error") => void; onChanged: () => void | Promise<void>; onOpen: () => void }) {
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const work = tasks.filter((t) => isWorkTask(t) && !gone.has(t.id));
   const done = async (t: ApiTask) => {
@@ -102,8 +107,10 @@ function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; not
       await completeTask(t.id);
       await onChanged();
     } catch (e) {
-      setGone((old) => new Set([...old].filter((id) => id !== t.id)));
       notify((e as Error).message, "error");
+    } finally {
+      // 列表已经是新的：不再记着，在待办页恢复以后这里才看得到
+      setGone((old) => new Set([...old].filter((id) => id !== t.id)));
     }
   };
   return (

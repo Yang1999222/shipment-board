@@ -50,6 +50,8 @@ export function MailRangePicker({
   direct = false,
   busy = false,
   onUnreadOnly,
+  mailboxes = [],
+  onMailbox,
 }: {
   prefs: MailPullPrefs;
   disabled: boolean;
@@ -62,13 +64,16 @@ export function MailRangePicker({
   busy?: boolean;
   /** 给了就在弹窗里显示「仅未读邮件」。 */
   onUnreadOnly?: (v: boolean) => void;
+  /** v3.4.0 可以选的邮箱（两个起才显示选单）；空 = 全部 */
+  mailboxes?: { id: string; label: string }[];
+  onMailbox?: (id: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [draft, setDraft] = useState<Draft>(() => draftOf(prefs, now));
   const today = shDay(now);
   const [view, setView] = useState(() => ({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) }));
-  const [estimate, setEstimate] = useState<{ key: string; count: number | null } | null>(null);
+  const [estimate, setEstimate] = useState<{ key: string; count: number | null; missing: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState(0);
@@ -132,13 +137,13 @@ export function MailRangePicker({
   const endCap = startDay ? lastEndDay(startDay, today) : today;
 
   // 预计拉取约 N 封 (debounced; the server caches a minute).
-  const estKey = win && check?.ok ? `${win.from}|${win.to}|${prefs.unreadOnly ? 1 : 0}` : "";
+  const estKey = win && check?.ok ? `${win.from}|${win.to}|${prefs.unreadOnly ? 1 : 0}|${prefs.mailboxId ?? ""}` : "";
   useEffect(() => {
     if (!open || !estKey || !win || !apiOnline) return;
     const ctl = new AbortController();
     const t = setTimeout(() => {
-      void countMailWindow(win, prefs.unreadOnly, ctl.signal).then((count) => {
-        if (!ctl.signal.aborted) setEstimate({ key: estKey, count });
+      void countMailWindow(win, { unreadOnly: prefs.unreadOnly, mailboxId: prefs.mailboxId }, ctl.signal).then((r) => {
+        if (!ctl.signal.aborted) setEstimate({ key: estKey, count: r?.count ?? null, missing: r?.missing ?? 0 });
       });
     }, 450);
     return () => {
@@ -194,7 +199,7 @@ export function MailRangePicker({
   if (draft.preset === "since_last") estLine = sinceLast ? `从 ${sinceLast} 之后的邮件接着拉` : "第一次拉取：收件箱里最新的邮件";
   else if (pendingEnd) estLine = "再点一下结束日期";
   else if (check?.ok && apiOnline) {
-    if (estimate?.key === estKey) estLine = estimate.count === null ? "预计拉取：—（暂时连不上邮箱）" : `预计拉取约 ${estimate.count} 封邮件`;
+    if (estimate?.key === estKey) estLine = estimate.count === null ? "预计拉取：—（暂时连不上邮箱）" : `预计拉取约 ${estimate.count} 封邮件${estimate.missing ? `（${estimate.missing} 个邮箱没数到）` : ""}`;
     else estLine = "正在估算邮件数…";
   }
 
@@ -385,6 +390,21 @@ export function MailRangePicker({
               {estLine}
             </span>
             <span className="mrp-actions">
+              {onMailbox && mailboxes.length > 1 ? (
+                <select
+                  className="mrp-mailbox"
+                  aria-label="拉哪个邮箱"
+                  value={prefs.mailboxId ?? ""}
+                  onChange={(e) => onMailbox(e.target.value || null)}
+                >
+                  <option value="">全部邮箱（{mailboxes.length} 个）</option>
+                  {mailboxes.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               {onUnreadOnly ? (
                 <label className="mail-unread">
                   <input type="checkbox" checked={prefs.unreadOnly} onChange={(e) => onUnreadOnly(e.target.checked)} />

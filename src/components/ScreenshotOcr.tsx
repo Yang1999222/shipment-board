@@ -4,6 +4,7 @@ import { checkOrderFile } from "../lib/imagesApi.ts";
 import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { recognizeImage, type OcrProgress } from "../lib/ocr.ts";
 import { CONF_LABEL, extractOcrFields, OCR_FIELD_LABELS, type OcrExtract, type OcrField, type OcrFieldKey } from "../lib/ocrFields.ts";
+import { dialogOpen } from "../lib/dialogOpen.ts";
 
 /** 填进表单的值（只含勾选的项）。 */
 export type OcrFillValues = Partial<Record<OcrFieldKey, string>> & { currency?: string };
@@ -135,7 +136,7 @@ export function ScreenshotOcr({
   useEffect(() => {
     if (!active || disabled) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (e.defaultPrevented || document.querySelector("[role=dialog],[role=alertdialog]")) return;
+      if (e.defaultPrevented || dialogOpen()) return;
       const got = extractImages(e.clipboardData);
       if (!got.files.length) return;
       const text = e.clipboardData?.getData("text/plain") || "";

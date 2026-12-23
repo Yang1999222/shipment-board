@@ -89,6 +89,7 @@ export async function flushDeferredInbounds(
           range?: "since_last" | "7d" | "30d" | "window";
           window?: { from: string; to: string };
           unreadOnly?: boolean;
+          mailboxId?: string;
         };
         await syncMailInbox(db, {
           limit: body.limit,
@@ -97,6 +98,7 @@ export async function flushDeferredInbounds(
           range: body.range,
           window: body.window,
           unreadOnly: body.unreadOnly,
+          mailboxId: body.mailboxId,
         });
       } else {
         throw new Error(`unknown deferred kind: ${row.kind}`);

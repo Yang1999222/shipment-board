@@ -3,6 +3,7 @@ import { homeColumnForShipment, isStaleShipment, type HomeColumnId } from "./hom
 import { quietHoursSince } from "./relativeTime.ts";
 import type { Shipment } from "../types.ts";
 import type { PackageRoute, PackageRouteView } from "../../shared/domain/packageRoute.ts";
+import { markFreshPage } from "./freshPage.ts";
 
 /** 我的转运（v2.9.0）。 */
 export type ForwarderId = "myus" | "buyandship" | "jchere" | "other";
@@ -46,9 +47,11 @@ export type ForwardingPreset = {
 let viewPreset: ForwardingPreset | null = null;
 export function presetForwardingView(p: ForwardingPreset): void {
   viewPreset = p;
+  markFreshPage("forwarding");
 }
 export function presetForwardingSearch(text: string): void {
   viewPreset = { search: text };
+  markFreshPage("forwarding");
 }
 export function takeForwardingPreset(): ForwardingPreset | null {
   const v = viewPreset;

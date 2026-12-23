@@ -1,5 +1,6 @@
 /**
- * Board shell: sidebar, top bar and the current view.
+ * Board shell: sidebar, top bar and the current view. Visited pages stay
+ * mounted but hidden (KeepPage), so coming back finds them as they were.
  *
  * Data comes from the TanStack Query layer (src/queries/boardData.ts);
  * navigation, ledger filters and order actions live in src/app/ hooks; the
@@ -15,13 +16,13 @@ import { AiChatDrawer } from "./components/AiChatDrawer.tsx";
 import { WorldClock } from "./components/WorldClock.tsx";
 import { presetMapPackage } from "./lib/mapNav.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
-import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { KeepPage } from "./app/KeepPage.tsx";
 import { lazyView } from "./app/lazyView.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HomeToday } from "./components/HomeToday.tsx";
 import { HomeFlowPanel } from "./components/HomeFlowPanel.tsx";
 import { fetchToday, TODAY_KEY, TRADE_KEY } from "./lib/stockApi.ts";
-import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { BoardSidebar } from "./components/BoardSidebar.tsx";
 import { BoardTopBar } from "./components/BoardTopBar.tsx";
 import { DailySyncBar } from "./components/DailySyncBar.tsx";
@@ -124,19 +125,14 @@ export default function App() {
   );
   /** 物流动态检测 page; kept while a shipment's detail is open, reset when the filter changes. */
   const [trackWatchPage, setTrackWatchPage] = useState(1);
-  const [trackWatchScrollRestore, setTrackWatchScrollRestore] = useState<
-    number | null
-  >(null);
   /** v2.25.0 从全局搜索打开的运单：返回条用的关键词和全部匹配 */
   const [searchCtx, setSearchCtx] = useState<{ query: string; ids: string[] } | null>(null);
-  const [detailBack, setDetailBack] = useState({
-    label: "返回看板",
-    hint: "台账下钻",
-  });
-  const detailReturnRef = useRef<{
-    view: BoardViewId;
-    scrollY: number;
-  } | null>(null);
+
+  // 换页时，订单、待办、核实超过 30 秒没读就重读（v3.4.0）
+  const spot = `${nav.boardView}|${nav.detailId ?? ""}`;
+  useEffect(() => {
+    if (apiOnline) void data.refreshStale();
+  }, [spot, apiOnline, data]);
 
   // Other pages: download in the background after the first paint.
   useEffect(() => {
@@ -216,35 +212,10 @@ export default function App() {
     recent: recentItems.length,
   };
 
-  function openShipment(pageId: string, from?: BoardViewId) {
+  function openShipment(pageId: string) {
     setSearchCtx(null);
     const hit = shipments.find((s) => (s.pageId || s.id) === pageId);
     if (hit?.serverOrderId) setToolsOrderId(hit.serverOrderId);
-    const source = from || nav.boardView;
-    detailReturnRef.current = { view: source, scrollY: window.scrollY };
-    setTrackWatchScrollRestore(null);
-    if (source === "trackWatch") {
-      setDetailBack({
-        label: "返回物流动态检测",
-        hint:
-          trackWatchKind === "stale"
-            ? "返回时恢复「轨迹停更」筛选与滚动位置"
-            : "返回时恢复筛选与滚动位置",
-      });
-    } else if (source === "home") {
-      setDetailBack({ label: "返回主界面", hint: "返回主界面看板" });
-    } else if (source === "forwarding") {
-      setDetailBack({ label: "返回我的转运", hint: "返回我的转运并保留筛选与页码" });
-    } else if (source === "warehouses") {
-      setDetailBack({ label: "返回转运仓库", hint: "返回转运仓库并保留筛选和选中的仓库" });
-    } else if (source === "ledger") {
-      setDetailBack({ label: "返回清单", hint: "返回清单并保留筛选与分页" });
-    } else {
-      setDetailBack({
-        label: "返回看板",
-        hint: `返回${BOARD_VIEW_LABEL[source]}`,
-      });
-    }
     nav.openDetail(pageId);
   }
 
@@ -274,16 +245,7 @@ export default function App() {
 
   function backFromDetail() {
     setSearchCtx(null);
-    const ret = detailReturnRef.current;
-    detailReturnRef.current = null;
     nav.backToBoard();
-    if (ret?.view === "trackWatch") {
-      setTrackWatchScrollRestore(ret.scrollY);
-      window.setTimeout(() => setTrackWatchScrollRestore(null), 400);
-    } else if (ret) {
-      const y = ret.scrollY;
-      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "auto" }));
-    }
   }
 
   function openTrackStale() {
@@ -294,15 +256,23 @@ export default function App() {
     } catch {
       /* ignore */
     }
-    setTrackWatchScrollRestore(null);
-    nav.selectBoardView("trackWatch");
-  }
-
-  function openShipmentFromTrackWatch(pageId: string) {
-    openShipment(pageId, "trackWatch");
+    nav.selectBoardView("trackWatch", { top: true });
   }
 
   const view = nav.detailOpen ? null : nav.boardView;
+  const viewName = BOARD_VIEW_LABEL[nav.boardView];
+
+  /** 去过的页面留在后台（v3.4.0），回来还是离开时的样子；眼前的那页才照常画。 */
+  function page(id: BoardViewId | "detail", content: () => ReactNode): ReactNode {
+    const k = nav.kept.find((p) => p.id === id);
+    if (!k) return null;
+    const active = id === (view ?? "detail");
+    return (
+      <KeepPage key={k.key} active={active} name={id === "detail" ? "运单详情" : BOARD_VIEW_LABEL[id]}>
+        {active ? content() : null}
+      </KeepPage>
+    );
+  }
   const trackProviderName = settings?.provider?.activeName || null;
 
   // v2.57.0 世界时间：订单平台（判断发货地）
@@ -380,10 +350,10 @@ export default function App() {
             onSearch={locateInLedger}
             canBack={nav.canBack}
             canForward={nav.canForward}
-            onBack={nav.detailOpen ? backFromDetail : nav.historyBack}
+            onBack={nav.historyBack}
             onForward={nav.historyForward}
           />
-          {view === "home" ? (
+          {page("home", () => (
             <DailySyncBar
               apiOnline={apiOnline}
               onSynced={data.refreshAll}
@@ -397,12 +367,10 @@ export default function App() {
                 nav.selectBoardView("settings");
               }}
             />
-          ) : null}
+          ))}
         </header>
 
         <main className="app-main-body" id="board-main">
-          <ErrorBoundary resetKey={`${view}|${nav.detailId ?? ""}`} page={nav.detailId ? "运单详情" : (view ?? undefined)}>
-          <Suspense fallback={<p className="field-hint view-loading">加载中…</p>}>
           {nav.detailId && searchCtx ? (
             <SearchReturnBar
               query={searchCtx.query}
@@ -418,22 +386,21 @@ export default function App() {
               onGo={(pageId) => {
                 const hit = shipments.find((s) => (s.pageId || s.id) === pageId);
                 if (hit?.serverOrderId) setToolsOrderId(hit.serverOrderId);
-                nav.openDetail(pageId);
-                window.scrollTo({ top: 0, behavior: "auto" });
+                nav.openDetail(pageId, { replace: true });
               }}
               onClose={() => setSearchCtx(null)}
             />
           ) : null}
-          {nav.detailId ? (
+          {page("detail", () => (
             <DetailView.View
-              detailId={nav.detailId}
+              detailId={nav.detailId!}
               shipments={shipments}
               data={data}
               actions={actions}
               onOpen={openShipment}
               onBack={backFromDetail}
-              backLabel={detailBack.label}
-              backHint={detailBack.hint}
+              backLabel={`返回${viewName}`}
+              backHint={`回到${viewName}，还是离开时的样子`}
               trackProviderName={trackProviderName}
               onOpenCalendar={() => nav.selectBoardView("calendar")}
               onOpenForwarding={() => nav.selectBoardView("forwarding")}
@@ -454,9 +421,10 @@ export default function App() {
                 nav.selectBoardView("settings");
               }}
             />
-          ) : null}
+          ))}
 
-          {view === "home" ? (
+          {page("home", () => (
+            <>
             <HomeToday
               apiOnline={apiOnline}
               tasks={tasks}
@@ -466,10 +434,6 @@ export default function App() {
               onOrdersChanged={refreshOrders}
               onTasksChanged={data.refreshTasks}
             />
-          ) : null}
-          {view === "stock" ? <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
-          {view === "sales" ? <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} /> : null}
-          {view === "home" ? (
             <HomeFlowPanel>
             <HomeFlowBoard
               shipments={shipments}
@@ -478,7 +442,7 @@ export default function App() {
               apiOnline={apiOnline}
               onOpenView={nav.selectBoardView}
               onOpenTrackStale={openTrackStale}
-              onOpenShipment={(pageId) => openShipment(pageId, "home")}
+              onOpenShipment={(pageId) => openShipment(pageId)}
               tasks={tasks}
               reviewItems={reviewItems}
               onOpenMap={(packageId) => {
@@ -487,14 +451,17 @@ export default function App() {
               }}
             />
             </HomeFlowPanel>
-          ) : null}
-          {view === "home" ? <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} /> : null}
+            <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} />
+            </>
+          ))}
+          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
+          {page("sales", () => <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
 
-          {view === "aiAssistant" ? (
+          {page("aiAssistant", () => (
             <AiAssistantPage.View
               onOpenShipment={(packageId) => {
                 const hit = shipments.find((x) => x.serverPackageId === packageId);
-                if (hit) openShipment(hit.pageId || hit.id, "aiAssistant");
+                if (hit) openShipment(hit.pageId || hit.id);
                 else actions.notify("看板里没找到这票（可能已删除）", "error");
               }}
               onOpenSettingsSection={(section) => {
@@ -505,13 +472,13 @@ export default function App() {
               onNotify={(text, tone) => actions.notify(text, tone)}
               pickList={chatPickList}
             />
-          ) : null}
+          ))}
 
-          {view === "aiAnalysis" ? (
+          {page("aiAnalysis", () => (
             <AiAnalysisPage.View
               onOpenShipment={(packageId) => {
                 const hit = shipments.find((x) => x.serverPackageId === packageId);
-                if (hit) openShipment(hit.pageId || hit.id, "aiAnalysis");
+                if (hit) openShipment(hit.pageId || hit.id);
                 else actions.notify("看板里没找到这票（可能已删除）", "error");
               }}
               onOpenSettingsSection={(section) => {
@@ -520,9 +487,9 @@ export default function App() {
               }}
               onNotify={(text, tone) => actions.notify(text, tone)}
             />
-          ) : null}
+          ))}
 
-          {view === "tasks" ? (
+          {page("tasks", () => (
             <TodayTasks.View
               tasks={tasks}
               reviewItems={reviewItems}
@@ -534,11 +501,11 @@ export default function App() {
                 nav.selectBoardView("review");
               }}
               onOpenView={nav.selectBoardView}
-              onOpenShipment={(pageId) => openShipment(pageId, "tasks")}
+              onOpenShipment={(pageId) => openShipment(pageId)}
             />
-          ) : null}
+          ))}
 
-          {view === "review" ? (
+          {page("review", () => (
             <ReviewQueue.View
               items={reviewItems}
               apiOnline={apiOnline}
@@ -552,13 +519,13 @@ export default function App() {
                 if (pageId) openShipment(pageId);
               }}
             />
-          ) : null}
+          ))}
 
-          {view === "trackWatch" ? (
+          {page("trackWatch", () => (
             <TrackWatchBoard.View
               shipments={shipments}
               apiOnline={apiOnline}
-              onSelect={openShipmentFromTrackWatch}
+              onSelect={openShipment}
               onPolled={data.refreshAll}
               kindFilter={trackWatchKind}
               onKindFilterChange={(next) => {
@@ -572,11 +539,10 @@ export default function App() {
               }}
               page={trackWatchPage}
               onPageChange={setTrackWatchPage}
-              restoreScrollY={trackWatchScrollRestore}
             />
-          ) : null}
+          ))}
 
-          {view === "calendar" ? (
+          {page("calendar", () => (
             <CalendarPage.View
               shipments={shipments}
               tasks={tasks}
@@ -591,9 +557,9 @@ export default function App() {
               onOpenView={nav.selectBoardView}
               onTasksChanged={data.refreshTasks}
             />
-          ) : null}
+          ))}
 
-          {view === "ledger" ? (
+          {page("ledger", () => (
             <LedgerPage.View
               shipments={shipments}
               view={ledger}
@@ -604,18 +570,18 @@ export default function App() {
               onOpenView={nav.selectBoardView}
               onSynced={data.refreshAll}
             />
-          ) : null}
+          ))}
 
-          {view === "recent" ? (
+          {page("recent", () => (
             <RecentUpdates.View
               items={recentItems}
               apiOnline={apiOnline}
               onSelect={openShipment}
               onOpenView={nav.selectBoardView}
             />
-          ) : null}
+          ))}
 
-          {view === "tools" ? (
+          {page("tools", () => (
             <ToolsPage.View
               apiOnline={apiOnline}
               orders={serverOrders}
@@ -633,52 +599,52 @@ export default function App() {
                 nav.selectBoardView("settings");
               }}
             />
-          ) : null}
+          ))}
 
-          {view === "providers" ? <ProvidersPage.View apiOnline={apiOnline} /> : null}
+          {page("providers", () => <ProvidersPage.View apiOnline={apiOnline} />)}
 
-          {view === "forwarding" ? (
+          {page("forwarding", () => (
             <ForwardingPage.View
               shipments={shipments}
               orders={serverOrders}
               apiOnline={apiOnline}
-              onOpenShipment={(pageId) => openShipment(pageId, "forwarding")}
+              onOpenShipment={(pageId) => openShipment(pageId)}
               onOpenTools={() => nav.selectBoardView("tools")}
               onPolled={data.refreshAll}
               actions={actions}
               onOpenWarehouses={() => nav.selectBoardView("warehouses")}
             />
-          ) : null}
+          ))}
 
-          {view === "warehouses" ? (
+          {page("warehouses", () => (
             <WarehousesPage.View
               shipments={shipments}
               apiOnline={apiOnline}
-              onOpenShipment={(pageId) => openShipment(pageId, "warehouses")}
+              onOpenShipment={(pageId) => openShipment(pageId)}
               onOpenForwarding={() => nav.selectBoardView("forwarding")}
               onChanged={data.refreshAll}
               notify={actions.notify}
             />
-          ) : null}
+          ))}
 
-          {view === "transitMap" ? (
+          {page("transitMap", () => (
             <TransitMapPage.View
               apiOnline={apiOnline}
               shipments={shipments}
-              onOpenShipment={(pageId) => openShipment(pageId, "transitMap")}
+              onOpenShipment={(pageId) => openShipment(pageId)}
             />
-          ) : null}
+          ))}
 
-          {view === "estimator" ? (
+          {page("estimator", () => (
             <EstimatorPage.View
               apiOnline={apiOnline}
               shipments={shipments}
               onOrdersChanged={data.refreshOrders}
               onOpenCalendar={() => nav.selectBoardView("calendar")}
             />
-          ) : null}
+          ))}
 
-          {view === "fx" ? (
+          {page("fx", () => (
             <FxPage.View
               apiOnline={apiOnline}
               orders={serverOrders}
@@ -686,9 +652,9 @@ export default function App() {
               onCreateOrder={actions.createOrder}
               onOpenBill={() => nav.selectBoardView("bill")}
             />
-          ) : null}
+          ))}
 
-          {view === "bill" ? (
+          {page("bill", () => (
             <BillPage.View
               apiOnline={apiOnline}
               onOpenFx={() => nav.selectBoardView("fx")}
@@ -697,9 +663,9 @@ export default function App() {
                 if (hit) openShipment(hit.pageId || hit.id);
               }}
             />
-          ) : null}
+          ))}
 
-          {view === "settings" ? (
+          {page("settings", () => (
             <SettingsPage.View
               settings={settings}
               loadError={apiOnline ? settingsError : "服务端离线"}
@@ -713,15 +679,13 @@ export default function App() {
               }}
               onRestoreDeleted={(ids) =>
                 actions.restoreDeleted(ids, (orderId, packageId) =>
-                  openShipment(`server-${orderId}-${packageId || `${orderId}-none`}`, "settings"),
+                  openShipment(`server-${orderId}-${packageId || `${orderId}-none`}`),
                 )
               }
               onNotify={(text, tone) => actions.notify(text, tone)}
               onOrdersChanged={() => data.refreshAll().catch(() => {})}
             />
-          ) : null}
-          </Suspense>
-          </ErrorBoundary>
+          ))}
         </main>
 
         <footer className="colophon app-main-foot visually-hidden" aria-hidden="true">

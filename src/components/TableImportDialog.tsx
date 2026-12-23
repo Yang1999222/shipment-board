@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currencyInfo } from "../lib/fxCalc.ts";
+import { runQueue } from "../lib/pageHidden.ts";
 import { fetchImageFromUrl, prepareImage, uploadImage, type PreparedImage } from "../lib/imagesApi.ts";
 import {
   postTableImport,
@@ -13,7 +14,7 @@ import {
 type ImgState =
   | { status: "none" }
   | { status: "fetching" }
-  | { status: "ready"; preview: string; prepared: PreparedImage; fileName: string }
+  | { status: "ready"; preview: string; file: File; prepared: PreparedImage; fileName: string }
   | { status: "failed"; message: string }
   | { status: "skipped" };
 
@@ -81,7 +82,7 @@ export function TableImportDialog({
       try {
         const f = await fetchImageFromUrl(r.imageUrl);
         const prepared = await prepareImage(f);
-        setImg(r.row, { status: "ready", preview: URL.createObjectURL(f), prepared, fileName: f.name });
+        setImg(r.row, { status: "ready", preview: URL.createObjectURL(f), file: f, prepared, fileName: f.name });
       } catch (e) {
         setImg(r.row, { status: "failed", message: (e as Error).message });
       }
@@ -89,17 +90,37 @@ export function TableImportDialog({
     [setImg],
   );
 
-  // 读表 + 并发下载图片。
+  const download = useCallback(
+    (rows: ParsedRow[], alive: () => boolean) => runQueue(rows, FETCH_CONCURRENCY, fetchOne, alive),
+    [fetchOne],
+  );
+
+  // 读表 + 并发下载图片。从别的页面回来时（v3.4.0 页面留在后台）不重新读表：预览图重新做一份，没下完的接着下。
+  const readTable = useRef<ParsedTable | null>(null);
   useEffect(() => {
     live.current = true;
+    // 这一轮还算不算数：离开后很快又回来时会另起一轮，上一轮不能接着读表、下载
+    let current = true;
+    const alive = () => current;
+    const stop = () => {
+      live.current = false;
+      current = false;
+      for (const s of Object.values(imgsRef.current)) if (s.status === "ready") URL.revokeObjectURL(s.preview);
+    };
+    if (readTable.current) {
+      setImgs((m) => Object.fromEntries(Object.entries(m).map(([row, s]) => [row, s.status === "ready" ? { ...s, preview: URL.createObjectURL(s.file) } : s])));
+      void download(readTable.current.rows.filter((r) => imgsRef.current[r.row]?.status === "fetching"), alive);
+      return stop;
+    }
     void (async () => {
       let parsed: ParsedTable;
       try {
         parsed = toRows(await readTableFile(file));
       } catch (e) {
-        setPhase({ step: "error", message: (e as Error).message });
+        if (current) setPhase({ step: "error", message: (e as Error).message });
         return;
       }
+      if (!current) return;
       if (!parsed.rows.length) {
         setPhase({
           step: "error",
@@ -109,23 +130,16 @@ export function TableImportDialog({
         });
         return;
       }
+      readTable.current = parsed;
       setTable(parsed);
       const init: Record<number, ImgState> = {};
       for (const r of parsed.rows) init[r.row] = r.imageUrl && !r.problem ? { status: "fetching" } : { status: "none" };
       setImgs(init);
       setPhase({ step: "preview" });
-      const queue = parsed.rows.filter((r) => r.imageUrl && !r.problem);
-      await Promise.all(
-        Array.from({ length: FETCH_CONCURRENCY }, async () => {
-          while (queue.length && live.current) await fetchOne(queue.shift()!);
-        }),
-      );
+      await download(parsed.rows.filter((r) => r.imageUrl && !r.problem), alive);
     })();
-    return () => {
-      live.current = false;
-      for (const s of Object.values(imgsRef.current)) if (s.status === "ready") URL.revokeObjectURL(s.preview);
-    };
-  }, [file, fetchOne]);
+    return stop;
+  }, [file, download]);
 
   // Esc 关闭（导入中不关）；焦点放到 ×。
   useEffect(() => {

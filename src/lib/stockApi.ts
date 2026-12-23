@@ -3,6 +3,7 @@ import type {
   BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail,
 } from "../../shared/contracts/stock.ts";
 import { boardFetch } from "./boardFetch.ts";
+import { markFreshPage } from "./freshPage.ts";
 
 export const TRADE_KEY = ["trade"] as const;
 export const stockKey = (q: StockQuery) => [...TRADE_KEY, "stock", q] as const;
@@ -63,8 +64,14 @@ export const realizeSale = (id: string) => call<{ sale: SaleView }>(`/api/sales/
 /** 从首页跳到库存 / 卖出页时带过去的筛选；取一次就清掉。 */
 let stockPreset: StockQuery | null = null;
 let salesPreset: SalesQuery | null = null;
-export const presetStock = (q: StockQuery) => void (stockPreset = q);
-export const presetSales = (q: SalesQuery) => void (salesPreset = q);
+export function presetStock(q: StockQuery) {
+  stockPreset = q;
+  markFreshPage("stock");
+}
+export function presetSales(q: SalesQuery) {
+  salesPreset = q;
+  markFreshPage("sales");
+}
 export function takeStockPreset(): StockQuery | null {
   const q = stockPreset;
   stockPreset = null;

@@ -110,6 +110,17 @@ export function boardDataActions(qc: QueryClient) {
       Promise.all([refreshTasks(), refreshReview(), refreshOrders()]).then(
         () => undefined,
       ),
+    /**
+     * v3.4.0 换页时调：超过 30 秒没读过的重读一次，别的窗口改的也看得到。
+     * 失败不提示，页面留着原来的内容。
+     */
+    async refreshStale(maxAgeMs = 30_000) {
+      const old = [boardKeys.orders, boardKeys.tasks, boardKeys.review].filter((key) => {
+        const s = qc.getQueryState(key);
+        return s?.dataUpdatedAt && s.fetchStatus === "idle" && Date.now() - s.dataUpdatedAt > maxAgeMs;
+      });
+      await Promise.allSettled(old.map(refetch));
+    },
     patchOrders,
     /** A package can sit in several orders (consolidation): patch them all. */
     async patchOrdersForPackage(packageId: string, fallbackOrderId?: string) {

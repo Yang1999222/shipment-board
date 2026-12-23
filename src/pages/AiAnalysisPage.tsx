@@ -72,7 +72,12 @@ export function AiAnalysisPage({
   const routeModel = view?.features.find((f) => f.id === "chat")?.model ?? null;
   const model = session?.model && chatOptions.some((o) => o.ref === session.model) ? session.model : routeModel;
 
+  const scrolledFor = useRef("");
   useEffect(() => {
+    // 从别的页面回来不滚：可能正往上翻看旧的
+    const key = `${session?.messages.length}|${busy}`;
+    if (scrolledFor.current === key) return;
+    scrolledFor.current = key;
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [session?.messages.length, busy]);
 

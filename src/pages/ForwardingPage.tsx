@@ -47,6 +47,7 @@ import { TAG_FILTER_ALL, TAG_FILTER_NONE, matchesTagFilter, tagOptions, tagText 
 import { ORDER_TAG_MAX, TAGS_KEY, applyTag, useTags } from "../lib/tagsApi.ts";
 import { TagChips, TagDot } from "../components/TagChips.tsx";
 import type { Shipment } from "../types.ts";
+import { useNow } from "../lib/useNow.ts";
 
 const PAGE_SIZE = 20;
 type Row = { s: Shipment; f: PackageForwarding; stale: boolean };
@@ -169,11 +170,7 @@ export function ForwardingPage({
   const [previewing, setPreviewing] = useState(false);
 
   // 「停更 N 小时」「N 分钟前」每分钟走一次。
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => window.clearInterval(t);
-  }, []);
+  const nowMs = useNow();
 
   // 只看服务端包裹（本地 / Notion 快照没有包裹 id，也没有转运信息）。
   const base = useMemo<Row[]>(

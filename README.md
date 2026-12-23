@@ -43,6 +43,10 @@
 
 **v2.37.0 标签与分类**：在「设置 · 标签与分类」里自己建标签（名字 + 颜色，比如「自用」「送礼」「待转卖」），在订单详情或运单详情里点「＋ 标签」打上；我的转运也能勾几行一起打。清单和我的转运可以按标签筛选（也能只看没打标签的），搜索框直接搜标签名也行。
 
+**v3.4.0 切页面不丢东西**：去算个汇率再回来，还在原来的位置，筛选、页码、打开的抽屉、填到一半的内容都在；浏览器和手机的后退、前进也能用了。
+
+**v3.4.0 接多个邮箱**：设置 → 数据接入 → 邮件接入里可以加好几个邮箱（最多 10 个），能单独停用、修改、删除；哪个出错就在哪一行写明原因，别的照常读。同一封信、同一个订单从两个邮箱进来只记一次。首页「按日期拉邮件」可以只选一个邮箱。新增腾讯企业邮、网易企业邮、阿里、新浪、搜狐、139、189、iCloud、Yahoo（含日本）、GMX、WEB.DE、Zoho 等；Outlook / Hotmail 微软不让直接连，页面里有「重定向」的办法。原来接好的邮箱不用重填。
+
 **v3.3.0**：物流动态检测每一行带商品图，点图看大图，没图的点「加图」；点「升级」会先查最新版本。
 
 **v3.2.1**：Notion 里日期是一段的，在看板改截止只挪结束那天；用「单选」当状态的数据库也能连。
@@ -301,7 +305,7 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 
 | 去向 | 发出去的内容 |
 |------|--------------|
-| 你的邮箱（IMAP，强制 TLS） | 登录并读取邮件 |
+| 你接的每个邮箱（IMAP，强制 TLS） | 登录并读取邮件 |
 | 查件服务商（17track、快递100 等） | 单号、快递公司 |
 | 异地备份的文件夹（网盘、NAS） | 整库的加密备份，没有备份密码打不开（v3） |
 | 汇率接口 | 只请求汇率，不带你的数据 |
@@ -339,7 +343,7 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 
 1. **手动导入**：侧栏「更多 → 录入与运维 → 手动导入」，粘贴邮件或任意文字，看板识别订单号、运单号。
 2. **接口推送**（自己接入）：脚本、邮箱的转发规则、自动化工具把邮件正文发给 `POST /api/source-records`。和手动导入走同一套识别：能对上的直接建单 / 更新，拿不准的进「核实队列」。设置 →「数据接入」：上面三张卡片（自己粘贴 / 自动读邮箱 / 用脚本推送）；当前地址、要不要带密码，以及可以直接复制的 PowerShell / curl 示例，收在「脚本推送的接口说明」里，点开才显示。
-3. **自动读邮箱**（可选）：在「设置 → 数据接入 → 邮件接入」选邮箱服务商、填邮箱地址和授权码，点「测试连接」，通过后「保存」（v2.27.0）。不会弄授权码就点「如何获取授权码」。也可以照旧写在 `.env` 的 `MAIL_PROVIDER` / `MAIL_USER` / `MAIL_AUTH_CODE`（见 `.env.example`），页面填的优先。看板按日同步读取。
+3. **自动读邮箱**（可选）：在「设置 → 数据接入 → 邮件接入」选邮箱服务商、填邮箱地址和授权码，点「测试连接」，通过后「保存」（v2.27.0）。不会弄授权码就点「怎么拿授权码」，每家都有步骤和官方说明。v3.4.0 起点「添加邮箱」可以接好几个，一个接一个读。也可以照旧写在 `.env` 的 `MAIL_PROVIDER` / `MAIL_USER` / `MAIL_AUTH_CODE`（见 `.env.example`，只能一个），页面填的优先：在页面上加了邮箱，就不再读 `.env` 里那个。看板按日同步读取。
 
 接口：
 
@@ -423,7 +427,7 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 - `GET|POST /api/packages/:id/legs`（运输段列表 / 开启下一段）· v2.58.0 `POST /api/packages/:id/legs/followup`（`{ trackingNo, carrier? }`，手动加入后续单号，查重、去空格转大写）· `DELETE /api/packages/:id/legs/:legId`（删掉最后一段、恢复上一段单号）
 - `POST /api/packages/:id/events` · `refresh` · `complete` · `GET …/track-meta`
 - `GET/POST /api/tasks` · `GET/POST /api/review-items`
-- `GET/POST /api/mail/*`（`/api/mail/sync` 只在 `.env` 配了邮箱时读邮件，可带 `range`、`unreadOnly`；`GET /api/mail/state` 卡片状态；`POST /api/mail/sync/stop` 停止拉取）· `POST /api/source-records`（推送邮件 / 文字，见「数据接入」）
+- `GET/POST /api/mail/*`（`/api/mail/sync` 逐个读接好的邮箱，可带 `range`、`unreadOnly`、`mailboxId`（只读这一个）；`GET /api/mail/state` 卡片状态；`POST /api/mail/sync/stop` 停止拉取）· `POST /api/source-records`（推送邮件 / 文字，见「数据接入」）
 - `GET /api/sync/status` · `GET /api/sync/runs` · `POST /api/sync/daily`（立刻跑一次日同步）
 - `GET /api/ledger/export` · `GET /api/ledger/trial`（v2.60.1 起没有 Notion 快照时回 200 + `ok: false`，不再 404）
 - `GET /api/settings/about`（版本、构建号、数据量、备份、日志位置；不含密钥）· `POST /api/client-error`（页面出错时写进日志，限流）

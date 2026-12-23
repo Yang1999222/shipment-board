@@ -179,12 +179,16 @@ export function AddImagesDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, onClose]);
 
-  useEffect(
-    () => () => {
+  // 离开这一页时回收预览地址；回来时（v3.4.0 页面留在后台）重新做一份
+  const revoked = useRef(false);
+  useEffect(() => {
+    if (revoked.current) setEntries((list) => list.map((e) => (e.preview ? { ...e, preview: URL.createObjectURL(e.file) } : e)));
+    revoked.current = false;
+    return () => {
+      revoked.current = true;
       for (const e of entriesRef.current) if (e.preview) URL.revokeObjectURL(e.preview);
-    },
-    [],
-  );
+    };
+  }, []);
 
   async function fetchLink() {
     const url = link.trim();

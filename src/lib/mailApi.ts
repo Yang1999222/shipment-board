@@ -19,6 +19,8 @@ export type MailSyncResult = {
   source?: string;
   runId?: string;
   runStatus?: string;
+  /** v3.4.0 每个邮箱读得怎么样 */
+  mailboxes?: { id: string; label: string; ok: boolean; message?: string }[];
 };
 
 export async function syncMail(opts?: {
@@ -40,14 +42,35 @@ export async function syncMail(opts?: {
 
 /* ---- v2.20.0 录入与运维 · 邮件接入状态 ---- */
 
-export type MailCardState = "not_configured" | "running" | "auth_failed" | "failed" | "ok" | "idle";
+export type MailCardState = "not_configured" | "running" | "auth_failed" | "failed" | "some_failed" | "ok" | "idle";
 export type MailErrorKind = "auth" | "network" | "config" | "stopped" | "other";
 export type MailPullRange = "since_last" | "7d" | "30d" | "window";
 
+/** v3.4.0 一个邮箱现在的样子（地址已打码）。 */
+export type MailboxStateView = {
+  id: string;
+  label: string;
+  service: string;
+  enabled: boolean;
+  state: "disabled" | "no_auth" | "idle" | "ok" | "auth_failed" | "failed";
+  paused: boolean;
+  lastAt: string | null;
+  error: string | null;
+  errorKind: MailErrorKind | null;
+};
+
 export type MailStateView = {
-  mail: MailStatus & { source: "settings" | "env" | null };
+  mail: MailStatus & { source: "settings" | "env" | null; active: number };
   state: MailCardState;
-  running: { startedAt: string; done: number; total: number | null; stopRequested: boolean } | null;
+  mailboxes: MailboxStateView[];
+  running: {
+    startedAt: string;
+    done: number;
+    total: number | null;
+    stopRequested: boolean;
+    /** 正在读第几个；只有一个邮箱时没有 */
+    mailbox?: { id: string; label: string; index: number; count: number } | null;
+  } | null;
   autoPaused: { since: string } | null;
   lastRun: {
     id: string;
@@ -90,7 +113,13 @@ export type MailPullResult = MailSyncResult & {
 };
 
 /** v2.34.0 拉取范围: a quick range (recomputed at pull time) or a fixed custom window. */
-export type MailPullPrefs = { preset: MailPreset; window: MailWindow | null; unreadOnly: boolean };
+export type MailPullPrefs = {
+  preset: MailPreset;
+  window: MailWindow | null;
+  unreadOnly: boolean;
+  /** v3.4.0 只拉这一个邮箱；空 = 启用的都拉。不记到下次，免得忘了别的邮箱没拉。 */
+  mailboxId?: string | null;
+};
 
 /** The window a pull would use now; null = 自上次拉取以来. */
 export function prefsWindow(p: Pick<MailPullPrefs, "preset" | "window">, nowMs = Date.now()): MailWindow | null {
@@ -99,27 +128,31 @@ export function prefsWindow(p: Pick<MailPullPrefs, "preset" | "window">, nowMs =
   return presetWindow(p.preset, nowMs);
 }
 
-export async function pullMail(opts: { window: MailWindow | null; unreadOnly: boolean }): Promise<MailPullResult> {
+export async function pullMail(opts: { window: MailWindow | null; unreadOnly: boolean; mailboxId?: string | null }): Promise<MailPullResult> {
   const range = opts.window ? { range: "window", from: opts.window.from, to: opts.window.to } : { range: "since_last" };
   const res = await boardFetch("/api/mail/sync", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ process: true, mode: "manual", ...range, unreadOnly: opts.unreadOnly }),
+    body: JSON.stringify({ process: true, mode: "manual", ...range, unreadOnly: opts.unreadOnly, mailboxId: opts.mailboxId || undefined }),
   });
   return (await res.json().catch(() => ({ ok: false, message: `拉取失败（${res.status}）` }))) as MailPullResult;
 }
 
-/** 「预计拉取约 N 封」; null when the mailbox could not be asked. */
-export async function countMailWindow(w: MailWindow, unreadOnly: boolean, signal?: AbortSignal): Promise<number | null> {
+/** 「预计拉取约 N 封」; null when no mailbox could be asked. missing = 几个邮箱没数到. */
+export async function countMailWindow(
+  w: MailWindow,
+  opts: { unreadOnly: boolean; mailboxId?: string | null },
+  signal?: AbortSignal,
+): Promise<{ count: number; missing: number } | null> {
   try {
     const res = await boardFetch("/api/mail/count", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from: w.from, to: w.to, unreadOnly }),
+      body: JSON.stringify({ from: w.from, to: w.to, unreadOnly: opts.unreadOnly, mailboxId: opts.mailboxId || undefined }),
       signal,
     });
-    const data = (await res.json().catch(() => null)) as { ok?: boolean; count?: number } | null;
-    return data?.ok && typeof data.count === "number" ? data.count : null;
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; count?: number; missing?: number } | null;
+    return data?.ok && typeof data.count === "number" ? { count: data.count, missing: data.missing ?? 0 } : null;
   } catch {
     return null;
   }
@@ -206,6 +239,8 @@ export function mailPill(state: MailCardState | "offline", errorKind?: MailError
       return { label: "需重新授权", tone: "warn" };
     case "failed":
       return { label: errorKind && errorKind !== "network" ? "拉取失败" : "连接失败", tone: "error" };
+    case "some_failed":
+      return { label: "有邮箱出错", tone: "warn" };
     case "not_configured":
       return { label: "未连接", tone: "off" };
     case "offline":
@@ -218,14 +253,38 @@ export function mailPill(state: MailCardState | "offline", errorKind?: MailError
   }
 }
 
-/** 「正在拉取 12 / 40 封」 and the bar fill (0–1); null total = still logging in. */
+/**
+ * 「正在拉取 12 / 40 封」 and the bar fill (0–1); null total = still logging in.
+ * 接了好几个时前面带上是哪个：「第 1/2 个 ab***yz@qq.com · 正在拉取 12 / 40 封」。
+ */
 export function mailProgress(running: MailStateView["running"]): { text: string; ratio: number; percent: string } {
   if (!running) return { text: "", ratio: 0, percent: "" };
-  if (running.stopRequested) return { text: `正在停止…已拉取 ${running.done} 封`, ratio: running.total ? running.done / running.total : 0, percent: "" };
-  if (running.total === null) return { text: "正在登录邮箱…", ratio: 0, percent: "" };
-  if (running.total === 0) return { text: "没有新邮件，正在收尾…", ratio: 1, percent: "100%" };
+  const box = running.mailbox;
+  const at = box ? `第 ${box.index}/${box.count} 个 ${box.label} · ` : "";
+  if (running.stopRequested) return { text: `${at}正在停止…已拉取 ${running.done} 封`, ratio: running.total ? running.done / running.total : 0, percent: "" };
+  if (running.total === null) return { text: `${at}正在登录邮箱…`, ratio: 0, percent: "" };
+  if (running.total === 0) return { text: `${at}没有新邮件，正在收尾…`, ratio: 1, percent: "100%" };
   const ratio = Math.min(1, running.done / running.total);
-  return { text: `正在拉取 ${running.done} / ${running.total} 封`, ratio, percent: `${Math.round(ratio * 100)}%` };
+  return { text: `${at}正在拉取 ${running.done} / ${running.total} 封`, ratio, percent: `${Math.round(ratio * 100)}%` };
+}
+
+/** 接了好几个邮箱时，哪几个出错、怎么了。只接一个时用卡片原来的提示，返回空。 */
+export function mailTroubles(view: Pick<MailStateView, "mailboxes"> | undefined): { id: string; text: string; error: string | null }[] {
+  const on = (view?.mailboxes ?? []).filter((m) => m.enabled);
+  if (on.length < 2) return [];
+  return on.flatMap((m) => {
+    const what =
+      m.state === "auth_failed"
+        ? `登录失败${m.paused ? "，自动拉取已暂停" : ""}`
+        : m.state === "failed"
+          ? m.errorKind === "network"
+            ? "连不上邮件服务器"
+            : "拉取失败"
+          : m.state === "no_auth"
+            ? "没有可用的授权码，没在读"
+            : null;
+    return what ? [{ id: m.id, text: `${m.label} ${what}`, error: m.error }] : [];
+  });
 }
 
 /** Footer line: 「上次拉取 12-11 09:30 · 新增 3 封 · 认出 2 封」. */
@@ -243,10 +302,12 @@ export function mailLastLine(view: Pick<MailStateView, "state" | "lastSuccess">)
 export function mailPullSummary(r: MailPullResult): string {
   if (r.deferred) return r.message || "停写中：邮件拉取已排队";
   if (!r.ok) return r.message || "拉取失败";
-  if (r.message && !r.fetched) return r.message;
+  const bad = (r.mailboxes ?? []).filter((m) => !m.ok);
+  if (r.message && !r.fetched && !bad.length) return r.message;
   const bits = [`拉取 ${r.fetched ?? 0} 封`, `新增 ${r.inserted ?? 0}`];
   if (r.duplicates) bits.push(`${r.duplicates} 封以前拉过`);
   if (r.recognized) bits.push(`认出 ${r.recognized} 封`);
   if (r.review) bits.push(`${r.review} 封待核实`);
-  return (r.stopped ? "已停止：" : "拉取完成：") + bits.join("，");
+  const tail = bad.length ? `。${bad.map((m) => m.label).join("、")} 没读成` : "";
+  return (r.stopped ? "已停止：" : "拉取完成：") + bits.join("，") + tail;
 }

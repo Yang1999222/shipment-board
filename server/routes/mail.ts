@@ -227,6 +227,7 @@ export const mailRoutes: Route[] = [
           ? (body.range as MailPullRange)
           : undefined;
       const unreadOnly = body.unreadOnly === true;
+      const mailboxId = typeof body.mailboxId === "string" && body.mailboxId ? body.mailboxId.slice(0, 40) : undefined;
       const window =
         range === "window" && typeof body.from === "string" && typeof body.to === "string"
           ? { from: body.from, to: body.to }
@@ -246,6 +247,7 @@ export const mailRoutes: Route[] = [
           range,
           window,
           unreadOnly,
+          mailboxId,
         });
         send(res, 202, {
           ok: true,
@@ -262,6 +264,7 @@ export const mailRoutes: Route[] = [
         range,
         window,
         unreadOnly,
+        mailboxId,
       });
       send(res, result.ok ? 200 : 503, result);
       return;
@@ -286,6 +289,7 @@ export const mailRoutes: Route[] = [
       const r = await countMailWindow({
         window: { from: body.from, to: body.to },
         unreadOnly: body.unreadOnly === true,
+        mailboxId: typeof body.mailboxId === "string" && body.mailboxId ? body.mailboxId : undefined,
       });
       send(res, 200, r);
       return;

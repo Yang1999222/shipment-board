@@ -11,6 +11,7 @@ import type { Shipment } from "../types.ts";
 import { AddImagesDialog } from "./AddImagesDialog.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { useOrderImages } from "./useOrderImages.ts";
+import { dialogOpen } from "../lib/dialogOpen.ts";
 
 function shortTime(iso: string): string {
   const d = new Date(iso);
@@ -70,7 +71,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
   useEffect(() => {
     if (adding || viewing) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (e.defaultPrevented || isEditableTarget(e.target) || document.querySelector("[role=dialog]")) return;
+      if (e.defaultPrevented || isEditableTarget(e.target) || dialogOpen()) return;
       const got = extractImages(e.clipboardData);
       if (!got.files.length && !got.urls.length) return;
       e.preventDefault();

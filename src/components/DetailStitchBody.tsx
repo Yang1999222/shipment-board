@@ -23,6 +23,7 @@ import { quietHoursSince } from "../lib/relativeTime.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
 import { DetailRoutePicker } from "./DetailRoutePicker.tsx";
+import { useNow } from "../lib/useNow.ts";
 
 type LegRow = {
   id: string;
@@ -147,7 +148,7 @@ export function DetailStitchBody({
     }
     return rows;
   }, [events]);
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   // v2.54.0 AI 解读：事件编号（1 = 最早）、被引用的事件、点了哪条
   const numbered = useMemo(() => numberEvents(events), [events]);
   const nByKey = useMemo(() => new Map(numbered.map((e) => [e.key, e.n])), [numbered]);

@@ -46,6 +46,7 @@ export function ProvidersPage({ apiOnline }: { apiOnline: boolean }) {
       .then((c) => {
         if (cancelled) return;
         setCatalog(c);
+        setLoadError("");
         setSelectedId((prev) => prev || c.active || c.providers[0]?.id || null);
       })
       .catch((err) => !cancelled && setLoadError(errText(err)));

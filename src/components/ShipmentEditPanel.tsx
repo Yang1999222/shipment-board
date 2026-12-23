@@ -1,4 +1,4 @@
-import { useEffect, useState, type InputHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import {
   correctServerPackageStage,
   fetchServerOrderDetail,
@@ -88,7 +88,11 @@ export function ShipmentEditPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  // 去别的页面查点东西再回来（v3.4.0 页面留在后台），填到一半的不能被重新读到的盖掉
+  const loadedFor = useRef("");
   useEffect(() => {
+    const target = `${orderId}|${packageId ?? ""}`;
+    if (loadedFor.current === target) return;
     let cancelled = false;
     fetchServerOrderDetail(orderId)
       .then((d) => {
@@ -98,6 +102,8 @@ export function ShipmentEditPanel({
           return;
         }
         const f = formFrom(d, packageId);
+        loadedFor.current = target;
+        setLoadError("");
         setDetail(d);
         setBase(f);
         setForm(f);

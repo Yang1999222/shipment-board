@@ -86,7 +86,7 @@ const ADDRESS_LINE: RegExp[] = [
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
 /** 商家的系统发件地址，留着：靠它判断来源。 */
 const SYSTEM_MAILBOX = /^(?:no-?reply|do-?not-?reply|auto-confirm|ship-confirm|shipment-tracking|order-update|order|orders|digital-no-reply|versandbestaetigung|bestellbestaetigung|service|support|info|notice|notification|notifications|system|admin|mail|news|cs)$/i;
-const PRIVATE_MAIL_HOST = /^(?:qq|foxmail|163|126|yeah|sina|gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|ymail|gmx|web|t-online|proton|protonmail)\./i;
+const PRIVATE_MAIL_HOST = /^(?:qq|foxmail|163|126|yeah|sina|vip\.sina|139|189|aliyun|sohu|gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|ymail|rocketmail|gmx|web|zohomail|t-online|proton|protonmail)\./i;
 const URL = /https?:\/\/([A-Za-z0-9.-]+)(?::\d+)?[^\s<>"'）)\]】」]*/g;
 const AMAZON_ORDER = /(?<![\d-])(\d{3})-\d{7}-\d{7}(?![\d-])/g;
 /** 国际电话、带分隔的电话、手机号。 */

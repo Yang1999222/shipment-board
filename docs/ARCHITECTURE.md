@@ -12,7 +12,7 @@
 
 > **新增订单草稿（v2.25.1）**：`src/lib/addOrderDraft.ts` 把 `AddOrderPanel` 没提交的内容存进 sessionStorage（键 `wuliu-add-order-draft-v1:<headingId>`，有内容才存），`ToolsPage` / `LedgerPage` 用 `hasDraft` 决定回来时是否直接打开录入面板。
 
-> **设置页邮件接入（v2.27.0）**：`server/services/secretBox.ts`（v2.66.5 起实现在 `scripts/lib/secretBox.mjs`，服务端和物流供应商设置共用，多了 `openField`：明文旧值也能读，并告诉调用方要改写成密文；AES-256-GCM，钥匙 `secret.key` 在 app-settings.json 旁边，`SECRET_KEY_PATH` 可改）；`appSettings.ts` 的 `mailbox` 块（provider / user / host / port / 加密的 auth / verifiedAt）、`pageMailbox` / `saveMailbox`，`effectiveMailConfig` 页面优先、`.env` 兜底；`server/routes/mailSettings.ts`（GET / test / PUT 先登录成功才存 / DELETE auth / DELETE，`mail_test` 限流，审计不含授权码）；前端 `src/lib/mailSettingsApi.ts` + `src/components/MailSettingsCard.tsx`（表单 + 说明弹窗），挂在 `DataIntake` 下面；`storageLocation` 搬数据文件夹时带上 `secret.key`。
+> **邮件接入（v2.27.0 在设置页填，v3.4.0 可接多个）**：授权码经 `secretBox` 加密，钥匙 `secret.key` 在设置文件旁边；设置里存一个邮箱列表，`syncMailInbox` 一个接一个读，各自报错和暂停；旧的单个邮箱自动变成第一个。加密、数据格式、去重规则、接口和邮箱服务商表见 [`MAIL.md`](./MAIL.md)。
 
 > **转运标签（v2.44.0）**：规则在 `src/domain/shippingTags.ts`（`SHIPPING_PRESETS`、`parseKeywords`、`matchKeyword`、`shippingConflicts`），页面和服务端共用。表结构：`tags.preset / icon / keywords / auto_tag`，`order_tags.source`（manual / auto / dismissed，迁移 0019）。`server/services/tags.ts`：`tagIdsByOrder` 和计数都排除 dismissed；手动去掉一律记成 dismissed，手动加用 upsert 改回 manual；`autoTagOrders(db, orderIds | "all", onlyTags?)` 按订单明细（没取消的）商品名匹配，有任何行（含 dismissed）就不动，满 `ORDER_TAG_MAX` 不加；`addShippingPresets` 新建或关联同名标签。调用点：`POST /api/orders`、`POST /api/forwarding/add-package` 建好后、每日同步（汇率之后、镜像之前）、保存开启自动识别的规则时、`POST /api/tags/auto-apply`。预设图标以代码为准（`presetOf(preset).icon`）。冲突提示在 `ForwardingPage` 勾选条和 `ConsolidationPreviewPanel`，不影响能不能合箱。
 
@@ -154,7 +154,13 @@ shipment-status/
 - `src/queries/boardData.ts`：一个 `QueryClient`（`createBoardQueryClient`：重试 1 次、间隔 0.8 s，不在切回窗口时重拉，`staleTime` 30 s）。`useBoardData()` 提供 `apiOnline`、订单、待办、核实队列和 `loadError`；订单 / 待办 / 核实在 API 在线时才拉。
 - 刷新都走 `boardDataActions(queryClient)`：`patchOrders(ids)`（只拉改动的订单并原位换进缓存）、`patchOrdersForPackage`（一个包裹在多单时一起换）、`refreshOrders/Tasks/Review/All`、`refreshAfterReview(hint)`、`recheckHealth()`。它只接收 `QueryClient`，测试里不需要 React（`tests/boardData.test.ts`）。
 - 按钮光标（v2.17.5）：灰掉的 `.btn-primary` 用 `not-allowed`，处理中的按钮（`aria-busy="true"`）用 `progress`；不用 `cursor: wait`（`tests/disabledCursor.test.ts` 把关）。
-- `src/app/`：`useBoardNav`（视图、前进后退、侧栏、详情 hash、`/` 搜索快捷键）、`useLedgerView`（清单的状态筛选 / 平台 / 搜索 / 页码；放在页面之上，进详情再返回不丢筛选和页码；页码在 setter 里重置，不靠 effect；v2.17.2 起不在清单页时吃 `useDeferredValue` 延后的运单列表，「最近更新」同理）、`useOrderActions`（完成 / 撤销 / 确认履约 / 新建订单，忙碌键和底部提示）。
+- `src/app/`：`useBoardNav`（在哪一页、侧栏、滚动位置、`/` 搜索快捷键。v3.4.0 起每去一处写一条浏览器历史 `history.state.board`，顶栏箭头、浏览器后退、鼠标侧键、手机返回手势走同一条路；算法在 `lib/boardPlace.ts`）、`KeepPage`（v3.4.0 去过的页面用 React `<Activity>` 藏在后台，规则见下）、`useLedgerView`（清单的状态筛选 / 平台 / 搜索 / 页码；放在页面之上，进详情再返回不丢筛选和页码；页码在 setter 里重置，不靠 effect；v2.17.2 起不在清单页时吃 `useDeferredValue` 延后的运单列表，「最近更新」同理）、`useOrderActions`（完成 / 撤销 / 确认履约 / 新建订单，忙碌键和底部提示）。
+  - **页面留在后台的规则（v3.4.0）**：最多 6 页（`KEEP_PAGES`），主界面总留着，隔天的重新打开，详情只留最近一单；回来时订单、待办、核实超过 30 秒没读就重读（`refreshStale`）。藏起来时 effect 会清理、回来再跑一遍，写页面要注意：
+    - 按 props 重置状态、自动填值、自动查询的，记住上次是为谁做的，同一个就跳过（参考 `ShipmentEditPanel` 的 `loadedFor`）。
+    - 清理时回收的预览地址回来要重做（参考 `AddImagesDialog`）；下载队列要能停（`runQueue` 的 `alive`）。
+    - `showModal` 的窗口和全屏藏不掉，离开时要真的关（`lib/pageHidden.ts`）。
+    - 查有没有开着的对话框用 `lib/dialogOpen.ts`，「现在几点」用 `lib/useNow.ts`。
+  - **带着目标跳过去**：`presetStock`、`presetSettingsSection` 这类函数里要调 `markFreshPage(页面)`，不然留在后台的那一页不会按新的目标显示。
 - `src/pages/`：`LedgerPage`（清单）、`ToolsPage`（录入与运维）、`DetailView`（运单详情 + 轨迹 / 加包裹面板）。主界面、待办、核实、检测、最近更新是现成组件，直接在 `App.tsx` 里按视图挂载。
 - 运维面板的读取（同步状态、邮箱状态、Notion 导入计数、审计、迁移批次、原文）也走 `useQuery`，key 在 `boardKeys` 里；主界面同步条用 `refetchInterval` 每 2 分钟、切回标签页时再读一次。写操作（同步、导入、合箱等）仍由面板自己调接口，之后通过 `refreshAll` / `refreshOrders` 刷新看板缓存。
 - 约定：不在 effect 里同步 setState（oxlint `set-state-in-effect` 为 0）。拉数据用 `useQuery`；随 props 变化的本地状态在渲染时比对上一次的值再校正。
@@ -197,12 +203,13 @@ shipment-status/
 | `ServerTrackPanel` | 服务端轨迹刷新 |
 | `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层 |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
-| `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
-| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、登录失败、结果） |
+| `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 有邮箱出错（v3.4.0，逐个列出是哪个、怎么了）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
+| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、哪个邮箱出错、结果） |
+| `MailSettingsCard` | 设置 → 数据接入「邮件接入」（v3.4.0 起一行一个邮箱）：修改、停用、删除、添加；见 [`MAIL.md`](./MAIL.md) |
 | `NotionSyncBar` `ImportCutoverBar` | v3 起没有入口（撤下 Notion），下个大版本删 |
 | `LocalDraftsBar` | v3 录入与运维：早期存在浏览器里的草稿还没入库时才显示，一键补进台账（原「试导入对照」的一半） |
 | `MailSampleCard` | v3 设置 → 数据接入「复制脱敏邮件样本」：选一封 → 看脱敏后的全文 → 漏掉的词自己补上 → 复制 |
-| `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月 |
+| `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月；接了两个以上邮箱时可以只拉一个（v3.4.0，不记到下次） |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
 | `RecentUpdates` | 最近动态（v2.67.0 起行首显示商品主图，取图同 `fetchMainThumbs`；没有主图显示类型图标） |
 | `pages/ProvidersPage` | 侧栏「物流供应商」：按分类列出供应商卡片，填密钥（密码框，保存后不回显）、测试连接、选用、清除 |
@@ -311,8 +318,9 @@ shipment-status/
 | `orders.ts` → `orders/` | `queries` 查询 · `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
 | `tasks.ts` | 待办开闭、恢复（`reopenTask`）、延期；`findPackageByTracking`（主单号或分段单号，不分大小写、忽略空格） |
 | `reviewItems.ts` | 核实队列、批量确认有运单缺键；关联时单号优先填进订单里的空包裹 |
-| `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度、停止请求、登录失败后暂停定时拉取（内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
-| `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID |
+| `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
+| `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
+| `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
 | `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先 |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
@@ -340,7 +348,7 @@ shipment-status/
 | `../logFile.ts` | 日志文件：把 console 输出同时写进 `<数据文件夹>/logs/board-YYYY-MM-DD.log`，打码（`key=value` 类、`Bearer …`、网址里的密码、按形状识别的 Notion / `sk-` / GitHub 令牌）、按天保留、单日上限；写失败不抛错 |
 | `about.ts` | 设置 →「关于与诊断」：版本（package.json）、构建号（`BUILD_COMMIT` 或 git）、数据量、备份、日志位置 |
 | `../storageLocation.ts` | 数据存放位置：指针文件 `data/storage-location.json` → 启动最早期设置 `PGLITE_DATA_DIR` / `APP_SETTINGS_PATH` / `PROVIDER_SETTINGS_PATH` / `BACKUP_DIR`（`.env` 设了的不动）；待搬的数据文件夹在数据库打开前复制（不删旧文件，失败回退） |
-| `appSettings.ts` | 设置页保存的自动查件间隔、向导状态、备份密码、邮箱（v2.27.0，授权码经 `secretBox` 加密）→ `data/app-settings.json`（`APP_SETTINGS_PATH`；0600，不进库、不进备份 / 导出）；页面填的优先，空的回退 `.env` |
+| `appSettings.ts` | 设置页保存的自动查件间隔、向导状态、备份密码、邮箱（v2.27.0，授权码经 `secretBox` 加密；v3.4.0 起是列表）→ `data/app-settings.json`（`APP_SETTINGS_PATH`；0600，不进库、不进备份 / 导出）；页面填的优先，空的回退 `.env` |
 | `fxRates.ts` | 汇率：今日价（open.er-api → exchangerate-api）、历史价（frankfurter / 欧洲央行）、存 `fx_rates`、内存索引、按日 / 就近 / 内置取价、订单金额折合人民币（核心算法用 `src/fx/core`）；`FX_REFRESH=0` 关闭联网。v2.3.0：`pickRates` 每个币种建一次有序日期索引（WeakMap 挂在汇率表上）后二分查找，`cachedCnyPerUnit` 缓存单位汇率；`amountToCny` 先用订单的锁定汇率 `orders.fx_rate`（来源 `manual`） |
 | `bill.ts` | 账单：某年按月 / 平台 / 币种合计 + 明细；已取消不计，没金额 / 币种不明列为未计入；`backfillOrderRates` 给外币订单补下单日历史汇率（启动、日同步） |
 | `autoBackup.ts` | 每日备份：`snapshotGzip`（v2.17.3）让运行中的 PGlite 只导出不压缩的 tar，再流式交给 Node zlib 压成 `.tar.gz`（以前 `dumpDataDir("gzip")` 在 JS 里同步压，卡看板 3–4 s）；到点时 3 分钟内有人用过（`server/http/activity.ts`，页面定时拉的不算）就每分钟再看，最多推迟 3 小时（`backupMayRunNow`，状态 `waitingForIdle`）；有备份密码时加密成 `.tar.gz.enc`（`backupPassword()`：`BACKUP_PASSWORD` 优先，其次设置页保存的），先写临时文件再改名，保留最新 `BACKUP_KEEP` 份；按最新备份文件时间排下一次 |
@@ -402,7 +410,7 @@ IMAP / 手动粘贴
 ### 5.2 看板展示
 
 ```text
-server orders (+ 本地 localStorage 票) + Notion 静态快照
+server orders
   → apiOrderToShipments / localToShipment
   → 筛选 / 搜索 / 分页
   → SummaryList；详情页看时间线与轨迹面板
@@ -420,12 +428,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 
 ### 5.4 Notion（v3 已撤下）
 
-日同步和页面都不再调用，下面的代码和表保留到下一个大版本。
-
-```text
-订单变更 → notionMirror 扁平化 → notion_mirrors / Notion API
-快照 / import → 回填本库（过滤非物流平台）
-```
+日同步和页面都不再调用；`notionMirror`、`notion_mirrors` 表和导入代码保留到下一个大版本。
 
 ---
 
@@ -436,7 +439,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 | 类别 | 典型变量 |
 |------|----------|
 | 库 | 看板只用 PGlite（`PGLITE_DATA_DIR`）。`DATABASE_URL` / `POSTGRES_PASSWORD` 只给 drizzle-kit 和可选的 `docker-compose.yml` Postgres（v2.36.2：端口只绑 127.0.0.1，密码必须在 `.env` 设，不再写死） |
-| 邮件 | 可选：设置页「邮件接入」（v2.27.0，授权码加密、只写不读，优先）或 `.env` 的 `MAIL_*`（IMAP）。v1.x 明文保存的旧 `mail` 块启动时删除（`appSettings.dropPageMailSettings`）；不配时数据靠手动导入或 `POST /api/source-records` |
+| 邮件 | 可选：设置页「邮件接入」（v2.27.0，授权码加密、只写不读，优先；v3.4.0 起可以接多个）或 `.env` 的 `MAIL_*`（IMAP，只能一个；页面上加了邮箱就不再读它）。v1.x 明文保存的旧 `mail` 块启动时删除（`appSettings.dropPageMailSettings`）；不配时数据靠手动导入或 `POST /api/source-records` |
 | Notion | `NOTION_*` |
 | 轨迹 | 推荐在「物流供应商」页设置（`PROVIDER_SETTINGS_PATH`，默认 `data/provider-settings.json`）；`.env` 仍可用：`TRACK_PROVIDER` · `TRACKINGMORE_API_KEY` · `SHIP24_API_KEY` · `AFTERSHIP_API_KEY` · `KUAIDI100_*` · `KDNIAO_*` · `SF_*` · `TRACK_WEBHOOK_TOKEN` 等 |
 | 监听 | `API_HOST` · `API_PORT`（默认 `127.0.0.1:43125`）· `VITE_DEV_HOST` |
@@ -483,7 +486,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 | 前端 lib | `tests/*.test.ts` |
 | 供应商 | `tests/providers.*` |
 | P0 邮件样本 | `p0/samples/emails` + `expected` + `coverage-matrix.md` |
-| 数据接入 / 设置 | `tests/server/settingsHttp`（旧版保存的授权码启动时删除、页面邮箱接口已去掉、脚本推送邮件 → 去重 → 识别、直接建单加运单、跨站推送被拒） · `dataIntakeExamples`（设置页的示例原样执行：Windows CI 用 PowerShell 5，其他用 curl；有无访问密码、中文不乱码） · `appSettings`（`.env` 邮箱）· `mailSettings`（v2.27.0 页面填邮箱：加密、只写不读、登录成功才存、页面优先于 `.env`） |
+| 数据接入 / 设置 | `tests/server/settingsHttp`（旧版保存的授权码启动时删除、页面邮箱接口已去掉、脚本推送邮件 → 去重 → 识别、直接建单加运单、跨站推送被拒） · `dataIntakeExamples`（设置页的示例原样执行：Windows CI 用 PowerShell 5，其他用 curl；有无访问密码、中文不乱码） · `appSettings`（`.env` 邮箱）· `mailSettings`（v2.27.0 页面填邮箱：加密、只写不读、登录成功才存、页面优先于 `.env`） · `mailboxes`（v3.4.0 多个邮箱：逐个读、各自暂停、去重、停用、旧设置兼容、不外露） · `tests/mailProviders`（服务商目录） |
 | 真起服务的测试 | `tests/server/helpers/testServer.ts`：用当前 node 直接起 tsx（不经 `npx`），单独的进程组，结束时整组关掉（Windows 用 `taskkill /T`）；数据库、设置、日志、备份都放临时文件夹，后台任务默认关闭。v2.51.1 起拆出 `testServerEnv` / `spawnTestServer` / `stopProcessTree`，给需要自己管进程的测试用（同端口第二个看板、模拟启动器按退出码 75 重启）；`tests/server/testServerUsage.test.ts` 保证没有测试绕开它 |
 | AI 助手页 | v2.66.0 `pages/AiAssistantPage.tsx`（侧栏 `aiAssistant`，默认置顶在 trackWatch 后面；`boardNav.withAiAssistantPin` 给存过置顶的补一次，标记 `wuliu.pins.aiAssistant`）。三栏沿用 `.aia` 布局，页面专用 `.aiw-*`。会话存储 `lib/aiSessions.ts`：localStorage `wuliu-ai-chat-sessions`（≤30 个 × 60 条）+ 当前会话 `wuliu-ai-chat-current`，改动发 `wuliu:ai-chat-sessions` 事件（别的标签页走 `storage` 事件）；第一次读时从旧的 sessionStorage `wuliu-ai-chat` / `wuliu-ai-chat-history` 搬。逻辑 `lib/useAiConversation.ts`（`useSyncExternalStore` 订阅；`send` / `retry` / `regenerate` 记住会话 id，回答写回原会话；`pending` 只对等回答的会话为真），显示 `components/AiChatParts.tsx`（`AiMessageList`、`ToolFold`、`RefTable`、`StageBars`、`ActionCard`、`PickPanel`）。`.ai-chat-tools` / `.ai-chat-ref` 的样式用 `:is(.ai-chat, .aiw)` 两处共用。「在抽屉中打开」= 回主界面 + `openAiChat()`（抽屉读的就是当前会话）。测试 `tests/aiSessions.test.ts` |
 | AI 对话抽屉 | v2.55.0 `components/AiChatDrawer.tsx`（App 里常驻，Ctrl+J / ⌘J 或顶栏 `BoardTopBar.extra` 按钮开关，非模态、无遮罩）；`lib/aiChat.ts`：`askAi` 等接口、`openAiChat()` / `onOpenAiChat()` 全局事件（AI 解读卡「追问 AI」用）、对话记录（v2.66.0 起见「AI 助手页」一行）、`parseBlocks` 安全排版。回答里的包裹按 `serverPackageId` 找 `pageId` 打开详情。测试：`tests/aiChat.test.ts`、`tests/server/aiChat.test.ts`。v2.56.0 按 Stitch v1.7.1：480px + `.ai-chat-backdrop` 遮罩、`aria-modal`、Tab 循环；顶部换模型（存在 `ChatStore.model`）、历史（`archiveChat` / `loadHistory`，sessionStorage `wuliu-ai-chat-history`，10 段）；`ToolFold`、`RefTable`、`StageBars`、出处角标、复制 / 重新生成 / 有用没用（`POST /api/ai/logs/:id/feedback` → `ai_calls.feedback`，迁移 0024）；底部 `QUICK_PROMPTS`、`PickPanel`（App 传 `pickList`）、本月用量 |
@@ -536,7 +539,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **邮件处理认领（T01）**：`processSourceRecord` 对 `pending/failed` 原子 claim；新鲜 `processing` 租约内并发返回 `in_progress`；租约过期可崩溃续跑（T02）。
 - **邮件单事务（B1）**：认领之后的全部业务写入与来源最终状态在一个事务内提交；出错整体回滚并把来源标为 `failed` 等待重试。
 - **邮件增量（B2）**：按 `mail_checkpoints` 的 UID 断点拉新邮件；首次或 `UIDVALIDITY` 变化时回扫最近 `MAIL_SYNC_LIMIT` 封；按 Message-ID 去重兜底。
-- **轮询不重叠（B4）**：查件 / Notion 轮询上一轮未完成时跳过本轮。
+- **轮询不重叠（B4）**：查件上一轮未完成时跳过本轮。
 - **列表查询不逐行查库**：整表接口（如 `listOrders`）用批量查询 + 内存分组，禁止在循环里逐单查询（2000 单时会从 0.3 s 退化到 5 s）。
 - **操作后只刷新相关订单**：单个订单 / 包裹的写操作成功后用 `patchServerOrders` / `patchOrdersForPackage`（`src/lib/orderPatch.ts`）刷新受影响的订单；只有批量操作才整表 `refreshServerOrders`。结果统一用 `notify()` 弹底部提示（`Toast`）。
 - **前端格式化器复用**：数字 / 日期格式化一律用 `src/lib/intlCache.ts` 的 `numberFormat` / `dateTimeFormat`，不要在渲染或循环里 `new Intl.*`。上海时间「YYYY-MM-DD HH:mm」用 `src/lib/shanghaiTime.ts` 的 `shanghaiMinute`（固定 +8，v2.6.1），卡片列表里不要逐张 `Intl.format`。
@@ -560,12 +563,12 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **猜密码限流**：页面登录 `login`、密码请求头 `board_token`、查件推送令牌 `webhook_token`，各自每分钟每地址 10 次（v2.36.1 补后两个）。
 - **浏览器防护（A1/A2）**：Host 白名单防 DNS 重绑定；跨站 / 跨源写请求拒绝；带体写请求必须 `application/json`；webhook 例外（自有令牌）。  
 - **防重**：`source_records.dedupe_key` 唯一；已 `processed`/`ignored` 的来源处理幂等；事件 `(object, fingerprint)` 唯一。  
-- **同步可见**：`DailySyncBar` 展示最近 `sync_runs` 与失败镜像原因，支持「重试失败镜像」；Notion 故障只记 `notion_mirrors.failed`，不回滚本地台账。  
+- **同步可见**：`DailySyncBar` 展示最近 `sync_runs`。  
 - **备份**：API 运行时每日自动快照到 `backups/auto`（`autoBackup.ts`，保留 14 份）；`npm run db:restore -- --from <快照.tar.gz 或目录>` 恢复；`npm run db:backup`（目录拷贝，须先停 API）；`npm run db:export` / `GET /api/ledger/export`（一致性 JSON）；恢复演练见 `tests/server/ledgerBackup.test.ts`。  
 - **双时钟**：详情面板区分「运输段 / 最近物流事件 / 上次拉轨迹」（`track-meta` + `packages.lastEventAt`）；列表 `eventAt` 与「需关注」只用物流事件 `occurredAt`，不用订单 `updatedAt`（轮询写时钟）冒充。  
 - **试导入**：工具区「试导入对照」把未入库的本机草稿 / Notion 快照分为可新增·已匹配·冲突；「入库本机草稿」提交可新增的，并把新增和服务端已有的都标记为已入库；快照仅服务端读取，不进前端包。  
 - **限流**：`mail/sync`、`track/poll|refresh`、`notion` 镜像、`ledger/export` 滑动窗口限流（`API_RATE_*`）。供应商状态只报密钥是否配置，不回片段。  
-- **自动同步**：邮件 / 查件轮询 / Notion / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `notion_mirror` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
+- **自动同步**：邮件 / 查件轮询 / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
 - **供应商错误分类**：`scripts/providers/errors.mjs` 归一为 auth/quota/not_found/invalid/network/upstream/empty；详情刷新与 `sync_runs.error` 带可读标签，不把失败误判为包裹丢失。  
 - **Ship24**：`TRACK_PROVIDER=ship24` 或 auto 在仅有 `SHIP24_API_KEY` 时启用；`POST /trackers/track` 幂等建单并同步回事件；无密钥时回退 mock。  
 - **运维可观测**：`GET /api/audit` 列出最近操作；`GET /api/health` 仅 `ok` + `authRequired`；`GET /api/ops/health` 含 sync / 供应商配置态（不回密钥）；工具区展示最近审计；webhook 归一 generic / Ship24 载荷。  

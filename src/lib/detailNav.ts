@@ -12,22 +12,7 @@ export function readDetailPageId(
   }
 }
 
-export function openDetailPage(pageId: string): void {
-  const id = pageId.trim();
-  if (!id || typeof location === "undefined") return;
-  const next = `#/s/${encodeURIComponent(id)}`;
-  if (location.hash === next) {
-    // Force listeners when re-opening the same id
-    window.dispatchEvent(new Event("hashchange"));
-    return;
-  }
-  location.hash = next;
-}
-
-export function closeDetailPage(): void {
-  if (typeof location === "undefined") return;
-  if (!readDetailPageId()) return;
-  const url = `${location.pathname}${location.search}`;
-  history.pushState("", document.title, url);
-  window.dispatchEvent(new Event("hashchange"));
+/** 这一处的网址：详情带 `#/s/…`，别的页面不带。 */
+export function placeUrl(detailId: string | null): string {
+  return detailId ? `#/s/${encodeURIComponent(detailId)}` : `${location.pathname}${location.search}`;
 }

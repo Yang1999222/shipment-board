@@ -576,7 +576,12 @@ function WarehouseForm({
   const [saving, setSaving] = useState(false);
   const firstRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  useEffect(() => firstRef.current?.focus(), []);
+  // 只在打开时放一次：从别的页面回来（v3.4.0 页面留在后台）不把光标抢走
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) firstRef.current?.focus();
+    focused.current = true;
+  }, []);
   // 有错时把光标放到第一个出错的框（页面会滚过去）。
   useEffect(() => {
     if (Object.values(errors).some(Boolean)) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();

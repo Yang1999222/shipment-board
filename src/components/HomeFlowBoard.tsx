@@ -28,6 +28,7 @@ import type { ApiTask } from "../lib/tasksApi.ts";
 import type { Shipment } from "../types.ts";
 import { TagChips, TagDot } from "./TagChips.tsx";
 import { groupByTopCategory, type CategoryGroup, type CategoryLike } from "../domain/categories.ts";
+import { useNow } from "../lib/useNow.ts";
 
 /** Cards shown per column at first, and how many more each 「再显示」 adds. */
 const HOME_COL_FIRST = 10;
@@ -98,7 +99,7 @@ export function HomeFlowBoard({
   /** 运输地图；给了包裹 id 就直接定位那一票 */
   onOpenMap?: (packageId?: string) => void;
 }) {
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   const stale = useMemo(() => staleShipments(shipments, nowMs), [shipments, nowMs]);
   const week = useMemo(() => weekArrivals(shipments, nowMs), [shipments, nowMs]);
   const [staleOnly, setStaleOnly] = useState(readStaleOnly);

@@ -28,6 +28,7 @@ import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts"
 import { currencySymbol, warehouseFor, type Warehouse } from "../lib/warehousesApi.ts";
 import { estimateConsolidation, rateText } from "../domain/shippingRate.ts";
 import type { Shipment } from "../types.ts";
+import { useNow } from "../lib/useNow.ts";
 
 type Row = { s: Shipment; f: PackageForwarding };
 
@@ -64,7 +65,7 @@ export function ConsolidationPreviewPanel({
   notify?: (text: string) => void;
 }) {
   const qc = useQueryClient();
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   const [no, setNo] = useState("");
   const [carrier, setCarrier] = useState("");
   const [fee, setFee] = useState("");

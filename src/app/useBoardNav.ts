@@ -2,27 +2,12 @@
  * Board navigation: current view + back/forward history, the sidebar, the
  * detail page (hash route) and the 「/」 / 「f」 search shortcut.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  readBoardView,
-  writeBoardView,
-  type BoardViewId,
-} from "../lib/boardNav.ts";
-import {
-  closeDetailPage,
-  openDetailPage,
-  readDetailPageId,
-} from "../lib/detailNav.ts";
-import {
-  canGoBack,
-  canGoForward,
-  createViewHistory,
-  currentView,
-  goBack,
-  goForward,
-  pushView,
-  type ViewHistory,
-} from "../lib/viewHistory.ts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { readBoardView, writeBoardView, type BoardViewId } from "../lib/boardNav.ts";
+import { keepPages, nextPlace, readPlace, sameSpot, spotKey, type KeptPage, type Place, type Spot } from "../lib/boardPlace.ts";
+import { placeUrl, readDetailPageId } from "../lib/detailNav.ts";
+import { takeFreshPage } from "../lib/freshPage.ts";
+import { shanghaiDateKey } from "../lib/tasksApi.ts";
 
 const SIDEBAR_COLLAPSE_KEY = "wuliu-sidebar-collapsed-v1";
 
@@ -44,26 +29,131 @@ function writeSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
+type NavState = { place: Place; max: number; kept: KeptPage[] };
+const today = () => shanghaiDateKey(Date.now());
+
+/** 打开看板（或刷新）时在哪一处。 */
+function firstState(): NavState {
+  const detailId = readDetailPageId();
+  const saved = readPlace(window.history.state);
+  const here = saved && saved.detailId === detailId ? saved : null;
+  const place = here ?? { view: readBoardView(), detailId, idx: 0, prev: null };
+  return { place, max: here ? Math.max(here.idx, readReload().max) : 0, kept: keepPages([], place, today()) };
+}
+
+const RELOAD_KEY = "wuliu-reload-scroll-v1";
+/** 刷新前在哪一处、滚到哪、后面还有没有能「前进」的。 */
+function readReload(): { spot: string; y: number; max: number } {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(RELOAD_KEY) || "{}") as { spot?: string; y?: number; max?: number };
+    return { spot: String(r.spot ?? ""), y: Number(r.y) || 0, max: Number(r.max) || 0 };
+  } catch {
+    return { spot: "", y: 0, max: 0 };
+  }
+}
+
+/** 滚到上次的位置。内容还没画完、不够高时等它长高，最多 2.5 秒；用户自己动了就不管了。 */
+function restoreScroll(y: number): () => void {
+  const reach = () => {
+    window.scrollTo({ top: y, behavior: "instant" });
+    return Math.abs(window.scrollY - y) < 2;
+  };
+  if (reach() || typeof ResizeObserver === "undefined") return () => {};
+  const grow = new ResizeObserver(() => reach() && stop());
+  const timer = window.setTimeout(() => stop(), 2500);
+  const by = ["wheel", "touchstart", "keydown", "mousedown"] as const;
+  const stop = () => {
+    grow.disconnect();
+    window.clearTimeout(timer);
+    for (const e of by) window.removeEventListener(e, stop);
+  };
+  for (const e of by) window.addEventListener(e, stop, { passive: true });
+  grow.observe(document.body);
+  return stop;
+}
+
 export function useBoardNav() {
-  const [viewHistory, setViewHistory] = useState<ViewHistory<BoardViewId>>(
-    () => createViewHistory(readBoardView()),
-  );
-  const boardView = currentView(viewHistory);
+  const [nav, setNav] = useState<NavState>(firstState);
+  const now = useRef(nav);
+  const scrolls = useRef(new Map<string, number>());
+  const { place, max, kept } = nav;
+  const boardView = place.view;
+  const detailId = place.detailId;
+  const detailOpen = Boolean(detailId);
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
-  const [detailId, setDetailId] = useState<string | null>(readDetailPageId);
-  const detailOpen = Boolean(detailId);
 
-  const selectBoardView = useCallback((view: BoardViewId) => {
-    if (readDetailPageId()) closeDetailPage();
-    setDetailId(null);
-    setViewHistory((prev) => {
-      const next = pushView(prev, view);
-      writeBoardView(view);
-      return next;
-    });
-    setNavOpen(false);
+  const show = useCallback((next: Place, nextMax: number, fresh: boolean) => {
+    const kept = keepPages(now.current.kept, next, today(), fresh);
+    now.current = { place: next, max: nextMax, kept };
+    writeBoardView(next.view);
+    setNav(now.current);
   }, []);
+
+  /** 去一处：记下现在滚到哪，写一条浏览器历史。top = 从顶上看起，不回到上次的位置。 */
+  const go = useCallback(
+    (to: Spot, { replace = false, top = false } = {}) => {
+      const { place: cur, max: curMax } = now.current;
+      const fresh = !to.detailId && takeFreshPage(to.view);
+      const same = sameSpot(cur, to);
+      if (same && !fresh) return;
+      scrolls.current.set(spotKey(cur), window.scrollY);
+      if (fresh || top) scrolls.current.delete(spotKey(to));
+      if (same) {
+        show(cur, curMax, true);
+        window.scrollTo({ top: 0, behavior: "instant" });
+        return;
+      }
+      const next = replace ? { ...cur, ...to } : nextPlace(cur, to);
+      window.history[replace ? "replaceState" : "pushState"]({ board: next }, "", placeUrl(to.detailId));
+      show(next, replace ? curMax : next.idx, fresh);
+    },
+    [show],
+  );
+
+  const selectBoardView = useCallback(
+    (view: BoardViewId, opts?: { top?: boolean }) => {
+      go({ view, detailId: null }, opts);
+      setNavOpen(false);
+    },
+    [go],
+  );
+
+  // 浏览器的后退 / 前进、鼠标侧键、手机返回手势、手改地址都到这里。
+  useEffect(() => {
+    window.history.replaceState({ board: now.current.place }, "");
+    window.history.scrollRestoration = "manual";
+    const onPop = () => {
+      const { place: cur, max: curMax } = now.current;
+      scrolls.current.set(spotKey(cur), window.scrollY);
+      const saved = readPlace(window.history.state);
+      const next = saved ?? nextPlace(cur, { view: cur.view, detailId: readDetailPageId() });
+      if (!saved) window.history.replaceState({ board: next }, "");
+      show(next, saved ? Math.max(curMax, next.idx) : next.idx, false);
+    };
+    // 刷新页面后回到刷新前的位置
+    const onHide = () =>
+      sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ spot: spotKey(now.current.place), y: window.scrollY, max: now.current.max }));
+    const saved = readReload();
+    sessionStorage.removeItem(RELOAD_KEY);
+    const undo = restoreScroll(saved.spot === spotKey(now.current.place) ? saved.y : 0);
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      undo();
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("pagehide", onHide);
+    };
+  }, [show]);
+
+  // 换到另一处以后，回到上次离开时的位置；第一次去的从顶上开始。
+  const spot = spotKey(place);
+  const shownSpot = useRef(spot);
+  useLayoutEffect(() => {
+    if (shownSpot.current === spot) return;
+    shownSpot.current = spot;
+    return restoreScroll(scrolls.current.get(spot) ?? 0);
+  }, [spot]);
 
   const toggleSidebar = useCallback(() => {
     // Mobile: open/close drawer. Desktop: collapse/expand sticky sidebar.
@@ -89,39 +179,32 @@ export function useBoardNav() {
     }, 0);
   }, [selectBoardView]);
 
+  /** 详情直接打开（没有上一处）时，后退 = 关掉详情。 */
   const historyBack = useCallback(() => {
-    setViewHistory((prev) => {
-      if (!canGoBack(prev)) return prev;
-      const next = goBack(prev);
-      writeBoardView(currentView(next));
-      return next;
-    });
-  }, []);
+    const cur = now.current.place;
+    if (cur.idx > 0) window.history.back();
+    else if (cur.detailId) go({ view: cur.view, detailId: null }, { replace: true });
+  }, [go]);
 
   const historyForward = useCallback(() => {
-    setViewHistory((prev) => {
-      if (!canGoForward(prev)) return prev;
-      const next = goForward(prev);
-      writeBoardView(currentView(next));
-      return next;
-    });
+    if (now.current.place.idx < now.current.max) window.history.forward();
   }, []);
 
-  const openDetail = useCallback((pageId: string) => {
-    openDetailPage(pageId);
-    setDetailId(readDetailPageId() ?? pageId);
-  }, []);
+  /** replace = 在搜索结果里翻上一条 / 下一条，不多记历史 */
+  const openDetail = useCallback(
+    (pageId: string, opts?: { replace?: boolean }) => {
+      const id = pageId.trim();
+      if (id) go({ view: now.current.place.view, detailId: id }, opts);
+    },
+    [go],
+  );
 
+  /** 「返回」：从哪一页点进来的就回哪一页 */
   const backToBoard = useCallback(() => {
-    closeDetailPage();
-    setDetailId(null);
-  }, []);
-
-  useEffect(() => {
-    const onHash = () => setDetailId(readDetailPageId());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    const { view, prev } = now.current.place;
+    if (prev && !prev.detailId && prev.view === view) window.history.back();
+    else go({ view, detailId: null });
+  }, [go]);
 
   // 「/」 or 「f」 outside a text field jumps to the ledger search box.
   const focusRef = useRef(focusBoardSearch);
@@ -147,8 +230,9 @@ export function useBoardNav() {
   return {
     boardView,
     selectBoardView,
-    canBack: detailOpen || canGoBack(viewHistory),
-    canForward: !detailOpen && canGoForward(viewHistory),
+    kept,
+    canBack: detailOpen || place.idx > 0,
+    canForward: place.idx < max,
     historyBack,
     historyForward,
     navOpen,

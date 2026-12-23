@@ -73,8 +73,11 @@ export function AddPackageDrawer({
   const autoWh = useRef("");
   // 只用来显示「已按转运商预选」
   const [autoShown, setAutoShown] = useState("");
+  // 从别的页面回来时会再跑一次（v3.4.0）：转运商和仓库都没变就不动，免得把用户特意清空的又填上。
+  const filledFor = useRef<typeof whOptions | null>(null);
   useEffect(() => {
-    if (!whs.data) return;
+    if (!whs.data || filledFor.current === whOptions) return;
+    filledFor.current = whOptions;
     const def = forwarder && forwarder !== "unknown" ? whOptions.find((w) => w.forwarder === forwarder)?.code || "" : "";
     setWarehouse((cur) => {
       if (cur.trim() && cur !== autoWh.current) return cur;
@@ -103,9 +106,12 @@ export function AddPackageDrawer({
   const [managing, setManaging] = useState(false);
 
   // 打开时焦点放在单号；Esc 关闭（保存中不关）。
+  const focused = useRef(false);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    trackRef.current?.focus();
+    // 从别的页面回来（v3.4.0 页面留在后台）不把光标抢回单号
+    if (!focused.current) trackRef.current?.focus();
+    focused.current = true;
     return () => prev?.focus?.();
   }, []);
   useEffect(() => {
@@ -123,8 +129,18 @@ export function AddPackageDrawer({
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [saving, onClose, suggestOpen]);
-  useEffect(() => () => {
-    if (image) URL.revokeObjectURL(image.preview);
+  // 离开这一页时回收预览地址；回来时（v3.4.0 页面留在后台）重新做一份
+  const revoked = useRef("");
+  useEffect(() => {
+    if (!image) return;
+    if (revoked.current === image.preview) {
+      setImage({ file: image.file, preview: URL.createObjectURL(image.file) });
+      return;
+    }
+    return () => {
+      revoked.current = image.preview;
+      URL.revokeObjectURL(image.preview);
+    };
   }, [image]);
 
   const normalized = normalizeTrackingNo(trackingNo);

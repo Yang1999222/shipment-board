@@ -17,6 +17,7 @@ import {
   type LabelReq,
   type ViewBox,
 } from "../domain/worldMap.ts";
+import { leaveFullscreen } from "../lib/pageHidden.ts";
 import { formatRelativeZh, quietHoursSince } from "../lib/relativeTime.ts";
 import {
   MAP_PHASES,
@@ -121,6 +122,8 @@ export function TransitMapPage({
     const t = window.setInterval(() => setNow(Date.now()), 5_000);
     return () => window.clearInterval(t);
   }, []);
+  // 全屏看地图时打开详情或按后退：先退出全屏，不然地图藏起来只剩黑屏
+  useEffect(() => () => leaveFullscreen(".tm-map"), []);
 
   const q = useQuery({
     queryKey: transitMapKey,

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import { inTransit } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
+import { useNow } from "../lib/useNow.ts";
 
 /** 列表里最多列这么多个，其余写「等 N 个」。 */
 const LIST_MAX = 6;
@@ -24,7 +25,7 @@ export function DeleteShipmentsDialog({
   const [withBill, setWithBill] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   useEffect(() => {
     cancelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
