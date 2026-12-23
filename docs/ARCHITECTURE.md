@@ -406,7 +406,7 @@ IMAP / 手动粘贴
 ### 5.2 看板展示
 
 ```text
-server orders (+ 本地 localStorage 票) + Notion 静态快照
+server orders
   → apiOrderToShipments / localToShipment
   → 筛选 / 搜索 / 分页
   → SummaryList；详情页看时间线与轨迹面板
@@ -535,7 +535,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **邮件处理认领（T01）**：`processSourceRecord` 对 `pending/failed` 原子 claim；新鲜 `processing` 租约内并发返回 `in_progress`；租约过期可崩溃续跑（T02）。
 - **邮件单事务（B1）**：认领之后的全部业务写入与来源最终状态在一个事务内提交；出错整体回滚并把来源标为 `failed` 等待重试。
 - **邮件增量（B2）**：按 `mail_checkpoints` 的 UID 断点拉新邮件；首次或 `UIDVALIDITY` 变化时回扫最近 `MAIL_SYNC_LIMIT` 封；按 Message-ID 去重兜底。
-- **轮询不重叠（B4）**：查件 / Notion 轮询上一轮未完成时跳过本轮。
+- **轮询不重叠（B4）**：查件上一轮未完成时跳过本轮。
 - **列表查询不逐行查库**：整表接口（如 `listOrders`）用批量查询 + 内存分组，禁止在循环里逐单查询（2000 单时会从 0.3 s 退化到 5 s）。
 - **操作后只刷新相关订单**：单个订单 / 包裹的写操作成功后用 `patchServerOrders` / `patchOrdersForPackage`（`src/lib/orderPatch.ts`）刷新受影响的订单；只有批量操作才整表 `refreshServerOrders`。结果统一用 `notify()` 弹底部提示（`Toast`）。
 - **前端格式化器复用**：数字 / 日期格式化一律用 `src/lib/intlCache.ts` 的 `numberFormat` / `dateTimeFormat`，不要在渲染或循环里 `new Intl.*`。上海时间「YYYY-MM-DD HH:mm」用 `src/lib/shanghaiTime.ts` 的 `shanghaiMinute`（固定 +8，v2.6.1），卡片列表里不要逐张 `Intl.format`。
@@ -559,12 +559,12 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **猜密码限流**：页面登录 `login`、密码请求头 `board_token`、查件推送令牌 `webhook_token`，各自每分钟每地址 10 次（v2.36.1 补后两个）。
 - **浏览器防护（A1/A2）**：Host 白名单防 DNS 重绑定；跨站 / 跨源写请求拒绝；带体写请求必须 `application/json`；webhook 例外（自有令牌）。  
 - **防重**：`source_records.dedupe_key` 唯一；已 `processed`/`ignored` 的来源处理幂等；事件 `(object, fingerprint)` 唯一。  
-- **同步可见**：`DailySyncBar` 展示最近 `sync_runs` 与失败镜像原因，支持「重试失败镜像」；Notion 故障只记 `notion_mirrors.failed`，不回滚本地台账。  
+- **同步可见**：`DailySyncBar` 展示最近 `sync_runs`。  
 - **备份**：API 运行时每日自动快照到 `backups/auto`（`autoBackup.ts`，保留 14 份）；`npm run db:restore -- --from <快照.tar.gz 或目录>` 恢复；`npm run db:backup`（目录拷贝，须先停 API）；`npm run db:export` / `GET /api/ledger/export`（一致性 JSON）；恢复演练见 `tests/server/ledgerBackup.test.ts`。  
 - **双时钟**：详情面板区分「运输段 / 最近物流事件 / 上次拉轨迹」（`track-meta` + `packages.lastEventAt`）；列表 `eventAt` 与「需关注」只用物流事件 `occurredAt`，不用订单 `updatedAt`（轮询写时钟）冒充。  
 - **试导入**：工具区「试导入对照」把未入库的本机草稿 / Notion 快照分为可新增·已匹配·冲突；「入库本机草稿」提交可新增的，并把新增和服务端已有的都标记为已入库；快照仅服务端读取，不进前端包。  
 - **限流**：`mail/sync`、`track/poll|refresh`、`notion` 镜像、`ledger/export` 滑动窗口限流（`API_RATE_*`）。供应商状态只报密钥是否配置，不回片段。  
-- **自动同步**：邮件 / 查件轮询 / Notion / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `notion_mirror` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
+- **自动同步**：邮件 / 查件轮询 / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
 - **供应商错误分类**：`scripts/providers/errors.mjs` 归一为 auth/quota/not_found/invalid/network/upstream/empty；详情刷新与 `sync_runs.error` 带可读标签，不把失败误判为包裹丢失。  
 - **Ship24**：`TRACK_PROVIDER=ship24` 或 auto 在仅有 `SHIP24_API_KEY` 时启用；`POST /trackers/track` 幂等建单并同步回事件；无密钥时回退 mock。  
 - **运维可观测**：`GET /api/audit` 列出最近操作；`GET /api/health` 仅 `ok` + `authRequired`；`GET /api/ops/health` 含 sync / 供应商配置态（不回密钥）；工具区展示最近审计；webhook 归一 generic / Ship24 载荷。  
