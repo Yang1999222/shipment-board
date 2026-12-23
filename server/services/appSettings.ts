@@ -38,7 +38,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { checkSyncSchedule, type SyncScheduleConfig } from "./syncSchedule.ts";
 import { isSealedBox, open, openField, seal, secretKeyPath, type SealedBox } from "./secretBox.ts";
-import { mailHostFor, mailProvider } from "../../shared/domain/mailProviders.ts";
+import { mailProvider } from "../../shared/domain/mailSources.ts";
 
 /** 设置页填的一个邮箱（授权码加密保存） */
 export type PageMailbox = {
@@ -196,10 +196,11 @@ export function readAppSettings(): AppSettings {
 function writeAppSettings(next: AppSettings): AppSettings {
   const path = appSettingsPath();
   mkdirSync(dirname(path), { recursive: true });
-  const first = next.mailboxes.find((m) => m.enabled) ?? next.mailboxes[0];
+  const on = next.mailboxes.filter((m) => m.enabled);
+  const first = on.find((m) => m.auth) ?? on[0];
   const disk = {
     ...next,
-    // v3.3.0 及更早只认这一个字段
+    // v3.3.0 及更早只认这一个字段，也不认停用：给它能用的那个，全停用就不给
     mailbox: first ? { provider: first.provider, user: first.user, host: first.host, port: first.port, auth: first.auth, verifiedAt: first.verifiedAt, savedAt: first.savedAt } : null,
     backup: {
       ...next.backup,
@@ -385,7 +386,7 @@ export function mailAccounts(): MailAccount[] {
       provider,
       user,
       authCode,
-      host: env("MAIL_IMAP_HOST") || (known ? mailHostFor(known, user || "") : "") || null,
+      host: env("MAIL_IMAP_HOST") || known?.host || null,
       port: Number(env("MAIL_IMAP_PORT") || 0) || known?.port || 993,
       source: "env",
       unreadable: false,

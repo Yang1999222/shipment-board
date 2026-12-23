@@ -11,7 +11,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 
 type FakeMail = { uid: number; id: string | null; subject: string; body: string; date?: Date | null; from?: string };
-type FakeBox = { pass: string; mails: FakeMail[]; down?: boolean };
+type FakeBox = { pass: string; mails: FakeMail[]; down?: boolean; validity?: string };
 
 const fake = vi.hoisted(() => ({
   boxes: new Map<string, unknown>(),
@@ -20,6 +20,9 @@ const fake = vi.hoisted(() => ({
   open: 0,
   maxOpen: 0,
   onLogin: null as null | ((user: string) => void | Promise<void>),
+  onFetch: null as null | ((user: string, uid: number) => void | Promise<void>),
+  /** 每次登录发出去的内容 */
+  sent: [] as { user: string; pass: string; host: string }[],
 }));
 
 vi.mock("imapflow", () => ({
@@ -27,7 +30,9 @@ vi.mock("imapflow", () => ({
     mailbox: { exists: number; uidValidity: string; uidNext: number } | null = null;
     user: string;
     pass: string;
-    constructor(o: { auth: { user: string; pass: string } }) {
+    host: string;
+    constructor(o: { host: string; auth: { user: string; pass: string } }) {
+      this.host = o.host;
       this.user = o.auth.user;
       this.pass = o.auth.pass;
     }
@@ -37,6 +42,7 @@ vi.mock("imapflow", () => ({
     on() {}
     async connect() {
       fake.logins.push(this.user);
+      fake.sent.push({ user: this.user, pass: this.pass, host: this.host });
       await fake.onLogin?.(this.user);
       if (this.box?.down) throw Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" });
       if (!this.box || this.box.pass !== this.pass) {
@@ -47,7 +53,7 @@ vi.mock("imapflow", () => ({
       }
       fake.open += 1;
       fake.maxOpen = Math.max(fake.maxOpen, fake.open);
-      this.mailbox = { exists: this.box.mails.length, uidValidity: "1", uidNext: 1000 };
+      this.mailbox = { exists: this.box.mails.length, uidValidity: this.box.validity ?? "1", uidNext: 1000 };
     }
     async mailboxOpen() {
       return this.mailbox;
@@ -64,6 +70,7 @@ vi.mock("imapflow", () => ({
     }
     async *fetch(uids: number[]) {
       for (const uid of uids) {
+        await fake.onFetch?.(this.user, uid);
         const m = this.box!.mails.find((x) => x.uid === uid)!;
         const head = [
           m.id ? `Message-ID: <${m.id}>` : "",
@@ -148,6 +155,8 @@ beforeEach(async () => {
   fake.open = 0;
   fake.maxOpen = 0;
   fake.onLogin = null;
+  fake.onFetch = null;
+  fake.sent = [];
   resetMailLiveState();
   resetMailCountCache();
   resetRateLimits();
@@ -158,7 +167,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const PROVIDER: Record<string, string> = { [A]: "qq", [B]: "gmail", [C]: "yahoojp" };
+const PROVIDER: Record<string, string> = { [A]: "qq", [B]: "gmail", [C]: "yahoo-jp" };
 const add = async (user: string, over: Record<string, unknown> = {}) => {
   const r = await call(db, "PUT", "/api/settings/mail", { provider: PROVIDER[user] ?? "qq", user, authCode: PASS[user], ...over });
   expect(r.json).toMatchObject({ ok: true });
@@ -166,6 +175,23 @@ const add = async (user: string, over: Record<string, unknown> = {}) => {
 };
 const settings = async () => (await call(db, "GET", "/api/settings/mail")).json;
 const state = async () => (await call(db, "GET", "/api/mail/state")).json;
+
+const pause = () => {
+  let open!: () => void;
+  const wait = new Promise<void>((r) => (open = r));
+  return { wait, open };
+};
+/** 两个保存请求都走到登录那一步，再一起放行 */
+async function atOnce(...bodies: object[]) {
+  const gate = pause();
+  fake.onLogin = () => gate.wait;
+  const from = fake.logins.length;
+  const all = bodies.map((b) => call(db, "PUT", "/api/settings/mail", b));
+  await vi.waitFor(() => expect(fake.logins).toHaveLength(from + bodies.length));
+  gate.open();
+  fake.onLogin = null;
+  return Promise.all(all);
+}
 
 describe("设置：加、改、停用、删除", () => {
   it("adds several mailboxes; saving the same address again edits it instead of adding a copy", async () => {
@@ -196,6 +222,38 @@ describe("设置：加、改、停用、删除", () => {
     expect(more).toMatchObject({ status: 400, json: { code: "too_many" } });
   });
 
+  it("two pages adding at the same time: no second copy, and never over the limit", async () => {
+    const twins = await atOnce({ provider: "qq", user: A, authCode: PASS[A] }, { provider: "qq", user: A, authCode: PASS[A] });
+    expect(twins.map((r) => r.json.ok)).toEqual([true, true]);
+    expect((await settings()).mailboxes).toHaveLength(1);
+
+    for (let i = 0; i < 8; i++) {
+      await add(`demo${i}x@example.com`, { provider: "custom", host: "imap.example.com", authCode: "SAMECODE-1", skipTest: true });
+    }
+    resetRateLimits();
+    const last = await atOnce({ provider: "gmail", user: B, authCode: PASS[B] }, { provider: "yahoo-jp", user: C, authCode: PASS[C] });
+    expect(last.map((r) => r.json.code ?? "ok").sort()).toEqual(["ok", "too_many"]);
+    expect((await settings()).mailboxes).toHaveLength(10);
+  });
+
+  it("two pages changing one mailbox: the code saved is the one that logged in, never mixed with another server", async () => {
+    const user = "eve.demo@example.com";
+    const old = { provider: "custom", user, host: "imap.old.example.com" };
+    fake.boxes.set(user, { pass: "OLD-CODE-1", mails: [] } satisfies FakeBox);
+    const id = await add(user, { ...old, authCode: "OLD-CODE-1" });
+    const gate = pause();
+    fake.onLogin = () => gate.wait;
+    const slow = call(db, "PUT", "/api/settings/mail", { id, ...old });
+    await vi.waitFor(() => expect(fake.logins).toHaveLength(2));
+    await call(db, "PUT", "/api/settings/mail", { ...old, id, host: "imap.new.example.com", authCode: "NEW-CODE-2", skipTest: true });
+    gate.open();
+    expect((await slow).json.ok).toBe(true);
+    fake.onLogin = null;
+    fake.sent = [];
+    expect(await syncMailInbox(db)).toMatchObject({ ok: true });
+    expect(fake.sent).toEqual([{ user, pass: "OLD-CODE-1", host: "imap.old.example.com" }]);
+  });
+
   it("clears, stops and removes one without touching the others", async () => {
     const a = await add(A);
     const b = await add(B);
@@ -220,6 +278,52 @@ describe("设置：加、改、停用、删除", () => {
     expect(r).toMatchObject({ status: 400, json: { code: "provider_unsupported" } });
     expect(r.json.message).toContain("微软");
     expect(fake.logins).toEqual([]);
+  });
+
+  it("an Outlook mailbox saved by an older version is kept and still tried; the failure says why", async () => {
+    const user = "old.demo@outlook.com";
+    writeFileSync(file, JSON.stringify({ mailbox: { provider: "outlook", user, host: "outlook.office365.com", port: 993, auth: seal("OLDCODE-1", join(dir, "secret.key")), verifiedAt: null, savedAt: "2026-12-01T00:00:00.000Z" } }));
+    const r = await syncMailInbox(db);
+    expect(fake.logins).toEqual([user]);
+    expect(r.message).toMatch(/登录失败.*OAuth2.*重定向/);
+    expect((await settings()).mailboxes).toMatchObject([{ provider: "outlook", hasAuthCode: true }]);
+    fake.boxes.set(user, { pass: "NEWCODE-1", mails: [] } satisfies FakeBox);
+    expect((await call(db, "PUT", "/api/settings/mail", { id: "main", provider: "outlook", user, authCode: "NEWCODE-1" })).json).toMatchObject({ ok: true });
+  });
+
+  it("iCloud: the part before @ is tried once, only when the login is refused", async () => {
+    const user = "ivy.demo@icloud.com";
+    const test = (body: object) => call(db, "POST", "/api/settings/mail/test", body);
+    const cloud = { provider: "icloud", user, authCode: "APPLE-CODE-1" };
+    fake.boxes.set("ivy.demo", { pass: "APPLE-CODE-1", mails: [] } satisfies FakeBox);
+    expect((await test(cloud)).json).toMatchObject({ ok: true });
+    expect(fake.logins).toEqual([user, "ivy.demo"]);
+
+    // 两次都被拒：不再试，授权码和地址都不露
+    fake.logins = [];
+    const bad = await test({ ...cloud, authCode: "APPLE-WRONG-2" });
+    expect(bad.json.message).toMatch(/^登录失败.*App 专用密码/);
+    expect(bad.text).not.toMatch(/APPLE-WRONG-2|ivy\.demo/);
+    expect(fake.logins).toHaveLength(2);
+
+    // 服务器把登录内容原样（base64）送回来，也不露
+    const { explainMailError } = await import("../../server/services/mailIngest/imapSync.ts");
+    const echoed = Buffer.from("\0ivy.demo\0APPLE-WRONG-2").toString("base64");
+    expect(explainMailError({ authenticationFailed: true, responseText: `bad ${echoed}` }, "APPLE-WRONG-2", user, "imap.mail.me.com")).not.toContain(echoed);
+
+    // 连不上：不重试；完整地址能登：只登一次
+    fake.boxes.set(user, { pass: "APPLE-CODE-1", mails: [], down: true } satisfies FakeBox);
+    fake.logins = [];
+    expect((await test(cloud)).json.ok).toBe(false);
+    boxOf(user).down = false;
+    expect((await test(cloud)).json.ok).toBe(true);
+    expect(fake.logins).toEqual([user, user]);
+
+    // 别家不试
+    fake.logins = [];
+    const qq = await test({ provider: "qq", user: A, authCode: "NOPE-1" });
+    expect(fake.logins).toEqual([A]);
+    expect(qq.json.message).toContain("改了 QQ 密码，授权码会失效");
   });
 
   it("a saved code is only reused for the same address, server and port", async () => {
@@ -276,6 +380,18 @@ describe("旧设置", () => {
     expect(b).not.toBe("main");
   });
 
+  it("the old field takes a mailbox that can log in, and is empty when all are stopped", async () => {
+    const a = await add(A);
+    const b = await add(B);
+    const old = () => JSON.parse(readFileSync(file, "utf8")).mailbox;
+    await call(db, "DELETE", `/api/settings/mail/auth?id=${a}`);
+    expect(old().user).toBe(B);
+    // 旧版本不认停用：给了它就又开始读
+    for (const id of [a, b]) await call(db, "PUT", "/api/settings/mail/enabled", { id, enabled: false });
+    expect(old()).toBeNull();
+    expect((await settings()).mailboxes).toHaveLength(2);
+  });
+
   it("saving another setting keeps every mailbox", async () => {
     await add(A);
     await add(B);
@@ -284,7 +400,7 @@ describe("旧设置", () => {
   });
 
   it(".env still works alone, and gives way once a mailbox is saved on the page", async () => {
-    vi.stubEnv("MAIL_PROVIDER", "sina");
+    vi.stubEnv("MAIL_PROVIDER", "sina-vip");
     vi.stubEnv("MAIL_USER", "demo@vip.sina.com");
     vi.stubEnv("MAIL_AUTH_CODE", "ENVCODE-1");
     expect(mailAccounts()).toMatchObject([{ id: "env", source: "env", host: "imap.vip.sina.com", port: 993 }]);
@@ -420,6 +536,57 @@ describe("逐个读", () => {
     expect(await syncMailInbox(db)).toMatchObject({ ok: true, stopped: true, runStatus: "partial", mailboxes: [{}, { skipped: true }, { skipped: true }] });
     expect(fake.logins).toEqual([A]);
     expect((await state()).lastRun.errorKind).toBe("stopped");
+  });
+
+  it.each([
+    ["removed", "DELETE", "/api/settings/mail?id="],
+    ["stopped", "PUT", "/api/settings/mail/enabled"],
+    ["its code cleared", "DELETE", "/api/settings/mail/auth?id="],
+  ])("%s while its mails are being read: ends after that batch, the next mailbox is still read", async (_what, method, path) => {
+    const a = await add(A);
+    await add(B);
+    boxOf(A).mails = Array.from({ length: 30 }, (_, i) => mail(i + 1));
+    boxOf(B).mails = [mail(1)];
+    fake.onFetch = async (user, uid) => {
+      if (user === A && uid === 3) await (method === "PUT" ? call(db, method, path, { id: a, enabled: false }) : call(db, method, path + a));
+    };
+    expect(await syncMailInbox(db)).toMatchObject({ ok: true, fetched: 11, stopped: false });
+
+    // 接回来：从读完的地方接着，一封不漏
+    fake.onFetch = null;
+    await add(A);
+    await call(db, "PUT", "/api/settings/mail/enabled", { id: (await settings()).mailboxes.find((m: { user: string }) => m.user === A).id, enabled: true });
+    expect(await syncMailInbox(db)).toMatchObject({ ok: true, fetched: 20, inserted: 20 });
+  });
+
+  it("stopped before the first batch of a new mailbox: nothing is marked as read", async () => {
+    const a = await add(A);
+    boxOf(A).mails = [mail(1), mail(2)];
+    fake.onLogin = async () => void (await call(db, "PUT", "/api/settings/mail/enabled", { id: a, enabled: false }));
+    expect(await syncMailInbox(db)).toMatchObject({ fetched: 0 });
+    fake.onLogin = null;
+    await call(db, "PUT", "/api/settings/mail/enabled", { id: a, enabled: true });
+    expect(await syncMailInbox(db)).toMatchObject({ fetched: 2, inserted: 2 });
+  });
+
+  it("the last 7 days is an extra read: older mails not read yet still come next time", async () => {
+    await add(A);
+    boxOf(A).mails = [mail(1)];
+    await syncMailInbox(db);
+    boxOf(A).mails.push(mail(2, { date: new Date(Date.now() - 12 * DAY) }), mail(3));
+    expect(await syncMailInbox(db, { range: "7d" })).toMatchObject({ inserted: 1 });
+    expect(await syncMailInbox(db)).toMatchObject({ inserted: 1, duplicates: 1 });
+  });
+
+  it("the server rebuilt the mailbox (UIDVALIDITY changed): new mails with small numbers are read", async () => {
+    await add(A);
+    boxOf(A).mails = [mail(5000)];
+    await syncMailInbox(db);
+    boxOf(A).validity = "2";
+    boxOf(A).mails = [mail(1)];
+    expect(await syncMailInbox(db)).toMatchObject({ inserted: 1 });
+    boxOf(A).mails.push(mail(2));
+    expect(await syncMailInbox(db)).toMatchObject({ fetched: 1, inserted: 1 });
   });
 
   it("by date: all enabled ones by default, or just the chosen one; the estimate follows", async () => {

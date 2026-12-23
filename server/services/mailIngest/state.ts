@@ -5,7 +5,7 @@
  */
 import { and, desc, eq, ne } from "drizzle-orm";
 import { isReadyMailAccount, mailAccounts, type MailAccount } from "../appSettings.ts";
-import { mailProvider } from "../../../shared/domain/mailProviders.ts";
+import { mailProvider } from "../../../shared/domain/mailSources.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, syncRuns } from "../../db/schema.ts";
 import { mailAccountLabels, mailPublicStatus, type MailPublicStatus } from "./config.ts";

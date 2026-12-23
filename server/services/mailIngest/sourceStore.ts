@@ -2,7 +2,7 @@
 import { isActionableMailClassification } from "../../../src/domain/classify.ts";
 import type { MailClassification } from "../../../src/domain/types.ts";
 import { buildDedupeKey } from "../../../src/domain/mergeKey.ts";
-import { MAIL_SOURCES } from "../../../shared/domain/mailProviders.ts";
+import { MAIL_SOURCES } from "../../../shared/domain/mailSources.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
 import { and, asc, desc, eq, gte, inArray, lt, ne, notInArray } from "drizzle-orm";

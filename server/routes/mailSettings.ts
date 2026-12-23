@@ -20,7 +20,8 @@ import { checkRateLimit } from "../rateLimit.ts";
 import { auditLogs } from "../db/schema.ts";
 import type { AppDb } from "../db/client.ts";
 import { MAILBOX_MAX, pageMailboxes, removeMailbox, saveMailbox, setMailboxEnabled } from "../services/appSettings.ts";
-import { MAIL_PROVIDERS, mailHostFor, mailProvider } from "../../shared/domain/mailProviders.ts";
+import { MAIL_PROVIDERS } from "../../shared/mailProviders.ts";
+import { mailProvider } from "../../shared/domain/mailSources.ts";
 import { testMailLogin } from "../services/mailIngest/imapSync.ts";
 import { setMailAuthPause } from "../services/mailIngest/liveState.ts";
 import { mailAccountLabels, maskMailUser } from "../services/mailIngest/config.ts";
@@ -43,10 +44,13 @@ export function checkMailInput(body: Record<string, unknown>): Checked {
   const provider = String(body.provider ?? "").trim();
   const preset = mailProvider(provider);
   if (!preset) return { ok: false, code: "bad_provider", message: "请选择邮箱服务商" };
-  if (preset.unsupported) return { ok: false, code: "provider_unsupported", message: preset.unsupported.reason };
   const user = String(body.user ?? "").trim();
   if (!USER_RE.test(user)) return { ok: false, code: "bad_user", message: "邮箱地址看起来不对，例如 name@qq.com" };
-  const host = preset.id === "custom" ? String(body.host ?? "").trim().toLowerCase() : mailHostFor(preset, user);
+  // 接不了的只拦新加的；以前存过的照常能测试、换授权码
+  if (!preset.supported && !pageMailboxes().some((m) => m.provider === provider && m.user.toLowerCase() === user.toLowerCase())) {
+    return { ok: false, code: "provider_unsupported", message: preset.note || `${preset.name}现在接不了` };
+  }
+  const host = preset.id === "custom" ? String(body.host ?? "").trim().toLowerCase() : preset.host;
   if (!HOST_RE.test(host)) return { ok: false, code: "bad_host", message: "IMAP 服务器地址看起来不对，例如 imap.example.com" };
   const portRaw = preset.id === "custom" ? Number(body.port ?? 993) : preset.port;
   if (!Number.isInteger(portRaw) || portRaw < 1 || portRaw > 65535) return { ok: false, code: "bad_port", message: "端口要是 1–65535 的数字，一般是 993" };
@@ -123,6 +127,17 @@ async function audit(db: AppDb, action: string, summary: string, diff: Record<st
   }
 }
 
+/** 存到哪一个（没有就是新加），以及不能存的原因。没说改哪个时，地址已经在列表里就是改那一个。 */
+function findSlot(user: string, wantId: string | null) {
+  const all = pageMailboxes();
+  const same = (m: Saved) => m.user.toLowerCase() === user.toLowerCase();
+  const prev = wantId ? all.find((m) => m.id === wantId) : all.find(same);
+  const no = (status: number, code: string, message: string) => ({ prev, refuse: { status, body: { ok: false, code, message } } });
+  if (all.some((m) => m.id !== prev?.id && same(m))) return no(409, "duplicate", "这个邮箱已经在列表里了，直接改那一个就行");
+  if (!prev && all.length >= MAILBOX_MAX) return no(400, "too_many", `最多接 ${MAILBOX_MAX} 个邮箱，先删掉不用的`);
+  return { prev, refuse: null };
+}
+
 const limited = (res: Parameters<Route["handle"]>[0]["res"]) => {
   const r = checkRateLimit("mail_test");
   if (!r.ok) send(res, 429, { ok: false, code: "rate_limited", message: r.message });
@@ -160,17 +175,10 @@ export const mailSettingsRoutes: Route[] = [
       const body = ((await readBody(req)) || {}) as Record<string, unknown>;
       const c = checkMailInput(body);
       if (!c.ok) return send(res, 400, c);
-      const all = pageMailboxes();
       const wantId = typeof body.id === "string" && body.id ? body.id : null;
-      // 没说改哪个：地址已经在列表里就是改那一个，不会加成两份
-      const prev = wantId ? all.find((m) => m.id === wantId) : all.find((m) => m.user.toLowerCase() === c.user.toLowerCase());
-      if (wantId && !prev) return send(res, 404, NOT_FOUND);
-      if (all.some((m) => m.id !== prev?.id && m.user.toLowerCase() === c.user.toLowerCase())) {
-        return send(res, 409, { ok: false, code: "duplicate", message: "这个邮箱已经在列表里了，直接改那一个就行" });
-      }
-      if (!prev && all.length >= MAILBOX_MAX) {
-        return send(res, 400, { ok: false, code: "too_many", message: `最多接 ${MAILBOX_MAX} 个邮箱，先删掉不用的` });
-      }
+      const before = findSlot(c.user, wantId);
+      if (wantId && !before.prev) return send(res, 404, NOT_FOUND);
+      if (before.refuse) return send(res, before.refuse.status, before.refuse.body);
       const code = codeToUse(c);
       if (!code) return send(res, 400, { ok: false, code: "no_auth", message: "请填授权码" });
       let verifiedAt: string | null = null;
@@ -180,15 +188,17 @@ export const mailSettingsRoutes: Route[] = [
         if (!r.ok) return send(res, 400, { ok: false, code: "login_failed", message: r.message });
         verifiedAt = new Date().toISOString();
       }
-      // 登录要几秒，这期间可能被另一个页面删掉了：那就当新加的
-      const still = prev && pageMailboxes().some((m) => m.id === prev.id) ? prev : undefined;
+      // 登录要几秒，这期间别的页面可能加了、改了、删了：再查一遍。原来那个被删掉了就当新加的
+      const { prev, refuse } = findSlot(c.user, wantId);
+      if (refuse) return send(res, refuse.status, refuse.body);
       const id = saveMailbox({
-        id: still?.id,
+        id: prev?.id,
         provider: c.provider,
         user: c.user,
         host: c.host,
         port: c.port,
-        authCode: still && code === still.authCode ? undefined : code,
+        // 总是写刚用来登录的那个：别的页面这时可能已经换了服务器和授权码，不能混着存
+        authCode: code,
         verifiedAt,
       });
       // 换了授权码：之前「需重新授权」暂停的自动拉取恢复

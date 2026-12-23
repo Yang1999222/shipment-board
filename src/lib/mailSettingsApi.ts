@@ -1,6 +1,6 @@
 /**
  * 设置页「邮件接入」：在页面上填邮箱和授权码（授权码只写不读）。v3.4.0 起可以接好几个。
- * 服务商、服务器地址和拿授权码的步骤在 shared/domain/mailProviders.ts。
+ * 服务商、服务器地址和拿授权码的步骤在 shared/mailProviders.ts。
  */
 import { boardFetch } from "./boardFetch.ts";
 

@@ -10,7 +10,7 @@ import { finishSyncRun, startSyncRun, withSyncLock } from "../syncRuns.ts";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { isReadyMailAccount, mailAccounts, type ReadyMailAccount } from "../appSettings.ts";
-import { mailSourceOf } from "../../../shared/domain/mailProviders.ts";
+import { mailSourceOf, providerForHost, takesPassword } from "../../../shared/domain/mailSources.ts";
 import { mailAccountLabels, mailPublicStatus, maskMailUser } from "./config.ts";
 import { processSourceRecord } from "./process.ts";
 import { checkWindow, imapBounds, type MailWindow } from "../../../src/domain/mailWindow.ts";
@@ -111,6 +111,52 @@ function contentId(parts: (string | undefined)[]): string {
   return `nomid-${createHash("sha256").update(parts.map((p) => p ?? "").join("\u0000")).digest("hex").slice(0, 40)}`;
 }
 
+const ICLOUD_HOST = "imap.mail.me.com";
+
+const isAuthError = (err: unknown) => {
+  const e = err as { authenticationFailed?: boolean; responseText?: string; message?: string };
+  return Boolean(e?.authenticationFailed) || /auth|login|password|invalid credentials/i.test(String(e?.responseText || e?.message || ""));
+};
+
+/**
+ * 登录，返回连好的连接；登不上就抛错。
+ * iCloud：Apple 说用户名一般只填 @ 前面的部分，所以完整地址被拒时再用前半段试一次。
+ * 只在账号密码不对时试，连不上、超时不试；别的服务商都不试，免得被锁。
+ */
+async function connectMail(o: { host: string; port: number; user: string; pass: string; timeoutMs: number }): Promise<ImapFlow> {
+  const once = async (user: string) => {
+    const client = new ImapFlow({
+      host: o.host,
+      port: o.port,
+      secure: true,
+      auth: { user, pass: o.pass },
+      logger: false,
+      connectionTimeout: o.timeoutMs,
+      greetingTimeout: o.timeoutMs,
+    });
+    // Without a listener an async socket error would crash the process.
+    client.on("error", () => {});
+    try {
+      await client.connect();
+      return client;
+    } catch (err) {
+      try {
+        client.close();
+      } catch {
+        /* already closed */
+      }
+      throw err;
+    }
+  };
+  try {
+    return await once(o.user);
+  } catch (err) {
+    const local = o.user.split("@")[0]!;
+    if (o.host.toLowerCase() !== ICLOUD_HOST || !local || local === o.user || !isAuthError(err)) throw err;
+    return await once(local);
+  }
+}
+
 /** 登录一个邮箱，把信存成来源记录。只读信，不处理；不抛错。 */
 async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptions): Promise<PullResult> {
   const { user, authCode: pass, host, port } = account;
@@ -132,21 +178,10 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
   const hostCheck = await checkMailHostAllowed(host);
   if (!hostCheck.ok) return { ...out, message: hostCheck.message };
 
-  const client = new ImapFlow({
-    host,
-    port,
-    secure: true,
-    auth: { user, pass },
-    logger: false,
-    connectionTimeout: 30_000,
-    greetingTimeout: 30_000,
-  });
-  // Without a listener an async socket error would crash the process.
-  client.on("error", () => {});
   let connected = false;
 
   try {
-    await client.connect();
+    const client = await connectMail({ host, port, user, pass, timeoutMs: 30_000 });
     connected = true;
     try {
       const lock = await client.getMailboxLock("INBOX");
@@ -156,7 +191,10 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
         const uidValidity = String(mailbox ? mailbox.uidValidity ?? "" : "");
         const key = mailboxKey(host, user, "INBOX");
         const checkpoint = await loadMailCheckpoint(db, key);
-        let maxUidSeen = checkpoint?.lastUid ?? 0;
+        // 邮箱重建过（UIDVALIDITY 变了）编号从头来，旧的大编号不能沿用
+        let maxUidSeen = checkpoint && checkpoint.uidValidity === uidValidity ? checkpoint.lastUid : 0;
+        // 按日期、按天数拉只是补读一段：不动「读到哪」，不然更早没读的信就被跳过了
+        const moves = !win && (range === "since_last" || !checkpoint);
 
         const ingest = async (msg: {
           uid: number;
@@ -166,7 +204,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           internalDate?: Date | string;
         }) => {
           tickMailLive();
-          if (!win && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
+          if (moves && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
           if (
             (typeof msg.size === "number" && msg.size > MAX_MAIL_BYTES) ||
             (msg.source && msg.source.length > MAX_MAIL_BYTES)
@@ -230,12 +268,18 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
         const searchUids = async (q: Record<string, unknown>) =>
           ((await client.search({ ...q, ...unread }, { uid: true })) || []) as number[];
 
+        let gone = false;
         /** Fetch by UID in small batches; stop between batches when asked. */
         const fetchUids = async (uids: number[]) => {
           setMailLiveTotal(uids.length);
           for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
             if (mailStopRequested()) {
               out.stopped = true;
+              break;
+            }
+            // 读的时候被停用、删掉、清掉授权码或换了地址：后面的不读了
+            if (!mailAccounts().some((a) => a.id === account.id && isReadyMailAccount(a) && a.user === user && a.host === host)) {
+              gone = true;
               break;
             }
             let chunk = uids.slice(i, i + FETCH_CHUNK);
@@ -254,7 +298,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
               for (const m of metas) {
                 if (typeof m.size === "number" && m.size > MAX_MAIL_BYTES) {
                   oversized.add(m.uid);
-                  if (!win && m.uid > maxUidSeen) maxUidSeen = m.uid;
+                  if (moves && m.uid > maxUidSeen) maxUidSeen = m.uid;
                 }
               }
               if (oversized.size) chunk = chunk.filter((u) => !oversized.has(u));
@@ -299,7 +343,9 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           }
         }
 
-        if (!win && uidValidity && (maxUidSeen > 0 || !checkpoint)) {
+        // 一封没读就停了：不记，不然会当成都读过
+        const cutShort = (gone || out.stopped) && maxUidSeen === 0;
+        if (moves && uidValidity && !cutShort && (maxUidSeen > 0 || !checkpoint)) {
           await saveMailCheckpoint(db, key, {
             uidValidity,
             lastUid:
@@ -591,26 +637,16 @@ export async function testMailLogin(input: {
   const hostCheck = await checkMailHostAllowed(input.host);
   if (!hostCheck.ok) return { ok: false, message: hostCheck.message, ms: 0 };
   const started = Date.now();
-  const client = new ImapFlow({
-    host: input.host,
-    port: input.port,
-    secure: true,
-    auth: { user: input.user, pass: input.authCode },
-    logger: false,
-    connectionTimeout: input.timeoutMs ?? 15_000,
-    greetingTimeout: input.timeoutMs ?? 15_000,
-  });
-  // Without a listener an async socket error would crash the process.
-  client.on("error", () => {});
+  let client: ImapFlow | null = null;
   try {
-    await client.connect();
+    client = await connectMail({ host: input.host, port: input.port, user: input.user, pass: input.authCode, timeoutMs: input.timeoutMs ?? 15_000 });
     const box = await client.mailboxOpen("INBOX", { readOnly: true });
     const total = box?.exists ?? 0;
     await client.logout().catch(() => {});
     return { ok: true, message: `登录成功，收件箱有 ${total} 封邮件。`, total, ms: Date.now() - started };
   } catch (err) {
     try {
-      client.close();
+      client?.close();
     } catch {
       /* already closed */
     }
@@ -634,18 +670,9 @@ async function countOneMailbox(
   const hit = countCache.get(key);
   const now = Date.now();
   if (hit && now - hit.at < COUNT_TTL_MS) return { ok: true, count: hit.count, cached: true };
-  const client = new ImapFlow({
-    host,
-    port,
-    secure: true,
-    auth: { user, pass: authCode },
-    logger: false,
-    connectionTimeout: 15_000,
-    greetingTimeout: 15_000,
-  });
-  client.on("error", () => {});
+  let client: ImapFlow | null = null;
   try {
-    await client.connect();
+    client = await connectMail({ host, port, user, pass: authCode, timeoutMs: 15_000 });
     const lock = await client.getMailboxLock("INBOX");
     let count = 0;
     try {
@@ -667,7 +694,7 @@ async function countOneMailbox(
     return { ok: true, count, cached: false };
   } catch (err) {
     try {
-      client.close();
+      client?.close();
     } catch {
       /* already closed */
     }
@@ -743,21 +770,23 @@ function redactSecrets(raw: string, accounts: ReadyMailAccount[]): string {
   return accounts.reduce((text, a) => redactSecret(text, a.authCode, a.user), raw);
 }
 
-const MICROSOFT_HOST = /(?:^|\.)(?:office365\.com|outlook\.com|hotmail\.com|live\.com)$/i;
-
 /** Turn an IMAP / network error into a hint the user can act on. */
 export function explainMailError(err: unknown, secret?: string, user?: string, host?: string) {
   const e = err as { message?: string; code?: string; authenticationFailed?: boolean; responseText?: string };
   let raw = String(e?.responseText || e?.message || err || "");
+  const icloudName = host?.toLowerCase() === ICLOUD_HOST ? user?.split("@")[0] : undefined;
   if (secret) raw = redactSecret(raw, secret, user);
+  if (secret && icloudName) raw = redactSecret(raw, secret, icloudName);
   // 服务器的回话里可能带着完整地址；页面和日志里只留打码的
   if (user) raw = raw.replace(new RegExp(user.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), () => maskMailUser(user) ?? "***");
+  if (icloudName) raw = redactToken(raw, icloudName);
   raw = raw.slice(0, 200);
-  if (e?.authenticationFailed || /auth|login|password|LOGIN|invalid credentials/i.test(raw)) {
-    if (host && MICROSOFT_HOST.test(host)) {
-      return `登录失败：微软已经不让第三方程序用密码或应用密码登录 Outlook / Hotmail。请在 Outlook 里设自动转发，转到已经接好的邮箱。${raw ? `（${raw}）` : ""}`;
-    }
-    return `登录失败：邮箱或授权码不对（注意要填授权码，不是邮箱登录密码），并确认邮箱已开启 IMAP。${raw ? `（${raw}）` : ""}`;
+  if (isAuthError({ authenticationFailed: e?.authenticationFailed, message: raw })) {
+    const p = providerForHost(host);
+    const said = raw ? `（${raw}）` : "";
+    if (p && !p.supported) return `登录失败：${p.note ?? `${p.name}现在接不了。`}${said}`;
+    const what = !p || takesPassword(p.id) ? "邮箱、授权码或密码不对" : "邮箱或授权码不对（注意要填授权码，不是邮箱登录密码）";
+    return `登录失败：${what}，并确认邮箱已开启 IMAP。${p?.note ?? ""}${said}`;
   }
   if (/ENOTFOUND|EAI_AGAIN/i.test(String(e?.code) + raw)) {
     return `找不到邮件服务器，请检查服务器地址或网络。（${raw}）`;
