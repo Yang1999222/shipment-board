@@ -7,11 +7,12 @@ import {
   estimateText,
   etaKey,
   fetchPackageEta,
-  isPastDay,
+  warehouseText,
   restoreSystemEta,
   shanghaiToday,
   usedRatio,
   usedText, phaseFill, phaseRemainText, phaseWidths } from "../lib/etaApi.ts";
+import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import { patchServerOrderFields } from "../lib/ordersApi.ts";
 import type { Shipment } from "../types.ts";
 
@@ -83,7 +84,8 @@ export function EtaCard({
 
   const est = v?.estimate || null;
   const shown = v?.eta || (est ? est.likely : null);
-  const late = !v?.delivered && isPastDay(shown, today);
+  const late = v?.delivered ? 0 : overdueDays(shown, today);
+  const toWarehouse = v?.warehouse ? warehouseText(v.warehouse, today) : "";
 
   return (
     <section className="detail-stitch-eta" aria-labelledby="detail-eta-h">
@@ -98,9 +100,9 @@ export function EtaCard({
             <p className="eta-done">已签收，不再估算。</p>
           ) : (
             <>
-              <div className="eta-main" data-manual={v.manual || undefined}>
+              <div className="eta-main" data-manual={v.manual || undefined} data-overdue={late || undefined}>
                 <div className="eta-date-row">
-                  <strong className="eta-date">{shown ? dayZh(shown) : "还没有预计日期"}</strong>
+                  <strong className="eta-date">{shown ? (late ? overdueText(shown, late, !v.eta) : dayZh(shown)) : "还没有预计日期"}</strong>
                   {v.manual ? (
                     <span className="eta-chip" data-kind="manual">
                       <span aria-hidden="true">✎</span> 已手动设定
@@ -109,12 +111,12 @@ export function EtaCard({
                     <span className="eta-chip">{v.eta ? "系统日期" : "系统估算"}</span>
                   ) : null}
                 </div>
-                {late ? <p className="eta-late">已过了这个日期还没签收。</p> : null}
+                {toWarehouse ? <p className="eta-sub">{toWarehouse}</p> : null}
                 {v.manual ? (
                   <p className="eta-sub">
                     系统估算：
                     {est ? estimateText(est) : "暂无（已签收的同类包裹不够）"}
-                    {v.systemEta ? `；邮件 / 导入给的日期 ${dayZh(v.systemEta)}` : ""}
+                    {v.systemEta && !v.warehouse ? `；邮件 / 导入给的日期 ${dayZh(v.systemEta)}` : ""}
                   </p>
                 ) : est && v.eta ? (
                   <p className="eta-sub">

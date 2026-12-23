@@ -1,4 +1,5 @@
 import { boardFetch } from "./boardFetch.ts";
+import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import type { PortStat } from "../domain/detailFocus.ts";
 import { setCustomPlaces, type CustomPlace } from "../domain/places.ts";
 
@@ -20,6 +21,8 @@ export type EtaView = {
   eta: string | null;
   manual: boolean;
   systemEta: string | null;
+  /** 走转运的：哪天到转运仓；直邮是 null */
+  warehouse?: { day: string | null; arrived: boolean } | null;
   delivered: boolean;
   startedAt: string | null;
   usedDays: number | null;
@@ -125,6 +128,14 @@ export function usedText(used: number | null, e: EtaEstimate | null): string {
 export function usedRatio(used: number | null, e: EtaEstimate | null): number {
   if (used == null || !e) return 0;
   return Math.max(0, Math.min(1, used / Math.max(1, e.days.p75)));
+}
+
+/** 「预计 12 月 16 日到转运仓」「12 月 12 日已到转运仓」「到转运仓原定 12月10日，已过 3 天」 */
+export function warehouseText(w: { day: string | null; arrived: boolean }, today: string): string {
+  if (w.arrived) return w.day ? `${dayZh(w.day)}已到转运仓` : "已到转运仓";
+  if (!w.day) return "";
+  const late = overdueDays(w.day, today);
+  return late ? `到转运仓${overdueText(w.day, late)}` : `预计 ${dayZh(w.day)}到转运仓`;
 }
 
 /** YYYY-MM-DD 比今天（上海）早吗。 */

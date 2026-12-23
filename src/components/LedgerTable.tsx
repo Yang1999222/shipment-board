@@ -5,7 +5,7 @@ import { routeLine } from "../lib/routeLine.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import { mdTime } from "../lib/detailTimes.ts";
-import { etaShort } from "../lib/homeFocus.ts";
+import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
 import { TagChips } from "./TagChips.tsx";
 import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
@@ -242,7 +242,7 @@ export function LedgerTable({
                 {show.has("eventAt") ? (
                   <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
                 ) : null}
-                {show.has("eta") ? <td className="ledger-col-eta">{etaShort(shipment.eta) || "—"}</td> : null}
+                {show.has("eta") ? <td className="ledger-col-eta">{arrivalLabel(shipment)?.text.replace(/^预计 /, "") ?? "—"}</td> : null}
                 {show.has("remark") ? (
                   <td className="ledger-col-remark" title={shipment.remark || undefined}>
                     <span className="ledger-clip">{shipment.remark || "—"}</span>

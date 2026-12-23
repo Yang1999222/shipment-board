@@ -11,6 +11,7 @@ import type {
 import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
+import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
@@ -22,6 +23,7 @@ import { asFieldLocks } from "../orders/writes.ts";
 import { carrierKey, transitStats } from "../eta.ts";
 import { forwarderName, listPackageForwarding } from "../forwarding.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
+import { inboundDays } from "../inboundDay.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
 import { ensureStock } from "./reconcile.ts";
 
@@ -60,12 +62,12 @@ const orNull = (d: Date | null) => (d ? shanghaiDay(d) : null);
 const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
 
 async function build(db: AppDb, day: string): Promise<StockData> {
-  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inboundRows, fwd, stats] = await Promise.all([
+  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inbound, fwd, stats] = await Promise.all([
     db
       .select({
         u: stockUnits,
         item: { name: orderItems.name },
-        o: { id: orders.id, orderNo: orders.orderNo, platform: orders.platform, orderedAt: orders.orderedAt, createdAt: orders.createdAt, amount: orders.amount, currency: orders.currency, fxRate: orders.fxRate, expected: orders.expectedDeliveryDate, locks: orders.fieldLocks },
+        o: { id: orders.id, orderNo: orders.orderNo, platform: orders.platform, orderedAt: orders.orderedAt, createdAt: orders.createdAt, amount: orders.amount, currency: orders.currency, fxRate: orders.fxRate, expected: orders.expectedDeliveryDate, systemEta: orders.systemEta, locks: orders.fieldLocks },
         p: { stage: packages.stage, carrier: packages.carrier, trackingNo: packages.trackingNo, summary: packages.latestSummary, expected: packages.expectedDeliveryDate },
       })
       .from(stockUnits)
@@ -82,8 +84,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     db.select({ id: salesChannels.id, name: salesChannels.name }).from(salesChannels),
     db.select().from(stockSettings),
     db.execute(sql`SELECT object_id, min(occurred_at) AS first, max(occurred_at) AS last FROM events WHERE object_type = 'package' AND occurred_at IS NOT NULL GROUP BY object_id`),
-    db.execute(sql`SELECT p.id, coalesce(pi.inbound_at, min(e.occurred_at)) AS at FROM packages p LEFT JOIN package_inbound pi ON pi.package_id = p.id
-      LEFT JOIN events e ON e.object_type = 'package' AND e.object_id = p.id AND e.summary ~* '(到仓|入库|入仓|可进行集运|arrived at (the )?warehouse)' GROUP BY p.id, pi.inbound_at`),
+    inboundDays(db),
     listPackageForwarding(db),
     transitStats(db),
   ]);
@@ -95,7 +96,6 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     firstEvent.set(String(r.object_id), new Date(r.first!).getTime());
     lastEvent.set(String(r.object_id), new Date(r.last!).getTime());
   }
-  const inbound = new Map(at(inboundRows).filter((r) => r.at).map((r) => [String(r.id), shanghaiDay(new Date(r.at!))]));
   const listingOf = new Map(listingRows.map((l) => [l.id, l]));
   const brandOf = new Map(brandRows.map((b) => [b.id, b]));
   const catOf = new Map(categoryRows.map((c) => [c.id, c]));
@@ -136,9 +136,11 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     const total = orderCny.get(o.id) ?? 0;
     const paid = o.amount != null && o.currency ? (total > 0 && item != null ? (Number(o.amount) * item) / total : null) : null;
     const cost: UnitCost = { item: u.itemCostCny, fees: u.feesCny, total: u.costCny, approx: u.costApprox, feesByCount: u.feesByCount };
-    // 到手日期：已签收用签收日；手动定的优先；邮件给的其次；都没有按历史天数估
+    // 到手日期：已签收用签收日；手动定的优先；邮件给的其次；都没有按历史天数估。
+    // 走转运的，邮件写的是到转运仓的日子，不是到手的：放到仓那一项，到手的只认手动定的和估的
     const manual = Boolean(asFieldLocks(o.locks).expectedDeliveryDate?.locked);
-    const known = (manual ? o.expected : null) ?? p?.expected ?? o.expected;
+    const mailDay = p?.expected ?? (manual ? o.systemEta : o.expected);
+    const known = (manual ? o.expected : null) ?? (route === "forwarding" ? null : mailDay);
     let inhand: ArrivalDate = { kind: "inhand", day: orNull(u.receivedAt), source: u.receivedAt ? "track" : null, actual: Boolean(u.receivedAt) };
     if (place !== "inhand" && known) inhand = { kind: "inhand", day: known, source: manual ? "manual" : "mail", actual: false };
     else if (place !== "inhand" && u.packageId && firstEvent.has(u.packageId)) {
@@ -146,7 +148,14 @@ async function build(db: AppDb, day: string): Promise<StockData> {
       if (s) inhand = { kind: "inhand", day: addDays(shanghaiDay(new Date(firstEvent.get(u.packageId)!)), s.p50), source: "estimate", actual: false };
     }
     const toWarehouse = u.packageId ? inbound.get(u.packageId) : undefined;
-    const dates: ArrivalDate[] = route === "forwarding" ? [{ kind: "warehouse", day: toWarehouse ?? null, source: toWarehouse ? "track" : null, actual: Boolean(toWarehouse) }, inhand] : [inhand];
+    const warehouse: ArrivalDate = toWarehouse ? { kind: "warehouse", day: toWarehouse, source: "track", actual: true } : { kind: "warehouse", day: mailDay, source: mailDay ? "mail" : null, actual: false };
+    const dates: ArrivalDate[] = route === "forwarding" ? [warehouse, inhand] : [inhand];
+    for (const d of dates) {
+      // 已经在仓（只是不知道哪天到的）不算到仓晚了；取消的不催
+      const waiting = !d.actual && p?.stage !== "cancelled" && (d.kind === "warehouse" ? place === "transit" : place !== "inhand");
+      const late = waiting ? overdueDays(d.day, day) : 0;
+      if (late) d.overdue = late;
+    }
     const profit = sale && sale.unitIds.length === 1 ? centsText(saleProfit({ status: sale.status as SaleStatus, price: toCents(sale.price)!, platformFee: toCents(sale.platformFee)!, shippingFee: toCents(sale.shippingFee)!, costs: [toCents(u.costCny)] })) : null;
     return {
       id: u.id, orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: r.item.name, seq: u.seq, of: perItem.get(u.orderItemId) ?? 1, orderedDay: orderDay(o),

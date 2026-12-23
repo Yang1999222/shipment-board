@@ -21,6 +21,8 @@ export type ForwardingData = {
   packages: Record<string, PackageForwarding>;
   /** v3 直邮 / 转运；没列出的是自动判断的直邮 */
   routes?: Record<string, PackageRouteView>;
+  /** 到过转运仓的包裹 → 哪天到的 */
+  warehoused?: Record<string, string>;
 };
 
 export const FORWARDER_TABS: { id: ForwarderId; name: string }[] = [

@@ -1,0 +1,108 @@
+/** 邮件里的到货日：四种语言、范围、没写年份、相对日子，和不该读的。样本都是编的。 */
+import { describe, expect, it } from "vitest";
+import { readArrivalDay } from "../../src/domain/mailArrival.ts";
+import { extractMail } from "../../src/domain/extract.ts";
+import type { AmazonSite } from "../../shared/domain/amazonSite.ts";
+
+// 2026-12-10 是周四
+const read = (body: string, site: AmazonSite = "jp", receivedAt: string | null = "2026-12-10T03:00:00Z") => readArrivalDay({ body, site, receivedAt }) ?? null;
+
+describe("读出到货日", () => {
+  it.each<[string, string, AmazonSite?]>([
+    ["已配送\n正在派件\n已送达\n\n将于 12月16日 送达\n\n订单", "2026-12-16"],
+    ["将于\n12 月 16 日\n送达", "2026-12-16"],
+    ["将于12月16日周三送达", "2026-12-16"],
+    ["将于 12月16日 - 12月19日 送达", "2026-12-19"],
+    ["将于 12月16日至19日 送达", "2026-12-19"],
+    ["将于 12月16-19日 送达", "2026-12-19"],
+    ["您的包裹已发货 将于 12月16日 送达", "2026-12-16"],
+    ["预计送达日期：2026年12月18日", "2026-12-18"],
+    ["预计送达：2026-12-18", "2026-12-18"],
+    ["预计 12月18日 送达", "2026-12-18"],
+    ["您的包裹将于 12月20日 到达", "2026-12-20"],
+    ["12月20日前送达", "2026-12-20"],
+    ["明天 送达", "2026-12-11"],
+    ["将于 后天 送达", "2026-12-12"],
+    ["将于周六送达", "2026-12-12"],
+    ["将于下周二送达", "2026-12-15"],
+    ["お届け予定日：12月15日（火）", "2026-12-15"],
+    ["お届け予定日: 2026/12/15", "2026-12-15"],
+    ["お届け予定：１２月１５日～１２月１７日", "2026-12-17"],
+    ["12月15日にお届け予定です", "2026-12-15"],
+    ["12月15日 火曜日にお届けします", "2026-12-15"],
+    ["本日お届け予定", "2026-12-10"],
+    ["Zustellung: Dienstag, 15. Dezember", "2026-12-15", "de"],
+    ["Voraussichtliche Lieferung: 15. Dez. - 18. Dez.", "2026-12-18", "de"],
+    ["Lieferung 15.–18. Dezember", "2026-12-18", "de"],
+    ["Zustellung am 15.12.2026", "2026-12-15", "de"],
+    ["Zustellung morgen", "2026-12-11", "de"],
+    ["Lieferung voraussichtlich am Samstag", "2026-12-12", "de"],
+    ["Arriving Tuesday, December 15", "2026-12-15", "us"],
+    ["Arriving Dec 15 - Dec 18", "2026-12-18", "us"],
+    ["Arriving December 15 - 18", "2026-12-18", "us"],
+    ["Arriving tomorrow by 10 PM", "2026-12-10", "us"],
+    ["Arriving Saturday", "2026-12-12", "uk"],
+    ["Estimated delivery: 15 December 2026", "2026-12-15", "uk"],
+    ["Estimated delivery date:\nTuesday, 15 December", "2026-12-15", "uk"],
+    ["Your package will be delivered between December 15 and December 18", "2026-12-18", "us"],
+  ])("%s → %s", (body, day, site) => {
+    expect(read(body, site)).toBe(day);
+  });
+
+  it("没写年份：12 月的信写 1 月是明年，1 月的信写 12 月 31 日是去年那天", () => {
+    expect(read("将于 1月3日 送达", "jp", "2026-12-28T03:00:00Z")).toBe("2027-01-03");
+    expect(read("将于 12月30日 - 1月2日 送达", "jp", "2026-12-28T03:00:00Z")).toBe("2027-01-02");
+    expect(read("将于 12月31日 送达", "jp", "2027-01-01T03:00:00Z")).toBe("2026-12-31");
+  });
+
+  it("「明天」按寄信那个国家的日期算", () => {
+    // 东京已经 12 月 11 日，洛杉矶还是 12 月 10 日
+    expect(read("将于 明天 送达", "jp", "2026-12-10T16:00:00Z")).toBe("2026-12-12");
+    expect(read("Arriving tomorrow", "us", "2026-12-10T16:00:00Z")).toBe("2026-12-11");
+  });
+});
+
+describe("拿不准就空着", () => {
+  it.each<[string, AmazonSite?]>([
+    ["订单日期：12月12日"],
+    ["将于 12月16日 扣款"],
+    ["预计 12月16日 发货"],
+    ["已于 12月9日 送达"],
+    ["包裹已于今天送达"],
+    ["12月9日 到达 示例仓库"],
+    ["请在 12月30日 前退货"],
+    ["将于 2月30日 送达"],
+    ["将于 9月1日 送达"],
+    ["将于周四送达"], // 收信就是周四：今天还是下周？
+    ["第一件将于 12月15日 送达，第二件将于 12月18日 送达"],
+    ["12月9日にお届けしました"],
+    ["Zugestellt am 9. Dezember", "de"],
+    ["Delivered December 9", "us"],
+    ["Order placed: December 12", "us"],
+    ["Return by January 15", "us"],
+    ["Estimated delivery: 11/12", "uk"], // 11 月 12 日还是 12 月 11 日
+  ])("%s", (body, site) => {
+    expect(read(body, site)).toBeNull();
+  });
+
+  it("没有收信时间：写全年份的读得出，其他的不推", () => {
+    expect(read("预计送达：2026-12-18", "jp", null)).toBe("2026-12-18");
+    expect(read("将于 12月16日 送达", "jp", null)).toBeNull();
+    expect(read("将于 明天 送达", "jp", null)).toBeNull();
+  });
+
+  it("改期的信只认新日期", () => {
+    expect(read("原定 12月12日 送达，现在预计 12月15日 送达")).toBe("2026-12-15");
+    expect(read("Previously expected: December 12. Now arriving December 15", "us")).toBe("2026-12-15");
+  });
+});
+
+it("extractMail 带出到货日", () => {
+  const got = extractMail({
+    subject: "已发货：DEMO 保温杯",
+    from: "shipment-tracking@amazon.co.jp",
+    bodyText: "您的包裹已发货\n已送达\n\n将于 12月16日 送达\n\n订单编号 999-0000000-0000001",
+    receivedAt: "2026-12-10T03:00:00Z",
+  });
+  expect(got).toMatchObject({ platform: "Amazon.co.jp", eta: "2026-12-16" });
+});

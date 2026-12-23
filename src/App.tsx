@@ -37,6 +37,8 @@ import { PinnedAnalyses } from "./components/PinnedAnalyses.tsx";
 import { SalesImportButton } from "./components/SalesImportButton.tsx";
 import { pickRecentUpdates } from "./lib/recentUpdates.ts";
 import { apiOrderToShipmentsCached } from "./lib/serverOrders.ts";
+import { withArrivalKind } from "./lib/arrivalKind.ts";
+import { FORWARDING_KEY, fetchForwarding } from "./lib/forwardingApi.ts";
 import { attachTags, useTags } from "./lib/tagsApi.ts";
 import { attachCategories, useCategories } from "./lib/categoriesApi.ts";
 import { withStaleWatch } from "./lib/staleWatch.ts";
@@ -164,13 +166,14 @@ export default function App() {
    */
   const tagList = useTags(apiOnline);
   const categoryList = useCategories(apiOnline);
+  const forwarding = useQuery({ queryKey: FORWARDING_KEY, queryFn: fetchForwarding, enabled: apiOnline, staleTime: 60_000 });
   const shipments: Shipment[] = useMemo(
     // v2.37.0 标签名字和颜色挂到运单上（清单、我的转运、搜索都读 s.tags）；v2.47.0 货物分类挂到 s.category
     () =>
       apiOnline
-        ? attachCategories(attachTags(withStaleWatch(serverOrders.flatMap(apiOrderToShipmentsCached)), tagList.data), categoryList.data?.categories)
+        ? attachCategories(attachTags(withStaleWatch(withArrivalKind(serverOrders.flatMap(apiOrderToShipmentsCached), forwarding.data)), tagList.data), categoryList.data?.categories)
         : [],
-    [apiOnline, serverOrders, tagList.data, categoryList.data],
+    [apiOnline, serverOrders, forwarding.data, tagList.data, categoryList.data],
   );
 
   // v2.17.2：清单筛选 / 计件、「最近更新」只在自己那页要即时；别的页用延后的那份，

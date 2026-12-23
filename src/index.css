@@ -15690,11 +15690,9 @@ img.wh-pkg-thumb {
   line-height: 1.5;
 }
 
-.eta-late {
-  margin: 0;
+.eta-main[data-overdue] .eta-date {
   color: var(--warning);
-  font-size: 0.78rem;
-  font-weight: 650;
+  font-size: 1.05rem;
 }
 
 .eta-progress {
@@ -27099,6 +27097,16 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   gap: 4px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.trade-date[data-overdue] {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.trade-date[data-overdue] time,
+.home-kanban-eta[data-overdue] {
+  color: var(--warning);
 }
 
 .trade-date em {
