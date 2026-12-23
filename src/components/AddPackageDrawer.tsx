@@ -73,8 +73,11 @@ export function AddPackageDrawer({
   const autoWh = useRef("");
   // 只用来显示「已按转运商预选」
   const [autoShown, setAutoShown] = useState("");
+  // 从别的页面回来时会再跑一次（v3.4.0）：转运商和仓库都没变就不动，免得把用户特意清空的又填上。
+  const filledFor = useRef<typeof whOptions | null>(null);
   useEffect(() => {
-    if (!whs.data) return;
+    if (!whs.data || filledFor.current === whOptions) return;
+    filledFor.current = whOptions;
     const def = forwarder && forwarder !== "unknown" ? whOptions.find((w) => w.forwarder === forwarder)?.code || "" : "";
     setWarehouse((cur) => {
       if (cur.trim() && cur !== autoWh.current) return cur;

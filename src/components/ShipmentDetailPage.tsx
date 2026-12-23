@@ -134,12 +134,20 @@ export function ShipmentDetailPage({
   // 从别的页面回来时会再跑一次（v3.4.0 页面留在后台）：内容没变就悄悄重读，不先清空，页面不跳。
   const contentKey = JSON.stringify([pageKey, orderId, packageId, latestKey, statusKey, fulfillKey, lockKey, versionKey, remarkKey]);
   const shownContent = useRef<string | null>(null);
+  // 提示只在换了一单时清掉；重读成功只收起「读不出来」那一句，同步结果留着给用户看。
+  const packageKey = JSON.stringify([pageKey, orderId, packageId]);
+  const shownPackage = useRef<string | null>(null);
+  const loadError = useRef("");
   useEffect(() => {
     const again = shownContent.current === contentKey;
     shownContent.current = contentKey;
     if (!again) {
       setDisplay(shipment);
       setEvents([]);
+    }
+    if (shownPackage.current !== packageKey) {
+      shownPackage.current = packageKey;
+      loadError.current = "";
       setMsg("");
     }
     if (!shipment) return;
@@ -159,11 +167,14 @@ export function ShipmentDetailPage({
           ? group.events
           : detail?.timeline || [];
         setEvents(list);
-        setMsg("");
+        const failed = loadError.current;
+        loadError.current = "";
+        if (failed) setMsg((m) => (m === failed ? "" : m));
       } catch (err) {
         if (!cancelled) {
-          setMsg(err instanceof Error ? err.message : String(err));
-          setDisplay(shipment);
+          loadError.current = err instanceof Error ? err.message : String(err);
+          setMsg(loadError.current);
+          if (!again) setDisplay(shipment);
         }
       } finally {
         if (!cancelled) setLoading(false);

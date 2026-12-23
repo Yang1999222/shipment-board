@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currencyInfo } from "../lib/fxCalc.ts";
+import { runQueue } from "../lib/pageHidden.ts";
 import { fetchImageFromUrl, prepareImage, uploadImage, type PreparedImage } from "../lib/imagesApi.ts";
 import {
   postTableImport,
@@ -90,12 +91,7 @@ export function TableImportDialog({
   );
 
   const download = useCallback(
-    (rowsLeft: ParsedRow[]) =>
-      Promise.all(
-        Array.from({ length: FETCH_CONCURRENCY }, async () => {
-          while (rowsLeft.length && live.current) await fetchOne(rowsLeft.shift()!);
-        }),
-      ),
+    (rows: ParsedRow[], alive: () => boolean) => runQueue(rows, FETCH_CONCURRENCY, fetchOne, alive),
     [fetchOne],
   );
 
@@ -103,13 +99,17 @@ export function TableImportDialog({
   const readTable = useRef<ParsedTable | null>(null);
   useEffect(() => {
     live.current = true;
+    // 这一轮还算不算数：离开后很快又回来时会另起一轮，上一轮不能接着读表、下载
+    let current = true;
+    const alive = () => current;
     const stop = () => {
       live.current = false;
+      current = false;
       for (const s of Object.values(imgsRef.current)) if (s.status === "ready") URL.revokeObjectURL(s.preview);
     };
     if (readTable.current) {
       setImgs((m) => Object.fromEntries(Object.entries(m).map(([row, s]) => [row, s.status === "ready" ? { ...s, preview: URL.createObjectURL(s.file) } : s])));
-      void download(readTable.current.rows.filter((r) => imgsRef.current[r.row]?.status === "fetching"));
+      void download(readTable.current.rows.filter((r) => imgsRef.current[r.row]?.status === "fetching"), alive);
       return stop;
     }
     void (async () => {
@@ -117,9 +117,10 @@ export function TableImportDialog({
       try {
         parsed = toRows(await readTableFile(file));
       } catch (e) {
-        setPhase({ step: "error", message: (e as Error).message });
+        if (current) setPhase({ step: "error", message: (e as Error).message });
         return;
       }
+      if (!current) return;
       if (!parsed.rows.length) {
         setPhase({
           step: "error",
@@ -135,7 +136,7 @@ export function TableImportDialog({
       for (const r of parsed.rows) init[r.row] = r.imageUrl && !r.problem ? { status: "fetching" } : { status: "none" };
       setImgs(init);
       setPhase({ step: "preview" });
-      await download(parsed.rows.filter((r) => r.imageUrl && !r.problem));
+      await download(parsed.rows.filter((r) => r.imageUrl && !r.problem), alive);
     })();
     return stop;
   }, [file, download]);

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { keepModal } from "../lib/pageHidden.ts";
 import {
   MAIL_GROUP_LABEL,
   MAIL_PROVIDERS,
@@ -437,6 +438,9 @@ function Unsupported({ provider }: { provider: MailProvider }) {
 function HowToDialog({ dialogRef, id, setId }: { dialogRef: React.RefObject<HTMLDialogElement | null>; id: string; setId: (id: string) => void }) {
   const titleId = useId();
   const p = mailProvider(id) ?? MAIL_PROVIDERS[0]!;
+  // 切到别的页时要真的关掉，不然窗口看不见、整个看板却点不动；回来再打开
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => keepModal(dialogRef.current, wasOpen), [dialogRef]);
   return (
     <dialog ref={dialogRef} className="mail-howto" aria-labelledby={titleId} onClick={(e) => e.target === e.currentTarget && dialogRef.current?.close()}>
       <div className="mail-howto-body">

@@ -54,6 +54,18 @@ describe("board data actions", () => {
     expect(api.orders).not.toHaveBeenCalled();
   });
 
+  it("换页时只重读超过 30 秒没读的，失败不抛错（v3.4.0）", async () => {
+    const { qc, data } = setup([order("a")]);
+    qc.setQueryData(boardKeys.tasks, [], { updatedAt: Date.now() - 60_000 });
+    qc.setQueryData(boardKeys.review, [], { updatedAt: Date.now() - 60_000 });
+    api.review.mockRejectedValueOnce(new Error("断网"));
+    await data.refreshStale();
+    expect(api.orders).not.toHaveBeenCalled();
+    expect(api.tasks).toHaveBeenCalledTimes(1);
+    expect(api.review).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData(boardKeys.review)).toEqual([]);
+  });
+
   it("falls back to a full refetch when the patch request fails", async () => {
     const { qc, data } = setup([order("a")]);
     api.byId.mockRejectedValueOnce(new Error("offline"));

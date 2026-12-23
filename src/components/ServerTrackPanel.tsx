@@ -165,12 +165,18 @@ export function ServerTrackPanel({
     }
   }
 
+  // 从别的页面回来时会再跑一次（v3.4.0）：还是这个包裹就只重读，不清空、不再自动查一次，刷新结果留着。
+  const shownKey = useRef("");
   useEffect(() => {
-    autoDone.current = false;
-    setLiveStage(stage);
-    setLiveTrackingNo(trackingNo || "");
-    setLastTrackedAt(null);
-    setLastEventAt(lastEventAtProp || null);
+    const key = JSON.stringify([packageId, stage, lastEventAtProp, trackingNo]);
+    if (shownKey.current !== key) {
+      shownKey.current = key;
+      autoDone.current = false;
+      setLiveStage(stage);
+      setLiveTrackingNo(trackingNo || "");
+      setLastTrackedAt(null);
+      setLastEventAt(lastEventAtProp || null);
+    }
     let cancelled = false;
     (async () => {
       const meta = await fetchPackageTrackMeta(packageId);

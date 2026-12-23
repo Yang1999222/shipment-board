@@ -128,6 +128,12 @@ export default function App() {
   /** v2.25.0 从全局搜索打开的运单：返回条用的关键词和全部匹配 */
   const [searchCtx, setSearchCtx] = useState<{ query: string; ids: string[] } | null>(null);
 
+  // 换页时，订单、待办、核实超过 30 秒没读就重读（v3.4.0）
+  const spot = `${nav.boardView}|${nav.detailId ?? ""}`;
+  useEffect(() => {
+    if (apiOnline) void data.refreshStale();
+  }, [spot, apiOnline, data]);
+
   // Other pages: download in the background after the first paint.
   useEffect(() => {
     preloadViews();

@@ -8,7 +8,7 @@
  * v2.51.0 补完（Stitch 3d_5 / 3d_6）：程序生成的云层（慢慢向东漂，可关）；总览的线按轨迹里报过的地点连；
  * 走过的航段上有方向光点；单包裹的站点用带引线的浮卡（停更的红卡），挤在一起的站点在右下角放大镜里看。
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   HOME,
   clampLat,
@@ -33,8 +33,15 @@ import {
   type Camera,
 } from "../domain/globe.ts";
 import { placeByKey } from "../domain/places.ts";
+import { isFullscreen } from "../lib/pageHidden.ts";
 import { stamp, type MapPrefs, type MapRow, type RouteStop } from "../lib/transitMapApi.ts";
 import { buildOverviewPlan, type OverviewPlan } from "../lib/globePlan.ts";
+
+const onFullscreen = (changed: () => void) => {
+  document.addEventListener("fullscreenchange", changed);
+  return () => document.removeEventListener("fullscreenchange", changed);
+};
+const mapIsFull = () => isFullscreen(".tm-map");
 
 const TEXTURE_URL = `${import.meta.env.BASE_URL}earth-blue-marble-1024.jpg`;
 /** 地球那层最多算这么多像素（再多拖动会卡） */
@@ -154,7 +161,7 @@ export function GlobeView({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState("");
   const [auto, setAuto] = useState(() => !reducedMotion());
-  const [full, setFull] = useState(false);
+  const full = useSyncExternalStore(onFullscreen, mapIsFull);
   const [zoomPct, setZoomPct] = useState(100);
   const [cloudsOn, setCloudsOn] = useState(readClouds);
 
@@ -264,13 +271,6 @@ export function GlobeView({
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-
-  // 全屏
-  useEffect(() => {
-    const on = () => setFull(document.fullscreenElement != null && document.fullscreenElement === wrapRef.current?.closest(".tm-map"));
-    document.addEventListener("fullscreenchange", on);
-    return () => document.removeEventListener("fullscreenchange", on);
   }, []);
 
   // 动画循环
