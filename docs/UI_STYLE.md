@@ -21,6 +21,8 @@
 | 需跟进 | 琥珀色（`--warning-bg` / `--warning`），左侧色条 + 文字说明，和首页停更卡片一致 | `.home-kanban-stale-badge` |
 | 过期的日期 | 「原定 12月10日，已过 3 天」，琥珀色（`--warning`）；窄了只在逗号后换行（v3.5.0） | `src/components/stock/parts.tsx` 的 `DateTag` |
 | 一次性提示条 | 浅青底一行：一句话 + 次按钮 + 「不再提示」；要改数据的先在条里展开预览再确认（v3.5.0） | `src/components/CategoryStarter.tsx` |
+| 一次填一批 | 抽屉里一行一件，要填的格子排在名字下面，回车跳下一格；没填的行不保存；底部写合计；出错提示放底部，不跟着列表滚走（v3.6.0） | `src/components/stock/FillPricesDrawer.tsx`、`BatchSellDrawer.tsx` |
+| 系统自己收好的 | 默认收着的一行，写明几天内几条，点开能翻看（v3.6.0） | `src/components/ReviewAutoPanel.tsx` |
 | 详情与表单 | 点一行从右侧滑出抽屉；电脑上不盖侧栏（v3.4.2） | `src/components/OrderDrawer.tsx` |
 
 ## 2. 参考图和现有界面的差异（以右列为准）

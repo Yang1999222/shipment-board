@@ -47,15 +47,15 @@ export type ResolveAction =
   | "split";
 
 export const REVIEW_REASON_LABEL: Record<string, string> = {
-  duplicate_merge_key: "合并键重复",
-  ambiguous_merge_key: "合并键多条碰撞",
-  ambiguous_tracking: "运单匹配不清",
-  missing_keys: "缺少订单键",
+  duplicate_merge_key: "和已有的单重复",
+  ambiguous_merge_key: "对上好几单",
+  ambiguous_tracking: "单号对上好几单",
+  missing_keys: "没有订单号",
   untrusted_sender: "发件人不在白名单",
   tracking_key_missing: "缺运单键 / 待补轨迹",
-  extract_fail: "抽取失败",
+  extract_fail: "没认出单号",
   unknown_site: "亚马逊站点待定",
-  manual: "手动入队",
+  manual: "手动加的",
   domestic_tracking_candidate: "国内段单号候选",
 };
 

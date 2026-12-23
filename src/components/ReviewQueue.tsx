@@ -334,7 +334,7 @@ export function ReviewQueue({
           <summary>批量处理与筛选</summary>
           <div className="mail-actions">
           <button type="button" className="btn-ghost" disabled={cleaning || confirmingTrack || busyId !== null} onClick={() => void clean()}>
-            {cleaning ? "清理中…" : "一键忽略支付/营销噪音"}
+            {cleaning ? "清理中…" : "收起付款和广告信"}
           </button>
           <button
             type="button"
@@ -345,7 +345,7 @@ export function ReviewQueue({
             onClick={() => {
               if (
                 !window.confirm(
-                  `将把 ${trackingConfirmCount} 条「有运单、缺订单键」核实确认建单（以运单号作为订单键）。继续？`,
+                  `给 ${trackingConfirmCount} 封有运单号、没订单号的信各建一单（用运单号当订单号）。看板里已经有的不会重复建。继续？`,
                 )
               ) {
                 return;
@@ -375,7 +375,7 @@ export function ReviewQueue({
           >
             {confirmingTrack
               ? "确认建单中…"
-              : `一键确认有运单缺键（${trackingConfirmCount}）`}
+              : `有运单号、没订单号的，全部建单（${trackingConfirmCount}）`}
           </button>
           </div>
         <div className="review-toolbar">
@@ -448,7 +448,7 @@ export function ReviewQueue({
       {!apiOnline ? (
         <p className="empty">启动 API 后可处理冲突与待核实项。</p>
       ) : openCount === 0 ? (
-        <p className="empty">暂无待核实项。重复订单键冲突会自动入队。</p>
+        <p className="empty">没有要核实的。认不准的邮件会自动放到这里。</p>
       ) : filtered.length === 0 ? (
         <p className="empty">当前筛选无结果，试试改原因或清空搜索。</p>
       ) : (
