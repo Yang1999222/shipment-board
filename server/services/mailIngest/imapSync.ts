@@ -191,7 +191,10 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
         const uidValidity = String(mailbox ? mailbox.uidValidity ?? "" : "");
         const key = mailboxKey(host, user, "INBOX");
         const checkpoint = await loadMailCheckpoint(db, key);
-        let maxUidSeen = checkpoint?.lastUid ?? 0;
+        // 邮箱重建过（UIDVALIDITY 变了）编号从头来，旧的大编号不能沿用
+        let maxUidSeen = checkpoint && checkpoint.uidValidity === uidValidity ? checkpoint.lastUid : 0;
+        // 按日期、按天数拉只是补读一段：不动「读到哪」，不然更早没读的信就被跳过了
+        const moves = !win && (range === "since_last" || !checkpoint);
 
         const ingest = async (msg: {
           uid: number;
@@ -201,7 +204,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           internalDate?: Date | string;
         }) => {
           tickMailLive();
-          if (!win && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
+          if (moves && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
           if (
             (typeof msg.size === "number" && msg.size > MAX_MAIL_BYTES) ||
             (msg.source && msg.source.length > MAX_MAIL_BYTES)
@@ -265,12 +268,18 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
         const searchUids = async (q: Record<string, unknown>) =>
           ((await client.search({ ...q, ...unread }, { uid: true })) || []) as number[];
 
+        let gone = false;
         /** Fetch by UID in small batches; stop between batches when asked. */
         const fetchUids = async (uids: number[]) => {
           setMailLiveTotal(uids.length);
           for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
             if (mailStopRequested()) {
               out.stopped = true;
+              break;
+            }
+            // 读的时候被停用、删掉、清掉授权码或换了地址：后面的不读了
+            if (!mailAccounts().some((a) => a.id === account.id && isReadyMailAccount(a) && a.user === user && a.host === host)) {
+              gone = true;
               break;
             }
             let chunk = uids.slice(i, i + FETCH_CHUNK);
@@ -289,7 +298,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
               for (const m of metas) {
                 if (typeof m.size === "number" && m.size > MAX_MAIL_BYTES) {
                   oversized.add(m.uid);
-                  if (!win && m.uid > maxUidSeen) maxUidSeen = m.uid;
+                  if (moves && m.uid > maxUidSeen) maxUidSeen = m.uid;
                 }
               }
               if (oversized.size) chunk = chunk.filter((u) => !oversized.has(u));
@@ -334,7 +343,9 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           }
         }
 
-        if (!win && uidValidity && (maxUidSeen > 0 || !checkpoint)) {
+        // 一封没读就停了：不记，不然会当成都读过
+        const cutShort = (gone || out.stopped) && maxUidSeen === 0;
+        if (moves && uidValidity && !cutShort && (maxUidSeen > 0 || !checkpoint)) {
           await saveMailCheckpoint(db, key, {
             uidValidity,
             lastUid:

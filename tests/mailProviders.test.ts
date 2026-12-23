@@ -52,7 +52,7 @@ describe("邮箱服务商名单", () => {
   });
 
   it("文档里每一家都有一行，地址、依据和名单一致", () => {
-    const rows = readFileSync(new URL("../docs/MAIL_PROVIDERS.md", import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("| "));
+    const rows = readFileSync(new URL("../docs/MAIL.md", import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("| "));
     for (const p of listed) expect(rows.some((l) => l.includes(`\`${p.id}\``) && l.includes(p.host) && l.includes(p.official!)), p.id).toBe(true);
   });
 });

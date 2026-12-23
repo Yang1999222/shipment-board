@@ -186,9 +186,10 @@ describe("邮件接入状态", () => {
     expect(r7).toMatchObject({ ok: true, fetched: 58, inserted: 2, duplicates: 56 });
     const r30 = (await call(db, "POST", "/api/mail/sync", { range: "30d" })).json;
     expect(r30).toMatchObject({ ok: true, fetched: 61, inserted: 3, duplicates: 58 });
-    // An unknown range falls back to 「自上次拉取以来」: nothing new.
+    // An unknown range falls back to 「自上次拉取以来」. 7 / 30 天 left that place where it was,
+    // so the 3 older mails come again here and are recognised as already in.
     const again = (await call(db, "POST", "/api/mail/sync", { range: "all" })).json;
-    expect(again).toMatchObject({ ok: true, fetched: 0, inserted: 0 });
+    expect(again).toMatchObject({ ok: true, fetched: 3, inserted: 0, duplicates: 3 });
   });
 
   it("pulls a chosen window to the minute, and leaves 自上次拉取以来 where it was (v2.34.0)", async () => {

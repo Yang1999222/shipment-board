@@ -196,10 +196,11 @@ export function readAppSettings(): AppSettings {
 function writeAppSettings(next: AppSettings): AppSettings {
   const path = appSettingsPath();
   mkdirSync(dirname(path), { recursive: true });
-  const first = next.mailboxes.find((m) => m.enabled) ?? next.mailboxes[0];
+  const on = next.mailboxes.filter((m) => m.enabled);
+  const first = on.find((m) => m.auth) ?? on[0];
   const disk = {
     ...next,
-    // v3.3.0 及更早只认这一个字段
+    // v3.3.0 及更早只认这一个字段，也不认停用：给它能用的那个，全停用就不给
     mailbox: first ? { provider: first.provider, user: first.user, host: first.host, port: first.port, auth: first.auth, verifiedAt: first.verifiedAt, savedAt: first.savedAt } : null,
     backup: {
       ...next.backup,

@@ -127,6 +127,17 @@ async function audit(db: AppDb, action: string, summary: string, diff: Record<st
   }
 }
 
+/** 存到哪一个（没有就是新加），以及不能存的原因。没说改哪个时，地址已经在列表里就是改那一个。 */
+function findSlot(user: string, wantId: string | null) {
+  const all = pageMailboxes();
+  const same = (m: Saved) => m.user.toLowerCase() === user.toLowerCase();
+  const prev = wantId ? all.find((m) => m.id === wantId) : all.find(same);
+  const no = (status: number, code: string, message: string) => ({ prev, refuse: { status, body: { ok: false, code, message } } });
+  if (all.some((m) => m.id !== prev?.id && same(m))) return no(409, "duplicate", "这个邮箱已经在列表里了，直接改那一个就行");
+  if (!prev && all.length >= MAILBOX_MAX) return no(400, "too_many", `最多接 ${MAILBOX_MAX} 个邮箱，先删掉不用的`);
+  return { prev, refuse: null };
+}
+
 const limited = (res: Parameters<Route["handle"]>[0]["res"]) => {
   const r = checkRateLimit("mail_test");
   if (!r.ok) send(res, 429, { ok: false, code: "rate_limited", message: r.message });
@@ -164,17 +175,10 @@ export const mailSettingsRoutes: Route[] = [
       const body = ((await readBody(req)) || {}) as Record<string, unknown>;
       const c = checkMailInput(body);
       if (!c.ok) return send(res, 400, c);
-      const all = pageMailboxes();
       const wantId = typeof body.id === "string" && body.id ? body.id : null;
-      // 没说改哪个：地址已经在列表里就是改那一个，不会加成两份
-      const prev = wantId ? all.find((m) => m.id === wantId) : all.find((m) => m.user.toLowerCase() === c.user.toLowerCase());
-      if (wantId && !prev) return send(res, 404, NOT_FOUND);
-      if (all.some((m) => m.id !== prev?.id && m.user.toLowerCase() === c.user.toLowerCase())) {
-        return send(res, 409, { ok: false, code: "duplicate", message: "这个邮箱已经在列表里了，直接改那一个就行" });
-      }
-      if (!prev && all.length >= MAILBOX_MAX) {
-        return send(res, 400, { ok: false, code: "too_many", message: `最多接 ${MAILBOX_MAX} 个邮箱，先删掉不用的` });
-      }
+      const before = findSlot(c.user, wantId);
+      if (wantId && !before.prev) return send(res, 404, NOT_FOUND);
+      if (before.refuse) return send(res, before.refuse.status, before.refuse.body);
       const code = codeToUse(c);
       if (!code) return send(res, 400, { ok: false, code: "no_auth", message: "请填授权码" });
       let verifiedAt: string | null = null;
@@ -184,15 +188,17 @@ export const mailSettingsRoutes: Route[] = [
         if (!r.ok) return send(res, 400, { ok: false, code: "login_failed", message: r.message });
         verifiedAt = new Date().toISOString();
       }
-      // 登录要几秒，这期间可能被另一个页面删掉了：那就当新加的
-      const still = prev && pageMailboxes().some((m) => m.id === prev.id) ? prev : undefined;
+      // 登录要几秒，这期间别的页面可能加了、改了、删了：再查一遍。原来那个被删掉了就当新加的
+      const { prev, refuse } = findSlot(c.user, wantId);
+      if (refuse) return send(res, refuse.status, refuse.body);
       const id = saveMailbox({
-        id: still?.id,
+        id: prev?.id,
         provider: c.provider,
         user: c.user,
         host: c.host,
         port: c.port,
-        authCode: still && code === still.authCode ? undefined : code,
+        // 总是写刚用来登录的那个：别的页面这时可能已经换了服务器和授权码，不能混着存
+        authCode: code,
         verifiedAt,
       });
       // 换了授权码：之前「需重新授权」暂停的自动拉取恢复

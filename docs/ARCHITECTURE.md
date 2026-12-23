@@ -316,7 +316,7 @@ shipment-status/
 | `reviewItems.ts` | 核实队列、批量确认有运单缺键；关联时单号优先填进订单里的空包裹 |
 | `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
-| `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL_PROVIDERS.md`](./MAIL_PROVIDERS.md)。分组、来源名在 `shared/domain/mailSources.ts` |
+| `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
 | `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先 |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
