@@ -18563,6 +18563,11 @@ html[data-theme="ink"] .tm-page {
   font-size: 0.85rem;
 }
 
+.mail-set-kept .btn-ghost {
+  flex: none;
+  white-space: nowrap;
+}
+
 .mail-set-note {
   margin: 0;
   padding: 8px 10px;

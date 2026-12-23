@@ -248,6 +248,11 @@ describe("设置：加、改、停用、删除", () => {
     expect(bad.text).not.toMatch(/APPLE-WRONG-2|ivy\.demo/);
     expect(fake.logins).toHaveLength(2);
 
+    // 服务器把登录内容原样（base64）送回来，也不露
+    const { explainMailError } = await import("../../server/services/mailIngest/imapSync.ts");
+    const echoed = Buffer.from("\0ivy.demo\0APPLE-WRONG-2").toString("base64");
+    expect(explainMailError({ authenticationFailed: true, responseText: `bad ${echoed}` }, "APPLE-WRONG-2", user, "imap.mail.me.com")).not.toContain(echoed);
+
     // 连不上：不重试；完整地址能登：只登一次
     fake.boxes.set(user, { pass: "APPLE-CODE-1", mails: [], down: true } satisfies FakeBox);
     fake.logins = [];

@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { copyText } from "../lib/aboutApi.ts";
-import { mailPullSummary, mailStateKey, pullMail } from "../lib/mailApi.ts";
+import { fetchMailState, mailPullSummary, mailStateKey, pullMail } from "../lib/mailApi.ts";
 import { mailboxesText, saveMailAuto, type BoardSettings } from "../lib/settingsApi.ts";
 import { intakeExamples } from "../lib/dataIntake.ts";
 import { MailSampleCard } from "./MailSampleCard.tsx";
@@ -35,6 +35,9 @@ export function DataIntake({
   // v2.38.0 自动 / 手动；旧服务端不发 auto，当自动
   const mailAuto = settings.mail.auto !== false;
   const qc = useQueryClient();
+  const live = useQuery({ queryKey: mailStateKey, queryFn: fetchMailState, enabled: Boolean(settings.mail) });
+  const enabled = (live.data?.mailboxes ?? []).filter((m) => m.enabled);
+  const paused = enabled.filter((m) => m.paused).map((m) => m.label);
   const [modeBusy, setModeBusy] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [pullMsg, setPullMsg] = useState("");
@@ -111,7 +114,9 @@ export function DataIntake({
               {!mail
                 ? "在下面填邮箱地址和授权码，测试连接通过后保存，新邮件就会自动进来。可以接好几个邮箱。"
                 : mailAuto
-                  ? `正在读 ${mailboxesText(settings.mail, "已设置的邮箱")}，新邮件会自动进来，不用你操作。`
+                  ? paused.length
+                    ? `${paused.join("、")} 登录失败，暂时没在读，原因写在下面那一行。${paused.length < enabled.length ? "其他邮箱照常读。" : ""}`
+                    : `正在读 ${mailboxesText(settings.mail, "已设置的邮箱")}，新邮件会自动进来，不用你操作。`
                   : `${mailboxesText(settings.mail, "已设置的邮箱")} 现在是手动：只有你点「立即拉取」时才读新邮件。`}
             </p>
             {mail ? (

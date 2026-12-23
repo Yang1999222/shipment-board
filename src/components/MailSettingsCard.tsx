@@ -140,7 +140,7 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
                 {live?.error && m.enabled ? (
                   <p className="mail-set-msg" data-tone="error">
                     {live.error}
-                    {live.paused ? " 自动拉取已暂停，换好授权码保存后恢复。" : ""}
+                    {live.paused ? mailProvider(m.provider)?.supported === false ? " 自动拉取已暂停。" : " 自动拉取已暂停，换好授权码保存后恢复。" : ""}
                   </p>
                 ) : null}
                 {open ? <MailSettingsForm key={m.savedAt} saved={m} failing={Boolean(live?.error)} onSaved={done} onChanged={changed} /> : null}
@@ -325,6 +325,9 @@ function MailSettingsForm({
         <Unsupported provider={preset} />
       ) : (
         <>
+          {!form.provider && /\.[a-z]{2,}$/.test(domain) ? (
+            <p className="field-hint">认不出 @{domain} 是哪家的邮箱。公司邮箱请选对应的企业邮箱；列表里没有的选「其他邮箱」，自己填服务器。</p>
+          ) : null}
           {mismatch ? (
             <p className="field-hint">
               @{domain} 不是{preset.name}的地址。公司邮箱请选对应的企业邮箱；列表里没有的选「其他邮箱」，自己填服务器。
@@ -364,7 +367,7 @@ function MailSettingsForm({
             </div>
           )}
           <p className="field-hint">
-            {takesPassword(preset.id) ? "这家有授权码就填授权码，没有就填邮箱密码。" : "多数邮箱要先在网页版开启 IMAP，再生成授权码，不是登录密码。"}它会加密保存在这台电脑的看板里，页面上不会再显示。{" "}
+            {!preset.supported ? "以前存的会照常试，多半登不上，建议改用重定向。" : takesPassword(preset.id) ? "这家有授权码就填授权码，没有就填邮箱密码。" : "多数邮箱要先在网页版开启 IMAP，再生成授权码，不是登录密码。"}填的内容会加密保存在这台电脑的看板里，页面上不会再显示。{" "}
             <button
               type="button"
               className="mail-set-link"
@@ -373,7 +376,7 @@ function MailSettingsForm({
                 howto.current?.showModal();
               }}
             >
-              {custom ? "怎么填" : !preset.id ? "怎么拿授权码" : `${preset.name} 怎么${takesPassword(preset.id) ? "接" : "拿授权码"}`}
+              {custom ? "怎么填" : !preset.id ? "怎么拿授权码" : !preset.supported ? "改用重定向怎么设" : `${preset.name} 怎么${takesPassword(preset.id) ? "接" : "拿授权码"}`}
             </button>
           </p>
         </>
@@ -415,7 +418,7 @@ function MailSettingsForm({
   );
 }
 
-/** 接不了的服务商（Outlook）：说明原因和转发办法。 */
+/** 接不了的服务商（Outlook）：说明原因和重定向办法。 */
 function Unsupported({ provider }: { provider: MailProvider }) {
   return (
     <div className="mail-set-unsupported" role="note">

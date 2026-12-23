@@ -42,33 +42,12 @@
 
 除了管理员的邮箱设置，别处的地址都打码（`mailAccountLabels`，打码后重名的加「（2）」）；错误信息先去掉授权码再打码。自定义服务器地址每个邮箱、每次连接都过 `checkMailHostAllowed`。
 
-## 邮箱服务商（2026-12-22 按各家官方帮助页核对）
+## 邮箱服务商
 
-目录在 `shared/domain/mailProviders.ts`，每一家都带官方说明的链接，页面的教程弹窗里能点开。端口都是 993（SSL）。
+名单在 `shared/mailProviders.ts`，每家的服务器、官方依据、没列的和没核实的都在 [`MAIL_PROVIDERS.md`](./MAIL_PROVIDERS.md)。分组、来源名这些小工具在 `shared/domain/mailSources.ts`。
 
-| 服务商 | 服务器 | 填什么 |
-| --- | --- | --- |
-| QQ 邮箱 / Foxmail | `imap.qq.com` | 授权码 |
-| 腾讯企业邮箱 | `imap.exmail.qq.com` | 客户端授权码 |
-| 网易 163 / 126 / yeah.net | `imap.163.com` / `imap.126.com` / `imap.yeah.net` | 授权码 |
-| 网易企业邮箱 | `imaphz.qiye.163.com` | 客户端授权码 |
-| 阿里云邮箱（个人） | `imap.aliyun.com` | 三方客户端安全密码；没有这项的用邮箱密码 |
-| 阿里企业邮箱 | `imap.qiye.aliyun.com` | 三方客户端安全密码 |
-| 新浪邮箱 | 按后缀：`imap.sina.com` / `imap.sina.cn` / `imap.vip.sina.com` / `imap.vip.sina.cn` | 授权码 |
-| 中国移动 139 | `imap.139.com` | 授权码 |
-| 中国电信 189 | `imap.189.cn` | 客户端专用密码 |
-| Gmail | `imap.gmail.com` | 应用专用密码 |
-| iCloud | `imap.mail.me.com` | App 专用密码 |
-| Yahoo | `imap.mail.yahoo.com` | 应用密码 |
-| 日本雅虎 | `imap.mail.yahoo.co.jp` | 登录密码（它没有单独的授权码） |
-| GMX | `imap.gmx.net`；`gmx.com` 等用 `imap.gmx.com` | 应用专用密码 |
-| WEB.DE | `imap.web.de` | 应用专用密码 |
-| Zoho（个人） | `imap.zoho.com` | 应用专用密码 |
-
-不能直接接、没有列的：
-
-- **Outlook / Hotmail / Live 个人账号**：微软从 2024-09-16 起停用密码方式登录（含应用密码），只认 OAuth 网页授权，看板没有做。选单里保留这一项，但只显示原因和「在 Outlook 里设转发」的步骤，接口也拒绝保存。
-- **搜狐邮箱**：官方帮助页没有写 IMAP 服务器，不列；知道地址的可以走「其他邮箱」。
-- **公司、学校自己的邮箱，Zoho 的企业版和欧洲、日本等其他区**：服务器各不相同，走「其他邮箱」自己填。
-
-已知的不确定：189 的帮助页只写了服务器、没写端口，993 是通用端口；网易企业邮的服务器分机房，连不上时用管理员给的地址走「其他邮箱」。这些服务器没有用真账号登录验证过。
+- **自动选**：填地址时按后缀认。认不出（公司域名）就空着让用户选，不猜；用户自己选过以后不再跟着地址变。
+- **授权码或密码**：腾讯、网易的企业邮，阿里云个人，Yahoo! JAPAN，Zoho 和「其他邮箱」可能用账号密码，输入框写「授权码或密码」。存法一样：加密、只写不读。
+- **登录失败的提示**带上这家的 `note`，比如 139 授权码 90 天过期、改了 QQ 密码授权码会失效。
+- **iCloud**：先用完整地址登录；只有账号密码不对时，才用 @ 前面的部分再试一次。连不上、超时不重试，别家都不这样试。
+- **Outlook / Hotmail**（`supported: false`）：不能新加，选到它时显示原因和「重定向」的步骤，接口返回 `provider_unsupported`。以前存的和 `.env` 里配的不删不改，照常尝试，登录失败时写明原因。
