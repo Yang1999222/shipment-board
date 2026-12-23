@@ -11,7 +11,7 @@ export type TrackPollResult = {
   skipped?: number;
 };
 
-export type DailyStep = "ok" | "failed" | "skipped";
+export type DailyStep = "ok" | "partial" | "failed" | "skipped";
 
 /** POST /api/sync/daily — mail and track poll, run by the server. */
 export type DailySyncResult = {

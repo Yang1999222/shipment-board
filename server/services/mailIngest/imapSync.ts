@@ -435,12 +435,14 @@ export async function syncMailInbox(
     const run = await startSyncRun(db, { kind: "mail_sync", mode });
     const accounts = targets();
     if (!accounts.length) {
-      await finishSyncRun(db, run.id, { status: "failed", error: NO_MAILBOX_MSG });
+      // 只拉一个邮箱、排队等着的时候它被删掉或停用了
+      const message = only ? "这个邮箱刚被删掉或停用，没有拉" : NO_MAILBOX_MSG;
+      await finishSyncRun(db, run.id, { status: "failed", error: message });
       return {
         ok: false as const,
         runId: run.id,
         runStatus: "failed" as const,
-        message: NO_MAILBOX_MSG,
+        message,
       };
     }
 

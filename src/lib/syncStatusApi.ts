@@ -9,10 +9,14 @@ export type SyncStatus = {
   daily?: {
     latest?: { id: string; mode: string; status: string; startedAt?: string; finishedAt?: string | null; error?: string | null } | null;
     lastOkAt?: string | null;
+    /** 最近一次同步，个别包裹没查到也算（v3.4.1） */
+    lastRunAt?: string | null;
     schedule?: {
       enabled: boolean;
       everyMinutes: number;
       nextAt: string | null;
+      /** nextAt 是网络没通以后的自动补查（v3.4.1） */
+      retry?: boolean;
       /** 「每天 08:00、20:00」「每 6 小时」 */
       label?: string;
       mode?: "interval" | "times" | "off";

@@ -107,6 +107,9 @@ describe("核对模型写的数字", () => {
     good("占用资金 ¥4,656.78，其中在途 ¥1,200、在手 ¥3,456.78，比昨天少了 ¥320.50。");
     good("今天要处理 9 件：4 件还没上架，3 笔已卖出待发货，卖出的 3 笔还没发货，2 个包裹停更。");
     good("压货 6 件，最久的 DEMO 65W 充电器上架 45 天，建议降到 ¥99；DEMO 杯子 9 天没更新。");
+    const g: SummaryFacts = { ...f, todoTotal: 11, todos: f.todos.map((t) => ({ ...t, count: { stale: 2, arriving: 5, check: 4 }[t.kind as string] ?? 0 })), logistics: { ...f.logistics, stale: 2 } };
+    for (const t of ["先处理停更的 2 件和今明到货的 5 件。", "停更 2 件加上今天送达 5 件要盯着。", "5 件到货以后先验货，另有 4 件待验货。", "停更的 2 件和待验货的 4 件先处理。"]) expect(ungroundedNumber(t, g, true), t).toBeNull();
+    for (const t of ["今明到货 2 件。", "待验货 5 件。", "停更的 5 件和今明到货的 2 件先处理。"]) expect(ungroundedNumber(t, g, true), t).not.toBeNull();
     good("至少先把 DEMO 65W 充电器降到 ¥99。");
   });
   it("没给金额时，正文一提钱就不行", () => {

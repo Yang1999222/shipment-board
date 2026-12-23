@@ -64,6 +64,18 @@ export function describeTrackRun(run?: SyncRunView | null): string {
   return describeSyncRun("查件", run, "尚未轮询查件");
 }
 
+/** 首页同步栏：上次自动查件有几个没查到、什么时候再查（v3.4.1）。都查到了是空的。 */
+export function trackTrouble(
+  run: SyncRunView | null | undefined,
+  schedule: { nextAt: string | null; retry?: boolean } | null | undefined,
+): string {
+  const n = run?.status === "partial" || run?.status === "failed" ? (run.failed ?? 0) : 0;
+  if (!n) return "";
+  const why = /^\[network\]/.test(run?.error ?? "") ? "网络没通" : (describeTaggedError(run?.error)?.split("：")[0] ?? "");
+  const again = schedule?.retry && schedule.nextAt ? `，${formatSyncClock(schedule.nextAt)} 自动再查` : "";
+  return `${n} 个包裹没查到${why ? `（${why}）` : ""}${again}`;
+}
+
 export function firstMirrorError(mirrors: MirrorFailView[]): string | null {
   const failed = mirrors.filter((m) => m.lastError);
   if (!failed.length) return null;

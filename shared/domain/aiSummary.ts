@@ -126,6 +126,9 @@ const COUNT_SAID: readonly Said<number>[] = [
   [/(?:已卖出)?(?:还?[没未]|待)发货?/g, (f) => todoOf(f, "toship")],
   [/压货/g, (f) => [f.unsold.count, ...f.unsold.top.map((u) => u.pieces), ...todoOf(f, "unsold")]],
   [/停更|[没未]更新/g, (f) => [f.logistics.stale, ...todoOf(f, "stale")]],
+  // v3.4.1「停更的 2 件和今明到货的 5 件」：到货不在表里时，5 会被算到停更头上
+  [/(?:今明|今天|明天)?(?:到货|送达)/g, (f) => [...todoOf(f, "arriving"), ...todoOf(f, "check")]],
+  [/[待没未]?验货|验收/g, (f) => todoOf(f, "check")],
   [/还?[没未]上架/g, (f) => todoOf(f, "unlisted")],
   [/退货|退回|退了/g, (f) => [f.profit.returned]],
   [/[没未]填成本|缺成本/g, (f) => [f.uncosted, f.profit.unknown, f.month.unknown]],

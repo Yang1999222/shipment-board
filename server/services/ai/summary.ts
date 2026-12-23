@@ -17,6 +17,7 @@ import { boardToday, loadStock, matchesTodo } from "../stock/view.ts";
 import { isWriteFrozen } from "../writeFreeze.ts";
 import { readAiSettings } from "./aiSettings.ts";
 import { wrapUntrustedData } from "./explain.ts";
+import type { AiMessage } from "./providers.ts";
 import { runAi } from "./run.ts";
 import { insightData, pricer } from "./stockData.ts";
 import { scrubName } from "./untrusted.ts";
@@ -136,17 +137,21 @@ async function write(db: AppDb, f: SummaryFacts, actor?: string): Promise<{ cont
   try {
     const { privacy } = readAiSettings();
     const { json, names } = factsForModel(f, privacy);
-    const r = await runAi(db, {
+    const say = (messages: AiMessage[]) => runAi(db, {
       feature: "summary", source: "brief", summary: f.kind === "daily" ? `写每日小结 ${f.period}` : `写每周小结 ${f.period}`, actor,
-      req: { system: SYSTEM, messages: [{ role: "user", content: `${ask(f.kind, privacy.allowAmount)}\n${wrapUntrustedData(json)}` }], maxTokens: 2000, effort: "low", timeoutMs: 60_000 },
+      req: { system: SYSTEM, messages, maxTokens: 2000, effort: "low", timeoutMs: 60_000 },
     });
-    if (!r.ok) return rule(REASON[r.code] ?? "AI 这次没有回答");
-    const c = checkReply(r.text, f, privacy, names);
-    if (!c.ok) {
+    const messages: AiMessage[] = [{ role: "user", content: `${ask(f.kind, privacy.allowAmount)}\n${wrapUntrustedData(json)}` }];
+    // v3.4.1 没过核对的，告诉它哪里不对、重写一次；还不行就用规则版
+    for (let tries = 0; tries < 2; tries += 1) {
+      const r = await say(messages);
+      if (!r.ok) return rule(tries ? "AI 写的内容没通过核对" : (REASON[r.code] ?? "AI 这次没有回答"));
+      const c = checkReply(r.text, f, privacy, names);
+      if (c.ok) return { content: privacy.allowAmount ? c.text : `${c.text}\n${moneyText(f)}`, model: r.model, reason: null };
       if (r.logId) await db.update(aiCalls).set({ status: "failed", error: `小结没采用：${c.why}` }).where(eq(aiCalls.id, r.logId));
-      return rule("AI 写的内容没通过核对");
+      if (r.text.trim()) messages.push({ role: "assistant", content: r.text }, { role: "user", content: `不能用：${c.why}。整段重写一遍，每个数字写清说的是哪一项，一小句只说一项。只写正文。` });
     }
-    return { content: privacy.allowAmount ? c.text : `${c.text}\n${moneyText(f)}`, model: r.model, reason: null };
+    return rule("AI 写的内容没通过核对");
   } catch (err) {
     console.error("[summary] AI failed", err);
     return rule("AI 这次没有回答");
