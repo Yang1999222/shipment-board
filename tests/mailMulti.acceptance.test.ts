@@ -12,7 +12,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import type { AppDb } from "../server/db/client.ts";
 import { applyMigrations } from "../server/db/migrate.ts";
-import { mailCheckpoints } from "../server/db/schema.ts";
+import { mailCheckpoints, sourceRecords } from "../server/db/schema.ts";
+import { buildDedupeKey } from "../src/domain/mergeKey.ts";
 import { open as openBox, seal } from "../scripts/lib/secretBox.mjs";
 import { putMail, shippedMail, startFakeImap } from "./helpers/fakeImap.ts";
 import { freePort, startTestServer, stopProcessTree, type TestServer } from "./server/helpers/testServer.ts";
@@ -80,12 +81,14 @@ function board(server: () => TestServer) {
     idOf,
     inputOf,
     async add(a: Account, more: object = {}) {
-      const r = await call("POST", "/api/settings/mail/accounts", inputOf(a, more));
+      const r = await call("PUT", "/api/settings/mail", inputOf(a, more));
       expect([r.status < 300, r.text], `加邮箱 ${a.user}`).toEqual([true, r.text]);
       return idOf(a.user);
     },
-    edit: (id: string, body: unknown) => call("PUT", `/api/settings/mail/accounts/${id}`, body),
-    remove: (id: string) => call("DELETE", `/api/settings/mail/accounts/${id}`),
+    edit: (id: string, body: object) => call("PUT", "/api/settings/mail", { ...body, id }),
+    enable: (id: string, enabled: boolean) => call("PUT", "/api/settings/mail/enabled", { id, enabled }),
+    clearCode: (id: string) => call("DELETE", `/api/settings/mail/auth?id=${id}`),
+    remove: (id: string) => call("DELETE", `/api/settings/mail?id=${id}`),
     /** 手动拉取；auto() 是定时的那种 */
     pull: (body: object = {}) => call("POST", "/api/mail/sync", body),
     auto: () => call("POST", "/api/mail/sync", { mode: "auto" }),
@@ -176,6 +179,8 @@ describe("同时接几个邮箱", () => {
     if (!pauses) return;
     // 授权码错的暂停自动拉取：另一个读成功不能把它的暂停解开，不然会一直去试，邮箱会被锁
     expect([refused, bad.box.refused]).toEqual([1, 1]);
+    expect(await b.stateOf(badId), "暂停期间也要看得出是哪个坏了").toMatch(FAILED);
+    expect(await b.stateOf(goodId)).not.toMatch(FAILED);
     // 填了新的授权码，自动拉取恢复
     bad.box.pass = "demoAuthCodeFixed9";
     secrets.set(bad.box.pass, bad.user);
@@ -243,15 +248,14 @@ describe("同时接几个邮箱", () => {
     putMail(off.box, shippedMail(`off-${n}`, o2, "Acme Ink"));
     await b.add(on);
     const offId = await b.add(off);
-    const { authCode: _, ...same } = b.inputOf(off) as Any;
-    expect((await b.edit(offId, { ...same, enabled: false })).status).toBe(200);
+    expect((await b.enable(offId, false)).status).toBe(200);
     const logins = off.box.logins;
     await b.pull();
     await b.auto();
     expect([off.box.logins, off.box.fetched]).toEqual([logins, []]);
     expect(await b.orders()).toContain(o1);
     expect((await b.boxes()).find((x) => x.id === offId)).toMatchObject({ user: off.user, hasAuthCode: true, enabled: false });
-    expect((await b.edit(offId, { ...same, enabled: true })).status).toBe(200);
+    expect((await b.enable(offId, true)).status).toBe(200);
     await b.pull();
     expect(await b.orders()).toContain(o2);
   });
@@ -313,7 +317,7 @@ describe("同时接几个邮箱", () => {
     const aId = await b.add(a);
     const cId = await b.add(c);
     const logins = a.box.logins;
-    expect((await b.call("DELETE", `/api/settings/mail/accounts/${aId}/auth`)).status).toBe(200);
+    expect((await b.clearCode(aId)).status).toBe(200);
     expect((await b.boxes()).map((x) => [x.id, x.hasAuthCode])).toEqual([[aId, false], [cId, true]]);
     await b.pull();
     expect(await b.orders()).toContain(no);
@@ -323,7 +327,7 @@ describe("同时接几个邮箱", () => {
   it("同一个邮箱不能加两次", async () => {
     const a = account();
     await b.add(a);
-    await b.call("POST", "/api/settings/mail/accounts", b.inputOf(a, { user: a.user.toUpperCase() }));
+    await b.call("PUT", "/api/settings/mail", b.inputOf(a, { user: a.user.toUpperCase() }));
     expect(await b.boxes()).toHaveLength(1);
   });
 
@@ -358,13 +362,13 @@ describe("同时接几个邮箱", () => {
       const tries: [string, string, unknown?][] = [
         ["GET", "/api/settings/mail"],
         ["POST", "/api/settings/mail/test", b.inputOf(a)],
-        ["PUT", "/api/settings/mail", b.inputOf(a)],
+        ["PUT", "/api/settings/mail", b.inputOf(account())],
+        ["PUT", "/api/settings/mail", b.inputOf(a, { id: aId })],
+        ["PUT", "/api/settings/mail/enabled", { id: aId, enabled: false }],
         ["DELETE", "/api/settings/mail"],
+        ["DELETE", `/api/settings/mail?id=${aId}`],
         ["DELETE", "/api/settings/mail/auth"],
-        ["POST", "/api/settings/mail/accounts", b.inputOf(account())],
-        ["PUT", `/api/settings/mail/accounts/${aId}`, b.inputOf(a, { enabled: false })],
-        ["DELETE", `/api/settings/mail/accounts/${aId}`],
-        ["DELETE", `/api/settings/mail/accounts/${aId}/auth`],
+        ["DELETE", `/api/settings/mail/auth?id=${aId}`],
       ];
       for (const [method, path, body] of tries) {
         const r = await b.call(method, path, body, { cookie });
@@ -429,6 +433,7 @@ describe("5 旧的单邮箱设置", () => {
     const db = drizzle(client) as unknown as AppDb;
     await applyMigrations(db);
     await db.insert(mailCheckpoints).values({ mailboxKey: `127.0.0.1:${old.user}:INBOX`, uidValidity: "7", lastUid: 1 });
+    await db.insert(sourceRecords).values({ source: "custom", externalId: "uid-1", dedupeKey: buildDedupeKey("custom", "uid-1")!, receivedAt: new Date("2026-12-01T00:00:00Z"), subject: "DEMO older mail without an id", processStatus: "ignored" });
     await client.close();
 
     let home = "";
@@ -456,13 +461,15 @@ describe("5 旧的单邮箱设置", () => {
 
       const mail = shippedMail(`both-${n}`, both, "Acme Both");
       putMail(old.box, mail);
+      const noId = orderNo();
+      putMail(extra.box, shippedMail(null, noId, "Acme No Id"));
       putMail(extra.box, mail);
       putMail(extra.box, shippedMail(`extra-${n}`, extraNo, "Acme Extra"));
       await b.add(extra);
       expect((await b.boxes()).map((x) => [x.id, x.user])).toEqual([[oldId, old.user], [expect.any(String), extra.user]]);
       await b.pull();
       const list = await b.orders();
-      expect([times(list, both), times(list, extraNo)]).toEqual([1, 1]);
+      expect([times(list, both), times(list, extraNo), times(list, noId)]).toEqual([1, 1, 1]);
       // 旧邮箱是 QQ、新邮箱是自定义：同一封信也只存一份
       expect((await b.sources()).filter((s) => String(s.subject).includes(both))).toHaveLength(1);
       expect(readAsV330(home)).toMatchObject({ user: old.user, authCode: old.pass });
@@ -507,14 +514,15 @@ it("7 不允许连内网的看板：每个邮箱都拦，一次也不去连", as
     const b = board(() => server);
     const before = imap.connections();
     for (const x of [a, c]) {
-      const tested = await b.call("POST", "/api/settings/mail/accounts", b.inputOf(x));
+      const tested = await b.call("PUT", "/api/settings/mail", b.inputOf(x));
       expect([tested.status, tested.text]).toEqual([400, expect.stringContaining("内网")]);
     }
     expect(await b.boxes()).toEqual([]);
     // 跳过测试直接存的，拉取时也要拦；第一个和第二个都一样
-    for (const [x, host] of [[a, "127.0.0.1"], [c, "localhost"]] as const) await b.call("POST", "/api/settings/mail/accounts", b.inputOf(x, { host, skipTest: true }));
+    for (const [x, host] of [[a, "127.0.0.1"], [c, "localhost"]] as const) await b.call("PUT", "/api/settings/mail", b.inputOf(x, { host, skipTest: true }));
     await b.pull();
     await b.auto();
+    expect(await b.boxes()).toHaveLength(2);
     for (const x of await b.boxes()) {
       expect(await b.stateOf(x.id)).toContain("内网");
       const tried = await b.call("POST", "/api/mail/sync", { mailboxId: x.id });
