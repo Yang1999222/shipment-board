@@ -93,7 +93,8 @@ async function pending(db: AppDb): Promise<Fee[]> {
       other && `这里已经记过一笔转运费 ${Number(other.amount)} ${other.currency}，确认不是同一笔再记`,
       strange.length && `信里还有看板里没有的包裹（${strange.slice(0, 3).join("、")}），确认这笔钱只是上面这些货的`,
     ].filter(Boolean);
-    const names = [...new Set(goods.filter((g) => inOrders.includes(g.orderId)).map((g) => g.name))];
+    // 按信里单号的先后，每次打开显示的都一样
+    const names = [...new Set(inOrders.flatMap((id) => goods.filter((g) => g.orderId === id).map((g) => g.name)))];
     out.push({
       mailId: m.id, day: [shanghaiDay(m.receivedAt), today].sort()[0]!, kind: read.kind, forwarder: read.forwarder, subject: m.subject ?? "",
       trackingNos: hits.length ? hits.map((h) => h.no) : read.trackingNos.slice(0, 5), weightText: read.weightText,
