@@ -53,6 +53,9 @@ describe("预设按商品名归类", () => {
     expect(of("Demo 耳机收纳盒")).toBe("家居收纳");
     expect(of("Demo Mouse Pad XL")).toBe("电脑周边");
     expect(of("Demo Headphone Stand")).toBeNull();
+    // 「充電式」说的是供电方式，不是配件
+    expect(of("Demo LED ランタン 充電式")).toBe("户外骑行");
+    expect(of("Demo 台灯 充电式")).toBe("家纺灯具");
     expect(of("Demo カメラケース")).toBeNull();
     expect(of("Demo カメラ バッテリー")).toBeNull();
     expect(of("Demo カメラ ABC-1 バッテリー")).toBeNull();

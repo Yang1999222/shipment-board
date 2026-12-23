@@ -83,7 +83,7 @@ export function categoryChunks(name: string): string[] {
 const PART_LATIN =
   "cases?|covers?|stands?|holders?|mounts?|brackets?|straps?|bands?|sleeves?|pouch(?:es)?|stickers?|skins?|protectors?|pads?|mats?|adapters?|parts?|accessor(?:y|ies)|replacements?|spare|refills?|capsules?|pods|batter(?:y|ies)|akkus?|bags?|hullen?|tasche|stander|halter|halterung|beutel|zubehor|folie|kapseln|ersatz[a-z]*";
 const PART_CJK =
-  "ケース|カバー|スタンド|ホルダー|フィルム|シート|ストラップ|バンド|ベルト|バッグ|ポーチ|パーツ|部品|アクセサリー|バッテリー|電池|充電|交換|替え|支架|保护|保護|贴|套(?!装|裝)|包(?!邮)|盒|壳|膜|配件|挂绳|表带|腕带|底座|垫|架|电池|充电|替换|耗材";
+  "ケース|カバー|スタンド|ホルダー|フィルム|シート|ストラップ|バンド|ベルト|バッグ|ポーチ|パーツ|部品|アクセサリー|バッテリー|電池|充電(?!式)|交換|替え|支架|保护|保護|贴|套(?!装|裝)|包(?!邮)|盒|壳|膜|配件|挂绳|表带|腕带|底座|垫|架|电池|充电(?!式)|替换|耗材";
 /** 紧跟在关键词后面的配件词 */
 const ACCESSORY = new RegExp(`^(?:[ -]?(?:${PART_LATIN})(?![a-z0-9])| ?(?:の|的)?(?:${PART_CJK}))`);
 /** 一段的最后一个词是配件词：「カメラ ABC-1 バッテリー」 */

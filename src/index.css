@@ -27190,6 +27190,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   white-space: normal;
 }
 
+.trade-date[data-overdue] time > span {
+  display: inline-block;
+  white-space: nowrap;
+}
+
 .trade-date[data-overdue] time,
 .home-kanban-eta[data-overdue] {
   color: var(--warning);
@@ -27339,8 +27344,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-left {
   justify-self: start;
-  padding: 0;
   text-align: left;
+}
+
+.od-link.trade-left {
+  padding: 0;
 }
 
 .trade-channels {
@@ -27525,6 +27533,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .trade-menu > summary {
+  display: inline-flex;
+  align-items: center;
   list-style: none;
   cursor: pointer;
 }
