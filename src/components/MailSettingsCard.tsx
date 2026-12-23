@@ -41,8 +41,12 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
   const [busyId, setBusyId] = useState("");
   const msgRef = useRef<HTMLParagraphElement>(null);
   // 保存后表单收起，页面会变短：把结果带回眼前
+  const scrolledFor = useRef<typeof result>(null);
   useEffect(() => {
-    if (result) msgRef.current?.scrollIntoView({ block: "nearest" });
+    // 从别的页面回来时（v3.4.0 页面留在后台）不再滚一次
+    if (!result || scrolledFor.current === result) return;
+    scrolledFor.current = result;
+    msgRef.current?.scrollIntoView({ block: "nearest" });
   }, [result]);
   if (q.isError) return <p className="field-hint">读不出邮箱设置：{(q.error as Error).message}</p>;
   if (!q.data) return <p className="field-hint">正在读邮箱设置…</p>;
