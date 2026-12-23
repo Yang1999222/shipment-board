@@ -19,6 +19,8 @@
 | 次要筛选 | 收进「更多筛选」折叠条 | `.ledger-more-filters` |
 | 按钮 | `.btn-primary`、`.btn-secondary`、`.btn-ghost`、`.btn-danger` | `src/index.css` |
 | 需跟进 | 琥珀色（`--warning-bg` / `--warning`），左侧色条 + 文字说明，和首页停更卡片一致 | `.home-kanban-stale-badge` |
+| 过期的日期 | 「原定 12月10日，已过 3 天」，琥珀色（`--warning`）；窄了只在逗号后换行（v3.5.0） | `src/components/stock/parts.tsx` 的 `DateTag` |
+| 一次性提示条 | 浅青底一行：一句话 + 次按钮 + 「不再提示」；要改数据的先在条里展开预览再确认（v3.5.0） | `src/components/CategoryStarter.tsx` |
 | 详情与表单 | 点一行从右侧滑出抽屉；电脑上不盖侧栏（v3.4.2） | `src/components/OrderDrawer.tsx` |
 
 ## 2. 参考图和现有界面的差异（以右列为准）
