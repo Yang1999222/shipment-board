@@ -333,7 +333,7 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     steps: [
       "先在这里接好另一个邮箱（比如 QQ 或 Gmail）；",
       "登录 Outlook 网页版，进入「设置 → 邮件 → 规则」，点「添加规则」，名字随便写；",
-      "条件选「应用到所有邮件」，操作选「重定向到」，填刚才接好的邮箱，保存；",
+      "条件选「应用于所有邮件」，操作选「重定向到」，填刚才接好的邮箱，保存；",
       "以后 Outlook 收到的邮件会自动转过来，看板从那个邮箱读。",
     ],
     url: "https://outlook.live.com/mail/",
