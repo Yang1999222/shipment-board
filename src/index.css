@@ -21993,6 +21993,11 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
     gap: 1px;
     background: var(--line);
   }
+
+  /* 五格排三列或两列都差一格，最后一格占两格，不露底色 */
+  .detail-times-cell:nth-child(5):last-child {
+    grid-column: span 2;
+  }
 }
 
 @media (max-width: 700px) {
@@ -22328,6 +22333,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 .ledger-table .ledger-col-eta {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.ledger-table .ledger-col-eta[data-overdue] {
+  color: var(--warning);
 }
 
 .ledger-table .ledger-col-actions {

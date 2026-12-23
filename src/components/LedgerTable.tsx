@@ -95,6 +95,19 @@ function HeadCheckbox({
   );
 }
 
+/** 过期的那句长，只在逗号后面换行，不把日期拆开。 */
+function EtaCell({ shipment }: { shipment: Shipment }) {
+  const eta = arrivalLabel(shipment);
+  if (!eta) return <td className="ledger-col-eta">—</td>;
+  const [first, rest] = eta.text.replace(/^预计 /, "").split("，");
+  return (
+    <td className="ledger-col-eta" data-overdue={eta.overdue || undefined}>
+      {first}
+      {rest ? <>，<br />{rest}</> : null}
+    </td>
+  );
+}
+
 /**
  * v2.42.0 清单表格：表头和「复选框 + 商品」列固定，其余列在容器里横向滚动。
  * 点一行打开订单抽屉；点复选框、复制按钮、「查看详情」「完成」不会再触发行点击。
@@ -242,7 +255,7 @@ export function LedgerTable({
                 {show.has("eventAt") ? (
                   <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
                 ) : null}
-                {show.has("eta") ? <td className="ledger-col-eta">{arrivalLabel(shipment)?.text.replace(/^预计 /, "") ?? "—"}</td> : null}
+                {show.has("eta") ? <EtaCell shipment={shipment} /> : null}
                 {show.has("remark") ? (
                   <td className="ledger-col-remark" title={shipment.remark || undefined}>
                     <span className="ledger-clip">{shipment.remark || "—"}</span>

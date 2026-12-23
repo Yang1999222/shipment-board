@@ -151,6 +151,27 @@ describe("到仓和到手分开", () => {
     expect((await transitMap(db)).packages[0]!.eta).toBeNull();
   });
 
+  it("转运：估出来的到手日比到仓日还早就不写，晚的照常写", async () => {
+    // 五票签收过的，都走了 3 天
+    const now = Date.now();
+    for (let i = 0; i < 5; i++) {
+      const [d] = await db.insert(packages).values({ trackingNo: `DEMODONE${i}`, stage: "delivered" }).returning();
+      for (const ago of [43, 40]) await db.insert(events).values({ objectType: "package", objectId: d!.id, occurredAt: new Date(now - ago * DAY), summary: "DEMO" });
+    }
+    const day = dayFromNow(1);
+    const id = await onTheWay(day, { forwarding: true });
+    const start = async (ago: number) => {
+      await db.delete(events).where(eq(events.objectId, id));
+      await db.insert(events).values({ objectType: "package", objectId: id, occurredAt: new Date(Date.now() - ago * DAY), summary: "运输中" });
+    };
+    await start(20);
+    expect((await dates())[1]).toEqual({ kind: "inhand", day: null, source: null, actual: false });
+    expect(await packageEta(db, id)).toMatchObject({ estimate: null, warehouse: { day, arrived: false } });
+    await start(1);
+    expect((await dates())[1]).toMatchObject({ kind: "inhand", day: dayFromNow(2), source: "estimate" });
+    expect((await packageEta(db, id))!.estimate).toMatchObject({ likely: dayFromNow(2) });
+  });
+
   it("转运又手动定过：手动的是到手，邮件的还是到仓", async () => {
     const day = dayFromNow(1);
     const id = await onTheWay(day, { forwarding: true });

@@ -179,6 +179,15 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
       };
     }
   }
+  const warehouse: EtaView["warehouse"] = forwarding
+    ? inbound
+      ? { day: inbound, arrived: true }
+      : delivered || pkg.stage === "at_warehouse"
+        ? { day: null, arrived: true }
+        : { day: systemDay, arrived: false }
+    : null;
+  // 到手不会比到仓还早：估出来的比到仓日早就不给（库存总表同一条规矩）
+  if (estimate && warehouse?.day && estimate.likely < warehouse.day) estimate = null;
   return {
     ok: true,
     packageId,
@@ -187,7 +196,7 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
     eta,
     manual,
     systemEta: order ? order.systemEta ?? (manual ? null : order.expectedDeliveryDate) : pkg.expectedDeliveryDate,
-    warehouse: forwarding ? (inbound ? { day: inbound, arrived: true } : delivered || pkg.stage === "at_warehouse" ? { day: null, arrived: true } : { day: systemDay, arrived: false }) : null,
+    warehouse,
     delivered,
     startedAt: startedAt.toISOString(),
     usedDays: delivered ? null : Math.max(0, Math.floor((nowMs - startedAt.getTime()) / DAY)),

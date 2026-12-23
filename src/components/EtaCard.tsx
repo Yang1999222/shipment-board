@@ -115,7 +115,7 @@ export function EtaCard({
                 {v.manual ? (
                   <p className="eta-sub">
                     系统估算：
-                    {est ? estimateText(est) : "暂无（已签收的同类包裹不够）"}
+                    {est ? estimateText(est) : v.warehouse?.day ? "暂无" : "暂无（已签收的同类包裹不够）"}
                     {v.systemEta && !v.warehouse ? `；邮件 / 导入给的日期 ${dayZh(v.systemEta)}` : ""}
                   </p>
                 ) : est && v.eta ? (
@@ -125,7 +125,7 @@ export function EtaCard({
                 ) : est && est.from !== est.to ? (
                   <p className="eta-sub">范围：{estimateRange(est)}</p>
                 ) : !shown ? (
-                  <p className="eta-sub">已签收的同类包裹不够，估不出来；可以手动设定。</p>
+                  <p className="eta-sub">{v.warehouse?.day ? "到手的日子还估不出来；可以手动设定。" : "已签收的同类包裹不够，估不出来；可以手动设定。"}</p>
                 ) : null}
               </div>
 

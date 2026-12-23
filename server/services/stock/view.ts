@@ -149,6 +149,8 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     }
     const toWarehouse = u.packageId ? inbound.get(u.packageId) : undefined;
     const warehouse: ArrivalDate = toWarehouse ? { kind: "warehouse", day: toWarehouse, source: "track", actual: true } : { kind: "warehouse", day: mailDay, source: mailDay ? "mail" : null, actual: false };
+    // 到手不会比到仓还早：估出来的比到仓日早，说明按历史天数算不准，不如不写
+    if (route === "forwarding" && inhand.source === "estimate" && warehouse.day && inhand.day! < warehouse.day) inhand = { kind: "inhand", day: null, source: null, actual: false };
     const dates: ArrivalDate[] = route === "forwarding" ? [warehouse, inhand] : [inhand];
     for (const d of dates) {
       // 已经在仓（只是不知道哪天到的）不算到仓晚了；取消的不催
