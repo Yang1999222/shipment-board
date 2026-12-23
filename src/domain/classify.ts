@@ -15,6 +15,9 @@ const ACTIONABLE: ReadonlySet<MailClassification> = new Set([
   "action_required",
 ]);
 
+/** 标题里说了要人去办的事（清关、补证件、取件）。只看标题：正文页脚里常带这些字。 */
+export const subjectNeedsAction = (subject?: string | null): boolean => ACTION.some((r) => r.test(String(subject ?? "")));
+
 export function isActionableMailClassification(
   c: MailClassification | string | null | undefined,
 ): boolean {

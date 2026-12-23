@@ -4,6 +4,7 @@ import { auditLogs } from "../../db/schema.ts";
 import { sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { processSourceRecord } from "./process.ts";
+import { settleReviews } from "./reviewSweep.ts";
 import { upsertSourceRecord } from "./sourceStore.ts";
 
 /** Split pasted import text into blocks (`---` or blank-line gaps). */
@@ -122,6 +123,7 @@ export async function importManualSources(
         });
       }
     }
+    if (processed) await settleReviews(db).catch(() => 0);
   }
 
   await db.insert(auditLogs).values({

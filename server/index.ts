@@ -54,6 +54,7 @@ import { ROUTES } from "./routes/index.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
 import { backfillMailArrivals } from "./services/mailIngest/arrivals.ts";
+import { settleReviews } from "./services/mailIngest/reviewSweep.ts";
 import { startBackupScheduler } from "./services/autoBackup.ts";
 import { startOffsiteSync } from "./services/offsiteBackup.ts";
 import { noteRequest } from "./http/activity.ts";
@@ -320,7 +321,10 @@ async function main() {
     if (!isWriteFrozen()) {
       void backfillMailArrivals(db)
         .then((r) => r.filled && console.log(`[邮件] 从旧邮件补了 ${r.filled} 单的到货日`))
-        .catch((err) => console.warn("[邮件] 补到货日没做成，下次同步再试：", err instanceof Error ? err.message : err));
+        .catch((err) => console.warn("[邮件] 补到货日没做成，下次同步再试：", err instanceof Error ? err.message : err))
+        .then(() => settleReviews(db))
+        .then((n) => n && console.log(`[邮件] 核实队列：${n} 封信的单号已经在看板里，自动并进去`))
+        .catch((err) => console.warn("[邮件] 核实队列没收拾成，下次同步再试：", err instanceof Error ? err.message : err));
     }
     dailyScheduler = startDailySyncScheduler(db);
     // 最近删除：满 30 天的永久清除（v2.31.0）。

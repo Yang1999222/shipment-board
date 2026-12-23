@@ -14,6 +14,7 @@ import { mailSourceOf, providerForHost, takesPassword } from "../../../shared/do
 import { mailAccountLabels, mailPublicStatus, maskMailUser } from "./config.ts";
 import { processSourceRecord } from "./process.ts";
 import { checkWindow, imapBounds, type MailWindow } from "../../../src/domain/mailWindow.ts";
+import { settleReviews } from "./reviewSweep.ts";
 import { sweepUnprocessedSources, upsertSourceRecord } from "./sourceStore.ts";
 import {
   MAIL_STOPPED_MESSAGE,
@@ -525,6 +526,8 @@ export async function syncMailInbox(
           actor: "mail_job",
         });
         swept = sweep.processed;
+        // 快递信常比发货邮件先到：这次建好的包裹，回头把队列里的信并进去
+        await settleReviews(db).catch((err) => console.warn("[邮件] 核实队列没收拾成，下次再试：", err instanceof Error ? err.message : err));
       }
 
       const line = (o: MailboxOutcome) => (several ? `${o.label}：${o.message || "拉取失败"}` : o.message || "拉取失败");

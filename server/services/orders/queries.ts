@@ -2,7 +2,7 @@
 import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import type { MatchCandidate, PackageStage } from "../../../src/domain/types.ts";
 import type { AppDb } from "../../db/client.ts";
-import { events, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
+import { events, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { tagIdsByOrder } from "../tags.ts";
@@ -335,4 +335,27 @@ export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> 
     candidates.push({ id: row.orderId, trackingKey });
   }
   return candidates;
+}
+
+/** 单号只留字母数字，大写。 */
+export const trackingText = (v: unknown): string => String(v ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+/** 太短的不拿来认包裹，容易撞上别的编号 */
+const TRACKING_MIN = 8;
+
+export type TrackingOwner = { orderId: string; packageId: string; /** 看板里记的写法 */ no: string; /** 还是包裹现在的单号；false = 前一段用过的 */ current: boolean };
+
+/** 单号 → 看板里的哪些包裹。合过箱的一个单号会有几单；转运前一段的旧单号也认。不看承运商：同一个快递两边的叫法常不一样。 */
+export async function trackingOwners(db: AppDb): Promise<Map<string, TrackingOwner[]>> {
+  const now = await db.select({ orderId: orderPackages.orderId, packageId: packages.id, no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(orderPackages.packageId, packages.id));
+  const legs = await db.select({ orderId: orderPackages.orderId, packageId: packageLegs.packageId, no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId));
+  const out = new Map<string, TrackingOwner[]>();
+  const add = (r: { orderId: string; packageId: string; no: string | null }, current: boolean) => {
+    const key = trackingText(r.no);
+    if (key.length < TRACKING_MIN) return;
+    const list = out.get(key) ?? [];
+    if (!list.some((o) => o.packageId === r.packageId && o.orderId === r.orderId)) out.set(key, [...list, { orderId: r.orderId, packageId: r.packageId, no: r.no!, current }]);
+  };
+  for (const r of now) add(r, true);
+  for (const r of legs) add(r, false);
+  return out;
 }

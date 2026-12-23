@@ -11,6 +11,12 @@ export const STAGE_RANK: Record<PackageStage, number> = {
   delivered: 6,
 };
 
+/** 从 from 改成 to 是不是往回退（已签收 → 运输中）。邮件到得晚不代表事情发生得晚，自动写入都要先问一下。 */
+export const stageGoesBack = (from: string | null | undefined, to: string): boolean => {
+  const rank = STAGE_RANK as Record<string, number | undefined>;
+  return (rank[to] ?? 0) >= STAGE_RANK.pending_ship && (rank[to] ?? 0) < (rank[from ?? ""] ?? 0);
+};
+
 export type AllocationSlot = {
   packageId: string;
   quantity: number;
