@@ -7,9 +7,10 @@ import { OrderDrawer } from "../components/OrderDrawer.tsx";
 import { PaginationBar } from "../components/PaginationBar.tsx";
 import { PlatformFilter } from "../components/PlatformFilter.tsx";
 import { TagFilter } from "../components/TagFilter.tsx";
+import { CategoryStarter } from "../components/CategoryStarter.tsx";
 import { CategoryFilter } from "../components/CategoryFilter.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CATEGORIES_KEY, applyCategory, categoryTree } from "../lib/categoriesApi.ts";
+import { CATEGORIES_KEY, CATEGORY_FILTER_NONE, applyCategory, categoryTree } from "../lib/categoriesApi.ts";
 import { LedgerTable } from "../components/LedgerTable.tsx";
 import { copyText } from "../lib/aboutApi.ts";
 import {
@@ -242,6 +243,19 @@ export function LedgerPage({
         </p>
       ) : null}
 
+      <CategoryStarter
+        enabled={apiOnline}
+        onChanged={onSynced}
+        onOpenUncategorized={() => {
+          // 别的筛选都放开，不然没归上的会看不全
+          view.setFilter("all");
+          view.setPlatform("");
+          view.setTag("");
+          view.setQuery("");
+          view.setCategory(CATEGORY_FILTER_NONE);
+        }}
+      />
+
       <details className="ledger-more-filters">
         <summary>
           更多筛选 · 平台{view.tagChoices.options.length ? " · 标签" : ""}{view.categories?.length ? " · 货物分类" : ""}
@@ -336,7 +350,7 @@ export function LedgerPage({
                 </button>
               </div>
             ) : (
-              <span className="ledger-tablebar-hint">勾选几票可以一起复制国际段单号</span>
+              <span className="ledger-tablebar-hint">{view.categories?.length ? "勾选几票可以一起归类、复制国际段单号" : "勾选几票可以一起复制国际段单号"}</span>
             )}
             <details
               ref={colsRef}

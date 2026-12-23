@@ -6,7 +6,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { UNSOLD_DAYS_MAX } from "../../shared/domain/brand.ts";
-import { CATEGORY_CHILD_MAX, CATEGORY_PRESETS, moveId } from "../domain/categories.ts";
+import { CATEGORY_CHILD_MAX, moveId, planPresets } from "../domain/categories.ts";
 import {
   CATEGORIES_KEY,
   CATEGORY_NAME_MAX,
@@ -17,12 +17,15 @@ import {
   categoryTree,
   createCategory,
   deleteCategory,
+  fetchPresetPreview,
   mergeCategory,
   reorderCategories,
   updateCategory,
   useCategories,
   type BoardCategory,
+  type PresetPreview,
 } from "../lib/categoriesApi.ts";
+import { CategoryPresetPreview } from "./CategoryPresetPreview.tsx";
 import { CategoryChip, TagDot } from "./TagChips.tsx";
 import { ColorPicker } from "./TagSettings.tsx";
 
@@ -49,9 +52,10 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
 
   const cur = sel ? list.find((c) => c.id === sel) || null : null;
   const f = cur && form?.id === cur.id ? form : cur ? { id: cur.id, name: cur.name, words: cur.keywords.join("、"), auto: cur.auto, days: cur.unsoldDays == null ? "" : String(cur.unsoldDays) } : null;
-  const missing = CATEGORY_PRESETS.filter(
-    (p) => !tops.some((t) => t.name === p.name) || p.children.some((c) => !list.some((x) => x.name === c.name)),
-  );
+  // 预设里有、这里还没有的（分类，和同名分类缺的关键词）；补不补由用户点
+  const gap = planPresets(list, true);
+  const canAdd = q.data && (gap.added > 0 || gap.keywords > 0);
+  const [preview, setPreview] = useState<PresetPreview | null>(null);
   const anyRules = list.some((c) => c.parentId && c.auto && c.keywords.length);
   const leaves = tree.flatMap(({ node, children }) => children.map((c) => ({ c, top: node })));
 
@@ -179,24 +183,23 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
       </p>
 
       <div className="tagset-tools">
-        {missing.length && tops.length < CATEGORY_TOP_MAX ? (
+        {canAdd && !preview ? (
           <button
             type="button"
             className="btn-secondary btn-sm"
             disabled={busy}
-            title={CATEGORY_PRESETS.map((p) => `${p.name}：${p.children.map((c) => c.name).join("、")}`).join("\n")}
-            onClick={() =>
-              void run(
-                () => addCategoryPresets(),
-                (r) =>
-                  [r.added ? `新建 ${r.added} 个分类` : "常用分类都已经有了", r.skipped ? `一级满了，${r.skipped} 个没加` : "", r.classified ? `按关键词归类 ${r.classified} 单` : ""]
-                    .filter(Boolean)
-                    .join("，"),
-                true,
-              )
-            }
+            title="先看会加什么，确认了才加"
+            onClick={() => {
+              setBusy(true);
+              setMsg(null);
+              void fetchPresetPreview(true).then((r) => {
+                setBusy(false);
+                if (r.ok) setPreview(r);
+                else setMsg({ text: r.message, warn: true });
+              });
+            }}
           >
-            添加常用分类（{CATEGORY_PRESETS.map((p) => p.name).join("、")}）
+            {list.length ? "补上常用分类和关键词…" : "添加常用分类…"}
           </button>
         ) : null}
         <button
@@ -209,6 +212,29 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
           按关键词归类未分类的单
         </button>
       </div>
+
+      {preview ? (
+        <CategoryPresetPreview
+          preview={preview}
+          busy={busy}
+          onCancel={() => setPreview(null)}
+          onConfirm={() =>
+            void run(
+              () => addCategoryPresets(true),
+              (r) =>
+                [
+                  r.added ? `新建 ${r.added} 个分类` : "",
+                  r.keywords ? `补了 ${r.keywords} 个关键词` : "",
+                  r.skipped ? `一级满了，${r.skipped} 个没加` : "",
+                  r.classified ? `归类 ${r.classified} 单` : "没有新归上的单",
+                ]
+                  .filter(Boolean)
+                  .join("，"),
+              true,
+            ).then((r) => r && setPreview(null))
+          }
+        />
+      ) : null}
 
       {msg ? (
         <p className={msg.warn ? "form-msg form-msg-warn" : "form-msg"} role="status">
@@ -245,7 +271,7 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
               ))}
             </ul>
           ) : !q.isLoading ? (
-            <p className="tagset-empty">还没有分类。可以先「添加常用分类」再改。</p>
+            <p className="tagset-empty">还没有分类。可以先「添加常用分类…」再改。</p>
           ) : null}
           <form
             className="catset-add"

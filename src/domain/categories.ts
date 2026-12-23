@@ -2,16 +2,19 @@
  * v2.47.0 货物分类（Stitch v1.7.1 `78.md` 第三、四节「货物标签（是什么）」）：一级 / 二级两层。
  * - 一级最多 8 个，各有一种颜色（色板同标签，src/domain/tags.ts）；二级跟着一级的颜色。
  * - 每单只归 1 个二级分类；没有的算「未分类」。
- * - 二级分类可以设关键词，商品名命中就自动归进去（按一级、二级的排序，第一个命中的算）。
+ * - 二级分类可以设关键词，商品名命中就自动归进去（怎么算命中见 categoryMatch.ts）。
  * 页面和服务端共用。
  */
-import { matchKeyword } from "./shippingTags.ts";
+import { categoryMatcher } from "./categoryMatch.ts";
+import { CATEGORY_PRESETS, type CategoryPreset } from "./categoryPresets.ts";
 import { normalizeTagName, tagNameKey } from "./tags.ts";
 
 export const CATEGORY_TOP_MAX = 8;
 /** 每个一级下面最多这么多个二级 */
 export const CATEGORY_CHILD_MAX = 20;
 export const CATEGORY_NAME_MAX = 12;
+/** 一个二级最多这么多关键词（预设要放四种语言） */
+export const CATEGORY_KEYWORD_MAX = 80;
 /** 批量归类一次最多这么多单 */
 export const CATEGORY_APPLY_MAX = 500;
 /** 筛选：「未分类」 */
@@ -66,15 +69,14 @@ export function categoryColor(list: readonly CategoryLike[], id: string | null |
   return (p || c).color;
 }
 
-/** 按关键词挑分类：只看开了自动归类、有关键词的二级，按树的顺序第一个命中的。 */
-export function pickCategory<T extends CategoryLike>(texts: readonly string[], list: readonly T[]): T | null {
-  for (const { children } of categoryTree(list)) {
-    for (const c of children) {
-      if (!c.auto || !c.keywords?.length) continue;
-      if (matchKeyword(texts, c.keywords)) return c;
-    }
-  }
-  return null;
+/** 按关键词认分类（规则见 categoryMatch.ts）：只看开了自动归类、有关键词的二级。认很多单时先建一次再用。 */
+export function categoryPicker<T extends CategoryLike>(list: readonly T[]): (names: readonly string[]) => T | null {
+  const leaves = categoryTree(list).flatMap((t) => t.children);
+  return categoryMatcher(leaves.filter((c) => c.auto && c.keywords?.length).map((c) => ({ owner: c, keywords: c.keywords! })));
+}
+
+export function pickCategory<T extends CategoryLike>(names: readonly string[], list: readonly T[]): T | null {
+  return categoryPicker(list)(names);
 }
 
 /** 筛选是否命中：「""」全部、「__none」未分类、一级 id（含下面所有二级）、二级 id。 */
@@ -86,62 +88,64 @@ export function matchesCategoryFilter(categoryId: string | null | undefined, fil
   return list.find((c) => c.id === categoryId)?.parentId === filter;
 }
 
-export type CategoryPreset = { name: string; color: string; children: { name: string; keywords: string[] }[] };
+export { CATEGORY_PRESETS, type CategoryPreset };
 
-/** 「一键加常用分类」：设计稿里的配色（数码电子青绿、运动健康靛蓝、家居琥珀、玩具玫红、个护紫）。 */
-export const CATEGORY_PRESETS: CategoryPreset[] = [
-  {
-    name: "数码电子",
-    color: "teal",
-    children: [
-      { name: "耳机音频", keywords: ["耳机", "耳塞", "音箱", "音响", "earbuds", "headphone", "earphone", "speaker", "airpods"] },
-      { name: "手机配件", keywords: ["充电宝", "充电器", "数据线", "手机壳", "保护膜", "power bank", "charger", "cable"] },
-      { name: "智能穿戴", keywords: ["手环", "手表", "智能表", "watch", "band"] },
-      { name: "电脑周边", keywords: ["键盘", "鼠标", "硬盘", "显示器", "keyboard", "mouse", "ssd", "monitor"] },
-    ],
-  },
-  {
-    name: "运动健康",
-    color: "blue",
-    children: [
-      { name: "运动装备", keywords: ["跑鞋", "瑜伽", "球拍", "护膝", "哑铃", "yoga", "racket"] },
-      { name: "营养保健", keywords: ["维生素", "鱼油", "蛋白粉", "益生菌", "vitamin", "protein", "supplement", "omega"] },
-    ],
-  },
-  {
-    name: "家居",
-    color: "amber",
-    children: [
-      { name: "厨房用品", keywords: ["锅", "刀具", "水杯", "保温杯", "mug", "kitchen", "pan"] },
-      { name: "家居收纳", keywords: ["收纳", "置物", "整理箱", "storage", "organizer"] },
-      { name: "滤网耗材", keywords: ["滤网", "滤芯", "filter"] },
-    ],
-  },
-  {
-    name: "玩具",
-    color: "pink",
-    children: [
-      { name: "模型手办", keywords: ["手办", "模型", "积木", "figure", "gundam", "lego"] },
-      { name: "游戏", keywords: ["游戏机", "卡带", "手柄", "switch", "ps5", "game", "controller"] },
-    ],
-  },
-  {
-    name: "个护",
-    color: "violet",
-    children: [
-      { name: "美妆护肤", keywords: ["面霜", "精华", "口红", "香水", "防晒", "serum", "cream", "perfume", "lipstick"] },
-      { name: "个人护理", keywords: ["牙刷", "剃须", "洗发", "沐浴", "shampoo", "razor", "toothbrush"] },
-    ],
-  },
-  {
-    name: "服饰",
-    color: "green",
-    children: [
-      { name: "服装", keywords: ["外套", "衬衫", "卫衣", "裤", "t恤", "jacket", "shirt", "hoodie"] },
-      { name: "鞋包", keywords: ["运动鞋", "靴", "背包", "钱包", "sneaker", "boots", "backpack", "wallet"] },
-    ],
-  },
-];
+/** 新建的分类先用这个前缀的临时 id，写库时换成真的。 */
+export const PLAN_NEW = "new:";
+export type PlannedCategory = CategoryLike & { keywords: string[]; auto: boolean; isNew: boolean; /** 补给已有分类的关键词 */ newKeywords: string[] };
+export type PresetPlan = {
+  /** 加完以后的整棵树 */
+  list: PlannedCategory[];
+  added: number;
+  /** 一级满了没加上的个数 */
+  skipped: number;
+  /** 同名分类里还缺的预设关键词个数（withKeywords 时会补上） */
+  keywords: number;
+};
+
+/**
+ * 加常用分类会变成什么样（只算，不写库）：预览和真正写入都用它，所以看到的和加上的一样。
+ * 同名的已经有就不动它的颜色和自动开关；withKeywords 才给它补预设里新增的关键词，原来的词都留着。
+ */
+export function planPresets(current: readonly CategoryLike[], withKeywords = false): PresetPlan {
+  const list: PlannedCategory[] = current.map((c) => ({ ...c, keywords: [...(c.keywords ?? [])], auto: Boolean(c.auto), isNew: false, newKeywords: [] }));
+  const plan: PresetPlan = { list, added: 0, skipped: 0, keywords: 0 };
+  const under = (parentId: string | null) => list.filter((c) => (c.parentId ?? null) === parentId);
+  const sortAfter = (xs: readonly CategoryLike[]) => Math.max(0, ...xs.map((x) => x.sortOrder)) + 1;
+  const add = (c: Omit<PlannedCategory, "id" | "isNew" | "newKeywords">): PlannedCategory => {
+    plan.added += 1;
+    const row = { ...c, id: `${PLAN_NEW}${plan.added}`, isNew: true, newKeywords: [] };
+    list.push(row);
+    return row;
+  };
+  for (const p of CATEGORY_PRESETS) {
+    const tops = under(null);
+    let top = tops.find((t) => categoryNameKey(t.name) === categoryNameKey(p.name));
+    if (!top) {
+      if (tops.length >= CATEGORY_TOP_MAX) {
+        plan.skipped += 1;
+        continue;
+      }
+      top = add({ parentId: null, name: p.name, color: p.color, sortOrder: sortAfter(tops), keywords: [], auto: false });
+    }
+    for (const c of p.children) {
+      const kids = under(top.id);
+      const same = kids.find((k) => categoryNameKey(k.name) === categoryNameKey(c.name));
+      if (same) {
+        const have = new Set(same.keywords.map((k) => k.toLowerCase()));
+        const fresh = c.keywords.filter((k) => !have.has(k.toLowerCase())).slice(0, Math.max(0, CATEGORY_KEYWORD_MAX - have.size));
+        plan.keywords += fresh.length;
+        if (withKeywords && fresh.length) {
+          same.newKeywords = fresh;
+          same.keywords = [...same.keywords, ...fresh];
+        }
+      } else if (kids.length < CATEGORY_CHILD_MAX) {
+        add({ parentId: top.id, name: c.name, color: "slate", sortOrder: sortAfter(kids), keywords: [...c.keywords], auto: true });
+      }
+    }
+  }
+  return plan;
+}
 
 /** v2.49.0 看板按一级分类分组的一段。id = 一级分类 id；未分类用 CATEGORY_FILTER_NONE。 */
 export type CategoryGroup<S> = { id: string; name: string; color: string; items: S[] };

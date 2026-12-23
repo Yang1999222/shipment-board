@@ -44,8 +44,16 @@ describe("货物分类", () => {
   it("presets add a tree and classify existing orders by keyword", async () => {
     const buds = await makeOrder("Acme 无线耳机 Pro");
     const odd = await makeOrder("Demo 神秘物品");
+    // 先看：不写库，个数和真加的一样
+    const pre = await call(db, "GET", "/api/categories/presets");
+    expect(pre.status).toBe(200);
+    expect(pre.json).toMatchObject({ classified: 1, left: 1, keywords: 0, skipped: 0 });
+    expect(pre.json.tops.find((t: any) => t.name === "数码电子")).toMatchObject({ isNew: true, orders: 1 });
+    expect((await list()).categories).toEqual([]);
+    expect(await catOf(buds.id)).toBeNull();
     const r = await call(db, "POST", "/api/categories/presets");
     expect(r.status).toBe(200);
+    expect(r.json.added).toBe(pre.json.added);
     expect(r.json.added).toBeGreaterThan(10);
     expect(r.json.classified).toBe(1);
     const audio = await byName("耳机音频");
@@ -76,6 +84,25 @@ describe("货物分类", () => {
     expect((await call(db, "PUT", `/api/orders/${o.id}/category`, { categoryId: top.id })).status).toBe(400);
   });
 
+  it("fills in missing preset keywords only when asked, and never touches a manual choice", async () => {
+    const audio = await byName("耳机音频");
+    await call(db, "PUT", `/api/categories/${audio.id}`, { keywords: ["我的词"], auto: true });
+    const o = await makeOrder("Demo Kopfhörer Schwarz");
+    const fixed = await makeOrder("Demo Lautsprecher");
+    const watch = await byName("智能穿戴");
+    await call(db, "PUT", `/api/orders/${fixed.id}/category`, { categoryId: watch.id });
+    expect(await catOf(o.id)).toBeNull();
+    expect((await call(db, "POST", "/api/categories/presets", {})).json).toMatchObject({ added: 0, keywords: 0, classified: 0 });
+    expect((await byName("耳机音频")).keywords).toEqual(["我的词"]);
+    const pre = (await call(db, "GET", "/api/categories/presets?keywords=1")).json;
+    expect(pre).toMatchObject({ added: 0, classified: 1 });
+    expect(pre.tops.map((t: any) => t.name)).toEqual(["数码电子"]);
+    expect((await call(db, "POST", "/api/categories/presets", { keywords: true })).json).toMatchObject({ keywords: pre.keywords, classified: 1 });
+    expect((await byName("耳机音频")).keywords[0]).toBe("我的词");
+    expect(await catOf(o.id)).toBe(audio.id);
+    expect(await catOf(fixed.id)).toBe(watch.id);
+  });
+
   it("validates names, layers and the 8 top-level limit", async () => {
     expect((await call(db, "POST", "/api/categories", { name: "未分类" })).status).toBe(400);
     expect((await call(db, "POST", "/api/categories", { name: "数码电子" })).status).toBe(409);
@@ -94,19 +121,19 @@ describe("货物分类", () => {
   });
 
   it("keywords on a new sub-category classify matching orders right away", async () => {
-    const o = await makeOrder("Demo 咖啡豆 1kg");
+    const o = await makeOrder("Demo 手冲挂耳 1kg");
     expect(await catOf(o.id)).toBeNull();
-    const top = await byName("Demo 一级 6");
-    const r = await call(db, "POST", "/api/categories", { name: "咖啡", parentId: top.id, keywords: "咖啡豆, coffee" });
+    const top = await byName("Demo 一级 7");
+    const r = await call(db, "POST", "/api/categories", { name: "咖啡", parentId: top.id, keywords: "挂耳, coffee" });
     expect(r.status).toBe(201);
     expect(r.json.classified).toBe(1);
-    expect(r.json.category.keywords).toEqual(["咖啡豆", "coffee"]);
+    expect(r.json.category.keywords).toEqual(["挂耳", "coffee"]);
     expect(await catOf(o.id)).toBe(r.json.category.id);
   });
 
   it("delete needs a destination when orders are inside, and a top level must be empty", async () => {
     const coffee = await byName("咖啡");
-    const top = await byName("Demo 一级 6");
+    const top = await byName("Demo 一级 7");
     expect((await call(db, "DELETE", `/api/categories/${top.id}`)).json.code).toBe("has_children");
     const d1 = await call(db, "DELETE", `/api/categories/${coffee.id}`);
     expect(d1.status).toBe(409);
