@@ -444,6 +444,7 @@ export default function App() {
               notify={actions.notify}
               onOpenView={nav.selectBoardView}
               onOpenShipment={openOrder}
+              onOpenUncategorized={openUncategorized}
               onOrdersChanged={refreshOrders}
               onTasksChanged={data.refreshTasks}
             />

@@ -28711,3 +28711,48 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .review-stitch > .section-label h2 {
   white-space: nowrap;
 }
+
+/* v3.7 数据整理 */
+.tidy > p {
+  margin: 0;
+}
+.tidy-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: tidy;
+}
+.tidy-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  counter-increment: tidy;
+}
+.tidy-list li::before {
+  content: counter(tidy);
+  flex: none;
+  width: 1.6em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tidy-text {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 2px;
+  min-width: 0;
+}
+.tidy-text small {
+  color: var(--muted);
+}
+.tidy-act {
+  display: flex;
+  gap: 6px;
+}
+.tidy-away {
+  margin: 0;
+}
