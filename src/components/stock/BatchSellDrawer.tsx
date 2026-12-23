@@ -144,7 +144,7 @@ export function BatchSellDrawer({ unitIds, full, onClose, onDone }: {
             <label className="field sell-day"><span>哪天卖的（整批一样，不同日子的分几次保存）</span><input ref={dayRef} type="date" value={day} max={todayBeijing()} disabled={busy} aria-invalid={(Boolean(error) && !day) || undefined} onChange={(e) => { setError(""); setSellShared(mode, { day: e.target.value }); }} /></label>
           </>
         ) : null}
-        <ul ref={listRef} className="trade-picked" aria-label="要记卖出的货" onKeyDown={onEnter}>
+        <ul ref={listRef} className="trade-picked" aria-label="要记卖出的货" onKeyDown={onEnter} onInput={() => error && setError("")}>
           {lines.map(({ g, line }) => (
             <SellRow key={g.key} group={g} line={line} draft={drafts.rows[g.key] ?? EMPTY} all={Boolean(unitIds)} shipped={shipped} checked={checked} failed={failed === g.key} busy={busy} showCost={showCost} />
           ))}
