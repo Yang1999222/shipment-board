@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   MAIL_GROUP_LABEL,
   MAIL_PROVIDERS,
@@ -39,6 +39,11 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
   /** 正在改哪一个；"new" = 正在加 */
   const [editing, setEditing] = useState<string | null>(null);
   const [busyId, setBusyId] = useState("");
+  const msgRef = useRef<HTMLParagraphElement>(null);
+  // 保存后表单收起，页面会变短：把结果带回眼前
+  useEffect(() => {
+    if (result) msgRef.current?.scrollIntoView({ block: "nearest" });
+  }, [result]);
   if (q.isError) return <p className="field-hint">读不出邮箱设置：{(q.error as Error).message}</p>;
   if (!q.data) return <p className="field-hint">正在读邮箱设置…</p>;
   const view = q.data;
@@ -97,7 +102,7 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
       ) : null}
 
       {result ? (
-        <p className="mail-set-msg" data-tone={result.tone} role="status">
+        <p ref={msgRef} className="mail-set-msg" data-tone={result.tone} role="status">
           {result.text}
         </p>
       ) : null}
@@ -115,7 +120,7 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
                     <b>{m.label}</b>
                     <small>
                       {mailProvider(m.provider)?.name ?? "其他邮箱"}
-                      {live?.lastAt ? ` · 上次读 ${mailShortTime(live.lastAt)}` : ""}
+                      {live?.lastAt ? ` · ${live.error ? "上次试" : "上次读"} ${mailShortTime(live.lastAt)}` : ""}
                     </small>
                   </span>
                   <span className="mail-set-badge" data-tone={badge.tone || undefined}>
@@ -140,7 +145,7 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
                     {live.paused ? " 自动拉取已暂停，换好授权码保存后恢复。" : ""}
                   </p>
                 ) : null}
-                {open ? <MailSettingsForm key={m.savedAt} saved={m} onSaved={done} onChanged={changed} /> : null}
+                {open ? <MailSettingsForm key={m.savedAt} saved={m} failing={Boolean(live?.error)} onSaved={done} onChanged={changed} /> : null}
               </li>
             );
           })}
@@ -179,12 +184,15 @@ function initialForm(m: SavedMailbox | null): MailForm {
 
 function MailSettingsForm({
   saved,
+  failing = false,
   onSaved,
   onChanged,
   onCancel,
 }: {
   /** null = 新加一个 */
   saved: SavedMailbox | null;
+  /** 最近一次没读成：不再写「上次登录成功」 */
+  failing?: boolean;
   onSaved: (next: MailSettingsView) => Promise<void>;
   onChanged: (next: MailSettingsView) => Promise<void>;
   onCancel?: () => void;
@@ -260,7 +268,8 @@ function MailSettingsForm({
   }
 
   return (
-    <div className="mail-set-form">
+    <div className="mail-set-form" data-framed={saved || onCancel ? "true" : undefined}>
+      {!saved && onCancel ? <b>添加一个邮箱</b> : null}
       {saved?.unreadable ? (
         <p className="mail-set-msg" data-tone="error">保存的授权码在这台电脑上解不开（可能换了电脑或数据文件夹），请重新填写。</p>
       ) : null}
@@ -355,7 +364,7 @@ function MailSettingsForm({
                 howto.current?.showModal();
               }}
             >
-              {custom ? "怎么填" : `${preset.name}怎么拿授权码`}
+              {custom ? "怎么填" : `${preset.name} 怎么拿授权码`}
             </button>
           </p>
         </>
@@ -366,7 +375,7 @@ function MailSettingsForm({
           {result.text}
         </p>
       ) : null}
-      {saved?.verifiedAt && !result && !preset.unsupported ? <p className="field-hint">上次验证 {formatRelativeZh(saved.verifiedAt)} · 登录成功</p> : null}
+      {saved?.verifiedAt && !failing && !result && !preset.unsupported ? <p className="field-hint">上次验证 {formatRelativeZh(saved.verifiedAt)} · 登录成功</p> : null}
 
       <div className="mail-set-actions">
         {saved?.hasAuthCode ? (
@@ -455,7 +464,11 @@ function HowToDialog({ dialogRef, id, setId }: { dialogRef: React.RefObject<HTML
                 </code>
               </p>
             ) : null}
-            <p className="mail-howto-warn">授权码一般只显示一次，复制后直接粘贴到看板；如果泄露了，到邮箱设置里停用后重新生成。</p>
+            <p className="mail-howto-warn">
+              {p.codeName.includes("登录密码")
+                ? "这里填的是登录密码，会加密保存在这台电脑的看板里；改了密码要回来更新。"
+                : "授权码一般只显示一次，复制后直接粘贴到看板；如果泄露了，到邮箱设置里停用后重新生成。"}
+            </p>
           </>
         )}
         <footer>

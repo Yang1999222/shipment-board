@@ -15812,7 +15812,7 @@ img.wh-pkg-thumb {
 .mail-pill[data-tone="warn"] {
   border-color: var(--warning);
   background: var(--warning-bg);
-  color: var(--warning-ink, #5f4100);
+  color: var(--warning);
 }
 
 .mail-pill[data-tone="warn"] .mail-pill-dot {
@@ -15877,7 +15877,7 @@ img.wh-pkg-thumb {
   border: 1px solid var(--warning);
   border-radius: 6px;
   background: var(--warning-bg);
-  color: var(--warning-ink, #5f4100);
+  color: var(--warning);
   font-size: 0.8rem;
   line-height: 1.45;
 }
@@ -16546,7 +16546,7 @@ html[data-theme="ink"] .mrp-day[data-edge] > span {
 .est-conf[data-level="fair"] {
   border-color: var(--warning);
   background: var(--warning-bg);
-  color: var(--warning-ink, #5f4100);
+  color: var(--warning);
 }
 
 .est-conf[data-level="rough"] {
@@ -18532,7 +18532,7 @@ html[data-theme="ink"] .tm-page {
   gap: 8px;
 }
 
-.mail-set-list .mail-set-form {
+.mail-set-form[data-framed] {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -18573,6 +18573,7 @@ html[data-theme="ink"] .tm-page {
 .mail-set-unsupported ol {
   display: grid;
   gap: 4px;
+  list-style: decimal;
   margin: 0;
   padding-left: 20px;
 }
@@ -18678,6 +18679,7 @@ html[data-theme="ink"] .tm-page {
 }
 
 .mail-set-msg {
+  scroll-margin: 72px 0 24px;
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
@@ -18770,6 +18772,17 @@ html[data-theme="ink"] .tm-page {
   gap: 8px 12px;
 }
 
+.mail-howto-links a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.mail-howto footer > .btn-primary {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .mail-howto-links a:not([class]) {
   color: var(--accent);
   font-size: 0.82rem;
@@ -18778,6 +18791,7 @@ html[data-theme="ink"] .tm-page {
 .mail-howto ol {
   display: grid;
   gap: 6px;
+  list-style: decimal;
   margin: 0;
   padding-left: 20px;
   font-size: 0.88rem;
@@ -26249,6 +26263,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .mrp-direct .mrp-actions {
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
 }
