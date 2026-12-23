@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { NameChange, NameConflict, UnknownPlatform } from "../../../shared/contracts/tidyNames.ts";
 import { AMAZON_SITE_LIST } from "../../../shared/domain/amazonSite.ts";
 import { isPlaceholderPlatform } from "../../../shared/domain/names.ts";
+import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { applyTidyNames, fetchTidyNames, TIDY_NAMES_KEY } from "../../lib/tidyNamesApi.ts";
 import { Drawer } from "../stock/parts.tsx";
 
@@ -109,7 +110,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
 function ChangeRow({ change: c }: { change: NameChange }) {
   return (
     <li className="tidy-row">
-      <span><strong>把「{c.from}」{c.to ? `改成「${c.to}」` : "清空"}</strong></span>
+      <span><strong>把「<bdi>{c.from}</bdi>」{c.to ? <>改成「<bdi>{c.to}</bdi>」</> : "清空"}</strong>{c.to && c.from.replace(/\p{Cf}/gu, "") === c.to ? <small>原来夹着看不见的字符</small> : null}</span>
       <small>{c.count} {c.kind === "carrier" ? "个包裹" : "单"}</small>
     </li>
   );
@@ -120,7 +121,7 @@ function UnknownRow({ order: u, pick, wrong, busy, onPick }: { order: UnknownPla
     <li className="tidy-row">
       <span>
         <strong>{u.name}</strong>
-        <small>{u.orderNo ?? "没有订单号"} · 现在写的是「{u.platform}」</small>
+        <small><bdi>{cleanOrderNo(u.orderNo) || "没有订单号"}</bdi> · 现在写的是「{u.platform}」</small>
       </span>
       <span className="tidy-pick">
         <select aria-label={`${u.name} 的平台`} value={pick.choice} disabled={busy} onChange={(e) => onPick({ ...pick, choice: e.target.value })}>
@@ -141,7 +142,7 @@ function ConflictRow({ order: c }: { order: NameConflict }) {
     <li className="tidy-row">
       <span>
         <strong>{c.name}</strong>
-        <small>{c.orderNo} · 「{c.platform}」和「{c.to}」各有一单</small>
+        <small><bdi>{cleanOrderNo(c.orderNo)}</bdi> · 「{c.platform}」和「{c.to}」各有一单</small>
       </span>
     </li>
   );
