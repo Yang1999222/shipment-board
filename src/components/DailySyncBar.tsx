@@ -48,7 +48,8 @@ export function DailySyncBar({
     queryFn: fetchSyncStatus,
     enabled: apiOnline,
     staleTime: 0,
-    refetchInterval: 120_000,
+    // v3.4.1 等着补查时勤看一点，不然补完了还写着「几点自动再查」
+    refetchInterval: (q) => (q.state.data?.daily?.schedule?.retry ? 30_000 : 120_000),
     refetchOnWindowFocus: true,
   });
   const status: SyncStatus | null = apiOnline ? (data ?? null) : null;
