@@ -75,8 +75,22 @@ export const applyCategory = async (orderIds: string[], categoryId: string | nul
   readJson<{ changed: number }>(await boardFetch("/api/categories/apply", json("POST", { orderIds, categoryId })), "归类");
 export const setOrderCategory = async (orderId: string, categoryId: string | null) =>
   readJson<{ changed: number }>(await boardFetch(`/api/orders/${encodeURIComponent(orderId)}/category`, json("PUT", { categoryId })), "保存分类");
-export const addCategoryPresets = async () =>
-  readJson<{ added: number; skipped: number; classified: number }>(await boardFetch("/api/categories/presets", { method: "POST" }), "添加常用分类");
+export type PresetPreview = {
+  tops: { name: string; color: string; isNew: boolean; orders: number; children: { name: string; isNew: boolean; newKeywords: number; orders: number }[] }[];
+  added: number;
+  skipped: number;
+  keywords: number;
+  classified: number;
+  left: number;
+};
+/** 加常用分类会加什么、大概归上多少单（只看，不改）。withKeywords = 同名分类也补上缺的关键词 */
+export const fetchPresetPreview = async (withKeywords = false) =>
+  readJson<PresetPreview>(await boardFetch(`/api/categories/presets${withKeywords ? "?keywords=1" : ""}`, { cache: "no-store" }), "查看常用分类");
+export const addCategoryPresets = async (withKeywords = false) =>
+  readJson<{ added: number; skipped: number; keywords: number; classified: number }>(
+    await boardFetch("/api/categories/presets", json("POST", withKeywords ? { keywords: true } : {})),
+    "添加常用分类",
+  );
 export const autoApplyCategories = async () =>
   readJson<{ classified: number }>(await boardFetch("/api/categories/auto-apply", { method: "POST" }), "按关键词归类");
 

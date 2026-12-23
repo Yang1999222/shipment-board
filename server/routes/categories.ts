@@ -9,7 +9,8 @@
  * POST   /api/categories/reorder         { parentId, ids } → { ok }
  * POST   /api/categories/apply           { orderIds, categoryId | null } → { ok, changed }（手动归类，可批量）
  * POST   /api/categories/auto-apply      → { ok, classified }（按关键词归类还没归过的单）
- * POST   /api/categories/presets         → { ok, added, skipped, classified }
+ * GET    /api/categories/presets?keywords=1  → { ok, tops, added, skipped, keywords, classified, left }（只看会加什么，不写）
+ * POST   /api/categories/presets         { keywords?: true } → { ok, added, skipped, keywords, classified }（keywords = 同名分类也补上缺的关键词）
  * PUT    /api/orders/:id/category        { categoryId | null } → { ok, changed }
  */
 import type { Route } from "../http/router.ts";
@@ -22,6 +23,7 @@ import {
   deleteCategory,
   listCategories,
   mergeCategory,
+  previewCategoryPresets,
   reorderCategories,
   updateCategory,
   type CategoryFail,
@@ -50,10 +52,15 @@ export const categoryRoutes: Route[] = [
   {
     method: "POST",
     pattern: "/api/categories/presets",
-    handle: async ({ res, db }) => {
-      const r = await addCategoryPresets(db);
-      if (!r.ok) return sendFail(res, r);
-      send(res, 200, r);
+    handle: async ({ req, res, db }) => {
+      send(res, 200, await addCategoryPresets(db, (await body(req)).keywords === true));
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/api/categories/presets",
+    handle: async ({ res, db, url }) => {
+      send(res, 200, await previewCategoryPresets(db, url.searchParams.get("keywords") === "1"));
     },
   },
   {

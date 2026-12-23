@@ -10,12 +10,15 @@ import { currentActor } from "../identity.ts";
 import {
   CATEGORY_APPLY_MAX,
   CATEGORY_CHILD_MAX,
-  CATEGORY_PRESETS,
+  CATEGORY_KEYWORD_MAX,
   CATEGORY_TOP_MAX,
   categoryNameKey,
   categoryNameProblem,
   normalizeCategoryName,
-  pickCategory,
+  categoryPicker,
+  categoryTree,
+  planPresets,
+  type CategoryLike,
 } from "../../src/domain/categories.ts";
 import { parseUnsoldDays, UNSOLD_DAYS_MAX } from "../../shared/domain/brand.ts";
 import { parseKeywords } from "../../src/domain/shippingTags.ts";
@@ -135,7 +138,7 @@ export async function createCategory(db: AppDb, body: Record<string, unknown>): 
   if (parentId && sibs.length >= CATEGORY_CHILD_MAX) return fail(400, "too_many", `每个一级分类下面最多 ${CATEGORY_CHILD_MAX} 个二级`);
   if (await nameTaken(db, parentId, name)) return fail(409, "duplicate", `这一层已经有「${name}」了`, { field: "name" });
   const color = parentId ? "slate" : isTagColor(body.color) ? body.color : nextTagColor(sibs.map((s) => s.color));
-  const keywords = parentId ? parseKeywords(body.keywords) : [];
+  const keywords = parentId ? parseKeywords(body.keywords, CATEGORY_KEYWORD_MAX) : [];
   const autoClassify = Boolean(parentId) && body.auto !== false && keywords.length > 0;
   const sortOrder = (sibs.at(-1)?.sortOrder ?? 0) + 1;
   const [row] = await db
@@ -171,7 +174,7 @@ export async function updateCategory(
   }
   if (body.keywords !== undefined || body.auto !== undefined) {
     if (!cur.parentId) return fail(400, "invalid_field", "关键词设在二级分类上", { field: "keywords" });
-    const keywords = body.keywords !== undefined ? parseKeywords(body.keywords) : cur.keywords ?? [];
+    const keywords = body.keywords !== undefined ? parseKeywords(body.keywords, CATEGORY_KEYWORD_MAX) : cur.keywords ?? [];
     patch.keywords = keywords;
     patch.autoClassify = (body.auto !== undefined ? body.auto === true : cur.autoClassify) && keywords.length > 0;
   }
@@ -246,7 +249,7 @@ export async function mergeCategory(db: AppDb, id: string, into: unknown): Promi
   const mergeLeaf = async (tx: AppDb, from: Row, to: Row) => {
     const r = await tx.update(orderCategories).set({ categoryId: to.id, updatedAt: new Date() }).where(eq(orderCategories.categoryId, from.id)).returning({ id: orderCategories.orderId });
     moved += r.length;
-    const keywords = parseKeywords([...(to.keywords ?? []), ...(from.keywords ?? [])]);
+    const keywords = parseKeywords([...(to.keywords ?? []), ...(from.keywords ?? [])], CATEGORY_KEYWORD_MAX);
     await tx.update(categories).set({ keywords, autoClassify: to.autoClassify || from.autoClassify, updatedAt: new Date() }).where(eq(categories.id, to.id));
     await tx.delete(categories).where(eq(categories.id, from.id));
   };
@@ -300,12 +303,10 @@ export async function applyCategory(db: AppDb, orderIds: unknown, categoryId: un
   return { ok: true, changed: found.length };
 }
 
-/**
- * 按关键词自动归类：只看还没归过类的单（没有 order_categories 行的）；手动设过的（含手动设成未分类）不动。
- */
-export async function autoClassifyOrders(db: AppDb, orderIds: string[] | "all"): Promise<{ classified: number }> {
-  if (orderIds !== "all" && !orderIds.length) return { classified: 0 };
-  const list = (await db.select().from(categories)).map((r) => ({
+type AnyDb = Pick<AppDb, "select" | "insert" | "update">;
+
+async function categoryRules(db: AnyDb): Promise<(CategoryLike & { auto: boolean; keywords: string[] })[]> {
+  return (await db.select().from(categories)).map((r) => ({
     id: r.id,
     parentId: r.parentId ?? null,
     name: r.name,
@@ -314,7 +315,10 @@ export async function autoClassifyOrders(db: AppDb, orderIds: string[] | "all"):
     keywords: r.keywords ?? [],
     auto: r.autoClassify,
   }));
-  if (!list.some((c) => c.parentId && c.auto && c.keywords.length)) return { classified: 0 };
+}
+
+/** 还没归过类的单 → 商品名。手动设过的（含手动设成未分类）、已经归好的都不在里面。 */
+async function namesToClassify(db: AnyDb, orderIds: string[] | "all"): Promise<Map<string, string[]>> {
   const items = await db
     .select({ orderId: orderItems.orderId, name: orderItems.name })
     .from(orderItems)
@@ -332,9 +336,18 @@ export async function autoClassifyOrders(db: AppDb, orderIds: string[] | "all"):
     if (arr) arr.push(it.name);
     else names.set(it.orderId, [it.name]);
   }
+  return names;
+}
+
+/** 按关键词自动归类：只看还没归过类的单；认不准的空着。 */
+export async function autoClassifyOrders(db: AppDb, orderIds: string[] | "all"): Promise<{ classified: number }> {
+  if (orderIds !== "all" && !orderIds.length) return { classified: 0 };
+  const list = await categoryRules(db);
+  if (!list.some((c) => c.parentId && c.auto && c.keywords.length)) return { classified: 0 };
+  const pick = categoryPicker(list);
   const add: { orderId: string; categoryId: string; source: string }[] = [];
-  for (const [orderId, texts] of names) {
-    const hit = pickCategory(texts, list);
+  for (const [orderId, texts] of await namesToClassify(db, orderIds)) {
+    const hit = pick(texts);
     if (hit) add.push({ orderId, categoryId: hit.id, source: "auto" });
   }
   for (let i = 0; i < add.length; i += 500) await db.insert(orderCategories).values(add.slice(i, i + 500)).onConflictDoNothing();
@@ -342,42 +355,77 @@ export async function autoClassifyOrders(db: AppDb, orderIds: string[] | "all"):
   return { classified: add.length };
 }
 
-/** 一键加常用分类：同名的一级 / 二级已经有就跳过（不改颜色和关键词）；一级满 8 个就停。加完自动归类一遍。 */
-export async function addCategoryPresets(db: AppDb): Promise<{ ok: true; added: number; skipped: number; classified: number } | CategoryFail> {
-  let added = 0;
-  let skipped = 0;
-  for (const p of CATEGORY_PRESETS) {
-    const tops = await siblings(db, null);
-    let top = tops.find((t) => t.nameKey === categoryNameKey(p.name));
-    if (!top) {
-      if (tops.length >= CATEGORY_TOP_MAX) {
-        skipped += 1;
-        continue;
-      }
-      [top] = await db
-        .insert(categories)
-        .values({ name: p.name, nameKey: categoryNameKey(p.name), color: p.color, sortOrder: (tops.at(-1)?.sortOrder ?? 0) + 1 })
-        .returning();
-      added += 1;
-    }
-    const kids = await siblings(db, top!.id);
-    let sort = kids.at(-1)?.sortOrder ?? 0;
-    for (const c of p.children) {
-      if (kids.some((k) => k.nameKey === categoryNameKey(c.name))) continue;
-      if (kids.length + 1 > CATEGORY_CHILD_MAX) break;
-      sort += 1;
-      await db.insert(categories).values({
-        parentId: top!.id,
-        name: c.name,
-        nameKey: categoryNameKey(c.name),
-        sortOrder: sort,
-        keywords: c.keywords,
-        autoClassify: true,
-      });
-      added += 1;
-    }
+export type PresetPreview = {
+  ok: true;
+  /** 有变化或会归进单的一级；orders = 大概会归进来的单数 */
+  tops: { name: string; color: string; isNew: boolean; orders: number; children: { name: string; isNew: boolean; newKeywords: number; orders: number }[] }[];
+  added: number;
+  skipped: number;
+  /** 同名分类里还缺的预设关键词 */
+  keywords: number;
+  classified: number;
+  /** 加完还会剩几单未分类 */
+  left: number;
+};
+
+/** 加常用分类之前先看：会加哪几类、大概归上多少单。只读，不改数据。 */
+export async function previewCategoryPresets(db: AppDb, withKeywords = false): Promise<PresetPreview> {
+  const plan = planPresets(await categoryRules(db), withKeywords);
+  const pick = categoryPicker(plan.list);
+  const hits = new Map<string, number>();
+  let classified = 0;
+  for (const texts of (await namesToClassify(db, "all")).values()) {
+    const hit = pick(texts);
+    if (!hit) continue;
+    hits.set(hit.id, (hits.get(hit.id) ?? 0) + 1);
+    classified += 1;
   }
-  if (added) await audit(db, "category.presets", null, `加常用分类 ${added} 个`);
-  const classified = (await autoClassifyOrders(db, "all")).classified;
-  return { ok: true, added, skipped, classified };
+  const tops = categoryTree(plan.list).flatMap(({ node, children }) => {
+    const shown = children
+      .map((c) => ({ name: c.name, isNew: c.isNew, newKeywords: c.newKeywords.length, orders: hits.get(c.id) ?? 0 }))
+      .filter((c) => c.isNew || c.newKeywords || c.orders);
+    return node.isNew || shown.length ? [{ name: node.name, color: node.color, isNew: node.isNew, orders: shown.reduce((n, c) => n + c.orders, 0), children: shown }] : [];
+  });
+  const { uncategorized } = await listCategories(db);
+  return { ok: true, tops, added: plan.added, skipped: plan.skipped, keywords: plan.keywords, classified, left: Math.max(0, uncategorized - classified) };
+}
+
+/**
+ * 加常用分类：同名的一级 / 二级已经有就跳过（不改颜色和自动开关）；一级满 8 个就停。
+ * withKeywords 时给同名的二级补上预设里新增的关键词，原来的词都留着。加完自动归类一遍。
+ */
+export async function addCategoryPresets(
+  db: AppDb,
+  withKeywords = false,
+): Promise<{ ok: true; added: number; skipped: number; keywords: number; classified: number }> {
+  const { added, skipped, keywords } = await db.transaction(async (tx) => {
+    const plan = planPresets(await categoryRules(tx), withKeywords);
+    const real = new Map<string, string>();
+    // 同一个事务里 now() 都一样：各给一个先后时间，列表顺序才稳定
+    const t0 = Date.now();
+    for (const c of plan.list) {
+      if (c.isNew) {
+        const [row] = await tx
+          .insert(categories)
+          .values({
+            parentId: c.parentId ? real.get(c.parentId) ?? c.parentId : null,
+            name: c.name,
+            nameKey: categoryNameKey(c.name),
+            color: c.color,
+            sortOrder: c.sortOrder,
+            keywords: c.keywords,
+            autoClassify: c.auto,
+            createdAt: new Date(t0 + real.size),
+          })
+          .returning({ id: categories.id });
+        real.set(c.id, row!.id);
+      } else if (c.newKeywords.length) {
+        await tx.update(categories).set({ keywords: c.keywords, updatedAt: new Date() }).where(eq(categories.id, c.id));
+      }
+    }
+    return { added: plan.added, skipped: plan.skipped, keywords: withKeywords ? plan.keywords : 0 };
+  });
+  if (added || keywords) await audit(db, "category.presets", null, `加常用分类 ${added} 个${keywords ? `，补关键词 ${keywords} 个` : ""}`);
+  const { classified } = await autoClassifyOrders(db, "all");
+  return { ok: true, added, skipped, keywords, classified };
 }
