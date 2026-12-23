@@ -113,6 +113,8 @@ export function settingsPayload() {
       userMasked: mail.userMasked,
       // v2.38.0 false = 手动：定时同步不读邮箱
       auto: settings.mailAuto,
+      // v3.4.0 同时读几个邮箱；只有一个时不带
+      active: mail.active > 1 ? mail.active : undefined,
     },
     // 同步时间 (v2.4.0): when the server runs the system sync.
     sync: syncPayload(),

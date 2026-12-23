@@ -3,7 +3,7 @@ import { desc, eq, ilike, or } from "drizzle-orm";
 import { buildMailSample, type MailSample } from "../../shared/domain/mailSample.ts";
 import type { AppDb } from "../db/client.ts";
 import { boardMembers, forwardingWarehouses, sourceRecords } from "../db/schema.ts";
-import { effectiveMailConfig } from "./appSettings.ts";
+import { mailAccounts } from "./appSettings.ts";
 
 const LIST_MAX = 50;
 const TEXT_MAX = 20_000;
@@ -35,7 +35,8 @@ export async function mailSample(db: AppDb, id: string, extra: string[]): Promis
       .from(forwardingWarehouses),
     db.select({ name: boardMembers.name }).from(boardMembers),
   ]);
-  const user = effectiveMailConfig().user?.trim() || "";
+  // 停用的邮箱也算：邮件可能是停用之前读进来的
+  const users = mailAccounts().map((a) => a.user?.trim() || "");
   const text = row.rawText || "";
   const sample = buildMailSample(
     { subject: row.subject, sender: row.sender, linkHosts: row.linkHosts, text: text.slice(0, TEXT_MAX) },
@@ -46,7 +47,7 @@ export async function mailSample(db: AppDb, id: string, extra: string[]): Promis
       extra: [
         ...extra.slice(0, EXTRA_MAX).map((x) => x.slice(0, 100)),
         // 自己的邮箱和 @ 前面那段（太短的会误伤普通词）
-        ...[user, user.split("@")[0] || ""].filter((x) => x.length >= 5),
+        ...users.flatMap((u) => [u, u.split("@")[0] || ""]).filter((x) => x.length >= 5),
       ],
     },
   );

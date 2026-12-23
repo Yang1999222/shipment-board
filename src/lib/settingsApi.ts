@@ -13,6 +13,8 @@ export type BoardSettings = {
     userMasked: string | null;
     /** v2.38.0 false = 手动：定时同步不读邮箱。Optional: older servers do not send it. */
     auto?: boolean;
+    /** v3.4.0 同时读几个邮箱；只有一个时没有这一项 */
+    active?: number;
   };
   track: { pollMinutes: number; source: "settings" | "env" | null; choices: number[] };
   /** 同步时间 (v2.4.0). Optional: an older server does not send it. */
@@ -180,4 +182,10 @@ export function pollLabel(minutes: number) {
   if (!minutes) return "关闭";
   if (minutes < 60) return `每 ${minutes} 分钟`;
   return `每 ${minutes / 60} 小时`;
+}
+
+/** 「ab***yz@qq.com」；接了好几个时「ab***yz@qq.com 等 3 个邮箱」。 */
+export function mailboxesText(mail: BoardSettings["mail"], fallback: string): string {
+  const who = mail.userMasked || fallback;
+  return mail.active && mail.active > 1 ? `${who} 等 ${mail.active} 个邮箱` : who;
 }

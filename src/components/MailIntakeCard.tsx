@@ -1,5 +1,5 @@
 import { MailRangePicker } from "./MailRangePicker.tsx";
-import { mailPullButtonLabel, mailLastLine, mailPill, mailProgress, mailShortTime } from "../lib/mailApi.ts";
+import { mailPullButtonLabel, mailLastLine, mailPill, mailProgress, mailShortTime, mailTroubles } from "../lib/mailApi.ts";
 import { useMailPull } from "../lib/useMailPull.ts";
 
 const COPY = "自动抓取转运商通知邮件，提取国际段或国内段回传单号与清关变更。";
@@ -30,6 +30,8 @@ export function MailIntakeCard({
   const configured = Boolean(view?.mail.configured);
   const progress = mailProgress(running);
   const lastRun = view?.lastRun;
+  const troubles = mailTroubles(view);
+  const who = view?.mail.userMasked ? `${view.mail.userMasked}${view.mail.active > 1 ? ` 等 ${view.mail.active} 个邮箱` : ""}` : "";
   const sinceLast = view?.lastSuccess ? mailShortTime(view.lastSuccess.finishedAt || view.lastSuccess.startedAt) : "";
   const controlsOff = !apiOnline || !configured || busy;
 
@@ -40,7 +42,7 @@ export function MailIntakeCard({
         <span
           className="mail-pill"
           data-tone={pill.tone}
-          title={view?.mail.userMasked ? `${view.mail.userMasked}${sinceLast ? ` · 上次成功 ${sinceLast}` : ""}` : undefined}
+          title={who ? `${who}${sinceLast ? ` · 上次成功 ${sinceLast}` : ""}` : undefined}
         >
           <span className="mail-pill-dot" aria-hidden="true" />
           {pill.label}
@@ -69,7 +71,26 @@ export function MailIntakeCard({
         </div>
       ) : null}
 
-      {state === "auth_failed" ? (
+      {state !== "running" && troubles.length ? (
+        <div className="mail-bar" data-tone="warn" role="alert">
+          <strong>
+            {troubles.length} 个邮箱有问题{state === "some_failed" ? "，别的照常读" : ""}
+          </strong>
+          {troubles.map((t) => (
+            <div key={t.id}>
+              {t.text}
+              {t.error ? (
+                <details>
+                  <summary>查看错误详情</summary>
+                  <code>{t.error}</code>
+                </details>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {state === "auth_failed" && !troubles.length ? (
         <div className="mail-bar" data-tone="warn" role="alert">
           <strong>{view?.autoPaused ? "邮箱登录失败，自动拉取已暂停" : "邮箱登录失败"}</strong>
           <span>
@@ -86,7 +107,7 @@ export function MailIntakeCard({
         </div>
       ) : null}
 
-      {state === "failed" ? (
+      {state === "failed" && !troubles.length ? (
         <div className="mail-bar" data-tone="error" role="alert">
           <strong>
             {lastRun?.errorKind === "network" ? "无法连接邮件服务器" : "拉取失败"}
@@ -141,13 +162,13 @@ export function MailIntakeCard({
                 重新授权
               </button>
             </>
-          ) : state === "failed" ? (
+          ) : state === "failed" || state === "some_failed" ? (
             <>
               <button type="button" className="fwd-link" onClick={onOpenSettings}>
                 检查设置
               </button>
               <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void pull()}>
-                重试
+                {state === "some_failed" ? mailPullButtonLabel(prefs) : "重试"}
               </button>
             </>
           ) : (
