@@ -57,12 +57,12 @@ async function backfill(db: AppDb) {
   const latest = new Map<string, { day: string; mailId: string }>();
   for (let i = 0; i < todo.length; i += BATCH) {
     const rows = await db
-      .select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, rawText: sourceRecords.rawText, receivedAt: sourceRecords.receivedAt, orderId: linkedOrder })
+      .select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, rawText: sourceRecords.rawText, receivedAt: sourceRecords.receivedAt, source: sourceRecords.source, orderId: linkedOrder })
       .from(sourceRecords)
       .where(inArray(sourceRecords.id, todo.slice(i, i + BATCH).map((r) => r.id)))
       .orderBy(asc(sourceRecords.receivedAt), asc(sourceRecords.id));
     for (const r of rows) {
-      const got = extractMail({ subject: r.subject, from: r.sender, linkHosts: r.linkHosts, bodyText: r.rawText, receivedAt: r.receivedAt });
+      const got = extractMail({ subject: r.subject, from: r.sender, linkHosts: r.linkHosts, bodyText: r.rawText, receivedAt: r.receivedAt, pasted: r.source === "manual" });
       let orderId = r.orderId;
       if (got.eta && !orderId) {
         // 当时进了核实队列的信没记是哪一单：按单号对，只认对得上唯一一单的

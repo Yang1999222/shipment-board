@@ -22,6 +22,8 @@ export type MailExtractInput = {
   linkHosts?: string | null;
   /** 收信时间：没写年份的日期、「明天」「周四」按它推；不给就不推 */
   receivedAt?: Date | string | null;
+  /** 手动粘贴的信：receivedAt 是粘贴那天，不是收信那天 */
+  pasted?: boolean;
 };
 
 export type MailExtract = {
@@ -312,7 +314,7 @@ export function extractMail(input: MailExtractInput): MailExtract {
   const merchant = extractAmazon(parts) || extractBuyShip(parts);
   const heuristic = fromHeuristic(input);
 
-  const eta = readArrivalDay({ subject: parts.subject, body: parts.body, receivedAt: input.receivedAt, site: siteOfMerchant(merchant?.merchant) });
+  const eta = readArrivalDay({ subject: parts.subject, body: parts.body, receivedAt: input.receivedAt, pasted: input.pasted, site: siteOfMerchant(merchant?.merchant) });
 
   const bodyBullet = amazonBodyBulletProducts(parts.body)[0];
 

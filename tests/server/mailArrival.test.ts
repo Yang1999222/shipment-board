@@ -7,6 +7,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, events, orderPackages, orders, packages, sourceRecords } from "../../server/db/schema.ts";
 import { packageEta } from "../../server/services/eta.ts";
 import { backfillMailArrivals } from "../../server/services/mailIngest/arrivals.ts";
+import { importManualSources } from "../../server/services/mailIngest/manualImport.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { createOrder, patchOrderFields } from "../../server/services/orders/writes.ts";
@@ -76,6 +77,25 @@ describe("新邮件", () => {
     await patchOrderFields(db, (await theOrder()).id, { expectedDeliveryDate: "2026-12-30" });
     await take("将于 12月18日 送达", new Date("2026-12-12T03:00:00Z"));
     expect(await theOrder()).toMatchObject({ expectedDeliveryDate: "2026-12-30", systemEta: "2026-12-18" });
+  });
+});
+
+describe("手动粘贴的信", () => {
+  const text = (line: string) => `已发货：DEMO 保温杯\n您的包裹已发货\n\n${line}\n\n订单编号 ${NO}\n* DEMO 保温杯\n数量: 1\n运单号: DEMO000177\n`;
+  const paste = (line: string) => importManualSources(db, { items: [{ text: text(line), from: "shipment-tracking@amazon.co.jp" }] });
+
+  it("「明天」不按粘贴那天算；写了几月几日的照填，过去的也行", async () => {
+    await paste("将于 明天 送达");
+    expect((await theOrder()).expectedDeliveryDate).toBeNull();
+    const day = dayFromNow(-4);
+    await paste(`将于 ${zh(day)} 送达`);
+    expect((await theOrder()).expectedDeliveryDate).toBe(day);
+  });
+
+  it("补旧单也一样", async () => {
+    await paste("将于 明天 送达");
+    await asBefore();
+    expect(await backfillMailArrivals(db)).toEqual({ read: 1, filled: 0 });
   });
 });
 

@@ -91,6 +91,15 @@ describe("拿不准就空着", () => {
     expect(read("将于 明天 送达", "jp", null)).toBeNull();
   });
 
+  it("手动粘贴的信：不知道原来哪天收的，明天、周几不推；写了几月几日的往回认 60 天", () => {
+    const pasted = (body: string) => readArrivalDay({ body, receivedAt: "2026-12-23T03:00:00Z", site: "jp", pasted: true }) ?? null;
+    expect(pasted("将于 明天 送达")).toBeNull();
+    expect(pasted("将于 周五 送达")).toBeNull();
+    expect(pasted("将于 12月19日 送达")).toBe("2026-12-19");
+    expect(pasted("将于 1月4日 送达")).toBe("2027-01-04");
+    expect(pasted("将于 9月1日 送达")).toBeNull();
+  });
+
   it("改期的信只认新日期", () => {
     expect(read("原定 12月12日 送达，现在预计 12月15日 送达")).toBe("2026-12-15");
     expect(read("Previously expected: December 12. Now arriving December 15", "us")).toBe("2026-12-15");

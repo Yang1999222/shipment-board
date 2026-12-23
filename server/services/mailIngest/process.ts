@@ -224,6 +224,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     linkHosts: row.linkHosts,
     bodyText: row.rawText,
     receivedAt: row.receivedAt,
+    pasted: row.source === "manual",
   });
   // 读出来的到货日记在这封信上：后来的信改了日期要比先后，补读旧信也靠它认哪些读过
   const arrivalDay = extracted.eta ?? "";

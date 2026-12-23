@@ -11,6 +11,8 @@ const DAY = 86_400_000;
 /** 比收信早一天以内还算（时差），再早就不是「将要送到」；太远的也不信。 */
 const EARLIEST = -1;
 const LATEST = 180;
+/** 手动粘贴的信只知道哪天粘的，信可能更早，写的日子往回多认一段 */
+const EARLIEST_PASTED = -60;
 
 /** 「今天」「明天」是写信人那边的日子 */
 const SITE_ZONE: Record<AmazonSite, string> = { jp: "Asia/Tokyo", de: "Europe/Berlin", uk: "Europe/London", us: "America/Los_Angeles" };
@@ -77,18 +79,18 @@ function localDay(at: Date | string | null | undefined, site: AmazonSite | undef
   return Date.parse(`${t.toLocaleDateString("en-CA", { timeZone: site ? SITE_ZONE[site] : "Asia/Shanghai" })}T00:00:00Z`);
 }
 
-function resolve(v: Ymd, today: number | null): number | null {
+function resolve(v: Ymd, today: number | null, earliest: number): number | null {
   if (!v.m) return null;
   if (v.y) {
     const t = utc(v.y, v.m, v.d);
     if (t == null || today == null) return t;
-    return t >= today + EARLIEST * DAY && t <= today + LATEST * DAY ? t : null;
+    return t >= today + earliest * DAY && t <= today + LATEST * DAY ? t : null;
   }
   if (today == null) return null;
   const y = new Date(today).getUTCFullYear();
   for (const year of [y - 1, y, y + 1]) {
     const t = utc(year, v.m, v.d);
-    if (t != null && t >= today + EARLIEST * DAY && t <= today + LATEST * DAY) return t;
+    if (t != null && t >= today + earliest * DAY && t <= today + LATEST * DAY) return t;
   }
   return null;
 }
@@ -101,7 +103,7 @@ function weekdayOffset(today: number, dow: number, nextWeek: boolean): number | 
   return gap || null;
 }
 
-function findDates(text: string, today: number | null): Found[] {
+function findDates(text: string, today: number | null, pasted = false): Found[] {
   const raw: { at: number; end: number; v: Ymd | null }[] = [];
   const free = (at: number, end: number) => raw.every((r) => end <= r.at || at >= r.end);
   for (const f of FORMS) {
@@ -130,13 +132,13 @@ function findDates(text: string, today: number | null): Found[] {
         end += tail[0].length;
       }
     }
-    const t = last && resolve(last, today);
+    const t = last && resolve(last, today, pasted ? EARLIEST_PASTED : EARLIEST);
     // 读不懂的也占住位置：信里明明写了，只是拿不准
     out.push({ at, end, day: t == null ? "" : iso(t), relative: false });
   }
   if (today == null) return out;
   const add = (at: number, end: number, days: number | null) => {
-    if (out.every((r) => end <= r.at || at >= r.end)) out.push({ at, end, day: days == null ? "" : iso(today + days * DAY), relative: true });
+    if (out.every((r) => end <= r.at || at >= r.end)) out.push({ at, end, day: days == null || pasted ? "" : iso(today + days * DAY), relative: true });
   };
   for (const [re, days] of RELATIVE) for (const m of text.matchAll(re)) add(m.index, m.index + m[0].length, days(today));
   for (const m of text.matchAll(/(下)?(?:周|星期)([一二三四五六日天])/g)) add(m.index, m.index + m[0].length, weekdayOffset(today, "日一二三四五六".indexOf(m[2] === "天" ? "日" : m[2]!), Boolean(m[1])));
@@ -168,14 +170,14 @@ const NOT_NEW = /(?:(?:原定|原计划|原本|原来|原先|此前|当初|変�
 /** 预计的是别的事 */
 const OTHER_EVENT = /^\s*(?:之?前)?\s*(?:发货|出货|出库|发出|扣款|退款|开始|に?発送|に?出荷|versendet|verschickt|to ship)/i;
 
-export type ArrivalInput = { subject?: string | null; body?: string | null; receivedAt?: Date | string | null; site?: AmazonSite };
+export type ArrivalInput = { subject?: string | null; body?: string | null; receivedAt?: Date | string | null; site?: AmazonSite; /** 手动粘贴的：receivedAt 是粘贴那天，「明天」「周四」不推 */ pasted?: boolean };
 
 /** 邮件说的到货日（YYYY-MM-DD）；没说、拿不准都是 undefined。 */
 export function readArrivalDay(input: ArrivalInput): string | undefined {
   // 全角半角统一、空白和换行收成一个空格：这句话常被排版拆成几行
   const text = `${input.subject ?? ""}\n${input.body ?? ""}`.normalize("NFKC").replace(/https?:\/\/\S+/g, " ").replace(/[ \t\u00a0\u200b]+/g, " ").replace(/\s*\n\s*/g, "\n");
   const days = new Set<string>();
-  for (const f of findDates(text, localDay(input.receivedAt, input.site))) {
+  for (const f of findDates(text, localDay(input.receivedAt, input.site), input.pasted)) {
     const left = text.slice(Math.max(0, f.at - 60), f.at);
     const right = text.slice(f.end, f.end + 40);
     if (OTHER_EVENT.test(right) || NOT_NEW.test(left)) continue;
