@@ -3,19 +3,10 @@ import { useState } from "react";
 import type { SaleView, SellBody, StockUnitView } from "../../../shared/contracts/stock.ts";
 import { centsText, feeFromRate, saleProfit, toCents } from "../../../shared/domain/costing.ts";
 import { CHANNELS_KEY, fetchChannels, sellUnits } from "../../lib/stockApi.ts";
-import { defaultChannel } from "../../lib/sellChannel.ts";
+import { defaultChannel, lastChannel, rememberChannel } from "../../lib/sellChannel.ts";
 import { todayBeijing } from "../../lib/costText.ts";
 import { Drawer, Profit, Thumb, yuan } from "./parts.tsx";
 import { UnitPicker } from "./UnitPicker.tsx";
-
-const LAST_CHANNEL = "wuliu.sell.channel";
-const remembered = () => {
-  try {
-    return window.localStorage.getItem(LAST_CHANNEL) ?? "";
-  } catch {
-    return "";
-  }
-};
 
 /** 记一笔卖出：选件 → 渠道 → 成交价，手续费按渠道费率自动填；手机上一屏完成。 */
 export function SellDrawer({ units: initial, onClose, onDone }: { units: StockUnitView[]; onClose: () => void; onDone: (sale: SaleView) => void }) {
@@ -24,7 +15,7 @@ export function SellDrawer({ units: initial, onClose, onDone }: { units: StockUn
   const channels = useQuery({ queryKey: CHANNELS_KEY, queryFn: fetchChannels, staleTime: 60_000 });
   const usable = (channels.data ?? []).filter((c) => !c.disabled);
   const [picked, setPicked] = useState("");
-  const channel = usable.find((c) => c.id === picked) ?? defaultChannel(usable, units, remembered());
+  const channel = usable.find((c) => c.id === picked) ?? defaultChannel(usable, units, lastChannel());
   const listed = initial.length && initial.every((u) => u.listPrice) ? centsText(initial.reduce((a, u) => a + toCents(u.listPrice)!, 0))! : "";
   const [price, setPrice] = useState(listed);
   const [fee, setFee] = useState<string | null>(null);
@@ -59,11 +50,7 @@ export function SellDrawer({ units: initial, onClose, onDone }: { units: StockUn
     };
     try {
       const sale = await sellUnits(body);
-      try {
-        window.localStorage.setItem(LAST_CHANNEL, channel.id);
-      } catch {
-        /* 记不住就下次再选 */
-      }
+      rememberChannel(channel.id);
       onDone(sale);
     } catch (e) {
       setError((e as Error).message);

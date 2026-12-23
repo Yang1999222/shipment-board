@@ -4,3 +4,19 @@ export function defaultChannel<C extends { id: string }>(usable: C[], units: { c
   const from = on.length ? on : usable;
   return from.find((c) => c.id === last) ?? from[0];
 }
+
+const LAST_CHANNEL = "wuliu.sell.channel";
+export function lastChannel(): string {
+  try {
+    return window.localStorage.getItem(LAST_CHANNEL) ?? "";
+  } catch {
+    return "";
+  }
+}
+export function rememberChannel(id: string) {
+  try {
+    window.localStorage.setItem(LAST_CHANNEL, id);
+  } catch {
+    /* 记不住就下次再选 */
+  }
+}

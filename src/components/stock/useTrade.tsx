@@ -7,6 +7,7 @@ import { SaleDrawer } from "./SaleDrawer.tsx";
 import { SellDrawer } from "./SellDrawer.tsx";
 import { ShipDrawer } from "./ShipDrawer.tsx";
 import { MailCheckDrawer } from "./MailCheck.tsx";
+import { BatchSellDrawer } from "./BatchSellDrawer.tsx";
 import { FillPricesDrawer } from "./FillPricesDrawer.tsx";
 import { FillCostDrawer, WriteOffDrawer } from "./SmallDrawers.tsx";
 import { StockDrawer } from "./StockDrawer.tsx";
@@ -16,6 +17,8 @@ export type TradePanel =
   | { kind: "sell" | "list" | "writeoff" | "cost"; units: StockUnitView[] }
   | { kind: "ship"; sales: SaleView[] }
   | { kind: "mail" | "prices" }
+  /** 分别卖出：每件各一笔。不给 unitIds = 在手没卖的全部列出来补记 */
+  | { kind: "batchsell"; unitIds?: string[] }
   | { kind: "sale"; sale: SaleView };
 
 export type TradeActions = {
@@ -82,5 +85,6 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
   else if (panel?.kind === "sale") node = <SaleDrawer key={panel.sale.id} sale={panel.sale} trade={actions} onClose={close} />;
   else if (panel?.kind === "mail") node = <MailCheckDrawer onClose={close} onDone={finish} />;
   else if (panel?.kind === "prices" && full) node = <FillPricesDrawer onClose={close} onDone={finish} />;
+  else if (panel?.kind === "batchsell") node = <BatchSellDrawer unitIds={panel.unitIds} full={full} onClose={close} onDone={finish} />;
   return { ...actions, panel: node };
 }
