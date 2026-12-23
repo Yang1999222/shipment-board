@@ -44,6 +44,8 @@ export interface Shipment {
   latest: string;
   eventAt: string;
   eta: string;
+  /** eta 是到转运仓的日期（走转运的，withArrivalKind 标的）；没有这一项就是送到手的 */
+  etaAt?: "warehouse";
   amount: string;
   /** "≈ ¥123.45（11-03 汇率）" for a foreign-currency order; "" otherwise. */
   amountCny?: string;

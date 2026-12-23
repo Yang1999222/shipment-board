@@ -98,7 +98,8 @@ describe("异地备份", () => {
     expect(removeOffsite(cloud)).toBe(true);
     expect(removeOffsite(cloud)).toBe(false);
     expect(inCloud()).toHaveLength(3);
-  });
+    // 真的做三次加密备份、每次试打开：平时 12 秒，全量一起跑、机器忙时超过过 60 秒
+  }, 150_000);
 
   /** 钥匙文件换了：保存的密码还在，但解不开。 */
   function breakSavedPassword() {

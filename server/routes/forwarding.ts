@@ -26,6 +26,7 @@ import {
   listPackageForwarding,
   setPackageForwarding,
 } from "../services/forwarding.ts";
+import { inboundDays } from "../services/inboundDay.ts";
 import { listPackageRoutes, setPackageRoute } from "../services/packageRoute.ts";
 import { isPackageRoute } from "../../shared/domain/packageRoute.ts";
 
@@ -113,6 +114,7 @@ export const forwardingRoutes: Route[] = [
           forwarders: FORWARDERS.map(({ id, name }) => ({ id, name })),
           packages: Object.fromEntries(found),
           routes: await listPackageRoutes(db, found),
+          warehoused: Object.fromEntries(await inboundDays(db)),
         };
       });
       await sendPrepared(res, 200, body);

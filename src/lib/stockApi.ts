@@ -1,6 +1,6 @@
 /** v3 进销存接口（类型在 shared/contracts/stock.ts）。所有查询的 key 都以 TRADE_KEY 开头，改完一次全刷新。 */
 import type {
-  BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail,
+  BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail, UnpricedOrders,
 } from "../../shared/contracts/stock.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { markFreshPage } from "./freshPage.ts";
@@ -49,6 +49,8 @@ export const checkUnits = (unitIds: string[], state: "need" | "done") => call<{ 
 export const writeOffUnits = (unitIds: string[], reason: string, note: string) => call<{ changed: number }>("/api/stock/write-off", "POST", { unitIds, reason, note });
 export const restoreUnits = (unitIds: string[]) => call<{ changed: number }>("/api/stock/restore", "POST", { unitIds });
 export const receivePackages = (packageIds: string[]) => call<{ changed: number }>("/api/stock/receive", "POST", { packageIds });
+export const UNPRICED_KEY = [...TRADE_KEY, "unpriced"] as const;
+export const fetchUnpriced = () => call<UnpricedOrders>("/api/stock/unpriced");
 export const fillOrderCosts = (items: { orderId: string; amount: string; currency: string }[]) => call<{ changed: number }>("/api/stock/order-cost", "POST", { items });
 
 export const fetchSales = (q: SalesQuery) => call<SalesPage>(`/api/sales${query(q)}`);

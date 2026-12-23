@@ -10,7 +10,8 @@ import { customsWindow, detailFocus, type FocusEvent } from "../domain/detailFoc
 import { eventPlace } from "../domain/places.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
 import { etaCountdown, mdTime, toMs, weekdayOfDay } from "../lib/detailTimes.ts";
-import { CUSTOMS_PORTS_KEY, dayZh, etaKey, fetchCustomsPorts, fetchPackageEta } from "../lib/etaApi.ts";
+import { CUSTOMS_PORTS_KEY, dayZh, etaKey, fetchCustomsPorts, fetchPackageEta, shanghaiToday, warehouseText } from "../lib/etaApi.ts";
+import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import { FORWARDING_KEY, fetchForwarding, forwardingFor, presetForwardingSearch } from "../lib/forwardingApi.ts";
 import { fetchPackageTrackMeta } from "../lib/ordersApi.ts";
 import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
@@ -70,20 +71,26 @@ export function DetailFocusCard({
   const nowYear = new Date(nowMs).getFullYear();
 
   const v = eta.data;
+  const today = shanghaiToday(nowMs);
   let etaMain = "待定";
   let etaSub = "";
   let etaLabel = "预计送达";
   if (v?.eta) {
     const day = v.eta.slice(0, 10);
-    etaMain = `${dayZh(day, nowYear)} ${weekdayOfDay(day)}`;
-    etaSub = etaCountdown(day, nowMs);
+    const late = overdueDays(day, today);
+    etaMain = late ? overdueText(day, late) : `${dayZh(day, nowYear)} ${weekdayOfDay(day)}`;
+    etaSub = late ? "" : etaCountdown(day, nowMs);
     if (v.manual) etaLabel = "预计送达（手动设定）";
   } else if (v?.estimate) {
     const e = v.estimate;
-    etaMain = e.from === e.to ? dayZh(e.likely, nowYear) : `${dayZh(e.from, nowYear)} – ${dayZh(e.to, nowYear)}`;
-    etaSub = `最可能 ${dayZh(e.likely, nowYear)} ${weekdayOfDay(e.likely)}（${etaCountdown(e.likely, nowMs)}）`;
+    const late = overdueDays(e.likely, today);
+    etaMain = late ? overdueText(e.likely, late, true) : e.from === e.to ? dayZh(e.likely, nowYear) : `${dayZh(e.from, nowYear)} – ${dayZh(e.to, nowYear)}`;
+    etaSub = late ? "" : `最可能 ${dayZh(e.likely, nowYear)} ${weekdayOfDay(e.likely)}（${etaCountdown(e.likely, nowMs)}）`;
     etaLabel = "预计送达（系统估算）";
   }
+
+  const wh = v?.warehouse && !v.warehouse.arrived && v.warehouse.day ? v.warehouse.day : null;
+  if (wh) etaSub = [etaSub, warehouseText({ day: wh, arrived: false }, today)].filter(Boolean).join("；");
 
   const nextText = focus.next.action === "contact" ? "联系承运商" : focus.next.action === "wait" ? "等待放行" : "";
 

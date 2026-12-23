@@ -118,6 +118,7 @@ export function explainPrompt(ctx: ExplainContext, privacy: AiPrivacy, nowMs = D
     if (eta.delivered) dataLines.push("预计送达：已签收");
     else {
       dataLines.push(`预计送达：${eta.eta || "没有记录"}${eta.manual ? "（你手动设定的）" : ""}`);
+      if (eta.warehouse && !eta.warehouse.arrived && eta.warehouse.day) dataLines.push(`预计到转运仓：${eta.warehouse.day}（不是到手的日子）`);
       if (eta.estimate) {
         const d = eta.estimate.days;
         dataLines.push(

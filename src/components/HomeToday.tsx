@@ -62,7 +62,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
           <span>占用资金</span>
           <button type="button" className="home-number-main" title="看都压在哪些货上" onClick={() => goStock({ status: "instock", sort: "cost" })}><strong>{d ? yuan(d.capital?.total) : "…"}</strong></button>
           {d?.capital ? <CapitalBar capital={d.capital} onPick={(status) => goStock({ status })} /> : null}
-          {d?.uncosted ? <button type="button" className="od-link trade-left" onClick={() => goStock({ status: "instock", uncosted: true })}>另有 {d.uncosted} 件没填成本</button> : null}
+          {d?.uncosted ? <button type="button" className="od-link trade-left" onClick={() => trade.open({ kind: "prices" })}>另有 {d.uncosted} 件没填成本，去补价格</button> : null}
         </div>
         <div className="trade-panel home-number">
           <span>本月利润（已实现）</span>

@@ -147,14 +147,16 @@ export function buildCalendarIndex(input: {
     const ref = { refName: s.item || s.name, refNo: s.trackingNo || s.orderId, pageId: id };
     const eta = /^\d{4}-\d{2}-\d{2}/.test(s.eta || "") ? s.eta.slice(0, 10) : "";
     if (eta && !isShipmentDone(s)) {
+      const name = s.etaAt === "warehouse" ? "预计到仓" : "预计送达";
       put({
         key: `eta:${id}`,
         kind: "eta",
         day: eta,
         time: "预计全天",
-        tag: "预计送达",
-        title: `预计送达${s.status ? ` · 现在：${s.status}` : ""}`,
-        cell: `预计送达 · ${tail(ref.refNo) || clip(ref.refName, 6)}`,
+        tag: name,
+        // 天数每天都变，写进来会让 Google 日历天天重发，只写过没过
+        title: `${eta < today ? `${name.replace("预计", "原定")}，这天过了还没到` : name}${s.status ? ` · 现在：${s.status}` : ""}`,
+        cell: `${eta < today ? name.replace("预计", "原定") : name} · ${tail(ref.refNo) || clip(ref.refName, 6)}`,
         forecast: true,
         minute: -1,
         ...ref,

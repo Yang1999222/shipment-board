@@ -55,7 +55,8 @@ function board(server: () => TestServer) {
   async function call(method: string, path: string, body?: unknown, as: { cookie?: string } = {}) {
     const res = await fetch(server().base + path, {
       method,
-      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(as.cookie ? { cookie: as.cookie } : { "X-Board-Token": ADMIN }) },
+      // 每次新开连接：复用的空闲连接碰上服务端 5 秒后关掉，会报 ECONNRESET（机器忙时）
+      headers: { connection: "close", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(as.cookie ? { cookie: as.cookie } : { "X-Board-Token": ADMIN }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();

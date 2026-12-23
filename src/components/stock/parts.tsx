@@ -3,6 +3,7 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { ArrivalDate, StockUnitView } from "../../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { SALE_STATUS_LABEL, type SaleStatus } from "../../../shared/domain/costing.ts";
+import { overdueText } from "../../../shared/domain/arrival.ts";
 import { dialogOpen } from "../../lib/dialogOpen.ts";
 
 const fmt = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -32,13 +33,19 @@ const SOURCE: Record<string, [string, string]> = {
   track: ["实", "轨迹里实际发生的"],
   estimate: ["估", "按以往签收的天数估的"],
 };
+/** 「原定 12月10日，已过 3 天」：窄了只在逗号后面换行，不把日期拆开 */
+function OverdueText({ text }: { text: string }) {
+  const at = text.indexOf("，") + 1;
+  return <><span>{text.slice(0, at)}</span><span>{text.slice(at)}</span></>;
+}
+
 export function DateTag({ date, label }: { date: ArrivalDate; label?: boolean }) {
   const name = date.kind === "warehouse" ? "到仓" : "到手";
   const src = date.source ? SOURCE[date.source] : null;
   return (
-    <span className="trade-date" data-actual={date.actual || undefined}>
+    <span className="trade-date" data-actual={date.actual || undefined} data-overdue={date.overdue || undefined}>
       {label ? <em>{name}</em> : null}
-      {date.day ? <time dateTime={date.day}>{date.day.slice(5)}</time> : <span className="trade-none">未知</span>}
+      {date.day ? <time dateTime={date.day}>{date.overdue ? <OverdueText text={overdueText(date.day, date.overdue, date.source === "estimate")} /> : date.day.slice(5)}</time> : <span className="trade-none">未知</span>}
       {src ? <i data-source={date.source} title={`${name}日期：${src[1]}`}>{src[0]}</i> : null}
     </span>
   );

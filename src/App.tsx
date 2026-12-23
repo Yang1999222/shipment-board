@@ -37,6 +37,8 @@ import { PinnedAnalyses } from "./components/PinnedAnalyses.tsx";
 import { SalesImportButton } from "./components/SalesImportButton.tsx";
 import { pickRecentUpdates } from "./lib/recentUpdates.ts";
 import { apiOrderToShipmentsCached } from "./lib/serverOrders.ts";
+import { withArrivalKind } from "./lib/arrivalKind.ts";
+import { FORWARDING_KEY, fetchForwarding } from "./lib/forwardingApi.ts";
 import { attachTags, useTags } from "./lib/tagsApi.ts";
 import { attachCategories, useCategories } from "./lib/categoriesApi.ts";
 import { withStaleWatch } from "./lib/staleWatch.ts";
@@ -164,13 +166,14 @@ export default function App() {
    */
   const tagList = useTags(apiOnline);
   const categoryList = useCategories(apiOnline);
+  const forwarding = useQuery({ queryKey: FORWARDING_KEY, queryFn: fetchForwarding, enabled: apiOnline, staleTime: 60_000 });
   const shipments: Shipment[] = useMemo(
     // v2.37.0 标签名字和颜色挂到运单上（清单、我的转运、搜索都读 s.tags）；v2.47.0 货物分类挂到 s.category
     () =>
       apiOnline
-        ? attachCategories(attachTags(withStaleWatch(serverOrders.flatMap(apiOrderToShipmentsCached)), tagList.data), categoryList.data?.categories)
+        ? attachCategories(attachTags(withStaleWatch(withArrivalKind(serverOrders.flatMap(apiOrderToShipmentsCached), forwarding.data)), tagList.data), categoryList.data?.categories)
         : [],
-    [apiOnline, serverOrders, tagList.data, categoryList.data],
+    [apiOnline, serverOrders, forwarding.data, tagList.data, categoryList.data],
   );
 
   // v2.17.2：清单筛选 / 计件、「最近更新」只在自己那页要即时；别的页用延后的那份，
@@ -226,6 +229,16 @@ export default function App() {
     else actions.notify("看板里没找到这一单（可能已删除）", "error");
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
+
+  /** 到清单里看没分类的：别的筛选都放开，不然会看不全 */
+  function openUncategorized() {
+    ledger.setFilter("all");
+    ledger.setPlatform("");
+    ledger.setTag("");
+    ledger.setQuery("");
+    ledger.setCategory("__none");
+    nav.selectBoardView("ledger");
+  }
 
   /** 清单搜索框填上关键词（原来顶栏回车的做法；全局搜索的 Shift+Enter / 订单「清单中查看」也用它） */
   function locateInLedger(q?: string) {
@@ -454,7 +467,7 @@ export default function App() {
             <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} />
             </>
           ))}
-          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
+          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} onOpenUncategorized={openUncategorized} />)}
           {page("sales", () => <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
 
           {page("aiAssistant", () => (
@@ -673,10 +686,7 @@ export default function App() {
               onOpenProviders={() => nav.selectBoardView("providers")}
               onOpenWizard={() => setWizardOpen(true)}
               onOpenTools={() => nav.selectBoardView("tools")}
-              onOpenUncategorized={() => {
-                ledger.setCategory("__none");
-                nav.selectBoardView("ledger");
-              }}
+              onOpenUncategorized={openUncategorized}
               onRestoreDeleted={(ids) =>
                 actions.restoreDeleted(ids, (orderId, packageId) =>
                   openShipment(`server-${orderId}-${packageId || `${orderId}-none`}`),

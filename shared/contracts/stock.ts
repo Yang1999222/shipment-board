@@ -14,7 +14,7 @@ export const PROFIT_KEYS = ["profit", "profitMonth", "byBrand", "byChannel", "mo
 
 /** 手 = 你手动定的；邮 = 邮件里的；轨 = 轨迹里实际发生的；估 = 按历史估的 */
 export type DateSource = "manual" | "mail" | "track" | "estimate";
-export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean };
+export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean; /** 过了这天还没到，过了几天；没过就没有这一项 */ overdue?: number };
 
 export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货，或有费用没汇率 */ approx: boolean; feesByCount: boolean };
 
@@ -111,6 +111,19 @@ export type StockMove = { at: string; from: string | null; to: string; reason: s
 /** 件数、商品、金额和邮件里写的对不上的一单。 */
 export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null };
 export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string } | null };
+
+/** 没登记金额、算不出成本的一单（补价格窗口的一行）。只有能看成本的角色拿得到。 */
+export type UnpricedOrder = {
+  orderId: string; orderNo: string | null; platform: string; name: string;
+  /** 商品有几种、整单一共几件 */
+  kinds: number; pieces: number;
+  thumb: string | null; orderedDay: string;
+  /** 站点默认币种；不是亚马逊的用登记的 */
+  currency: string;
+  /** 里面有没卖出的件，补了会算进占用资金；false = 都卖出了，补了只影响利润 */
+  held: boolean;
+};
+export type UnpricedOrders = { ok: true; orders: UnpricedOrder[]; /** 有金额、只是那天没有汇率的单数，不用补 */ noRate: number };
 
 export type StockUnitDetail = {
   ok: true;

@@ -5,7 +5,7 @@ import { routeLine } from "../lib/routeLine.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import { mdTime } from "../lib/detailTimes.ts";
-import { etaShort } from "../lib/homeFocus.ts";
+import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
 import { TagChips } from "./TagChips.tsx";
 import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
@@ -92,6 +92,19 @@ function HeadCheckbox({
       checked={state === "all"}
       onChange={onToggle}
     />
+  );
+}
+
+/** 过期的那句长，只在逗号后面换行，不把日期拆开。 */
+function EtaCell({ shipment }: { shipment: Shipment }) {
+  const eta = arrivalLabel(shipment);
+  if (!eta) return <td className="ledger-col-eta">—</td>;
+  const [first, rest] = eta.text.replace(/^预计 /, "").split("，");
+  return (
+    <td className="ledger-col-eta" data-overdue={eta.overdue || undefined}>
+      {first}
+      {rest ? <>，<br />{rest}</> : null}
+    </td>
   );
 }
 
@@ -242,7 +255,7 @@ export function LedgerTable({
                 {show.has("eventAt") ? (
                   <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
                 ) : null}
-                {show.has("eta") ? <td className="ledger-col-eta">{etaShort(shipment.eta) || "—"}</td> : null}
+                {show.has("eta") ? <EtaCell shipment={shipment} /> : null}
                 {show.has("remark") ? (
                   <td className="ledger-col-remark" title={shipment.remark || undefined}>
                     <span className="ledger-clip">{shipment.remark || "—"}</span>

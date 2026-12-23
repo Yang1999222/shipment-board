@@ -3,6 +3,7 @@ import {
   carrierOfficialUrl,
   seventeenTrackUrl,
 } from "../lib/tracking.ts";
+import { arrivalLabel } from "../lib/arrivalKind.ts";
 import type { Shipment, StepState } from "../types.ts";
 import { StatusPill } from "./StatusPill.tsx";
 
@@ -136,7 +137,7 @@ export function ShipmentDetail({
           label="金额"
           value={shipment.amountCny ? `${shipment.amount} ${shipment.amountCny}` : shipment.amount}
         />
-        <Fact label="预计" value={shipment.eta} />
+        <Fact label={arrivalLabel(shipment)?.name ?? "预计"} value={arrivalLabel(shipment)?.overdue ? arrivalLabel(shipment)!.text : shipment.eta} />
         <Fact label="最后物流轨迹（时间）" value={shipment.eventAt || "—"} />
         <Fact label="最近事件摘要" value={shipment.latest} />
       </dl>

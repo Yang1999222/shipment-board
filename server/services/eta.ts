@@ -3,6 +3,7 @@
  *
  * - 手动设定 = orders.expected_delivery_date 上有字段锁（PATCH /api/orders/:id 写的）。
  * - 系统给的日期（邮件 / 导入 / 同步）记在 orders.system_eta；手动设定后系统再来新日期也记在这里。
+ * - 走转运的：系统给的日期是到转运仓那天（亚马逊只管送到仓），单独放在 warehouse，不当成到手日期。
  * - 系统估算：按已签收包裹从第一条物流到最后一条物流用了几天，取同承运商（不够 5 票就用全部）的
  *   第 25 / 50 / 75 百分位，从这票的第一条物流算起。只是参考，不写回数据库。
  */
@@ -13,6 +14,8 @@ import { writeEpoch } from "../db/writeEpoch.ts";
 import { currentActor } from "../identity.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { enqueueNotionMirrorJob } from "./syncJobs.ts";
+import { listPackageRoutes } from "./packageRoute.ts";
+import { inboundDays } from "./inboundDay.ts";
 import { unlockFields } from "../../src/domain/fields.ts";
 
 const DAY = 86_400_000;
@@ -125,6 +128,8 @@ export type EtaView = {
   manual: boolean;
   /** 系统给的日期（邮件 / 导入 / 同步）；没有 null */
   systemEta: string | null;
+  /** 走转运的：哪天到转运仓。arrived = 已经到了（day 为 null 是不知道哪天到的）；直邮是 null */
+  warehouse: { day: string | null; arrived: boolean } | null;
   delivered: boolean;
   /** 第一条物流的时间（估算从这天算起） */
   startedAt: string | null;
@@ -144,7 +149,10 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
     .limit(1);
   const order = link?.order || null;
   const manual = Boolean(order && asFieldLocks(order.fieldLocks).expectedDeliveryDate?.locked);
-  const eta = manual ? order!.expectedDeliveryDate : pkg.expectedDeliveryDate || order?.expectedDeliveryDate || null;
+  const forwarding = (await listPackageRoutes(db))[packageId]?.route === "forwarding";
+  const systemDay = pkg.expectedDeliveryDate || (manual ? order!.systemEta : order?.expectedDeliveryDate) || null;
+  const eta = manual ? order!.expectedDeliveryDate : forwarding ? null : systemDay;
+  const inbound = forwarding ? (await inboundDays(db, packageId)).get(packageId) : undefined;
   const [span] = await rows(
     db,
     sql`SELECT min(occurred_at) AS first, max(occurred_at) AS last FROM events
@@ -171,6 +179,15 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
       };
     }
   }
+  const warehouse: EtaView["warehouse"] = forwarding
+    ? inbound
+      ? { day: inbound, arrived: true }
+      : delivered || pkg.stage === "at_warehouse"
+        ? { day: null, arrived: true }
+        : { day: systemDay, arrived: false }
+    : null;
+  // 到手不会比到仓还早：估出来的比到仓日早就不给（库存总表同一条规矩）
+  if (estimate && warehouse?.day && estimate.likely < warehouse.day) estimate = null;
   return {
     ok: true,
     packageId,
@@ -179,6 +196,7 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
     eta,
     manual,
     systemEta: order ? order.systemEta ?? (manual ? null : order.expectedDeliveryDate) : pkg.expectedDeliveryDate,
+    warehouse,
     delivered,
     startedAt: startedAt.toISOString(),
     usedDays: delivered ? null : Math.max(0, Math.floor((nowMs - startedAt.getTime()) / DAY)),

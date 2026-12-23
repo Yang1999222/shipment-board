@@ -46,7 +46,7 @@ export const KEYWORD_MAX = 30;
 export const KEYWORD_LEN_MAX = 20;
 
 /** 「电池、充电宝, battery」→ ["电池","充电宝","battery"]：去空、去重、最多 30 个、每个最多 20 字。 */
-export function parseKeywords(raw: unknown): string[] {
+export function parseKeywords(raw: unknown, max = KEYWORD_MAX): string[] {
   const parts = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(/[,，、;；\n]+/) : [];
   const seen = new Set<string>();
   const out: string[] = [];
@@ -57,7 +57,7 @@ export function parseKeywords(raw: unknown): string[] {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(k);
-    if (out.length >= KEYWORD_MAX) break;
+    if (out.length >= max) break;
   }
   return out;
 }
