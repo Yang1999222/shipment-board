@@ -38,7 +38,8 @@ export function DetailStockCard({ orderId, onNotify, onOrdersChanged }: { orderI
           {free.some((u) => u.cost?.total == null) ? <button type="button" className="btn-ghost btn-sm" onClick={() => trade.open({ kind: "cost", units: free })}>补填金额</button> : null}
         </div>
       ) : null}
-      {trade.panel ? createPortal(trade.panel, document.body) : null}
+      {/* 挂在 .app-main 里，不挂 body：挂 body 会盖住侧栏 */}
+      {trade.panel ? createPortal(trade.panel, document.querySelector(".app-main") ?? document.body) : null}
     </section>
   );
 }

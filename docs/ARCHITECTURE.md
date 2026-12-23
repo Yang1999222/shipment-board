@@ -159,6 +159,7 @@ shipment-status/
     - 按 props 重置状态、自动填值、自动查询的，记住上次是为谁做的，同一个就跳过（参考 `ShipmentEditPanel` 的 `loadedFor`）。
     - 清理时回收的预览地址回来要重做（参考 `AddImagesDialog`）；下载队列要能停（`runQueue` 的 `alive`）。
     - `showModal` 的窗口和全屏藏不掉，离开时要真的关（`lib/pageHidden.ts`）。
+    - 抽屉、窗口画在 `.app-main` 里，别挂到 body：侧栏叠在 `.app-main` 上面，开着也能点（v3.4.2）。
     - 查有没有开着的对话框用 `lib/dialogOpen.ts`，「现在几点」用 `lib/useNow.ts`。
   - **带着目标跳过去**：`presetStock`、`presetSettingsSection` 这类函数里要调 `markFreshPage(页面)`，不然留在后台的那一页不会按新的目标显示。
 - `src/pages/`：`LedgerPage`（清单）、`ToolsPage`（录入与运维）、`DetailView`（运单详情 + 轨迹 / 加包裹面板）。主界面、待办、核实、检测、最近更新是现成组件，直接在 `App.tsx` 里按视图挂载。
@@ -344,7 +345,7 @@ shipment-status/
 | `forwarding.ts` | v2.9.0 认转运商：手动（`package_forwarding`）> 合箱 `consolidations.forwarder` > 文字（承运商、各段承运商、最新物流、订单平台 / 说明、来源邮件标题）；仓库 = 手动 > 合箱 > 第一段目的地；国内段 = 第 2 段起第一个有单号的；整表几条查询，不逐个查 |
 | `packageRoute.ts` | v3 直邮 / 转运：规则在 `shared/domain/packageRoute.ts`（手动 > 合箱 > 转运商 > 到过仓 > 直邮）；`listPackageRoutes` 现算、只返回和默认不同的，`setPackageRoute` 存手动选择（`packages.route`）并记操作日志 |
 | `google/drive.ts` · `taskLinks.ts` | v2.8.0：`drive.metadata.readonly`（连接时 `{scopes:["drive"]}` 增量授权）搜文件名 / 读单个文件；`task_links` 增删查、认 Docs / Sheets / Slides / Drive 链接取文件 id、同一文件不重复、每个待办 ≤ 20 |
-| `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.3 起「改过的文件」不算 npm 改写的 `package-lock.json`，升级前先还原，见 `scripts/lib/gitDirty.mjs`；启动器装完依赖也会还原它）：`git fetch --tags`（v3.4.1 断了再试，最多 3 次）找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
+| `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.3 起「改过的文件」不算 npm 改写的 `package-lock.json`，升级前先还原，见 `scripts/lib/gitDirty.mjs`；启动器装完依赖也会还原它）：`git fetch --tags`（断了再试，最多 3 次；v3.4.2 打开设置页也查）找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
 | `../logFile.ts` | 日志文件：把 console 输出同时写进 `<数据文件夹>/logs/board-YYYY-MM-DD.log`，打码（`key=value` 类、`Bearer …`、网址里的密码、按形状识别的 Notion / `sk-` / GitHub 令牌）、按天保留、单日上限；写失败不抛错 |
 | `about.ts` | 设置 →「关于与诊断」：版本（package.json）、构建号（`BUILD_COMMIT` 或 git）、数据量、备份、日志位置 |
 | `../storageLocation.ts` | 数据存放位置：指针文件 `data/storage-location.json` → 启动最早期设置 `PGLITE_DATA_DIR` / `APP_SETTINGS_PATH` / `PROVIDER_SETTINGS_PATH` / `BACKUP_DIR`（`.env` 设了的不动）；待搬的数据文件夹在数据库打开前复制（不删旧文件，失败回退） |
@@ -566,7 +567,6 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **同步可见**：`DailySyncBar` 展示最近 `sync_runs`。  
 - **备份**：API 运行时每日自动快照到 `backups/auto`（`autoBackup.ts`，保留 14 份）；`npm run db:restore -- --from <快照.tar.gz 或目录>` 恢复；`npm run db:backup`（目录拷贝，须先停 API）；`npm run db:export` / `GET /api/ledger/export`（一致性 JSON）；恢复演练见 `tests/server/ledgerBackup.test.ts`。  
 - **双时钟**：详情面板区分「运输段 / 最近物流事件 / 上次拉轨迹」（`track-meta` + `packages.lastEventAt`）；列表 `eventAt` 与「需关注」只用物流事件 `occurredAt`，不用订单 `updatedAt`（轮询写时钟）冒充。  
-- **试导入对照**：v3 撤下了入口，代码下个大版本删。  
 - **限流**：`mail/sync`、`track/poll|refresh`、`notion` 镜像、`ledger/export` 滑动窗口限流（`API_RATE_*`）。供应商状态只报密钥是否配置，不回片段。  
 - **自动同步**：邮件 / 查件轮询 / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
 - **供应商错误分类**：`scripts/providers/errors.mjs` 归一为 auth/quota/not_found/invalid/network/upstream/empty；详情刷新与 `sync_runs.error` 带可读标签，不把失败误判为包裹丢失。  

@@ -852,6 +852,17 @@ a {
   gap: 12px;
 }
 
+/* v3.4.2 抽屉、贴图这些窗口开着时侧栏也能点：去算个汇率再回来，窗口和填到一半的还在。
+   要先回答的确认框照样盖住侧栏。手机上侧栏是另一套，不受影响。 */
+@media (min-width: 901px) {
+  .board-sidebar {
+    z-index: 1;
+  }
+  .app-shell:has(.app-main .confirm-backdrop) .board-sidebar {
+    z-index: auto;
+  }
+}
+
 .board-sidebar .board-sidebar-product,
 .board-sidebar .board-nav-label,
 .board-sidebar .board-sidebar-username,
