@@ -20,7 +20,7 @@ export function tidyText({ kind, total, extra = 0 }: TidyItem): TidyText {
     case "dup":
       return { title: `${total} 个订单号记了好几张单`, why: extra ? `多出来 ${extra} 张，件数和资金被重复算` : "件数和资金被重复算", action: "去合并" };
     case "names":
-      return { title: `${total} 单的平台、承运商或单号写法不统一`, why: "同一个平台被拆成几份，筛选和利润统计不准", action: "去统一" };
+      return { title: `${total} 处平台、承运商或订单号写法不统一`, why: "同一个平台被拆成几份，筛选和利润统计不准", action: "去统一" };
     case "price":
       return { title: `${total} 单没填价格`, why: "成本、占用资金和利润里没算它们", action: "去补价格" };
     case "fee":

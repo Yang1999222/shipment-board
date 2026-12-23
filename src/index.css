@@ -28755,4 +28755,74 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 .tidy-away {
   margin: 0;
+
+/* v3.7 统一写法 */
+.tidy-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.tidy-part h3,
+.tidy-part > summary {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.tidy-part > p {
+  margin: 0;
+}
+
+.tidy-part > summary {
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.tidy-row strong {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.tidy-row > small {
+  flex: none;
+}
+
+.trade-picked > li.tidy-row > .tidy-pick {
+  flex: 0 0 190px;
+}
+
+.tidy-pick select,
+.tidy-pick input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.tidy-pick input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+@media (max-width: 720px) {
+  .trade-picked > li.tidy-row:has(.tidy-pick) {
+    flex-wrap: wrap;
+  }
+
+  .trade-picked > li.tidy-row > .tidy-pick {
+    flex: 1 0 100%;
+  }
+
+  .tidy-pick select,
+  .tidy-pick input {
+    height: 42px;
+    font-size: 16px;
+  }
 }

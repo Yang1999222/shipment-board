@@ -4,6 +4,7 @@ import { extractHasKeys, extractMail, preferFullerProductName, type MailExtract 
 import { decideMatch } from "../../../src/domain/match.ts";
 import type { MailClassification, MatchDecision } from "../../../src/domain/types.ts";
 import { isOrderConfirmation } from "../../../shared/domain/mailItems.ts";
+import { carrierName } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
 import { sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
@@ -305,7 +306,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const decision: MatchDecision = known.length ? { result: "update", reason: "tracking_fallback", targetId: known[0]!.orderId, candidateIds: [...new Set(known.map((k) => k.orderId))] } : decideMatch({
     platform: extracted.platform,
     orderNo: extracted.orderNo,
-    carrier: extracted.carrier,
+    carrier: carrierName(extracted.carrier) || undefined,
     trackingNo: extracted.trackingNo,
     existing: matchExisting,
   });

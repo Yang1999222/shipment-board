@@ -6,6 +6,7 @@
  * 隐私设置不允许发金额时不算金额，只给单数。已取消的订单不算。
  */
 import { sql } from "drizzle-orm";
+import { nameLabels } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
 import { GROUP_LABEL, type AnalysisData, type AnalysisGroupBy } from "../../../src/lib/aiAnalysis.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
@@ -54,6 +55,8 @@ export async function purchaseSummary(
   const fx = opts.allowAmount ? await loadFxIndex(db) : [];
 
   type Order = { id: string; day: string; label: string; cny: number | null; hasAmount: boolean; packages: string[] };
+  const platformOf = nameLabels("platform", all.map((x) => x.platform));
+  const carrierOf = nameLabels("carrier", all.map((x) => x.carrier));
   const orders = new Map<string, Order>();
   const attention = new Map<string, number>();
   for (const x of all) {
@@ -63,9 +66,9 @@ export async function purchaseSummary(
     if (!o) {
       const label =
         groupBy === "platform"
-          ? x.platform?.trim() || "未填平台"
+          ? platformOf(x.platform) || "未填平台"
           : groupBy === "carrier"
-            ? x.carrier?.trim() || "未填承运商"
+            ? carrierOf(x.carrier) || "未填承运商"
             : forwarderName(x.package_id ? (fwd!.get(x.package_id)?.forwarder ?? "other") : "other");
       const cny = opts.allowAmount ? amountToCny(fx, x.amount, x.currency, day, x.fx_rate) : null;
       o = { id: x.order_id, day, label, cny: cny ? Number(cny.cny) : null, hasAmount: x.amount != null && x.amount !== "", packages: [] };

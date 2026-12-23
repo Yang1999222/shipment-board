@@ -43,7 +43,7 @@ describe("POST /api/import/table", () => {
     expect(by[7].packageId).toBeUndefined();
 
     const order = (await call(db, "GET", `/api/orders/${by[2].orderId}`)).json.order;
-    expect(order).toMatchObject({ orderNo: "DEMO-PO-1", platform: "美国亚马逊", currency: "USD" });
+    expect(order).toMatchObject({ orderNo: "DEMO-PO-1", platform: "Amazon.com", currency: "USD" });
     expect(Number(order.amount)).toBe(18);
     expect(order.items.map((i: any) => [i.name, i.quantity, Number(i.unitPrice)])).toEqual(
       expect.arrayContaining([

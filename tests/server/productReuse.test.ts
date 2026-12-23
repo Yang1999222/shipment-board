@@ -58,9 +58,9 @@ describe("复用商品信息", () => {
     ]);
     const ear = v.history[1];
     // 最近那次没填的，用更早的补上
-    expect(ear).toMatchObject({ platform: "日本亚马逊", forwarder: "buyandship", warehouse: "日本仓" });
+    expect(ear).toMatchObject({ platform: "Amazon.co.jp", forwarder: "buyandship", warehouse: "日本仓" });
     expect(ear.imageId).toBeTruthy();
-    expect(v.history[0]).toMatchObject({ platform: "美国亚马逊", forwarder: "myus", imageId: null });
+    expect(v.history[0]).toMatchObject({ platform: "Amazon.com", forwarder: "myus", imageId: null });
   });
 
   it("复用商品图：新包裹的商品行得到一份图（主图），原图不动；乱填的图编号不报错", async () => {
@@ -92,7 +92,7 @@ describe("复用商品信息", () => {
     expect(v.presets[0].uses).toBeGreaterThanOrEqual(4);
     expect(v.presets[0].imageId).toBeTruthy();
     // 本地录入不算采购来源；没存的从历史补
-    expect(v.presets[1].platform).toBe("美国亚马逊");
+    expect(v.presets[1].platform).toBe("Amazon.com");
 
     const linked = await add({ trackingNo: "DEMO-RU-0013", orderId: r.json.orderId, productName: "Demo 链接", savePreset: true });
     expect(linked.json.presetSaved).toBe(false);

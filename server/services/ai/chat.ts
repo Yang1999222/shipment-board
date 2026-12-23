@@ -9,6 +9,7 @@
  */
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
+import { carrierName, platformName } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
 import { packages } from "../../db/schema.ts";
 import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
@@ -208,7 +209,7 @@ function pkgView(r: PkgRow, privacy: AiPrivacy, nowMs: number) {
   const quietH = last ? Math.floor((nowMs - last.getTime()) / 3_600_000) : null;
   return {
     trackingNo: r.tracking_no,
-    carrier: r.carrier,
+    carrier: carrierName(r.carrier) || null,
     stage: packageStageLabel(r.stage),
     latest: r.latest_summary ? inlineUntrusted(redactText(r.latest_summary, privacy).slice(0, 160)) : null,
     lastEventAt: last ? md(last) : null,
@@ -216,7 +217,7 @@ function pkgView(r: PkgRow, privacy: AiPrivacy, nowMs: number) {
     ...(r.to_warehouse ? { expectedAtForwarderWarehouse: r.eta, expectedDelivery: null } : { expectedDelivery: r.eta }),
     anomalies: r.anomaly_flags?.length ? r.anomaly_flags : undefined,
     ...(privacy.allowProductName && r.product ? { product: inlineUntrusted(redactText(r.product, privacy)) } : {}),
-    ...(r.platform ? { platform: r.platform } : {}),
+    ...(r.platform ? { platform: platformName(r.platform) } : {}),
   };
 }
 
@@ -327,10 +328,11 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       const q = String(input.query ?? "").trim().slice(0, 80);
       if (!q) return json({ error: "query 不能为空" });
       const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      // 「日亚」「顺丰」这种叫法，按统一后的写法也找一遍
       const list = await pkgRows(
         db,
         sql`${PKG_SELECT}
-          WHERE p.tracking_no ILIKE ${like} OR p.carrier ILIKE ${like} OR o.platform ILIKE ${like}
+          WHERE p.carrier = ${carrierName(q)} OR o.platform = ${platformName(q)} OR p.tracking_no ILIKE ${like} OR p.carrier ILIKE ${like} OR o.platform ILIKE ${like}
              OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.name ILIKE ${like})
           ORDER BY last_at DESC NULLS LAST LIMIT ${clampLimit(input.limit, 10)}`,
       );

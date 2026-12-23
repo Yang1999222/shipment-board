@@ -10,6 +10,7 @@ import {
   shouldSkipProviderRefresh,
 } from "../../src/lib/trackRefreshPolicy.ts";
 import { eventTimeMs } from "../../src/domain/eventTime.ts";
+import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
@@ -70,7 +71,7 @@ async function applyStageAndSummary(
   } = { updatedAt: new Date() };
 
   if (!pkg.carrier && opts.carrier) {
-    patch.carrier = opts.carrier;
+    patch.carrier = carrierName(opts.carrier) || undefined;
   }
   if (
     stage &&
@@ -250,7 +251,7 @@ async function sameNumberPackages(db: AppDb, pkg: typeof packages.$inferSelect) 
         ne(packages.stage, "cancelled"),
       ),
     );
-  const carrier = (v: string | null) => (v || "").trim().toLowerCase();
+  const carrier = (v: string | null) => carrierKey(v);
   const own = carrier(pkg.carrier);
   return rows.filter((r) => !own || !carrier(r.carrier) || carrier(r.carrier) === own);
 }
@@ -565,14 +566,9 @@ export async function ingestTrackWebhook(
   },
 ) {
   const trackingNo = input.trackingNo.trim();
-  const conditions = [eq(packages.trackingNo, trackingNo)];
-  if (input.carrier?.trim()) {
-    conditions.push(eq(packages.carrier, input.carrier.trim()));
-  }
-  const matches = await db
-    .select()
-    .from(packages)
-    .where(and(...conditions));
+  const carrier = carrierKey(input.carrier);
+  const sameNo = await db.select().from(packages).where(eq(packages.trackingNo, trackingNo));
+  const matches = carrier ? sameNo.filter((p) => carrierKey(p.carrier) === carrier) : sameNo;
 
   if (!matches.length) {
     return {

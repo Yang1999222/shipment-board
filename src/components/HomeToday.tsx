@@ -58,6 +58,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
     }
     else if (kind === "mail") trade.open({ kind: "mail" });
     else if (kind === "price") trade.open({ kind: "prices" });
+    else if (kind === "names") trade.open({ kind: "names" });
   };
 
   if (today.error) return <p className="form-msg form-msg-error">{(today.error as Error).message}</p>;

@@ -1,3 +1,4 @@
+import { isPlaceholderPlatform, platformKey, platformName } from "../../shared/domain/names.ts";
 import { buildMergeKey } from "../domain/mergeKey.ts";
 import { normalizeTrackingNo } from "./tracking.ts";
 import type { Shipment } from "../types.ts";
@@ -19,18 +20,14 @@ export function findDuplicateShipments(
 ): DuplicateHit[] {
   const hits: DuplicateHit[] = [];
   const mergeKey =
-    candidate.mergeKey ||
-    buildMergeKey({
-      platform: candidate.platform,
-      orderNo: candidate.orderNo,
-    });
+    buildMergeKey({ platform: platformName(candidate.platform), orderNo: candidate.orderNo }) || candidate.mergeKey;
   const tracking = candidate.trackingNo
     ? normalizeTrackingNo(candidate.trackingNo)
     : "";
 
   for (const s of shipments) {
     const sKey = buildMergeKey({
-      platform: s.platform,
+      platform: platformName(s.platform),
       orderNo: s.orderId,
     });
     const sTrack = normalizeTrackingNo(s.trackingNo || "");
@@ -65,8 +62,8 @@ export function findDuplicateShipments(
       candidate.orderNo === s.orderId &&
       (!candidate.platform ||
         !s.platform ||
-        candidate.platform === s.platform ||
-        s.platform === "本地录入")
+        platformKey(candidate.platform) === platformKey(s.platform) ||
+        isPlaceholderPlatform(s.platform))
     ) {
       hits.push({
         shipmentId: s.pageId || s.id,

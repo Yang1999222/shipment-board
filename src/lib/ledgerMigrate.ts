@@ -3,6 +3,8 @@
  * before switching the main board to server-only reads.
  */
 
+import { platformKey } from "../../shared/domain/names.ts";
+
 export type LedgerMigrateBucket = "create" | "matched" | "conflict";
 
 export type LedgerCandidate = {
@@ -70,11 +72,11 @@ export function classifyLedgerCandidate(
     }
   }
 
-  const platform = norm(candidate.platform);
+  const platform = platformKey(candidate.platform);
   const orderNo = norm(candidate.orderNo);
   if (platform && orderNo) {
     const byPair = server.filter(
-      (s) => norm(s.platform) === platform && norm(s.orderNo) === orderNo,
+      (s) => platformKey(s.platform) === platform && norm(s.orderNo) === orderNo,
     );
     if (byPair.length === 1) {
       return {

@@ -45,7 +45,7 @@ describe("POST /api/forwarding/add-package", () => {
     expect(r.status).toBe(201);
     expect(r.json.orderItemId).toBeTruthy();
     const order = (await call(db, "GET", `/api/orders/${r.json.orderId}`)).json.order;
-    expect(order.platform).toBe("日本亚马逊");
+    expect(order.platform).toBe("Amazon.co.jp");
     expect(order.items.map((i: any) => [i.id, i.name])).toEqual([[r.json.orderItemId, "Acme 键盘"]]);
     expect(await fwdOf(r.json.packageId)).toMatchObject({ forwarder: "buyandship", how: "manual", warehouse: "日本仓" });
   });

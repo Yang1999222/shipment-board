@@ -15,7 +15,8 @@ import { forwardingWarehouses } from "../db/schema.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { eventPlace, placeByKey, placeIn, type Place } from "../../src/domain/places.ts";
 import { CUSTOMS_DONE_RE, CUSTOMS_RE, DOMESTIC_RE, findMilestones, type TrackEvent } from "../../src/domain/segments.ts";
-import { carrierKey, shanghaiDay, transitStats } from "./eta.ts";
+import { carrierKey, carrierName } from "../../shared/domain/names.ts";
+import { shanghaiDay, transitStats } from "./eta.ts";
 import { forwarderName, listPackageForwarding } from "./forwarding.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { listPackageRoutes } from "./packageRoute.ts";
@@ -223,7 +224,7 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
       packageId: id,
       orderId: (r.order_id as string | null) || null,
       trackingNo: (r.tracking_no as string | null) || null,
-      carrier: (r.carrier as string | null)?.trim() || null,
+      carrier: carrierName(r.carrier as string | null) || null,
       stage: String(r.stage),
       phase: mapPhaseOf(evs, { forwarded, stage: String(r.stage) }),
       forwarded,

@@ -67,7 +67,7 @@ describe("refresh racing a carrier / number change", () => {
     expect(r.ok).toBe(true);
     const legs = await listPackageLegs(db, id);
     expect(legs).toHaveLength(1);
-    expect(legs[0]!.carrier).toBe("黑猫");
+    expect(legs[0]!.carrier).toBe("黑猫（Yamato）");
     expect(legs[0]!.stage).toBe("in_transit");
   });
 

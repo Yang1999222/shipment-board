@@ -9,6 +9,7 @@ import { listCategories } from "./categories.ts";
 import { unpricedOrders } from "./orders/fillAmounts.ts";
 import { mailFixes } from "./orders/mailCheck.ts";
 import { loadStock } from "./stock/view.ts";
+import { previewTidyNames } from "./tidyNames.ts";
 
 type Count = { total: number; extra?: number };
 
@@ -17,6 +18,10 @@ const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
   ["mail", async (db) => {
     const fixes = await mailFixes(db);
     return { total: fixes.length, extra: fixes.reduce((n, f) => n + f.lines.reduce((m, l) => m + (l.from ?? 0) - l.to, 0), 0) };
+  }],
+  ["names", async (db) => {
+    const p = await previewTidyNames(db);
+    return { total: p.changes.reduce((n, c) => n + c.count, 0) + p.unknown.length };
   }],
   ["price", async (db) => ({ total: (await unpricedOrders(db, await loadStock(db))).orders.length })],
   ["category", async (db) => ({ total: (await listCategories(db)).uncategorized })],

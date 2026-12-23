@@ -16,6 +16,7 @@
  */
 import { and, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
+import { platformName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -160,7 +161,7 @@ function toEntry(r: typeof deletedShipments.$inferSelect, now: number): TrashEnt
     packageId: r.packageId,
     title: r.title,
     trackingNo: r.trackingNo,
-    platform: r.platform,
+    platform: platformName(r.platform),
     stageBefore: r.stageBefore,
     orderDeleted: r.orderDeleted,
     keepBill: r.keepBill,

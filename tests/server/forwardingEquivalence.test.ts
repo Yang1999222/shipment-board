@@ -4,6 +4,7 @@
  * 旧实现原样留在这里当参照；造几百个随机组合的包裹（文字在不同字段、大小写、多段、
  * 手动指定、合箱先后、邮件标题、不认识的值），逐个比对。
  */
+import { carrierName } from "../../shared/domain/names.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { sql } from "drizzle-orm";
@@ -198,6 +199,8 @@ describe("listPackageForwarding 新旧实现一致", () => {
     const [a, b] = [await oldListPackageForwarding(db), await listPackageForwarding(db)];
     expect(a.size).toBeGreaterThan(100);
     const keys = new Set([...a.keys(), ...b.keys()]);
+    // v3.7 承运商显示统一写法，老实现没有这一步，比之前补上
+    for (const v of [...a.values(), ...b.values()]) if (v.domesticCarrier) v.domesticCarrier = carrierName(v.domesticCarrier);
     const diff: unknown[] = [];
     for (const k of keys) if (JSON.stringify(a.get(k)) !== JSON.stringify(b.get(k))) diff.push({ k, old: a.get(k), new: b.get(k) });
     expect(diff).toEqual([]);
