@@ -9,15 +9,17 @@ import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { sameItem } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
+import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
+import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { eq, or } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { linkPackage } from "./packageOps.ts";
-import { getOrder } from "./queries.ts";
+import { getOrder, sameOrdersInLedger } from "./queries.ts";
 
 const LOCKABLE_ORDER_FIELDS = [
   "notes",
@@ -85,19 +87,16 @@ function readableDate(v: unknown): Date | undefined {
   return iso ? new Date(iso) : undefined;
 }
 
-/** 同一个平台（写法不同也算）、同一个账号。 */
-const samePlace = (o: { platform: string; accountKey: string | null }, platform: string, accountKey: string | null | undefined) =>
-  platformKey(o.platform) === platformKey(platform) && (o.accountKey ?? "").trim() === (accountKey ?? "").trim();
-
 export async function createOrder(db: AppDb, input: CreateOrderInput) {
   const platform = await savedPlatform(db, input.platform);
-  const mergeKey = buildMergeKey({ platform, orderNo: input.orderNo, accountKey: input.accountKey });
+  const orderNo = cleanOrderNo(input.orderNo) || undefined;
+  const ref = { platform, orderNo, accountKey: input.accountKey };
+  const mergeKey = buildMergeKey(ref);
 
   if (mergeKey) {
-    // 旧单存的可能是另一种写法（amazon.co.jp），键不一样也是同一单
-    const existing = (await db.select().from(orders).where(or(eq(orders.mergeKey, mergeKey), eq(orders.orderNo, input.orderNo!.trim())))).filter(
-      (o) => o.mergeKey === mergeKey || samePlace(o, platform, input.accountKey),
-    );
+    // 旧单存的可能是另一种写法（平台大小写、单号带前缀），键不一样也是同一单
+    const same = await sameOrdersInLedger(db, ref);
+    const existing = same.length ? await db.select().from(orders).where(inArray(orders.id, same.map((o) => o.id))) : [];
     if (existing.length === 1) {
       return {
         conflict: "duplicate_merge_key" as const,
@@ -121,7 +120,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
         platform,
         siteSource: input.siteSource,
         accountKey: input.accountKey,
-        orderNo: input.orderNo,
+        orderNo,
         mergeKey: mergeKey ?? undefined,
         orderedAt: readableDate(input.orderedAt),
         currency: input.currency,
@@ -452,16 +451,20 @@ export async function patchOrderFields(
     const typed = platformName(input.platform);
     // 只改大小写、空格的，照用户写的存；换成另一个平台的，跟着库里已有的写法
     const platform = !has("platform") ? existing.platform : platformKey(typed) === platformKey(existing.platform) ? typed : await savedPlatform(db, typed);
-    const orderNo = has("orderNo") ? String(input.orderNo ?? "").trim() || null : existing.orderNo;
+    const orderNo = has("orderNo") ? cleanOrderNo(input.orderNo) || null : existing.orderNo;
     if (!platform) return { ok: false as const, code: "invalid_field" as const, field: "platform", message: "购物平台不能为空" };
-    const mergeKey = buildMergeKey({ platform, orderNo, accountKey: existing.accountKey });
+    const ref = { platform, orderNo, accountKey: existing.accountKey };
+    let mergeKey = buildMergeKey(ref);
     if (mergeKey && mergeKey !== existing.mergeKey) {
-      const clash = await db.select().from(orders).where(or(eq(orders.mergeKey, mergeKey), eq(orders.orderNo, orderNo!)));
-      if (clash.some((o) => o.id !== orderId && (o.mergeKey === mergeKey || samePlace(o, platform, existing.accountKey)))) {
+      const clash = (await sameOrdersInLedger(db, ref)).filter((o) => o.id !== orderId);
+      // 单号、平台没真的变（只是去掉前缀、换了写法）：早就重复着的另一张不拦，不然连金额都存不了；合并键撞了就先不换
+      const moved = sameOrderKey(ref) !== sameOrderKey(existing) || platformKey(platform) !== platformKey(existing.platform);
+      if (!moved && clash.some((o) => o.mergeKey === mergeKey)) mergeKey = existing.mergeKey;
+      if (moved && clash.length) {
         return {
           ok: false as const,
           conflict: "duplicate_merge_key" as const,
-          message: `已有「${platform}」订单号 ${orderNo} 的另一笔订单，没有修改。要合并请用「合箱 / 拆分」或核实队列。`,
+          message: `已有「${platform}」订单号 ${orderNo} 的另一笔订单，没有修改。是同一单的话，可以在「重复的订单」里合并。`,
         };
       }
     }

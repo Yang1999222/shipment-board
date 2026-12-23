@@ -8,6 +8,7 @@ import {
   preferFullerProductName,
 } from "../../src/domain/extract.ts";
 import { isPlausibleItemName } from "../../src/lib/displayName.ts";
+import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
 
@@ -19,7 +20,7 @@ export async function findMailSourcesForOrder(
   db: AppDb,
   order: { id: string; orderNo?: string | null; notes?: string | null },
 ) {
-  const orderNo = asText(order.orderNo);
+  const orderNo = cleanOrderNo(order.orderNo);
   if (!orderNo) return [];
 
   // Prefer exact order-no hits in subject/body; limit scan for personal mailbox size.

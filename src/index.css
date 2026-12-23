@@ -28827,3 +28827,166 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     font-size: 16px;
   }
 }
+
+/* v3.7 重复的订单 */
+.dup-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dup-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.dup-card > p {
+  margin: 0;
+}
+
+.dup-card[data-off] .dup-orders {
+  opacity: 0.55;
+}
+
+.dup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dup-head label {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.dup-head label > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dup-head strong {
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+.dup-head small,
+.dup-orders h3 small {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.dup-head .od-link {
+  flex: none;
+}
+
+.dup-orders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.dup-orders > section {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.dup-orders > section[data-keep] {
+  border-color: var(--accent);
+}
+
+.dup-orders h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.dup-orders dl {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.dup-orders dl > div {
+  display: flex;
+  gap: 8px;
+}
+
+.dup-orders dt {
+  flex: none;
+  width: 2.6em;
+  color: var(--muted);
+}
+
+.dup-orders dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dup-orders [data-differs] dd {
+  color: var(--warning);
+  font-weight: 650;
+}
+
+.dup-orders label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.dup-orders select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.dup-orders input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+@media (max-width: 720px) {
+  .dup-orders label {
+    min-height: 40px;
+  }
+
+  .dup-orders select {
+    height: 42px;
+    font-size: 16px;
+  }
+}

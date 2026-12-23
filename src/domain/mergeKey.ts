@@ -1,3 +1,4 @@
+import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import type { MergeKeyInput } from "./types.ts";
 
 /** Fullwidth pipe, same as Notion「订单同步规则」. */
@@ -10,10 +11,11 @@ export function normalizePart(value: string | null | undefined): string {
 /**
  * Build merge key: platform｜orderNo[｜accountKey].
  * Returns null when platform or orderNo is missing (do not invent empty keys).
+ * 订单号先去掉前缀和看不见的字符（v3.7）；库里旧的合并键可能没去过，比的时候再用 shared/domain/sameOrder.ts。
  */
 export function buildMergeKey(input: MergeKeyInput): string | null {
   const platform = normalizePart(input.platform);
-  const orderNo = normalizePart(input.orderNo);
+  const orderNo = cleanOrderNo(input.orderNo);
   if (!platform || !orderNo) return null;
 
   const accountKey = normalizePart(input.accountKey);

@@ -33,6 +33,7 @@ export type MatchResult = "update" | "create" | "review";
 export type MatchReason =
   | "exact_merge_key"
   | "amazon_order_no"
+  | "same_order_no"
   | "tracking_fallback"
   | "missing_keys"
   | "ambiguous_duplicates"
@@ -69,9 +70,10 @@ export interface MatchCandidate {
   id: string;
   mergeKey?: string | null;
   trackingKey?: string | null;
-  /** 只在订单本身的候选上有（亚马逊订单号跨站匹配用） */
+  /** 这三个只在订单本身的候选上有（按订单号认同一单用） */
   orderNo?: string | null;
   platform?: string | null;
+  accountKey?: string | null;
 }
 
 export interface MatchDecision {
