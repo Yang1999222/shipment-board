@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { copyText } from "../lib/aboutApi.ts";
 import { mailPullSummary, mailStateKey, pullMail } from "../lib/mailApi.ts";
-import { saveMailAuto, type BoardSettings } from "../lib/settingsApi.ts";
+import { mailboxesText, saveMailAuto, type BoardSettings } from "../lib/settingsApi.ts";
 import { intakeExamples } from "../lib/dataIntake.ts";
 import { MailSampleCard } from "./MailSampleCard.tsx";
 import { MailSettingsCard } from "./MailSettingsCard.tsx";
@@ -109,10 +109,10 @@ export function DataIntake({
             </span>
             <p>
               {!mail
-                ? "在下面填邮箱地址和授权码，测试连接通过后保存，新邮件就会自动进来。"
+                ? "在下面填邮箱地址和授权码，测试连接通过后保存，新邮件就会自动进来。可以接好几个邮箱。"
                 : mailAuto
-                  ? `正在读 ${settings.mail.userMasked || "已设置的邮箱"}，新邮件会自动进来，不用你操作。`
-                  : `邮箱 ${settings.mail.userMasked || "已设置的邮箱"} 现在是手动：只有你点「立即拉取」时才读新邮件。`}
+                  ? `正在读 ${mailboxesText(settings.mail, "已设置的邮箱")}，新邮件会自动进来，不用你操作。`
+                  : `${mailboxesText(settings.mail, "已设置的邮箱")} 现在是手动：只有你点「立即拉取」时才读新邮件。`}
             </p>
             {mail ? (
               <div className="data-intake-mail-mode">
@@ -155,7 +155,7 @@ export function DataIntake({
               </p>
             ) : null}
             <p className="field-hint">
-              「录入与运维」显示「需重新授权」时：到邮箱网页版重新生成授权码，在下面点「更换」填新的再保存。
+              「录入与运维」显示「需重新授权」时：到邮箱网页版重新生成授权码，在下面那个邮箱上点「修改 → 更换」，填新的再保存。
             </p>
           </div>
         </li>

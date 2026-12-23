@@ -59,9 +59,10 @@ export function useMailPull({
         const sum = { fetched: 0, inserted: 0, duplicates: 0, recognized: 0, review: 0 };
         let done = 0;
         let last: MailPullResult | null = null;
+        const bad: NonNullable<MailPullResult["mailboxes"]> = [];
         for (const w of windows) {
           setMsg(`分 ${windows.length} 次拉取：正在拉第 ${done + 1} 次（${windowShort(w)}）…`);
-          last = await pullMail({ window: w, unreadOnly: use.unreadOnly });
+          last = await pullMail({ window: w, unreadOnly: use.unreadOnly, mailboxId: use.mailboxId });
           if (!last.ok || last.deferred) break;
           done += 1;
           sum.fetched += last.fetched ?? 0;
@@ -69,11 +70,12 @@ export function useMailPull({
           sum.duplicates += last.duplicates ?? 0;
           sum.recognized += last.recognized ?? 0;
           sum.review += last.review ?? 0;
+          for (const m of last.mailboxes ?? []) if (!m.ok && !bad.some((b) => b.id === m.id)) bad.push(m);
           await qc.invalidateQueries({ queryKey: mailStateKey });
           if (last.stopped) break;
         }
         const whole = done === windows.length && !last?.stopped;
-        const tail = mailPullSummary({ ok: true, ...sum }).replace(/^拉取完成：/, "");
+        const tail = mailPullSummary({ ok: true, ...sum, mailboxes: bad }).replace(/^拉取完成：/, "");
         setMsg(
           whole
             ? `分 ${windows.length} 次拉取完成：${tail}`
@@ -82,7 +84,7 @@ export function useMailPull({
         if (done) await onSynced?.();
         return;
       }
-      const r = await pullMail({ window: windows?.[0] ?? prefsWindow(use), unreadOnly: use.unreadOnly });
+      const r = await pullMail({ window: windows?.[0] ?? prefsWindow(use), unreadOnly: use.unreadOnly, mailboxId: use.mailboxId });
       setMsg(r.ok ? mailPullSummary(r) : r.message || "");
       if (r.ok) await onSynced?.();
     } catch (err) {

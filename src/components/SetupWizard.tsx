@@ -7,7 +7,7 @@ import {
   writeWorkspaceName,
 } from "../lib/boardProfile.ts";
 import { syncMail } from "../lib/mailApi.ts";
-import { setSetupDone, type BoardSettings } from "../lib/settingsApi.ts";
+import { mailboxesText, setSetupDone, type BoardSettings } from "../lib/settingsApi.ts";
 import { GateChrome } from "./GateChrome.tsx";
 import { TrackPollPicker } from "./TrackPollPicker.tsx";
 
@@ -164,7 +164,7 @@ export function SetupWizard({
                   <strong>数据接入</strong>：侧栏「更多 → 录入与运维」手动导入，或
                   <code> POST /api/source-records</code>。
                   {settings.mail.configured
-                    ? ` 邮箱 ${settings.mail.userMasked || "已设置"} 也会自动读取。`
+                    ? ` ${mailboxesText(settings.mail, "已设置的邮箱")} 也会自动读取。`
                     : ""}
                 </li>
                 <li>
