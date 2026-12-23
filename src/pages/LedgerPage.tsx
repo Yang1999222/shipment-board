@@ -98,7 +98,13 @@ export function LedgerPage({
   // 复制后的轻提示
   const [copyMsg, setCopyMsg] = useState("");
   const copyTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(copyTimer.current);
+      setCopyMsg("");
+    },
+    [],
+  );
   async function copyAndTell(text: string, what: string) {
     const ok = await copyText(text);
     setCopyMsg(ok ? `已复制${what}` : "复制失败：浏览器不让写剪贴板，请手动选中复制");

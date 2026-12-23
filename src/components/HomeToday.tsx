@@ -16,6 +16,7 @@ import { Profit, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
 import { TodoPanel } from "./stock/TodoPanel.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
+import { useNow } from "../lib/useNow.ts";
 
 const ROWS = 20;
 
@@ -97,7 +98,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 
 /** 工作待办单独一栏（R3.5），和货物的事分开。 */
 function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; notify: (t: string, tone?: "error") => void; onChanged: () => void | Promise<void>; onOpen: () => void }) {
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const work = tasks.filter((t) => isWorkTask(t) && !gone.has(t.id));
   const done = async (t: ApiTask) => {
@@ -106,8 +107,10 @@ function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; not
       await completeTask(t.id);
       await onChanged();
     } catch (e) {
-      setGone((old) => new Set([...old].filter((id) => id !== t.id)));
       notify((e as Error).message, "error");
+    } finally {
+      // 列表已经是新的：不再记着，在待办页恢复以后这里才看得到
+      setGone((old) => new Set([...old].filter((id) => id !== t.id)));
     }
   };
   return (

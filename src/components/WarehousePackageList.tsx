@@ -17,6 +17,7 @@ import {
   type WarehouseBuckets,
   type WarehousePackage,
 } from "../lib/warehousesApi.ts";
+import { useNow } from "../lib/useNow.ts";
 
 /** 每组最多列几件，多的去我的转运看。 */
 const GROUP_LIMIT = 20;
@@ -61,7 +62,7 @@ export function WarehousePackageList({
     staleTime: 60_000,
   });
   // 免费期按打开这页的时刻算（不跟着每次渲染变）
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   const total = buckets.inbound.length + buckets.awaiting.length + buckets.departed.length;
 
   return (

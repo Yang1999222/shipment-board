@@ -103,9 +103,12 @@ export function AddPackageDrawer({
   const [managing, setManaging] = useState(false);
 
   // 打开时焦点放在单号；Esc 关闭（保存中不关）。
+  const focused = useRef(false);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    trackRef.current?.focus();
+    // 从别的页面回来（v3.4.0 页面留在后台）不把光标抢回单号
+    if (!focused.current) trackRef.current?.focus();
+    focused.current = true;
     return () => prev?.focus?.();
   }, []);
   useEffect(() => {

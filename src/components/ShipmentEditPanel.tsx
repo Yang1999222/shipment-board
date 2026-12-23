@@ -103,6 +103,7 @@ export function ShipmentEditPanel({
         }
         const f = formFrom(d, packageId);
         loadedFor.current = target;
+        setLoadError("");
         setDetail(d);
         setBase(f);
         setForm(f);

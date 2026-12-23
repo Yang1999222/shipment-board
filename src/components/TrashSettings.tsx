@@ -11,6 +11,7 @@ import {
   purgeTrash,
   type TrashEntry,
 } from "../lib/trashApi.ts";
+import { useNow } from "../lib/useNow.ts";
 
 type Filter = "all" | "expiring";
 
@@ -38,7 +39,7 @@ export function TrashSettings({
   const shown = (filter === "expiring" ? expiring : items).filter((e) => matchTrash(e, search));
   const pickedShown = shown.filter((e) => picked.has(e.id));
   const allPicked = shown.length > 0 && pickedShown.length === shown.length;
-  const [now] = useState(() => Date.now());
+  const now = useNow();
 
   const refresh = () => qc.invalidateQueries({ queryKey: TRASH_KEY });
   const pick = (id: string, on: boolean) =>

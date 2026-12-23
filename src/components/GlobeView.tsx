@@ -220,6 +220,7 @@ export function GlobeView({
         if (!alive) return;
         st.current.tex = t;
         st.current.dirty = true;
+        setFailed("");
       })
       .catch((e: Error) => {
         if (!alive) return;

@@ -15,6 +15,7 @@ import { isPointsPlatform, itemsTotal, pointsView } from "../lib/orderPoints.ts"
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { useOrderImages } from "./useOrderImages.ts";
 import { RouteChip } from "./RouteChip.tsx";
+import { useNow } from "../lib/useNow.ts";
 
 /** 一排缩略图（最多 5 张，多的写「+N」）+「添加图片」小格。 */
 function ImageStrip({
@@ -85,7 +86,7 @@ export function OrderDrawer({
     staleTime: 15_000,
   });
   const fwd = useQuery({ queryKey: FORWARDING_KEY, queryFn: fetchForwarding, staleTime: 30_000 });
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   const closeRef = useRef<HTMLButtonElement>(null);
   // v2.13.0 图片：一单的商品图 / 入库实拍 / 签收照片。
   const { images, refresh, makeMain, remove } = useOrderImages(orderId);

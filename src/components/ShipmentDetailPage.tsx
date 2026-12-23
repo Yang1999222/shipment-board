@@ -21,6 +21,7 @@ import { ShipmentDetail } from "./ShipmentDetail.tsx";
 import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
 import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
 import { downloadText, trackCsv, trackFileName } from "../lib/exportTrack.ts";
+import { useNow } from "../lib/useNow.ts";
 
 function canConfirmFulfillment(shipment: Shipment): boolean {
   if (shipment.source !== "server" || !shipment.serverOrderId) return false;
@@ -90,7 +91,7 @@ export function ShipmentDetailPage({
   const [display, setDisplay] = useState<Shipment | null>(shipment);
   const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
   // v2.40.0 时间概览：「首条轨迹」= 时间线里最早的一条
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow();
   const firstEventAt = useMemo(() => {
     let min: number | null = null;
     let iso: string | null = null;

@@ -36,19 +36,19 @@ const today = () => shanghaiDateKey(Date.now());
 function firstState(): NavState {
   const detailId = readDetailPageId();
   const saved = readPlace(window.history.state);
-  const place = saved && saved.detailId === detailId ? saved : { view: readBoardView(), detailId, idx: 0, prev: null };
-  return { place, max: place.idx, kept: keepPages([], place, today()) };
+  const here = saved && saved.detailId === detailId ? saved : null;
+  const place = here ?? { view: readBoardView(), detailId, idx: 0, prev: null };
+  return { place, max: here ? Math.max(here.idx, readReload().max) : 0, kept: keepPages([], place, today()) };
 }
 
 const RELOAD_KEY = "wuliu-reload-scroll-v1";
-/** 刷新前滚到哪；换了一处就不算。取一次就清掉。 */
-function takeReloadScroll(spot: string): number {
+/** 刷新前在哪一处、滚到哪、后面还有没有能「前进」的。 */
+function readReload(): { spot: string; y: number; max: number } {
   try {
-    const [key, y] = JSON.parse(sessionStorage.getItem(RELOAD_KEY) || "[]") as [string?, number?];
-    sessionStorage.removeItem(RELOAD_KEY);
-    return key === spot ? Number(y) || 0 : 0;
+    const r = JSON.parse(sessionStorage.getItem(RELOAD_KEY) || "{}") as { spot?: string; y?: number; max?: number };
+    return { spot: String(r.spot ?? ""), y: Number(r.y) || 0, max: Number(r.max) || 0 };
   } catch {
-    return 0;
+    return { spot: "", y: 0, max: 0 };
   }
 }
 
@@ -132,8 +132,11 @@ export function useBoardNav() {
       show(next, saved ? Math.max(curMax, next.idx) : next.idx, false);
     };
     // 刷新页面后回到刷新前的位置
-    const onHide = () => sessionStorage.setItem(RELOAD_KEY, JSON.stringify([spotKey(now.current.place), window.scrollY]));
-    const undo = restoreScroll(takeReloadScroll(spotKey(now.current.place)));
+    const onHide = () =>
+      sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ spot: spotKey(now.current.place), y: window.scrollY, max: now.current.max }));
+    const saved = readReload();
+    sessionStorage.removeItem(RELOAD_KEY);
+    const undo = restoreScroll(saved.spot === spotKey(now.current.place) ? saved.y : 0);
     window.addEventListener("popstate", onPop);
     window.addEventListener("pagehide", onHide);
     return () => {
