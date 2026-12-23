@@ -633,6 +633,28 @@ describe("逐个读", () => {
     expect((await db.select().from(deferredInbounds))[0]).toMatchObject({ status: "processed" });
   });
 
+  it("a mailbox stopped while its pull waits in line says so", async () => {
+    const a = await add(A);
+    const b = await add(B);
+    fake.logins = [];
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const started = new Promise<void>((r) => {
+      fake.onLogin = async () => {
+        r();
+        await held;
+      };
+    });
+    const first = syncMailInbox(db, { mailboxId: a });
+    await started;
+    const second = syncMailInbox(db, { mailboxId: b });
+    await call(db, "PUT", "/api/settings/mail/enabled", { id: b, enabled: false });
+    release();
+    await first;
+    expect(await second).toMatchObject({ ok: false, message: "这个邮箱刚被删掉或停用，没有拉" });
+    expect(fake.logins).toEqual([A]);
+  });
+
   it("立即同步 reads every enabled mailbox and says which one failed", async () => {
     await add(A);
     await add(B);

@@ -6,6 +6,7 @@ import {
   describeMailRun,
   describeTaggedError,
   describeTrackRun,
+  trackTrouble,
   formatSyncClock,
 } from "../lib/syncHealth.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
@@ -47,7 +48,8 @@ export function DailySyncBar({
     queryFn: fetchSyncStatus,
     enabled: apiOnline,
     staleTime: 0,
-    refetchInterval: 120_000,
+    // v3.4.1 等着补查时勤看一点，不然补完了还写着「几点自动再查」
+    refetchInterval: (q) => (q.state.data?.daily?.schedule?.retry ? 30_000 : 120_000),
     refetchOnWindowFocus: true,
   });
   const status: SyncStatus | null = apiOnline ? (data ?? null) : null;
@@ -111,12 +113,13 @@ export function DailySyncBar({
   if (!apiOnline) return null;
 
   if (compact) {
-    const lastAt = status?.daily?.lastOkAt || null;
+    const lastAt = status?.daily?.lastRunAt || status?.daily?.lastOkAt || null;
     const trackRun = status?.latest?.track_poll || null;
     const inTransitCount =
       trackRun && typeof trackRun.total === "number" ? trackRun.total : null;
     const next = status?.daily?.schedule;
-    const nextHint = next?.enabled && next.nextAt ? ` · 下次自动同步 ${formatSyncClock(next.nextAt)}` : "";
+    const trouble = trackTrouble(trackRun, next);
+    const nextHint = next?.enabled && next.nextAt && !next.retry ? ` · 下次自动同步 ${formatSyncClock(next.nextAt)}` : "";
     const providerHint =
       inTransitCount != null
         ? `自动巡检 ${inTransitCount} 票在途包裹 · 数据源 TrackingMore`
@@ -136,6 +139,7 @@ export function DailySyncBar({
             <p>
               {providerHint}
               {nextHint}
+              {trouble ? <span className="daily-sync-trouble"> · {trouble}</span> : null}
             </p>
           </div>
           <div className="daily-sync-actions">

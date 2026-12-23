@@ -145,10 +145,22 @@ describe("小结", () => {
     expect(bad).toMatchObject({ model: null, reason: "AI 写的内容没通过核对" });
     expect(bad.content).not.toContain("260");
     const logs = await db.select().from(aiCalls).where(eq(aiCalls.feature, "summary"));
-    expect(logs.map((l) => l.status).sort()).toEqual(["failed", "ok"]);
+    // v3.4.1 没过的重写一次，两次都不对才退回
+    expect(logs.map((l) => l.status).sort()).toEqual(["failed", "failed", "ok"]);
     expect(logs.find((l) => l.status === "failed")!.error).toContain("没采用");
     // 重写的是同一份
     expect(await db.select().from(aiSummaries)).toHaveLength(1);
+  });
+
+  it("第一次写错了数：告诉它哪里不对，第二次写对就用（v3.4.1）", async () => {
+    await world();
+    await connect(true);
+    const texts = ["昨天卖出 3 笔，预计利润 ¥260.00。", "昨天卖出 3 笔，预计利润 ¥250.01。"];
+    reply(() => texts[seen.length - 1]!);
+    expect(await regenerate("daily")).toMatchObject({ model: "anthropic:claude-haiku-5-5", reason: null, content: texts[1] });
+    expect(seen).toHaveLength(2);
+    expect(JSON.stringify(seen[1]!.messages.at(-1))).toContain("260.00");
+    expect(seen[1]!.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
   });
 
   it("预算用完、AI 出错：照样有小结，写明原因", async () => {

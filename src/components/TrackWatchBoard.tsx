@@ -125,7 +125,7 @@ export function TrackWatchBoard({
     enabled: apiOnline,
     staleTime: 60_000,
   });
-  const lastSyncAt = syncStatus?.daily?.lastOkAt || null;
+  const lastSyncAt = syncStatus?.daily?.lastRunAt || syncStatus?.daily?.lastOkAt || null;
 
   const report: TrackWatchReport = useMemo(
     () => trackWatchReportFor(shipments),

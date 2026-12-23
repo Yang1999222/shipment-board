@@ -322,7 +322,7 @@ shipment-status/
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
 | `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
-| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先 |
+| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过 |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
 | `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍 |
 | `snapshots.ts` | 备份列表（每日 + `safety/`，标出加密的）、待恢复（`restore-pending.json`，0600，下次启动、开库前执行，先备份当前；加密的备份在选择时就用密码试开，密码不对不做任何事）、上次恢复结果 |
@@ -344,7 +344,7 @@ shipment-status/
 | `forwarding.ts` | v2.9.0 认转运商：手动（`package_forwarding`）> 合箱 `consolidations.forwarder` > 文字（承运商、各段承运商、最新物流、订单平台 / 说明、来源邮件标题）；仓库 = 手动 > 合箱 > 第一段目的地；国内段 = 第 2 段起第一个有单号的；整表几条查询，不逐个查 |
 | `packageRoute.ts` | v3 直邮 / 转运：规则在 `shared/domain/packageRoute.ts`（手动 > 合箱 > 转运商 > 到过仓 > 直邮）；`listPackageRoutes` 现算、只返回和默认不同的，`setPackageRoute` 存手动选择（`packages.route`）并记操作日志 |
 | `google/drive.ts` · `taskLinks.ts` | v2.8.0：`drive.metadata.readonly`（连接时 `{scopes:["drive"]}` 增量授权）搜文件名 / 读单个文件；`task_links` 增删查、认 Docs / Sheets / Slides / Drive 链接取文件 id、同一文件不重复、每个待办 ≤ 20 |
-| `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.3 起「改过的文件」不算 npm 改写的 `package-lock.json`，升级前先还原，见 `scripts/lib/gitDirty.mjs`；启动器装完依赖也会还原它）：`git fetch --tags` 找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
+| `selfUpdate.ts` | v2.6.0「设置 → 版本更新」（v2.66.3 起「改过的文件」不算 npm 改写的 `package-lock.json`，升级前先还原，见 `scripts/lib/gitDirty.mjs`；启动器装完依赖也会还原它）：`git fetch --tags`（v3.4.1 断了再试，最多 3 次）找最新 vX.Y.Z，从该标签的 CHANGELOG 取中间各版标题；与 `scripts/lib/release.mjs` 相同的检查（git 仓库、无改动、main 或正式版本、由启动器打开）；升级 = `git checkout vX.Y.Z` + 退出码 76；每 12 小时后台检查（`UPDATE_CHECK=0` 关） |
 | `../logFile.ts` | 日志文件：把 console 输出同时写进 `<数据文件夹>/logs/board-YYYY-MM-DD.log`，打码（`key=value` 类、`Bearer …`、网址里的密码、按形状识别的 Notion / `sk-` / GitHub 令牌）、按天保留、单日上限；写失败不抛错 |
 | `about.ts` | 设置 →「关于与诊断」：版本（package.json）、构建号（`BUILD_COMMIT` 或 git）、数据量、备份、日志位置 |
 | `../storageLocation.ts` | 数据存放位置：指针文件 `data/storage-location.json` → 启动最早期设置 `PGLITE_DATA_DIR` / `APP_SETTINGS_PATH` / `PROVIDER_SETTINGS_PATH` / `BACKUP_DIR`（`.env` 设了的不动）；待搬的数据文件夹在数据库打开前复制（不删旧文件，失败回退） |
@@ -355,7 +355,7 @@ shipment-status/
 | `offsiteBackup.ts` | v3 异地备份：每日 / 手动备份成功后（`setAfterBackup`）把最新一份 `.tar.gz.enc` 复制到每处的 `shipment-board-backup/`，先写临时文件、读回逐字节核对再改名，保留份数同本机；子文件夹不在就当对方不在线（不新建），记下原因，每 30 分钟补一次。`addOffsite` = 校验文件夹 → 核对输入的密码 → 备份 → 复制 → 解密后在内存 PGlite 里打开数订单 → 才存进 `app-settings.json` 的 `backup.offsite`。开着时不能取消备份密码；v3.0.2 起异地文件夹只用异步读写（连不上的共享要等约 40 秒），页面显示最近一次看到的情况；读不出备份密码、或超过 3 天没更新时 `offsiteProblem()` 给出提醒，经 `/api/sync/status` 的 `backupProblem` 显示在主界面 |
 | `mailSample.ts` | v3 脱敏样本：`shared/domain/mailSample.ts` 的 `buildMailSample` 按规则加库里已知的收件人、单号遮盖，同一个值始终换成同一个编造值 |
 | `../../scripts/lib/backupCrypto.mjs` | 备份加密：文件头 `SSBKENC1` + salt + iv + tag + AES-256-GCM 密文，密钥 scrypt（N=2^15）；服务端、`rollback`、`db:restore` 共用 |
-| `dailySync.ts` | 日同步：邮件 → 查件轮询 → 汇率（尽力而为，不影响结果）→ 自动标签 / 归类，一次一条 `daily_sync` 记录；未配置的步骤跳过；`DAILY_SYNC_MINUTES` 定时（默认 6 小时，按上次运行时间排下一次，手动同步会顺延）。v2.4.0：排程以「设置 → 同步时间」为准（`syncSchedule.ts` 纯函数：每天定时 / 间隔 / 不定时 + 指定日期时间，北京时间，6 小时内错过的补一次），存 `app-settings.json` 的 `dailySync`；定时器最长 1 小时一醒、未到点只重排 |
+| `dailySync.ts` | 日同步：邮件 → 查件轮询 → 汇率（尽力而为，不影响结果）→ 自动标签 / 归类，一次一条 `daily_sync` 记录；未配置的步骤跳过；`DAILY_SYNC_MINUTES` 定时（默认 6 小时，按上次运行时间排下一次，手动同步会顺延）；v3.4.1 网络没通的那次结果前面带 `[network]`，`offlineRetryAt` 按最近几次记录排 5 / 15 / 30 分钟后的补查。v2.4.0：排程以「设置 → 同步时间」为准（`syncSchedule.ts` 纯函数：每天定时 / 间隔 / 不定时 + 指定日期时间，北京时间，6 小时内错过的补一次），存 `app-settings.json` 的 `dailySync`；定时器最长 1 小时一醒、未到点只重排 |
 | `ai/chat.ts` | v2.55.0 AI 对话抽屉。`runChat`：按「对话助手」路由（必须支持工具调用），查预算，循环调 `callModel`（`AiRequest.tools` = `CHAT_TOOLS`，最多 `MAX_TOOL_STEPS` 6 轮）：模型给 `toolCalls` 就执行 `runTool`、把 assistant（带服务商原样 `raw`）和 `role: "tool"` 结果追加进消息再调；第一步遇到 `FALLBACK_KINDS` 换备用模型。只读工具直接查库（`PKG_SELECT` 一条 SQL 带最后轨迹、预计送达、首个商品），`get_shipment` 复用 `explainContext` / `explainPrompt`，`bill_summary` 用 `cachedBill`；结果都过 `redactText` 和隐私开关。写工具 `propose_create_task` 只把提议放进内存 `pending`（1 小时过期），`confirmAction` 时才 `createTaskWithAiLog`。一次提问在 `ai_calls` 记一行（source `drawer`，summary「对话 · 工具标签」）。v2.56.0：`ChatInput.model`（抽屉里换的模型，必须在 `modelOptions(…, "chat")` 能用的里面）；每次工具调用记 `ToolTrace`（参数摘要 `argsText`、条数 `rowsOf`、耗时），回包带 `calls` / `durationMs` / `sources`（`TOOL_SOURCE`）/ `breakdown`（看过的包裹按阶段计数，≥3 票才给）；`refs` 带 `eta`、`staleHours`；`list_shipments` 停更支持 `hours` |
 | `ai/analysis.ts` | v2.60.0 AI 分析页的统计工具 `purchaseSummary`（只读）：最近 N 天（按下单日，上海时间）的订单按转运商（`listPackageForwarding`）/ 平台 / 承运商分组的单数、包裹数、金额（`amountToCny` 按下单日汇率，不现查；没汇率 / 没金额算未计入），按周（≤56 天）或按月的趋势，和超过 72 小时没新轨迹的包裹。`chat.ts` 的 `mode: "analysis"` 用 `ANALYSIS_TOOLS`（去掉 `propose_create_task`、加 `purchase_summary`）和 `analysisSystem`，回答带 `analysis`。 |
 | `ai/explain.ts` | v2.54.0 运单 AI 解读。`explainContext` 取包裹、轨迹（`numberEvents` 编号，和时间线同一去重键）、运输段、商品、转运商、`packageEta`；`explainPrompt` 按隐私设置组资料；`generateExplanation` 经 `runAi`（feature explain，要 JSON：`AiRequest.jsonSchema` → Claude 结构化输出 / DeepSeek JSON 模式 / Ollama `format: json`），`parseExplain` 校验后 upsert 到 `ai_explanations`（每包裹一行，记生成时的轨迹条数和最后时间，用来提示「轨迹有变化」）。`createSuggestedTask` 建待办（source `ai`）并在 `ai_calls` 记写操作（`undo: { kind: "task.create", taskId }`），`undoAiWrite` 7 天内删掉那条待办并标 `undone` |
@@ -566,7 +566,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **同步可见**：`DailySyncBar` 展示最近 `sync_runs`。  
 - **备份**：API 运行时每日自动快照到 `backups/auto`（`autoBackup.ts`，保留 14 份）；`npm run db:restore -- --from <快照.tar.gz 或目录>` 恢复；`npm run db:backup`（目录拷贝，须先停 API）；`npm run db:export` / `GET /api/ledger/export`（一致性 JSON）；恢复演练见 `tests/server/ledgerBackup.test.ts`。  
 - **双时钟**：详情面板区分「运输段 / 最近物流事件 / 上次拉轨迹」（`track-meta` + `packages.lastEventAt`）；列表 `eventAt` 与「需关注」只用物流事件 `occurredAt`，不用订单 `updatedAt`（轮询写时钟）冒充。  
-- **试导入**：工具区「试导入对照」把未入库的本机草稿 / Notion 快照分为可新增·已匹配·冲突；「入库本机草稿」提交可新增的，并把新增和服务端已有的都标记为已入库；快照仅服务端读取，不进前端包。  
+- **试导入对照**：v3 撤下了入口，代码下个大版本删。  
 - **限流**：`mail/sync`、`track/poll|refresh`、`notion` 镜像、`ledger/export` 滑动窗口限流（`API_RATE_*`）。供应商状态只报密钥是否配置，不回片段。  
 - **自动同步**：邮件 / 查件轮询 / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
 - **供应商错误分类**：`scripts/providers/errors.mjs` 归一为 auth/quota/not_found/invalid/network/upstream/empty；详情刷新与 `sync_runs.error` 带可读标签，不把失败误判为包裹丢失。  

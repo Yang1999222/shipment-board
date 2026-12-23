@@ -1,5 +1,5 @@
 import { currentActor } from "../identity.ts";
-import { and, desc, eq, isNotNull, max, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, max, ne, sql } from "drizzle-orm";
 import {
   mapProviderStatusToStage,
   shouldApplyStageProgress,
@@ -181,6 +181,8 @@ export async function refreshPackageTrack(
     .from(packages)
     .where(eq(packages.id, packageId));
   const stale = Boolean(current) && current!.trackingNo !== pkg.trackingNo;
+  // v3.4.1 网络没通就是没查：不改包裹，也不算「刚查过」，马上能再查
+  const offline = result.errorClass === "network" && !result.ok;
   const events = !stale && Array.isArray(result.events) ? result.events : [];
 
   // Older events first so chronological insert + latestSummary ends newest.
@@ -191,12 +193,12 @@ export async function refreshPackageTrack(
   const write = (target: typeof packages.$inferSelect | null, id: string, note = "") =>
     writeProviderResult(db, target, id, result, ordered, { actor: opts?.actor, note });
   const { inserted, skipped } = await write(
-    current && !stale ? current : null,
+    current && !stale && !offline ? current : null,
     packageId,
     stale ? " 查询期间运单号已改，结果作废" : "",
   );
   // v3 合箱：箱里每个包裹都是这个单号，查一次写给每个，不重复用查件额度。
-  const siblings = stale ? [] : await sameNumberPackages(db, pkg);
+  const siblings = stale || offline ? [] : await sameNumberPackages(db, pkg);
   for (const s of siblings) await write(s, s.id, " 同单号一起更新");
 
   const [fresh] = await db
@@ -227,7 +229,7 @@ export async function refreshPackageTrack(
     inserted,
     skipped,
     eventCount: events.length,
-    lastTrackedAt: new Date().toISOString(),
+    lastTrackedAt: offline ? (lastProviderCallAt?.toISOString() ?? null) : new Date().toISOString(),
     stage: fresh?.stage || pkg.stage,
     errorClass,
     /** v3 同单号一起更新了的其他包裹 */
@@ -292,7 +294,8 @@ async function writeProviderResult(
 
   await db.insert(auditLogs).values({
     actor: opts.actor || "system",
-    action: "package.track_refresh",
+    // 「上次查件」、冷却、先查谁都只认 track_refresh
+    action: result.errorClass === "network" && !result.ok ? "package.track_offline" : "package.track_refresh",
     objectType: "package",
     objectId: packageId,
     summary: `轨迹刷新 inserted=${inserted} skipped=${skipped} provider=${result.provider || "?"}${opts.note}`,
@@ -422,7 +425,7 @@ export const TRACK_POLL_BATCH = 50;
 
 export async function pollActivePackages(
   db: AppDb,
-  opts?: { mode?: string; actor?: string },
+  opts?: { mode?: string; actor?: string; /** 补查：只查这个时间以后断网没查到、到现在也没查到的 */ missedSince?: Date },
 ) {
   const mode = opts?.mode || "manual";
   const actor = opts?.actor || "job";
@@ -437,10 +440,23 @@ export async function pollActivePackages(
         .where(and(eq(auditLogs.objectType, "package"), eq(auditLogs.action, "package.track_refresh")))
         .groupBy(auditLogs.objectId)
         .as("lc");
-      const rows = await db
-          .select({ id: packages.id })
+      const lastMiss = db
+        .select({ id: auditLogs.objectId, at: max(auditLogs.createdAt).as("last_miss") })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.objectType, "package"),
+            eq(auditLogs.action, "package.track_offline"),
+            gte(auditLogs.createdAt, opts?.missedSince ?? new Date()),
+          ),
+        )
+        .groupBy(auditLogs.objectId)
+        .as("lm");
+      const all = await db
+          .select({ id: packages.id, missed: sql<boolean>`${lastMiss.at} IS NOT NULL AND (${lastCheck.at} IS NULL OR ${lastCheck.at} < ${lastMiss.at})` })
           .from(packages)
           .leftJoin(lastCheck, eq(lastCheck.id, packages.id))
+          .leftJoin(lastMiss, eq(lastMiss.id, packages.id))
           .where(
             and(
               isNotNull(packages.trackingNo),
@@ -449,6 +465,10 @@ export async function pollActivePackages(
             ),
           )
           .orderBy(sql`${lastCheck.at} ASC NULLS FIRST`, desc(packages.updatedAt));
+
+      const rows = opts?.missedSince ? all.filter((p) => p.missed) : all;
+      // 补查时不用再查的，照样算进「巡检 N 票」，算成跳过
+      const spared = Math.max(0, Math.min(all.length, TRACK_POLL_BATCH) - rows.length);
 
       const results = [];
       const done = new Set<string>();
@@ -467,11 +487,11 @@ export async function pollActivePackages(
         }
       }
 
-      const polled = results.length;
+      const polled = results.length + (opts?.missedSince ? spared : 0);
       const inserted = results.reduce((n, r) => n + (r.inserted || 0), 0);
-      const synced = results.filter((r) => r.ok).length;
+      const synced = polled - results.filter((r) => !r.ok).length;
       const failed = results.filter((r) => !r.ok).length;
-      const skipped = results.filter(
+      const skipped = polled - results.length + results.filter(
         (r) => r.ok && (r.skippedProvider || r.cached),
       ).length;
       const runStatus = deriveRunStatus({ synced, failed, skipped });
@@ -508,6 +528,8 @@ export async function pollActivePackages(
         synced,
         failed,
         skipped,
+        /** 网络没通、过会儿值得再查的个数 */
+        offline: results.filter((r) => !r.ok && "errorClass" in r && r.errorClass === "network").length,
         results,
       };
     } catch (err) {
@@ -525,6 +547,7 @@ export async function pollActivePackages(
         synced: 0,
         failed: 1,
         skipped: 0,
+        offline: 0,
         message,
         results: [],
       };

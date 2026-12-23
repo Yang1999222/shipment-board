@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { appVersion } from "./about.ts";
 import { compareVersions } from "./upgradeGuard.ts";
 import { canRestart, scheduleUpgradeRestart } from "../lifecycle.ts";
+import { fetchTags } from "../../scripts/lib/fetchTags.mjs";
 import { realEdits, regeneratedEdits } from "../../scripts/lib/gitDirty.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -142,7 +143,7 @@ export function checkForUpdate(): Promise<UpdateStatus> {
     const status = blank();
     try {
       status.blockers = await upgradeBlockers();
-      const fetched = await runGit(["fetch", "--tags", "--quiet", "origin"], 90_000);
+      const fetched = await fetchTags((args) => runGit(args, 90_000));
       if (!fetched.ok) {
         status.error = "连不上 GitHub，检查网络后再试。";
       }

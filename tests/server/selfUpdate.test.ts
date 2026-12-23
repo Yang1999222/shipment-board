@@ -11,6 +11,7 @@ import { dispatch } from "../../server/http/router.ts";
 import { ROUTES } from "../../server/routes/index.ts";
 import { UPGRADE_EXIT_CODE, setShutdownHandler } from "../../server/lifecycle.ts";
 import { appVersion } from "../../server/services/about.ts";
+import { fetchTags } from "../../scripts/lib/fetchTags.mjs";
 import { notesBetween, releaseVersions, setGitRunnerForTests, startUpgrade } from "../../server/services/selfUpdate.ts";
 
 async function call(db: AppDb, method: string, path: string, body?: unknown) {
@@ -56,7 +57,7 @@ describe("self update", () => {
   let db: AppDb;
   let client: PGlite;
   let calls: string[][] = [];
-  let state = { dirty: "", branch: "HEAD", fetchOk: true };
+  let state = { dirty: "", branch: "HEAD", fetchOk: true, drops: 0 };
 
   beforeAll(async () => {
     const mem = await createMemoryDb();
@@ -70,12 +71,13 @@ describe("self update", () => {
   });
   beforeEach(() => {
     calls = [];
-    state = { dirty: "", branch: "HEAD", fetchOk: true };
+    state = { dirty: "", branch: "HEAD", fetchOk: true, drops: 0 };
     setGitRunnerForTests(async (args) => {
       calls.push(args);
       const [cmd] = args;
       if (cmd === "status") return { ok: true, out: state.dirty, err: "" };
       if (cmd === "rev-parse" && args[1] === "--abbrev-ref") return { ok: true, out: state.branch, err: "" };
+      if (cmd === "fetch" && state.drops-- > 0) return { ok: false, out: "", err: "SSL_ERROR_SYSCALL" };
       if (cmd === "fetch") return { ok: state.fetchOk, out: "", err: state.fetchOk ? "" : "network" };
       if (cmd === "tag") return { ok: true, out: [`v${current}`, `v${next}`, "v1.0.0", "nightly"].join("\n"), err: "" };
       if (cmd === "show") {
@@ -124,6 +126,19 @@ describe("self update", () => {
     expect(r.json.update.blockers.join()).toMatch(/改过的文件.*开发分支/);
     expect(r.json.update.error).toContain("GitHub");
     expect((await call(db, "POST", "/api/settings/update", { version: next })).json.code).toBe("blocked");
+  });
+
+  it("v3.4.1: a dropped connection is tried again, at most 3 times", async () => {
+    vi.stubEnv("BOARD_SUPERVISED", "1");
+    setShutdownHandler(() => {});
+    const fetches = () => calls.filter((c) => c[0] === "fetch").length;
+    state.drops = 2;
+    const r = await call(db, "GET", "/api/settings/update?check=1");
+    expect(r.json.update).toMatchObject({ error: null, canUpgrade: true });
+    expect(fetches()).toBe(3);
+    calls = [];
+    expect(await fetchTags(async (args) => (calls.push(args), { ok: false }), 1)).toEqual({ ok: false });
+    expect(fetches()).toBe(3);
   });
 
   it("v2.66.3: a package-lock.json rewritten by npm does not block; it is restored before switching", async () => {

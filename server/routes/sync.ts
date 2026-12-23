@@ -34,25 +34,30 @@ import {
 } from "../services/dailySync.ts";
 import { mailPublicStatus } from "../services/mailIngest/config.ts";
 import type { AppDb } from "../db/client.ts";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { syncRuns } from "../db/schema.ts";
 
 /** Daily-sync view shared by /api/sync/status and /api/sync/notion. */
 async function dailyView(db: AppDb) {
-  const [latest, lastOk] = await Promise.all([
-    latestSyncRun(db, "daily_sync"),
+  const last = (statuses: string[]) =>
     db
       .select()
       .from(syncRuns)
-      .where(and(eq(syncRuns.kind, "daily_sync"), eq(syncRuns.status, "ok")))
+      .where(and(eq(syncRuns.kind, "daily_sync"), inArray(syncRuns.status, statuses)))
       .orderBy(desc(syncRuns.startedAt))
       .limit(1)
-      .then((rows) => rows[0] || null),
+      .then((rows) => rows[0]?.finishedAt || rows[0]?.startedAt || null);
+  const [latest, lastOkAt, lastRunAt] = await Promise.all([
+    latestSyncRun(db, "daily_sync"),
+    last(["ok"]),
+    last(["ok", "partial"]),
   ]);
   return {
     daily: {
       latest,
-      lastOkAt: lastOk?.finishedAt || lastOk?.startedAt || null,
+      lastOkAt,
+      /** v3.4.1 最近一次同步，个别包裹没查到也算 */
+      lastRunAt,
       schedule: dailySyncSchedule(),
     },
     mailConfigured: mailPublicStatus().configured,

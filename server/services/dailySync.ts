@@ -15,9 +15,10 @@ import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
 import { syncMailInbox, type MailboxOutcome } from "./mailIngest/imapSync.ts";
+import { mailErrorKind } from "./mailIngest/liveState.ts";
 import {
   finishSyncRun,
-  latestSyncRun,
+  listSyncRunsByKind,
   startSyncRun,
   withSyncLock,
   type SyncRunStatus,
@@ -35,7 +36,7 @@ import {
   type SyncScheduleMode,
 } from "./syncSchedule.ts";
 
-export type DailyStep = "ok" | "failed" | "skipped";
+export type DailyStep = "ok" | "partial" | "failed" | "skipped";
 
 export type DailySyncResult = {
   ok: boolean;
@@ -56,10 +57,35 @@ export function dailySyncMinutes(): number {
 
 function overall(steps: DailyStep[]): SyncRunStatus {
   const ran = steps.filter((s) => s !== "skipped");
-  const failed = ran.filter((s) => s === "failed").length;
-  if (failed === 0) return "ok";
-  return failed === ran.length ? "failed" : "partial";
+  if (ran.every((s) => s === "ok")) return "ok";
+  return ran.every((s) => s === "failed") ? "failed" : "partial";
 }
+
+/** 因为网络没通而没做完的那次，结果前面带着这个标记（重启以后也认得出来，接着补）。 */
+const OFFLINE_TAG = "[network] ";
+/** 第 1、2、3 次没通以后，过多久再试；都不通就等下一次定时。 */
+const RETRY_AFTER_MIN = [5, 15, 30];
+/** 只数这段时间里连着没通的。 */
+const RETRY_WINDOW_MS = 2 * 3_600_000;
+
+type PastRun = { status: string; error: string | null; startedAt: Date | string; finishedAt: Date | string | null };
+
+const endedAt = (r: PastRun) => new Date(r.finishedAt ?? r.startedAt).getTime();
+
+/** 最近接连几次都碰上网络没通的，runs 从新到旧。 */
+function offlineStreak<T extends PastRun>(runs: T[], nowMs: number): T[] {
+  let n = 0;
+  while (n < runs.length && runs[n]!.error?.startsWith(OFFLINE_TAG) && nowMs - endedAt(runs[n]!) < RETRY_WINDOW_MS) n += 1;
+  return runs.slice(0, n);
+}
+
+/** v3.4.1 网络没通时什么时候自动再试（null = 不用）。runs 从新到旧。 */
+export function offlineRetryAt(runs: PastRun[], nowMs: number): number | null {
+  const wait = RETRY_AFTER_MIN[offlineStreak(runs, nowMs).length - 1];
+  return wait === undefined ? null : endedAt(runs[0]!) + wait * 60_000;
+}
+
+const recentRuns = (db: AppDb) => listSyncRunsByKind(db, { kind: "daily_sync", limit: RETRY_AFTER_MIN.length + 1 });
 
 /** 好几个邮箱时，哪几个这次没读成。 */
 function mailTrouble(mailboxes: MailboxOutcome[]): string {
@@ -70,13 +96,16 @@ function mailTrouble(mailboxes: MailboxOutcome[]): string {
 
 export async function runDailySync(
   db: AppDb,
-  opts?: { mode?: string; actor?: string },
+  opts?: { mode?: string; actor?: string; /** 网络没通以后的补查 */ retry?: boolean },
 ): Promise<DailySyncResult> {
   const mode = opts?.mode || "manual";
   const actor = opts?.actor || currentActor();
   return withSyncLock("daily_sync", async () => {
+    // 补查只查这一轮断网以来没查到的，查到过的不管多久以前查的都不再查
+    const first = opts?.retry ? offlineStreak(await recentRuns(db), Date.now()).at(-1) : undefined;
     const run = await startSyncRun(db, { kind: "daily_sync", mode });
     const parts: string[] = [];
+    let offline = false;
     const steps: DailySyncResult["steps"] = {
       mail: "skipped",
       track: "skipped",
@@ -94,6 +123,9 @@ export async function runDailySync(
       } else {
         const mail = await syncMailInbox(db, { process: true, mode });
         steps.mail = mail.ok ? "ok" : "failed";
+        offline ||= mail.ok
+          ? mail.mailboxes.some((m) => !m.ok && mailErrorKind(m.message) === "network")
+          : mailErrorKind(mail.message) === "network";
         parts.push(
           mail.ok
             ? `邮件 拉${mail.fetched ?? 0}/新${mail.inserted ?? 0}/处理${mail.processed ?? 0}${mailTrouble(mail.mailboxes)}`
@@ -101,12 +133,16 @@ export async function runDailySync(
         );
       }
 
-      const track = await pollActivePackages(db, { mode, actor });
-      steps.track = track.ok ? "ok" : "failed";
+      const track = await pollActivePackages(db, { mode, actor, missedSince: first?.startedAt });
+      steps.track = track.ok ? "ok" : track.runStatus === "partial" ? "partial" : "failed";
+      offline ||= track.offline > 0;
+      const why = track.offline ? "网络没通" : "message" in track ? track.message : "";
       parts.push(
         track.ok
-          ? `查件 轮询${track.polled ?? 0}/新事件${track.inserted ?? 0}`
-          : `查件失败：${("message" in track && track.message) || "部分包裹失败"}`,
+          ? `查件 ${first ? `补查${track.polled - track.skipped}` : `轮询${track.polled ?? 0}`}/新事件${track.inserted ?? 0}`
+          : steps.track === "partial"
+            ? `查件 ${first ? `补查到${track.synced - track.skipped}` : `查到${track.synced}`}/没查到${track.failed}${why ? `（${why}）` : ""}/新事件${track.inserted}`
+            : `查件失败：${why || "都没查到"}`,
       );
 
       // Best effort: rates never change the run's status.
@@ -145,7 +181,7 @@ export async function runDailySync(
       failed: ran.filter((s) => s === "failed").length,
       skipped: 2 - ran.length,
       // sync_runs has no summary column; keep the text for failed runs only.
-      error: runStatus === "ok" ? null : summary,
+      error: runStatus === "ok" && !offline ? null : `${offline ? OFFLINE_TAG : ""}${summary}`,
     });
     if (mode !== "daily") void replanHook?.();
     return { ok: runStatus === "ok", runId: run.id, runStatus, steps, summary };
@@ -157,6 +193,8 @@ export type DailySchedule = {
   /** interval mode only (0 otherwise), kept for older pages. */
   everyMinutes: number;
   nextAt: string | null;
+  /** v3.4.1 nextAt 是网络没通以后的补查，不是平常的那一次 */
+  retry: boolean;
   mode: SyncScheduleMode;
   /** 「每天 08:00、20:00」「每 6 小时」 */
   label: string;
@@ -167,6 +205,7 @@ const OFF: DailySchedule = {
   enabled: false,
   everyMinutes: 0,
   nextAt: null,
+  retry: false,
   mode: "off",
   label: "定时同步已关闭",
   source: "default",
@@ -208,6 +247,7 @@ export async function applyDailySyncSchedule(): Promise<DailySchedule> {
 
 /** Long timers are capped and re-planned, so clock jumps and sleep do not drift far. */
 const MAX_TIMER_MS = 3_600_000;
+const RETRY_MIN_DELAY_MS = 15_000;
 
 /**
  * Run the system sync on the schedule from effectiveSyncSchedule(). The next
@@ -221,10 +261,11 @@ export function startDailySyncScheduler(db: AppDb) {
   let dueAt: number | null = null;
   let lastLog = "";
 
-  const describe = (config: SyncScheduleConfig, source: DailySchedule["source"], nextMs: number | null): DailySchedule => ({
+  const describe = (config: SyncScheduleConfig, source: DailySchedule["source"], nextMs: number | null, retry = false): DailySchedule => ({
     enabled: nextMs !== null,
     everyMinutes: config.mode === "interval" ? config.everyMinutes : 0,
     nextAt: nextMs === null ? null : new Date(nextMs).toISOString(),
+    retry,
     mode: config.mode,
     label: syncScheduleLabel(config, Date.now()),
     source,
@@ -239,10 +280,12 @@ export function startDailySyncScheduler(db: AppDb) {
     if (stopped) return;
     const { config, source, savedAtMs } = effectiveSyncSchedule();
     let lastMs = 0;
+    let retryMs: number | null = null;
     try {
-      const last = await latestSyncRun(db, "daily_sync");
-      const t = last?.startedAt ? new Date(last.startedAt).getTime() : 0;
+      const runs = await recentRuns(db);
+      const t = runs[0]?.startedAt ? new Date(runs[0].startedAt).getTime() : 0;
       if (Number.isFinite(t)) lastMs = t;
+      retryMs = offlineRetryAt(runs, Date.now());
     } catch (err) {
       console.error("[daily] could not read last run", err);
     }
@@ -250,8 +293,11 @@ export function startDailySyncScheduler(db: AppDb) {
     const now = Date.now();
     // A slot from before the schedule was saved is not "missed": saving
     // 每天 20:00 at 23:00 must not start a sync right away.
-    const next = nextSyncAt(config, Math.max(lastMs, Math.min(savedAtMs, now)), now);
-    schedule = describe(config, source, next);
+    const slot = nextSyncAt(config, Math.max(lastMs, Math.min(savedAtMs, now)), now);
+    // 定时关掉的不补查；重启后已经过了补查时间的，等网络几秒再查
+    const retry = slot !== null && retryMs !== null && retryMs < slot;
+    const next = retry ? Math.max(retryMs!, now + RETRY_MIN_DELAY_MS) : slot;
+    schedule = describe(config, source, next, retry);
     if (timer) clearTimeout(timer); // two overlapping plans must leave one timer
     timer = null;
     dueAt = next;
@@ -277,8 +323,9 @@ export function startDailySyncScheduler(db: AppDb) {
       return;
     }
     try {
-      const result = await runDailySync(db, { mode: "daily", actor: "scheduler" });
-      console.log(`[daily] run=${result.runId} status=${result.runStatus} ${result.summary}`);
+      const retry = schedule.retry;
+      const result = await runDailySync(db, { mode: "daily", actor: "scheduler", retry });
+      console.log(`[daily] ${retry ? "补查 " : ""}run=${result.runId} status=${result.runStatus} ${result.summary}`);
     } catch (err) {
       console.error("[daily] failed", err);
     }

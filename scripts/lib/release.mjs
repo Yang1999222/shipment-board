@@ -3,6 +3,7 @@
  * git, versions, and the checks both make before touching anything.
  */
 import { spawnSync } from "node:child_process";
+import { get } from "node:http";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
@@ -55,14 +56,17 @@ export function releaseTags(root) {
     .sort((a, b) => compareVersions(b, a));
 }
 
-async function boardRunning() {
+/** 用 http.get 不用 fetch：Windows 上 fetch 之后马上 process.exit，Node 会崩，提示后面多一行英文。 */
+function boardRunning() {
   const port = Number(process.env.API_PORT || 43125);
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  return new Promise((done) => {
+    const req = get({ host: "127.0.0.1", port, path: "/api/health", agent: false, timeout: 1500 }, (res) => {
+      res.resume();
+      done(res.statusCode >= 200 && res.statusCode < 300);
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => done(false));
+  });
 }
 
 /**
