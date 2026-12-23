@@ -36,7 +36,7 @@ async function post<T extends ImportPreview>(verb: "preview" | "commit", body: u
   if (!res.ok || !d.lines) throw new ImportError(d.message || `导入失败（HTTP ${res.status}）`, d.preview ?? null);
   return d as T;
 }
-export const previewSalesImport = (body: { channelId: string; rows: ImportRow[] }) => post<ImportPreview>("preview", body);
+export const previewSalesImport = (body: { channelId: string; rows: ImportRow[]; choices?: Record<string, string[]>; same?: Record<string, string> }) => post<ImportPreview>("preview", body);
 export const commitSalesImport = (body: ImportCommitBody) => post<ImportCommitResult>("commit", body);
 
 /* ---------------- 手选件 ---------------- */
@@ -86,7 +86,7 @@ export function usedUnits(p: ImportPreview, picks: Picks): Set<string> {
   return new Set([...p.lines.filter((l) => l.action === "create").flatMap((l) => l.units), ...Object.values(picks).flat()].map((u) => u.id));
 }
 
-export const ACTION_LABEL: Record<ImportAction, string> = { create: "新增", update: "更新", unmatched: "要手选", confirm_return: "要确认退货", skip: "跳过", invalid: "无效" };
+export const ACTION_LABEL: Record<ImportAction, string> = { create: "新增", update: "更新", unmatched: "要手选", confirm_same: "可能记过了", confirm_return: "要确认退货", skip: "跳过", invalid: "无效" };
 
 /** 导入完给用户看的几句话。 */
 export function resultText(r: ImportCommitResult): string[] {
@@ -95,6 +95,7 @@ export function resultText(r: ImportCommitResult): string[] {
   return [
     c.create || c.update || r.returned ? `新记 ${c.create} 笔，更新 ${c.update} 笔${r.returned ? `，记成退货 ${r.returned} 笔` : ""}。` : "没有要记的，都已经是最新。",
     ...(c.unmatched ? [`${c.unmatched} 笔没选是哪件，没有记。以后再导一次同一份表格就能接着选。`] : []),
+    ...(c.confirm_same ? [`${c.confirm_same} 笔可能已经手动记过，还没确认是不是同一笔，没有记。再导一次同一份表格就能接着选。`] : []),
     ...(wait ? [`${wait} 笔退款还没确认货有没有收到，没有改。`] : []),
     ...(c.invalid ? [`${c.invalid} 笔有问题没有记，原因在预览里写着。`] : []),
     ...(c.skip ? [`${c.skip} 笔跳过：没有变化，或者没付款、已关闭。`] : []),

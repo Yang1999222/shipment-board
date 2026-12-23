@@ -28106,6 +28106,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .si-line[data-action="unmatched"],
+.si-line[data-action="confirm_same"],
 .si-line[data-action="confirm_return"] {
   border-left-color: var(--warning);
 }
@@ -28133,6 +28134,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .si-line[data-action="unmatched"] .si-badge,
+.si-line[data-action="confirm_same"] .si-badge,
 .si-line[data-action="confirm_return"] .si-badge {
   background: var(--warning-bg);
   color: var(--warning);
@@ -28162,6 +28164,28 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .si-reason {
   margin: 0;
   font-size: 0.85rem;
+}
+
+/* v3.6.0：可能已经手动记过的那一笔 */
+.si-same,
+.si-same-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.si-same > span,
+.si-same-all > span {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.si-same-all {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-bg);
 }
 
 .si-money {
@@ -28681,4 +28705,9 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     height: 42px;
     font-size: 16px;
   }
+}
+
+/* v3.6.0：手机上标题不拆成两行 */
+.review-stitch > .section-label h2 {
+  white-space: nowrap;
 }

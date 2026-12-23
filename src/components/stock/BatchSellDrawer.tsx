@@ -34,6 +34,7 @@ export function BatchSellDrawer({ unitIds, full, onClose, onDone }: {
   const sending = useRef(false);
   const listRef = useRef<HTMLUListElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const dayRef = useRef<HTMLInputElement>(null);
 
   const wanted = unitIds && new Set(unitIds);
   const units = (q.data ?? []).filter((u) => (wanted ? wanted.has(u.id) : u.place === "inhand"));
@@ -71,7 +72,11 @@ export function BatchSellDrawer({ unitIds, full, onClose, onDone }: {
     setError("");
     setFailed("");
     if (!channel) return setError("还没有渠道，先到「设置 → 销售渠道」加一个");
-    if (!day) return setError("先选哪天卖的。不同日子卖的，分几次保存");
+    if (!day) {
+      // 列表长，日期框在最上面，跳过去
+      dayRef.current?.focus();
+      return setError("先选哪天卖的。不同日子卖的，分几次保存");
+    }
     const wrong = bad[0];
     if (wrong?.line.kind === "bad") {
       setChecked(true);
@@ -136,7 +141,7 @@ export function BatchSellDrawer({ unitIds, full, onClose, onDone }: {
             <Seg legend="卖到哪一步了" options={full ? STATES : STATES.slice(0, 2)} value={state} busy={busy} onPick={(v) => setSellShared(mode, { state: v as SoldState })}>
               {shipped ? null : <p className="field-hint">会留在「待发货」里，发货时再填运费。</p>}
             </Seg>
-            <label className="field sell-day"><span>哪天卖的（整批一样，不同日子的分几次保存）</span><input type="date" value={day} max={todayBeijing()} disabled={busy} aria-invalid={(Boolean(error) && !day) || undefined} onChange={(e) => setSellShared(mode, { day: e.target.value })} /></label>
+            <label className="field sell-day"><span>哪天卖的（整批一样，不同日子的分几次保存）</span><input ref={dayRef} type="date" value={day} max={todayBeijing()} disabled={busy} aria-invalid={(Boolean(error) && !day) || undefined} onChange={(e) => { setError(""); setSellShared(mode, { day: e.target.value }); }} /></label>
           </>
         ) : null}
         <ul ref={listRef} className="trade-picked" aria-label="要记卖出的货" onKeyDown={onEnter}>

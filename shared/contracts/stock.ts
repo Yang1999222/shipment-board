@@ -200,7 +200,7 @@ export type SalesSummary = { ok: true; year: number; years: number[]; months?: M
 
 /** 导入表格：每行已经按渠道的列对应读成这几个字段（文字原样）。 */
 export type ImportRow = { row: number; externalOrderNo: string; sku?: string; title?: string; price: string; platformFee?: string; status?: string; soldAt?: string; quantity?: string };
-export type ImportAction = "create" | "update" | "skip" | "confirm_return" | "unmatched" | "invalid";
+export type ImportAction = "create" | "update" | "skip" | "confirm_return" | "confirm_same" | "unmatched" | "invalid";
 export type ImportLine = {
   /** 一笔（一个外部单号），可能由几行合成 */
   externalOrderNo: string;
@@ -217,10 +217,12 @@ export type ImportLine = {
   units: { id: string; name: string; sku: string | null }[];
   /** 对不上时缺几件，要手选 */
   need: number;
+  /** 看板里手动记过、没填订单号的一笔，同价、日期相近：可能是同一笔（v3.6.0） */
+  twin?: { saleId: string; soldDay: string; name: string };
 };
 export type ImportPreview = { ok: true; lines: ImportLine[]; counts: Record<ImportAction, number> };
-/** choices：对不上的手选件；returns：确认货已收到的退货单号 */
-export type ImportCommitBody = { channelId: string; fileName?: string; rows: ImportRow[]; choices: Record<string, string[]>; returns: string[] };
+/** choices：对不上的手选件；returns：确认货已收到的退货单号；same：订单号 → 就是看板里的哪一笔，"new" = 不是，另记 */
+export type ImportCommitBody = { channelId: string; fileName?: string; rows: ImportRow[]; choices: Record<string, string[]>; returns: string[]; same?: Record<string, string> };
 
 export type TodoItem = { kind: TodoKind; /** 点开去哪 */ unitId?: string; packageId?: string; orderId?: string; saleId?: string; title: string; detail: string; thumb: string | null };
 export type TodoGroup = { kind: TodoKind; total: number; items: TodoItem[] };

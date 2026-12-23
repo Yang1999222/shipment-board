@@ -180,6 +180,65 @@ describe("再次导入是更新，不重复记", () => {
   });
 });
 
+describe("补记过、没填订单号的，再导入表格（v3.6.0）", () => {
+  const backfill = (ids: string[], price = "100", soldDay = "2026-12-03") =>
+    call(db, "POST", "/api/sales/batch", { channelId: ch["淘宝"], state: "done", soldDay, rows: ids.map((unitId) => ({ unitId, price })) });
+  const done = { status: "交易成功" };
+
+  it("同价、日期相近的先问，不自动再记一笔；说是同一笔就填上订单号，再导就是最新", async () => {
+    const a = await goods("Acme 杯子", 3);
+    expect((await backfill([a.ids[0]!])).status).toBe(200);
+    const rows = [row(2, "3001", { sku: a.sku, ...done })];
+    const p = await preview("淘宝", rows);
+    expect(p.lines[0]).toMatchObject({ action: "confirm_same", twin: { soldDay: "2026-12-03", name: "Acme 杯子" }, units: [] });
+    // 没回答就提交：不记
+    expect((await commit("淘宝", rows)).counts).toMatchObject({ confirm_same: 1, create: 0 });
+    expect(await saleList()).toHaveLength(1);
+    const same = { 3001: p.lines[0]!.twin!.saleId };
+    expect((await preview("淘宝", rows, { same })).lines[0]).toMatchObject({ action: "update", reason: expect.stringContaining("成交日期你记的是 2026-12-03，表格是 2026-12-01，没有动") });
+    await commit("淘宝", rows, { same });
+    expect(await saleList()).toHaveLength(1);
+    expect(await saleBy("3001")).toMatchObject({ status: "realized", price: "100.00", soldDay: "2026-12-03", source: "manual" });
+    expect((await commit("淘宝", rows)).lines[0]).toMatchObject({ action: "skip", reason: "已经是最新" });
+  });
+
+  it("说不是同一笔：照常另记，手动那笔不动", async () => {
+    const a = await goods("Acme 杯子", 3);
+    await backfill([a.ids[0]!]);
+    const rows = [row(2, "3001", { sku: a.sku, ...done })];
+    const p = await preview("淘宝", rows, { same: { 3001: "new" } });
+    expect(p.lines[0]).toMatchObject({ action: "create", units: [{ id: a.ids[1] }] });
+    await commit("淘宝", rows, { same: { 3001: "new" }, choices: picksOf(p) });
+    expect((await saleList()).map((s) => s.externalOrderNo).sort()).toEqual(["3001", null]);
+  });
+
+  it("一笔最多问一行；价钱不同、隔太久、编码对不上、别的渠道都不问", async () => {
+    const a = await goods("Acme 杯子", 6);
+    const b = await goods("Acme 笔", 2);
+    await backfill([a.ids[0]!]);
+    const p = await preview("淘宝", [
+      row(2, "3001", { sku: a.sku, ...done, soldAt: "2026-12-20" }), row(3, "3002", { sku: a.sku, ...done, soldAt: "2026-12-04" }), row(4, "3003", { sku: a.sku, ...done, price: "101" }),
+      row(5, "3004", { sku: a.sku, ...done, soldAt: "2026-10-01" }), row(6, "3005", { sku: b.sku, ...done }),
+    ]);
+    expect(p.lines.map((l) => l.action)).toEqual(["create", "confirm_same", "create", "create", "create"]);
+    expect((await preview("京东", [row(2, "3009", { sku: a.sku, ...done })])).lines[0]!.action).toBe("create");
+  });
+
+  it("没有编码的表格也问；选过的那一笔被取消了，整批停下，不悄悄另记", async () => {
+    const a = await goods("Acme 杯子", 2);
+    await backfill([a.ids[0]!]);
+    const rows = [row(2, "3001", done)];
+    const p = await preview("淘宝", rows);
+    expect(p.lines[0]!.action).toBe("confirm_same");
+    const id = p.lines[0]!.twin!.saleId;
+    await db.update(sales).set({ status: "cancelled" }).where(eq(sales.id, id));
+    const r = await post("淘宝", rows, { same: { 3001: id } });
+    expect(r.status).toBe(409);
+    expect(r.json.message).toContain("已经变了");
+    expect((await post("淘宝", rows, { same: { 3001: "x" } })).status).toBe(400);
+  });
+});
+
 describe("提交时情况变了", () => {
   it("预览后件被别处卖掉：整批不记，说明是哪一笔，带回最新预览；不悄悄换一件", async () => {
     const a = await goods("Acme 杯子", 3);
