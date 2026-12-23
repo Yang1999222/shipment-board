@@ -332,11 +332,13 @@ describe("同时接几个邮箱", () => {
   });
 
   it("7 换了服务器没重填授权码：不能把存着的授权码发给新地址，也不能拿别的邮箱的来用", async () => {
-    const other = await startFakeImap();
+    const other = await startFakeImap(imap.pair);
     try {
       const [a, c] = [account(), account()];
       const aId = await b.add(a);
       await b.add(c);
+      // 新地址上也认得这个账号：授权码真发过去就会登录成功
+      other.add(a.user, a.pass);
       const { authCode: _, ...noCode } = b.inputOf(a, { port: other.port }) as Any;
       expect((await b.edit(aId, noCode)).status).toBe(400);
       expect((await b.call("POST", "/api/settings/mail/test", noCode)).json.ok).toBe(false);

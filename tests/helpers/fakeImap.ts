@@ -34,14 +34,14 @@ function inSet(set: string, uid: number, max: number): boolean {
   });
 }
 
-export async function startFakeImap() {
-  const { cert, key } = makeTestCert();
+/** pair：几台假服务器共用一张证书，看板才都信得过。 */
+export async function startFakeImap(pair = makeTestCert()) {
+  const { cert, key } = pair;
   const accounts = new Map<string, FakeAccount>();
   const sockets = new Set<TLSSocket>();
   let connections = 0;
 
   const server = createServer({ cert, key }, (sock) => {
-    connections++;
     sockets.add(sock);
     let me: FakeAccount | null = null;
     let buf = Buffer.alloc(0);
@@ -172,6 +172,8 @@ export async function startFakeImap() {
     sock.on("close", () => sockets.delete(sock));
     say("* OK DEMO IMAP ready");
   });
+  // 按 TCP 连接数：握手没成的也算来过
+  server.on("connection", () => connections++);
   server.on("tlsClientError", () => {});
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
 
@@ -179,6 +181,7 @@ export async function startFakeImap() {
     host: "127.0.0.1",
     port: (server.address() as AddressInfo).port,
     cert,
+    pair,
     /** 连上来过几次（包括登录失败的） */
     connections: () => connections,
     add(user: string, pass: string): FakeAccount {
