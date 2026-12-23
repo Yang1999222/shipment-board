@@ -95,7 +95,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
         ) : null}
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
         {q.isLoading ? <p className="field-hint">正在找没有金额的订单…</p> : null}
-        {orders.length ? <p className="od-muted">填整单实际付的钱（含运费和预收的税），不是单价。会按下单那天的汇率折成人民币，再分到每一件。</p> : null}
+        {orders.length ? <p className="od-muted">填整单实际付的钱（含运费和预收的税），不是单价。会按下单那天的汇率折成人民币，再分到每一件。用了礼品卡或积分的单，页面上的合计可能已经减掉，要自己加回来。</p> : null}
         <ul ref={listRef} className="trade-picked" aria-label="没有金额的订单" onKeyDown={onEnter}>
           {orders.map((o) => (
             <PriceRow key={o.orderId} order={o} draft={draftOf(o)} wrong={checked && bad(draftOf(o))} busy={busy} onChange={(patch) => set(o, patch)} />
