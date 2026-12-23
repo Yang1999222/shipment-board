@@ -28341,3 +28341,102 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .ledger-table-wrap.ai-advice-table {
   min-height: 0;
 }
+
+/* v3.5 补价格 */
+.price-paste {
+  display: grid;
+  gap: 6px;
+}
+
+.price-paste label {
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.price-paste small,
+.price-row > small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.price-paste textarea {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line-strong, var(--line));
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  resize: none;
+}
+
+.price-result {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.price-result[data-tone="warn"],
+.trade-picked > .price-row > .price-note {
+  color: var(--warning);
+}
+
+.trade-picked > .price-row {
+  flex-wrap: wrap;
+}
+
+.trade-picked > .price-row > span:not(.trade-thumb, .trade-inline, .price-options) {
+  flex-basis: 180px;
+}
+
+.trade-picked > .price-row[data-choose] {
+  border-left: 3px solid var(--warning);
+}
+
+.price-row > small,
+.trade-picked > .price-row > .price-options {
+  flex: 1 0 100%;
+}
+
+.trade-picked > .price-row > .price-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.price-options button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.price-row select {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.price-row input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.trade-picked > .price-row > .price-wrong {
+  color: var(--danger);
+}
+
+@media (max-width: 720px) {
+  .price-row > .trade-inline {
+    flex: 1 0 100%;
+  }
+
+  .price-row > .trade-inline input {
+    flex: 1;
+    min-width: 0;
+    height: 42px;
+  }
+
+  .price-paste textarea {
+    font-size: 16px;
+  }
+}
