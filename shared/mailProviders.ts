@@ -307,6 +307,23 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     note: "授权码 90 天后过期，到期要重新获取。",
   },
   {
+    id: "189",
+    name: "中国电信 189 邮箱",
+    host: "imap.189.cn",
+    port: 993,
+    domains: ["189.cn"],
+    steps: [
+      "登录 189 邮箱网页版，在「设置」里确认已开启 IMAP/POP3/SMTP 服务；",
+      "进入「设置 → 安全」，点「生成客户端专用密码」；",
+      "用绑定的手机扫码验证（手机要先关掉 WiFi），密码只显示一次；",
+      PASTE,
+    ],
+    url: "https://mail.189.cn/",
+    urlLabel: "打开 189 邮箱",
+    official: "https://help.189.cn/client/client.html",
+    supported: true,
+  },
+  {
     id: "gmail",
     name: "Gmail",
     host: "imap.gmail.com",

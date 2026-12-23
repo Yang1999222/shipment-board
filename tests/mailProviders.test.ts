@@ -6,7 +6,7 @@ import { MAIL_PROVIDERS, providerForAddress } from "../shared/mailProviders.ts";
 const listed = MAIL_PROVIDERS.filter((p) => p.id !== "custom");
 const id = (a: string) => providerForAddress(a)?.id ?? null;
 /** 依据只认服务商自己的网站；加新的一家要在这里写明是谁的 */
-const OFFICIAL_SITES = ["mail.qq.com", "work.weixin.qq.com", "163.com", "aliyun.com", "sina.com.cn", "sohu.com", "10086.cn", "developers.google.com", "support.microsoft.com", "support.apple.com", "help.yahoo.com", "support.yahoo-net.jp", "gmx.net", "gmx.com", "web.de", "zoho.com"];
+const OFFICIAL_SITES = ["mail.qq.com", "work.weixin.qq.com", "163.com", "aliyun.com", "sina.com.cn", "sohu.com", "10086.cn", "help.189.cn", "developers.google.com", "support.microsoft.com", "support.apple.com", "help.yahoo.com", "support.yahoo-net.jp", "gmx.net", "gmx.com", "web.de", "zoho.com"];
 
 describe("邮箱服务商名单", () => {
   it("id 和后缀都不重复；用户设置里存着的 id 和地址没变", () => {
@@ -42,13 +42,13 @@ describe("邮箱服务商名单", () => {
   it("按后缀自动选，不分大小写；vip 这类后缀各归各家", () => {
     const want: Record<string, string> = {
       "demo@qq.com": "qq", "demo@vip.qq.com": "qq", "demo@foxmail.com": "qq", " Demo@Gmail.COM ": "gmail", "demo@googlemail.com": "gmail", "demo@163.com": "163", "demo@VIP.163.com": "vip163", "demo@vip.126.com": "vip126", "demo@yeah.net": "yeah",
-      "demo@sina.cn": "sina-cn", "demo@vip.sina.com": "sina-vip", "demo@vip.sina.cn": "sina-vip-cn", "13800000000@139.com": "139", "demo@me.com": "icloud", "demo@yahoo.com": "yahoo", "demo@yahoo.co.jp": "yahoo-jp", "demo@gmx.de": "gmx", "demo@gmx.com": "gmx-com", "demo@hotmail.com": "outlook",
+      "demo@sina.cn": "sina-cn", "demo@vip.sina.com": "sina-vip", "demo@vip.sina.cn": "sina-vip-cn", "13800000000@139.com": "139", "demo@189.cn": "189", "demo@me.com": "icloud", "demo@yahoo.com": "yahoo", "demo@yahoo.co.jp": "yahoo-jp", "demo@gmx.de": "gmx", "demo@gmx.com": "gmx-com", "demo@hotmail.com": "outlook",
     };
     for (const [a, p] of Object.entries(want)) expect(id(a), a).toBe(p);
   });
 
   it("认不出就不猜：公司域名、只是长得像的、不完整的", () => {
-    for (const a of ["", "demo", "@qq.com", "demo@", "demo@example.com", "demo@notqq.com", "demo@qq.com.example.com", "demo@mail.163.com", "demo@189.cn"]) expect(id(a), a).toBeNull();
+    for (const a of ["", "demo", "@qq.com", "demo@", "demo@example.com", "demo@notqq.com", "demo@qq.com.example.com", "demo@mail.163.com"]) expect(id(a), a).toBeNull();
   });
 
   it("文档里每一家都有一行，地址、依据和名单一致", () => {
