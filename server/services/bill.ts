@@ -6,6 +6,7 @@
  * currency are counted as 「未计入」 so the total never silently drops them.
  * Order-level amounts only (packages and items are not priced separately).
  */
+import { nameLabels } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
 import { costEntries, orderItems, orders as ordersTable } from "../db/schema.ts";
 import { add } from "../../src/fx/core/money/index.ts";
@@ -115,6 +116,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
     ...o,
     day: orderDay(o),
   }));
+  const platformOf = nameLabels("platform", all.map((o) => o.platform));
   const live = all.filter((o) => !isCancelled(o.status));
   if (opts.fetchHistory !== false) {
     await ensureHistory(
@@ -138,7 +140,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
     orders.push({
       id: o.id,
       orderNo: o.orderNo,
-      platform: o.platform,
+      platform: platformOf(o.platform),
       title: String(title).slice(0, 120),
       status: o.status,
       day,

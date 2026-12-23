@@ -8,10 +8,12 @@ import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts
 import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { sameItem } from "../../../shared/domain/mailItems.ts";
+import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
+import { savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { linkPackage } from "./packageOps.ts";
@@ -83,18 +85,19 @@ function readableDate(v: unknown): Date | undefined {
   return iso ? new Date(iso) : undefined;
 }
 
+/** 同一个平台（写法不同也算）、同一个账号。 */
+const samePlace = (o: { platform: string; accountKey: string | null }, platform: string, accountKey: string | null | undefined) =>
+  platformKey(o.platform) === platformKey(platform) && (o.accountKey ?? "").trim() === (accountKey ?? "").trim();
+
 export async function createOrder(db: AppDb, input: CreateOrderInput) {
-  const mergeKey = buildMergeKey({
-    platform: input.platform,
-    orderNo: input.orderNo,
-    accountKey: input.accountKey,
-  });
+  const platform = await savedPlatform(db, input.platform);
+  const mergeKey = buildMergeKey({ platform, orderNo: input.orderNo, accountKey: input.accountKey });
 
   if (mergeKey) {
-    const existing = await db
-      .select()
-      .from(orders)
-      .where(eq(orders.mergeKey, mergeKey));
+    // 旧单存的可能是另一种写法（amazon.co.jp），键不一样也是同一单
+    const existing = (await db.select().from(orders).where(or(eq(orders.mergeKey, mergeKey), eq(orders.orderNo, input.orderNo!.trim())))).filter(
+      (o) => o.mergeKey === mergeKey || samePlace(o, platform, input.accountKey),
+    );
     if (existing.length === 1) {
       return {
         conflict: "duplicate_merge_key" as const,
@@ -115,7 +118,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
     const [order] = await dbTx
       .insert(orders)
       .values({
-        platform: input.platform,
+        platform,
         siteSource: input.siteSource,
         accountKey: input.accountKey,
         orderNo: input.orderNo,
@@ -147,7 +150,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
     let pkg = null;
     if (input.package?.trackingNo || input.package?.carrier) {
       const trackingNo = input.package.trackingNo;
-      const carrier = input.package.carrier;
+      const carrier = (await savedCarrier(dbTx, input.package.carrier)) || undefined;
       const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
       const [createdPkg] = await dbTx
         .insert(packages)
@@ -306,10 +309,7 @@ export async function applyMailExtractUpdate(
 
   let linkedPackageId: string | undefined;
   if (input.package?.trackingNo || input.package?.carrier) {
-    const trackingKey = buildTrackingKey(
-      input.package.carrier,
-      input.package.trackingNo,
-    );
+    const trackingKey = buildTrackingKey(carrierName(input.package.carrier), input.package.trackingNo);
     const linked = await db
       .select({ pkg: packages })
       .from(orderPackages)
@@ -318,8 +318,7 @@ export async function applyMailExtractUpdate(
 
     const already = linked.find((l) => {
       const key =
-        l.pkg.carrierTrackingKey ||
-        buildTrackingKey(l.pkg.carrier, l.pkg.trackingNo);
+        buildTrackingKey(carrierName(l.pkg.carrier), l.pkg.trackingNo) || l.pkg.carrierTrackingKey;
       if (trackingKey && key === trackingKey) return true;
       return (
         input.package?.trackingNo &&
@@ -450,13 +449,15 @@ export async function patchOrderFields(
 
   const has = (k: keyof PatchOrderFieldsInput) => Object.prototype.hasOwnProperty.call(input, k);
   if (has("platform") || has("orderNo")) {
-    const platform = has("platform") ? String(input.platform ?? "").trim() : existing.platform;
+    const typed = platformName(input.platform);
+    // 只改大小写、空格的，照用户写的存；换成另一个平台的，跟着库里已有的写法
+    const platform = !has("platform") ? existing.platform : platformKey(typed) === platformKey(existing.platform) ? typed : await savedPlatform(db, typed);
     const orderNo = has("orderNo") ? String(input.orderNo ?? "").trim() || null : existing.orderNo;
     if (!platform) return { ok: false as const, code: "invalid_field" as const, field: "platform", message: "购物平台不能为空" };
     const mergeKey = buildMergeKey({ platform, orderNo, accountKey: existing.accountKey });
     if (mergeKey && mergeKey !== existing.mergeKey) {
-      const clash = await db.select({ id: orders.id }).from(orders).where(eq(orders.mergeKey, mergeKey));
-      if (clash.some((o) => o.id !== orderId)) {
+      const clash = await db.select().from(orders).where(or(eq(orders.mergeKey, mergeKey), eq(orders.orderNo, orderNo!)));
+      if (clash.some((o) => o.id !== orderId && (o.mergeKey === mergeKey || samePlace(o, platform, existing.accountKey)))) {
         return {
           ok: false as const,
           conflict: "duplicate_merge_key" as const,
@@ -466,7 +467,7 @@ export async function patchOrderFields(
     }
     if (has("platform")) {
       patch.platform = platform;
-      if (platform !== existing.platform) patch.siteSource = "manual";
+      if (platformKey(platform) !== platformKey(existing.platform)) patch.siteSource = "manual";
       lockedNow.push("platform");
     }
     if (has("orderNo")) {

@@ -1,24 +1,9 @@
 /** v2.58.0 运输段：手动加入后续转运单、删掉填错的最后一段。 */
+import { CARRIER_NAMES } from "../../shared/domain/names.ts";
 import { boardFetch } from "./boardFetch.ts";
 
 /** 常见承运商（输入框联想用，也可以自己写） */
-export const FOLLOWUP_CARRIERS = [
-  "顺丰速运",
-  "中通快递",
-  "圆通速递",
-  "韵达快递",
-  "申通快递",
-  "极兔速递",
-  "京东物流",
-  "中国邮政 EMS",
-  "黑猫（Yamato）",
-  "佐川急便",
-  "日本邮政",
-  "UPS",
-  "FedEx",
-  "DHL",
-  "USPS",
-];
+export const FOLLOWUP_CARRIERS = CARRIER_NAMES;
 
 /** 和服务端一样：去空格、转大写；不合规返回错误文字 */
 export function checkTrackingNo(raw: string): { value: string; error: string | null } {

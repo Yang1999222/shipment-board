@@ -1,3 +1,5 @@
+import { carrierKey } from "../../shared/domain/names.ts";
+
 /**
  * v2.61.1 常用承运商标签：点一下填进承运商。
  * 查件服务按这里的承运商查（TrackingMore 不再自己猜成别家，比如把 FedEx 的 12 位单号认成意大利邮政）。
@@ -26,7 +28,7 @@ export function CarrierChips({
   /** 显示「自动识别」（清空，按单号猜） */
   allowAuto?: boolean;
 }) {
-  const cur = value.trim().toLowerCase();
+  const cur = carrierKey(value);
   return (
     <div className="carrier-chips" role="group" aria-label="选择承运商">
       {allowAuto ? (
@@ -39,7 +41,7 @@ export function CarrierChips({
           key={c}
           type="button"
           className="carrier-chip"
-          aria-pressed={cur === c.toLowerCase()}
+          aria-pressed={cur === carrierKey(c)}
           disabled={disabled}
           onClick={() => onPick(c)}
         >

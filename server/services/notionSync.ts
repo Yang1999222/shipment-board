@@ -12,6 +12,7 @@ import {
   type SnapshotShipmentLike,
 } from "../../src/domain/notionMirror.ts";
 import { buildMergeKey } from "../../src/domain/mergeKey.ts";
+import { carrierName, platformName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -678,9 +679,9 @@ export async function applyNotionImportRows(
 
   for (const row of rows) {
     const flat = row.flat as NotionMirrorFlat;
-    const platform = flat.购物平台 || "";
+    const platform = platformName(flat.购物平台);
     const orderNo = flat.订单号 || "";
-    const carrier = flat.物流公司 || undefined;
+    const carrier = carrierName(flat.物流公司) || undefined;
     const trackingNo = flat.运单号 || undefined;
 
     if (isNonLogisticsImportPlatform(platform)) {

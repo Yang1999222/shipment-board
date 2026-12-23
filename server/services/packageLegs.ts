@@ -5,6 +5,8 @@ import { currentActor } from "../identity.ts";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
+import { carrierName } from "../../shared/domain/names.ts";
+import { savedCarrier } from "./savedNames.ts";
 import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
 import type { AppDb } from "../db/client.ts";
 import {
@@ -176,8 +178,9 @@ export async function openPackageLeg(
     .where(eq(packageLegs.packageId, packageId));
 
   const stage = asStage(input.stage || "in_transit");
+  const carrier = await savedCarrier(db, input.carrier);
   const carrierTrackingKey = buildTrackingKey(
-    input.carrier,
+    carrier,
     input.trackingNo,
   );
   const [leg] = await db
@@ -185,7 +188,7 @@ export async function openPackageLeg(
     .values({
       packageId,
       seq: Number(maxSeq) + 1,
-      carrier: input.carrier || null,
+      carrier: carrier || null,
       trackingNo: input.trackingNo || null,
       carrierTrackingKey: carrierTrackingKey ?? null,
       stage,
@@ -199,7 +202,7 @@ export async function openPackageLeg(
   await db
     .update(packages)
     .set({
-      carrier: input.carrier === undefined ? pkg.carrier : input.carrier || null,
+      carrier: input.carrier === undefined ? pkg.carrier : carrier || null,
       trackingNo: input.trackingNo ?? pkg.trackingNo,
       // 换了单号就用新单号的键；没有承运商时清空，不留着旧单号的
       carrierTrackingKey: input.trackingNo ? carrierTrackingKey : (carrierTrackingKey ?? pkg.carrierTrackingKey),
@@ -268,11 +271,7 @@ export async function setPackageTracking(
     return { ok: false as const, message: "包裹不存在" };
   }
 
-  const carrierRaw =
-    input.carrier !== undefined
-      ? String(input.carrier || "").trim()
-      : String(pkg.carrier || "").trim();
-  const carrier = carrierRaw || null;
+  const carrier = (await savedCarrier(db, input.carrier !== undefined ? input.carrier : pkg.carrier)) || null;
   const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
   const stage =
     input.stage != null
@@ -351,7 +350,7 @@ export function readNextTracking(input: { trackingNo?: unknown; carrier?: unknow
   if (trackingNo.length > 64 || !/^[A-Z0-9-]+$/.test(trackingNo)) {
     return { error: "单号只能是字母、数字和短横线，最多 64 位" };
   }
-  const carrier = String(input.carrier ?? "").trim().slice(0, 60) || guessCarrier(trackingNo)?.name || "";
+  const carrier = carrierName(String(input.carrier ?? "").trim().slice(0, 60) || guessCarrier(trackingNo)?.name);
   return { trackingNo, carrier };
 }
 

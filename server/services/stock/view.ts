@@ -12,6 +12,7 @@ import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
+import { carrierKey, carrierName, nameLabels, platformKey } from "../../../shared/domain/names.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
@@ -20,7 +21,7 @@ import {
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { actorName } from "../../identity.ts";
 import { asFieldLocks } from "../orders/writes.ts";
-import { carrierKey, transitStats } from "../eta.ts";
+import { transitStats } from "../eta.ts";
 import { forwarderName, listPackageForwarding } from "../forwarding.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
 import { inboundDays } from "../inboundDay.ts";
@@ -119,6 +120,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
   const orderCny = new Map<string, number>();
   for (const r of rows) if (!r.u.surplus) orderCny.set(r.o.id, (orderCny.get(r.o.id) ?? 0) + (toCents(r.u.itemCostCny) ?? 0));
 
+  const platformOf = nameLabels("platform", rows.map((r) => r.o.platform));
   const units = rows.map((r): StockUnitView => {
     const { u, o, p } = r;
     const listing = u.listingId ? listingOf.get(u.listingId) : undefined;
@@ -160,13 +162,13 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     }
     const profit = sale && sale.unitIds.length === 1 ? centsText(saleProfit({ status: sale.status as SaleStatus, price: toCents(sale.price)!, platformFee: toCents(sale.platformFee)!, shippingFee: toCents(sale.shippingFee)!, costs: [toCents(u.costCny)] })) : null;
     return {
-      id: u.id, orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: r.item.name, seq: u.seq, of: perItem.get(u.orderItemId) ?? 1, orderedDay: orderDay(o),
+      id: u.id, orderId: o.id, orderNo: o.orderNo, platform: platformOf(o.platform), name: r.item.name, seq: u.seq, of: perItem.get(u.orderItemId) ?? 1, orderedDay: orderDay(o),
       thumb: thumbOf.get(o.id) ?? null,
       brand: brand ? { id: brand.id, name: brand.name, source: u.brandSource === "manual" ? "manual" : "auto" } : null,
       category: cat ? { id: cat.id, name: cat.name, parentName: parent?.name ?? null } : null,
       place, saleState, status: stockStatus(place, saleState), needsCheck: u.needsCheck, surplus: u.surplus, old: o.createdAt < startedAt,
       route, forwarder: route === "forwarding" && f ? forwarderName(f.forwarder) : null,
-      packageId: u.packageId, carrier: p?.carrier ?? null, trackingNo: p?.trackingNo ?? null, stage: p?.stage ?? null, latestSummary: p?.summary ?? null,
+      packageId: u.packageId, carrier: carrierName(p?.carrier) || null, trackingNo: p?.trackingNo ?? null, stage: p?.stage ?? null, latestSummary: p?.summary ?? null,
       dates, receivedAt: u.receivedAt?.toISOString() ?? null,
       sku: listing?.skuCode ?? null, listingId: u.listingId, listPrice: listing?.listPrice ?? null, channelIds: listing?.channelIds ?? [],
       listedAt: u.listedAt?.toISOString() ?? null, listedDays, unsoldLimit: limit, unsold: listedDays != null && listedDays > limit,
@@ -235,7 +237,7 @@ export function queryStock(data: StockData, q: StockQuery): StockPage {
   const now = Date.now();
   const base = data.units.filter((u) => {
     if (q.order && u.orderId !== q.order) return false;
-    if (q.site && u.platform !== q.site) return false;
+    if (q.site && platformKey(u.platform) !== platformKey(q.site)) return false;
     if (q.route && u.route !== q.route) return false;
     if (q.brand && (q.brand === "none" ? u.brand : u.brand?.id !== q.brand)) return false;
     if (q.category && (q.category === "none" ? u.category : u.category?.id !== q.category)) return false;

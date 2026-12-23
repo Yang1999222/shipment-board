@@ -23,7 +23,8 @@ import {
   type SegmentKey,
   type TrackEvent,
 } from "../../src/domain/segments.ts";
-import { MIN_SAMPLES, carrierKey, quantileDays, shanghaiDay, statsOf, type TransitStats } from "./eta.ts";
+import { carrierKey, carrierName, platformName } from "../../shared/domain/names.ts";
+import { MIN_SAMPLES, quantileDays, shanghaiDay, statsOf, type TransitStats } from "./eta.ts";
 import { forwarderName, listPackageForwarding } from "./forwarding.ts";
 
 const DAY = 86_400_000;
@@ -107,7 +108,7 @@ export async function deliverySamples(db: AppDb): Promise<Sample[]> {
       const id = String(r.id);
       out.push({
         packageId: id,
-        carrier: (r.carrier as string | null)?.trim() || null,
+        carrier: carrierName(r.carrier as string | null) || null,
         ...nameOf(id),
         endAt: m.end,
         total,
@@ -290,9 +291,9 @@ export async function intlCarrierOf(db: AppDb, packageId: string, pkgCarrier: st
   const legs = await db.select({ seq: packageLegs.seq, carrier: packageLegs.carrier }).from(packageLegs).where(eq(packageLegs.packageId, packageId));
   if (legs.length > 1) {
     const first = [...legs].sort((a, b) => a.seq - b.seq)[0]!;
-    if (first.carrier?.trim()) return first.carrier.trim();
+    if (first.carrier?.trim()) return carrierName(first.carrier);
   }
-  return pkgCarrier?.trim() || null;
+  return carrierName(pkgCarrier) || null;
 }
 
 export type EstimatorDefaults = {
@@ -327,7 +328,7 @@ export async function estimatorDefaults(db: AppDb, packageId: string, nowMs = Da
     packageId,
     orderId: order?.id || null,
     rowVersion: order?.rowVersion ?? null,
-    label: [order?.platform, order?.orderNo || pkg.trackingNo].filter(Boolean).join(" · ") || pkg.trackingNo || "包裹",
+    label: [platformName(order?.platform), order?.orderNo || pkg.trackingNo].filter(Boolean).join(" · ") || pkg.trackingNo || "包裹",
     carrier: await intlCarrierOf(db, packageId, pkg.carrier),
     ...nameOf(packageId),
     shipDate: shanghaiDay(first ?? nowMs),

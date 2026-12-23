@@ -36,7 +36,7 @@ import { BOARD_VIEW_LABEL, type BoardViewId } from "./lib/boardNav.ts";
 import { PinnedAnalyses } from "./components/PinnedAnalyses.tsx";
 import { SalesImportButton } from "./components/SalesImportButton.tsx";
 import { pickRecentUpdates } from "./lib/recentUpdates.ts";
-import { apiOrderToShipmentsCached } from "./lib/serverOrders.ts";
+import { apiOrderToShipmentsCached, withSameNames } from "./lib/serverOrders.ts";
 import { withArrivalKind } from "./lib/arrivalKind.ts";
 import { FORWARDING_KEY, fetchForwarding } from "./lib/forwardingApi.ts";
 import { attachTags, useTags } from "./lib/tagsApi.ts";
@@ -171,7 +171,7 @@ export default function App() {
     // v2.37.0 标签名字和颜色挂到运单上（清单、我的转运、搜索都读 s.tags）；v2.47.0 货物分类挂到 s.category
     () =>
       apiOnline
-        ? attachCategories(attachTags(withStaleWatch(withArrivalKind(serverOrders.flatMap(apiOrderToShipmentsCached), forwarding.data)), tagList.data), categoryList.data?.categories)
+        ? attachCategories(attachTags(withStaleWatch(withArrivalKind(withSameNames(serverOrders.flatMap(apiOrderToShipmentsCached)), forwarding.data)), tagList.data), categoryList.data?.categories)
         : [],
     [apiOnline, serverOrders, forwarding.data, tagList.data, categoryList.data],
   );

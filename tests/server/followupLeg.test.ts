@@ -71,7 +71,7 @@ describe("手动加入后续转运单", () => {
   it("不填承运商：按单号认；认不出就清空，不拿上一段的承运商去查新单号", async () => {
     const id = await mk("DEMO-JP-0009");
     await addFollowupLeg(db, id, { trackingNo: "SF1234567890123" });
-    expect(await pkg(id)).toMatchObject({ trackingNo: "SF1234567890123", carrier: "顺丰" });
+    expect(await pkg(id)).toMatchObject({ trackingNo: "SF1234567890123", carrier: "顺丰速运" });
     await addFollowupLeg(db, id, { trackingNo: "DEMO-UNKNOWN-1" });
     expect(await pkg(id)).toMatchObject({ trackingNo: "DEMO-UNKNOWN-1", carrier: null, carrierTrackingKey: null });
   });

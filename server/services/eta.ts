@@ -10,6 +10,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, orderPackages, orders, packages } from "../db/schema.ts";
+import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { currentActor } from "../identity.ts";
 import { asFieldLocks } from "./orders/writes.ts";
@@ -48,8 +49,6 @@ export function statsOf(days: number[]): TransitStats | null {
   if (sorted.length < MIN_SAMPLES) return null;
   return { n: sorted.length, p25: quantileDays(sorted, 0.25), p50: quantileDays(sorted, 0.5), p75: quantileDays(sorted, 0.75) };
 }
-
-export const carrierKey = (c: unknown) => String(c ?? "").trim().toLowerCase();
 
 type StatsTable = { byCarrier: Map<string, TransitStats>; all: TransitStats | null };
 
@@ -175,7 +174,7 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
         to: shanghaiDay(base + days.p75 * DAY),
         days,
         basis: byCarrier ? "carrier" : "all",
-        carrier: byCarrier ? pkg.carrier : null,
+        carrier: byCarrier ? carrierName(pkg.carrier) : null,
       };
     }
   }

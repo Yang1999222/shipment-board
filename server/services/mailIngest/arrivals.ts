@@ -7,6 +7,7 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { extractMail } from "../../../src/domain/extract.ts";
 import { decideMatch } from "../../../src/domain/match.ts";
+import { carrierName } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { listMatchCandidates } from "../orders.ts";
@@ -67,7 +68,7 @@ async function backfill(db: AppDb) {
       if (got.eta && !orderId) {
         // 当时进了核实队列的信没记是哪一单：按单号对，只认对得上唯一一单的
         candidates ??= await listMatchCandidates(db);
-        const hit = decideMatch({ platform: got.platform, orderNo: got.orderNo, carrier: got.carrier, trackingNo: got.trackingNo, existing: candidates });
+        const hit = decideMatch({ platform: got.platform, orderNo: got.orderNo, carrier: carrierName(got.carrier) || undefined, trackingNo: got.trackingNo, existing: candidates });
         orderId = hit.result === "update" ? (hit.targetId ?? null) : null;
       }
       seen.push({ id: r.id, day: got.eta ?? "", orderId });

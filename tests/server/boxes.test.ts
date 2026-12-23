@@ -93,7 +93,7 @@ describe("合箱", () => {
     expect(await createBox(db, { packageIds: [a.id, c.id] })).toMatchObject({ ok: false, status: 409 });
     ok(await updateBox(db, box.id, { trackingNo: "SF1234567890123" }));
     // 没填承运商：按单号认
-    expect(await pkg(b.id)).toMatchObject({ trackingNo: "SF1234567890123", carrier: "顺丰", stage: "in_transit" });
+    expect(await pkg(b.id)).toMatchObject({ trackingNo: "SF1234567890123", carrier: "顺丰速运", stage: "in_transit" });
   });
 
   it("不能合的：不到 2 票、不同仓库、不同转运商、已签收、单号重复；失败时什么都不留下", async () => {
@@ -158,7 +158,7 @@ describe("合箱", () => {
     expect(await removeLastPackageLeg(db, a.id, leg.id)).toMatchObject({ ok: false, status: 409, message: expect.stringContaining("合箱") });
     expect(ok(await undoBox(db, box.id))).toMatchObject({ packages: 2, costs: 1 });
     for (const x of [a, b]) {
-      expect(await pkg(x.id)).toMatchObject({ trackingNo: x.no, carrier: "ヤマト運輸", stage: "at_warehouse" });
+      expect(await pkg(x.id)).toMatchObject({ trackingNo: x.no, carrier: "黑猫（Yamato）", stage: "at_warehouse" });
       expect(await listPackageLegs(db, x.id)).toHaveLength(1);
       expect((await getOrder(db, x.orderId))!.status).toBe("待集运");
     }

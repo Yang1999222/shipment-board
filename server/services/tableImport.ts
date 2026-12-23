@@ -8,6 +8,7 @@
  */
 import { and, eq } from "drizzle-orm";
 import { checkOrderFields } from "../../src/domain/orderInput.ts";
+import { platformKey } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
@@ -72,7 +73,7 @@ export async function importTable(db: AppDb, rows: TableImportRow[]): Promise<Ta
       continue;
     }
     const orderNo = text(r.orderNo, 120);
-    const key = orderNo ? `${text(r.platform, 80).toLowerCase()}\u0000${orderNo}` : `row:${r.row}`;
+    const key = orderNo ? `${platformKey(text(r.platform, 80))}\u0000${orderNo}` : `row:${r.row}`;
     const list = groups.get(key) || [];
     list.push(r);
     groups.set(key, list);

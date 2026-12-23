@@ -1,4 +1,5 @@
 import type { FilterTag, Shipment, ShipmentStep, Tone } from "../types.ts";
+import { carrierName, nameLabels, platformName } from "../../shared/domain/names.ts";
 import type { ApiOrder } from "./ordersApi.ts";
 import { formatMoney, resolveTicketTitle } from "./ticketTitle.ts";
 import { describeCny } from "./fxApi.ts";
@@ -55,7 +56,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
   const { title: name, product: itemName } = resolveTicketTitle({
     itemName: itemNames[0] || null,
     notes: order.notes,
-    platform: order.platform,
+    platform: platformName(order.platform),
     orderNo: order.orderNo,
   });
   const products = itemNames.length
@@ -83,10 +84,8 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
     : null;
 
   return packages.map((pkg) => {
-    const carrierDisp =
-      pkg.carrier && pkg.trackingNo
-        ? `${pkg.carrier} · ${pkg.trackingNo}`
-        : pkg.carrier || pkg.trackingNo || "—";
+    const carrier = carrierName(pkg.carrier);
+    const carrierDisp = [carrier, pkg.trackingNo].filter(Boolean).join(" · ") || "—";
     // Prefer package stage for board card status (manual complete updates stage first)
     const stageStatus = stageLabel(pkg.stage);
     // Coverage-gated order statuses must win over a single delivered package card.
@@ -112,10 +111,10 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       name,
       item: itemName || products[0] || "",
       products,
-      platform: order.platform,
+      platform: platformName(order.platform),
       orderId: order.orderNo || "",
       carrier: carrierDisp,
-      carrierName: pkg.carrier || "",
+      carrierName: carrier,
       trackingNo: pkg.trackingNo || "",
       status: statusLabel,
       tone: statusMeta.tone,
@@ -166,4 +165,16 @@ export function apiOrderToShipmentsCached(order: ApiOrder): Shipment[] {
     shipmentsByOrder.set(order, rows);
   }
   return rows;
+}
+
+/** 认不出的平台、承运商只差大小写和空格的，整个看板用同一种写法（最多的那种）；没变的行还是原来的对象。 */
+export function withSameNames(rows: Shipment[]): Shipment[] {
+  const platformOf = nameLabels("platform", rows.map((s) => s.platform));
+  const carrierOf = nameLabels("carrier", rows.map((s) => s.carrierName));
+  return rows.map((s) => {
+    const platform = platformOf(s.platform);
+    const name = carrierOf(s.carrierName);
+    if (platform === s.platform && name === (s.carrierName ?? "")) return s;
+    return { ...s, platform, carrierName: name, carrier: [name, s.trackingNo].filter(Boolean).join(" · ") || "—" };
+  });
 }

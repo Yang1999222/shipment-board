@@ -9,6 +9,7 @@
  * 建议的待办要你点「创建待办」才建（写操作），记进 AI 操作日志，7 天内可以撤销。
  */
 import { and, asc, eq, sql } from "drizzle-orm";
+import { carrierName } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
 import { aiCalls, aiExplanations, events, orderItems, orderPackages, orders, packageLegs, packages, taskLinks, tasks } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
@@ -67,10 +68,10 @@ export async function explainContext(db: AppDb, packageId: string): Promise<Expl
   return {
     packageId,
     trackingNo: pkg.trackingNo,
-    carrier: pkg.carrier,
+    carrier: carrierName(pkg.carrier) || null,
     stageLabel: packageStageLabel(pkg.stage),
     forwarder: fwd && fwd.forwarder !== "other" ? forwarderName(fwd.forwarder) : null,
-    legs: legs.map((l) => ({ seq: l.seq, carrier: l.carrier, trackingNo: l.trackingNo, stage: packageStageLabel(l.stage), origin: l.origin, destination: l.destination })),
+    legs: legs.map((l) => ({ seq: l.seq, carrier: carrierName(l.carrier) || null, trackingNo: l.trackingNo, stage: packageStageLabel(l.stage), origin: l.origin, destination: l.destination })),
     products: items.map((i) => i.name).slice(0, 8),
     amount: link?.order.amount && link.order.currency ? `${link.order.currency} ${Number(link.order.amount)}` : null,
     events: numberEvents(evs),
