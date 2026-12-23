@@ -70,14 +70,22 @@ const RETRY_WINDOW_MS = 2 * 3_600_000;
 
 type PastRun = { status: string; error: string | null; startedAt: Date | string; finishedAt: Date | string | null };
 
+const endedAt = (r: PastRun) => new Date(r.finishedAt ?? r.startedAt).getTime();
+
+/** 最近接连几次都碰上网络没通的，runs 从新到旧。 */
+function offlineStreak<T extends PastRun>(runs: T[], nowMs: number): T[] {
+  let n = 0;
+  while (n < runs.length && runs[n]!.error?.startsWith(OFFLINE_TAG) && nowMs - endedAt(runs[n]!) < RETRY_WINDOW_MS) n += 1;
+  return runs.slice(0, n);
+}
+
 /** v3.4.1 网络没通时什么时候自动再试（null = 不用）。runs 从新到旧。 */
 export function offlineRetryAt(runs: PastRun[], nowMs: number): number | null {
-  const at = (r: PastRun) => new Date(r.finishedAt ?? r.startedAt).getTime();
-  let n = 0;
-  while (n < runs.length && runs[n]!.error?.startsWith(OFFLINE_TAG) && nowMs - at(runs[n]!) < RETRY_WINDOW_MS) n += 1;
-  const wait = RETRY_AFTER_MIN[n - 1];
-  return wait === undefined ? null : at(runs[0]!) + wait * 60_000;
+  const wait = RETRY_AFTER_MIN[offlineStreak(runs, nowMs).length - 1];
+  return wait === undefined ? null : endedAt(runs[0]!) + wait * 60_000;
 }
+
+const recentRuns = (db: AppDb) => listSyncRunsByKind(db, { kind: "daily_sync", limit: RETRY_AFTER_MIN.length + 1 });
 
 /** 好几个邮箱时，哪几个这次没读成。 */
 function mailTrouble(mailboxes: MailboxOutcome[]): string {
@@ -93,6 +101,8 @@ export async function runDailySync(
   const mode = opts?.mode || "manual";
   const actor = opts?.actor || currentActor();
   return withSyncLock("daily_sync", async () => {
+    // 补查只查这一轮断网以来没查到的，查到过的不管多久以前查的都不再查
+    const first = opts?.retry ? offlineStreak(await recentRuns(db), Date.now()).at(-1) : undefined;
     const run = await startSyncRun(db, { kind: "daily_sync", mode });
     const parts: string[] = [];
     let offline = false;
@@ -123,15 +133,15 @@ export async function runDailySync(
         );
       }
 
-      const track = await pollActivePackages(db, { mode, actor, cooldownMs: opts?.retry ? RETRY_WINDOW_MS : undefined });
+      const track = await pollActivePackages(db, { mode, actor, missedSince: first?.startedAt });
       steps.track = track.ok ? "ok" : track.runStatus === "partial" ? "partial" : "failed";
       offline ||= track.offline > 0;
       const why = track.offline ? "网络没通" : "message" in track ? track.message : "";
       parts.push(
         track.ok
-          ? `查件 轮询${track.polled ?? 0}/新事件${track.inserted ?? 0}`
+          ? `查件 ${first ? `补查${track.polled - track.skipped}` : `轮询${track.polled ?? 0}`}/新事件${track.inserted ?? 0}`
           : steps.track === "partial"
-            ? `查件 查到${track.synced}/没查到${track.failed}${why ? `（${why}）` : ""}/新事件${track.inserted}`
+            ? `查件 ${first ? `补查到${track.synced - track.skipped}` : `查到${track.synced}`}/没查到${track.failed}${why ? `（${why}）` : ""}/新事件${track.inserted}`
             : `查件失败：${why || "都没查到"}`,
       );
 
@@ -272,7 +282,7 @@ export function startDailySyncScheduler(db: AppDb) {
     let lastMs = 0;
     let retryMs: number | null = null;
     try {
-      const runs = await listSyncRunsByKind(db, { kind: "daily_sync", limit: RETRY_AFTER_MIN.length + 1 });
+      const runs = await recentRuns(db);
       const t = runs[0]?.startedAt ? new Date(runs[0].startedAt).getTime() : 0;
       if (Number.isFinite(t)) lastMs = t;
       retryMs = offlineRetryAt(runs, Date.now());

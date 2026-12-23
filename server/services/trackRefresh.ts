@@ -1,5 +1,5 @@
 import { currentActor } from "../identity.ts";
-import { and, desc, eq, isNotNull, max, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, max, ne, sql } from "drizzle-orm";
 import {
   mapProviderStatusToStage,
   shouldApplyStageProgress,
@@ -425,7 +425,7 @@ export const TRACK_POLL_BATCH = 50;
 
 export async function pollActivePackages(
   db: AppDb,
-  opts?: { mode?: string; actor?: string; /** 这么久以内查过的不再查，默认 10 分钟 */ cooldownMs?: number },
+  opts?: { mode?: string; actor?: string; /** 补查：只查这个时间以后断网没查到、到现在也没查到的 */ missedSince?: Date },
 ) {
   const mode = opts?.mode || "manual";
   const actor = opts?.actor || "job";
@@ -440,10 +440,23 @@ export async function pollActivePackages(
         .where(and(eq(auditLogs.objectType, "package"), eq(auditLogs.action, "package.track_refresh")))
         .groupBy(auditLogs.objectId)
         .as("lc");
-      const rows = await db
-          .select({ id: packages.id })
+      const lastMiss = db
+        .select({ id: auditLogs.objectId, at: max(auditLogs.createdAt).as("last_miss") })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.objectType, "package"),
+            eq(auditLogs.action, "package.track_offline"),
+            gte(auditLogs.createdAt, opts?.missedSince ?? new Date()),
+          ),
+        )
+        .groupBy(auditLogs.objectId)
+        .as("lm");
+      const all = await db
+          .select({ id: packages.id, missed: sql<boolean>`${lastMiss.at} IS NOT NULL AND (${lastCheck.at} IS NULL OR ${lastCheck.at} < ${lastMiss.at})` })
           .from(packages)
           .leftJoin(lastCheck, eq(lastCheck.id, packages.id))
+          .leftJoin(lastMiss, eq(lastMiss.id, packages.id))
           .where(
             and(
               isNotNull(packages.trackingNo),
@@ -453,6 +466,10 @@ export async function pollActivePackages(
           )
           .orderBy(sql`${lastCheck.at} ASC NULLS FIRST`, desc(packages.updatedAt));
 
+      const rows = opts?.missedSince ? all.filter((p) => p.missed) : all;
+      // 补查时不用再查的，照样算进「巡检 N 票」，算成跳过
+      const spared = Math.max(0, Math.min(all.length, TRACK_POLL_BATCH) - rows.length);
+
       const results = [];
       const done = new Set<string>();
       for (const pkg of rows) {
@@ -460,7 +477,7 @@ export async function pollActivePackages(
         if (done.has(pkg.id)) continue;
         // v2.22.1：一票出错只记这一票失败，不再让整轮停下、后面的包裹都没查。
         try {
-          const r = await refreshPackageTrack(db, pkg.id, { actor, cooldownMs: opts?.cooldownMs });
+          const r = await refreshPackageTrack(db, pkg.id, { actor });
           results.push(r);
           for (const id of ("siblingIds" in r && r.siblingIds) || []) done.add(id);
         } catch (err) {
@@ -470,11 +487,11 @@ export async function pollActivePackages(
         }
       }
 
-      const polled = results.length;
+      const polled = results.length + (opts?.missedSince ? spared : 0);
       const inserted = results.reduce((n, r) => n + (r.inserted || 0), 0);
-      const synced = results.filter((r) => r.ok).length;
+      const synced = polled - results.filter((r) => !r.ok).length;
       const failed = results.filter((r) => !r.ok).length;
-      const skipped = results.filter(
+      const skipped = polled - results.length + results.filter(
         (r) => r.ok && (r.skippedProvider || r.cached),
       ).length;
       const runStatus = deriveRunStatus({ synced, failed, skipped });

@@ -63,6 +63,13 @@ describe("网络没通时的自动同步", () => {
   const idOf = async (no: string) => (await db.select().from(packages).where(eq(packages.trackingNo, no)))[0]!;
   const lastRun = async () => (await db.select().from(syncRuns).where(eq(syncRuns.kind, "daily_sync")).orderBy(desc(syncRuns.startedAt)).limit(1))[0]!;
 
+  const lastPoll = async () => (await db.select().from(syncRuns).where(eq(syncRuns.kind, "track_poll")).orderBy(desc(syncRuns.startedAt)).limit(1))[0]!;
+  /** 过了几分钟 */
+  const later = async (min: number) => {
+    await db.execute(sql`UPDATE audit_logs SET created_at = created_at - ${min} * interval '1 minute'`);
+    await db.execute(sql`UPDATE sync_runs SET started_at = started_at - ${min} * interval '1 minute', finished_at = finished_at - ${min} * interval '1 minute'`);
+  };
+
   it("有的没查到记「部分失败」，写清几个、为什么", async () => {
     net.down.add(NOS[0]!);
     const r = await runDailySync(db, { mode: "daily" });
@@ -97,13 +104,55 @@ describe("网络没通时的自动同步", () => {
     net.down.add(NOS[1]!);
     await runDailySync(db, { mode: "daily" });
     // 半小时后再补：平常 10 分钟就会重查，补查不重查，省额度
-    await db.execute(sql`UPDATE audit_logs SET created_at = created_at - interval '30 minutes'`);
+    await later(30);
     net.down.clear();
     net.asked.length = 0;
     const r = await runDailySync(db, { mode: "daily", retry: true });
     expect(net.asked).toEqual([NOS[1]]);
     expect(r.runStatus).toBe("ok");
+    expect(r.summary).toContain("查件 补查1/新事件1");
     expect((await lastRun()).error).toBeNull();
+    // 首页「自动巡检 N 票」还是全部，不会变成 1
+    expect(await lastPoll()).toMatchObject({ status: "ok", total: 4, synced: 4, failed: 0, skipped: 3 });
+  });
+
+  it("不久前查到过、这次断网没查到的也要补，不能当成刚查过", async () => {
+    await runDailySync(db, { mode: "daily" });
+    await later(20);
+    for (const n of NOS) net.down.add(n);
+    expect((await runDailySync(db, { mode: "daily" })).runStatus).toBe("failed");
+    await later(5);
+    net.down.delete(NOS[0]!);
+    net.asked.length = 0;
+    const r = await runDailySync(db, { mode: "daily", retry: true });
+    expect([...net.asked].sort()).toEqual(NOS);
+    expect(r.runStatus).toBe("partial");
+    expect(r.summary).toContain("补查到1/没查到3（网络没通）");
+    await later(15);
+    net.down.clear();
+    net.asked.length = 0;
+    expect((await runDailySync(db, { mode: "daily", retry: true })).runStatus).toBe("ok");
+    expect([...net.asked].sort()).toEqual(NOS.slice(1));
+  });
+
+  it("在途超过一轮 50 个时，补查不顺带去查没轮到的；自己手动查到了的也不再查", async () => {
+    await db.insert(packages).values(Array.from({ length: 50 }, (_, i) => ({ carrier: "DHL", trackingNo: `TESTMORE${100 + i}`, stage: "in_transit" })));
+    await runDailySync(db, { mode: "daily" });
+    const first = [...net.asked];
+    expect(first).toHaveLength(50);
+    await later(20);
+    // 这一轮先查剩下的 4 个，再查最早的 46 个，断掉其中 2 个
+    for (const n of first.slice(0, 2)) net.down.add(n);
+    net.asked.length = 0;
+    expect((await runDailySync(db, { mode: "daily" })).runStatus).toBe("partial");
+    expect(net.asked).toHaveLength(50);
+    net.down.clear();
+    await refreshPackageTrack(db, (await idOf(first[0]!)).id, { force: true });
+    await later(5);
+    net.asked.length = 0;
+    await runDailySync(db, { mode: "daily", retry: true });
+    expect(net.asked).toEqual([first[1]]);
+    expect(await lastPoll()).toMatchObject({ total: 50, failed: 0 });
   });
 
   it("5、15、30 分钟后各试一次，再不通就等下次；两小时前的不算", () => {
