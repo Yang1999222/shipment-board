@@ -12,6 +12,7 @@
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fetchTags } from "./lib/fetchTags.mjs";
 import { compareVersions, confirm, currentVersion, fail, git, preflight, releaseTags, say } from "./lib/release.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,7 +22,7 @@ async function main() {
   await preflight(root);
   const current = currentVersion(root);
   say(`当前版本 v${current}，正在检查新版本…`);
-  const fetched = git(root, ["fetch", "--tags", "--quiet", "origin"]);
+  const fetched = await fetchTags((a) => git(root, a));
   if (!fetched.ok) fail(`连不上 GitHub，检查网络后再试。\n${fetched.err}`);
   const latest = releaseTags(root)[0];
   if (!latest || compareVersions(latest, current) <= 0) {
