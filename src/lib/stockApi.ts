@@ -1,6 +1,6 @@
 /** v3 进销存接口（类型在 shared/contracts/stock.ts）。所有查询的 key 都以 TRADE_KEY 开头，改完一次全刷新。 */
 import type {
-  BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail, UnpricedOrders,
+  BatchSellBody, BatchSellFail, BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail, StockUnitView, UnpricedOrders,
 } from "../../shared/contracts/stock.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { markFreshPage } from "./freshPage.ts";
@@ -18,7 +18,7 @@ export type SalesQuery = { q?: string; status?: string; channel?: string; month?
 async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const res = await boardFetch(path, { method, cache: "no-store", ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
   const data = (await res.json().catch(() => null)) as (T & { ok?: boolean; message?: string }) | null;
-  if (!res.ok || !data?.ok) throw new Error(data?.message || `没成功（HTTP ${res.status}）`);
+  if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.message || `没成功（HTTP ${res.status}）`), { status: res.status, body: data });
   return data;
 }
 
@@ -57,6 +57,20 @@ export const fetchSales = (q: SalesQuery) => call<SalesPage>(`/api/sales${query(
 export const fetchSummary = (year?: number) => call<SalesSummary>(`/api/sales/summary${query({ year })}`);
 export const fetchSale = (id: string) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}`).then((r) => r.sale);
 export const sellUnits = (body: SellBody) => call<{ sale: SaleView }>("/api/sales", "POST", body).then((r) => r.sale);
+/** 没卖出、没出库的件，全部页都读回来（「分别卖出」用）。 */
+export const SELLABLE_KEY = [...TRADE_KEY, "sellable"] as const;
+export async function fetchSellable(): Promise<StockUnitView[]> {
+  const all = new Map<string, StockUnitView>();
+  for (let page = 1, pages = 1; page <= pages; page++) {
+    const r = await fetchStock({ status: "instock", page, size: 200 });
+    pages = Math.ceil(r.total / r.size);
+    for (const u of r.units) if (!u.surplus) all.set(u.id, u);
+  }
+  return [...all.values()];
+}
+/** 一次记一批；失败时错误里带着是哪一件（batchFail）。 */
+export const sellBatch = (body: BatchSellBody) => call<{ sales: SaleView[] }>("/api/sales/batch", "POST", body).then((r) => r.sales);
+export const batchFail = (e: unknown) => ((e as { body?: BatchSellFail | null }).body ?? null);
 export const patchSale = (id: string, body: PatchSaleBody) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}`, "PATCH", body).then((r) => r.sale);
 export const shipSale = (id: string, body: { shippingFee: string; shippedDay?: string }) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}/ship`, "POST", body).then((r) => r.sale);
 export const cancelSale = (id: string) => call<{ sale: SaleView }>(`/api/sales/${enc(id)}/cancel`, "POST", {}).then((r) => r.sale);

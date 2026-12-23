@@ -179,6 +179,13 @@ export type SellBody = {
   shippedDay?: string;
   note?: string;
 };
+/** 卖到哪一步：没发货 / 已经发货 / 已经交易成功（帮手不能选最后一个，和「交易成功」按钮一样） */
+export type SoldState = "unshipped" | "shipped" | "done";
+/** 一次记一批：渠道、日期、状态共用，每件各是一笔。整批全部成功或者一笔都不写。 */
+export type BatchSellRow = { unitId: string; price: string; /** 不填按渠道费率算 */ platformFee?: string; shippingFee?: string };
+export type BatchSellBody = { channelId: string; soldDay?: string; state: SoldState; rows: BatchSellRow[] };
+/** 失败时说清是哪一行：row 从 1 数，reason 不带行号 */
+export type BatchSellFail = { ok: false; message: string; row?: number; unitId?: string; reason?: string };
 export type PatchSaleBody = Partial<Omit<SellBody, "unitIds">> & { rowVersion: number };
 export type ReturnBody = { platformFee?: string; shippingFee?: string; needsCheck?: boolean };
 

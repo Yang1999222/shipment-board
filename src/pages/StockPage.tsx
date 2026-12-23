@@ -103,7 +103,8 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
         <div className="trade-bulk" role="group" aria-label="对选中的件">
           <strong>已选 {chosen.length} 件</strong>
           <button type="button" className="btn-primary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "list", units: chosen })}>上架</button>
-          <button type="button" className="btn-secondary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "sell", units: chosen })}>{chosen.length > 1 ? "一起卖出" : "卖出"}</button>
+          <button type="button" className="btn-secondary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "sell", units: chosen })}>{chosen.length > 1 ? "组合卖出（一个总价）" : "卖出"}</button>
+          {chosen.length > 1 ? <button type="button" className="btn-secondary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "batchsell", unitIds: chosen.map((u) => u.id) })}>分别卖出（各填各的价）</button> : null}
           {moving.length ? <button type="button" className="btn-secondary btn-sm" onClick={() => void trade.act(() => receivePackages(moving), `${moving.length} 个包裹已记成到手`).then((ok) => ok && setPicked(new Map()))}>已到手</button> : null}
           {chosen.some((u) => u.needsCheck) ? <button type="button" className="btn-secondary btn-sm" onClick={() => void trade.act(() => checkUnits(chosen.filter((u) => u.needsCheck).map((u) => u.id), "done"), "验好了").then((ok) => ok && setPicked(new Map()))}>验好了</button> : null}
           {chosen.some((u) => u.saleState === "listed") && sellable ? <button type="button" className="btn-ghost btn-sm" onClick={() => void trade.act(() => unlistUnits(chosen.map((u) => u.id)), "已下架").then((ok) => ok && setPicked(new Map()))}>下架</button> : null}

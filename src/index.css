@@ -28549,3 +28549,48 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     font-size: 16px;
   }
 }
+
+/* v3.6 分别卖出（一次记一批） */
+.sell-day {
+  max-width: 340px;
+}
+
+.sell-error {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.trade-picked > .price-row.sell-row > .sell-boxes {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 8px;
+}
+
+.sell-boxes label {
+  display: grid;
+  flex: 1 1 0;
+  gap: 3px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.sell-boxes input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 720px) {
+  .sell-boxes input {
+    height: 42px;
+    font-size: 16px;
+  }
+}
