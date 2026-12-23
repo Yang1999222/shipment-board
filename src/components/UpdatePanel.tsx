@@ -36,6 +36,22 @@ export function UpdatePanel({ settings }: { settings: BoardSettings }) {
     }
   }
 
+  /** 点「升级」先重新查一次：上次检查可能是半天前，不能装成那时候的旧版本（v3.3.0）。 */
+  async function ask() {
+    setChecking(true);
+    setMsg(null);
+    try {
+      const r = await fetchUpdateStatus(true);
+      setStatus(r.update);
+      if (r.update.error) setMsg({ ok: false, text: r.update.error });
+      else if (r.update.canUpgrade) setAsking(true);
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function upgrade() {
     if (!status?.latest) return;
     setAsking(false);
@@ -121,7 +137,7 @@ export function UpdatePanel({ settings }: { settings: BoardSettings }) {
           {checking ? "检查中…" : "检查更新"}
         </button>
         {s.canUpgrade && s.latest ? (
-          <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => setAsking(true)}>
+          <button type="button" className="btn-primary btn-sm" disabled={busy || checking} onClick={() => void ask()}>
             升级到 v{s.latest}
           </button>
         ) : null}

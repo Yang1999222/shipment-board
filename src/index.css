@@ -7058,6 +7058,54 @@ html[data-theme="slate"] .home-kanban-stale-badge {
   outline-offset: -2px;
 }
 
+/* v3.3.0 每行最前面的商品图 */
+.track-watch-item {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.track-watch-thumb {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.6875rem;
+  line-height: 1.25;
+  text-align: center;
+}
+
+button.track-watch-thumb {
+  cursor: pointer;
+}
+
+button.track-watch-thumb:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+button.track-watch-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.track-watch-thumb[data-state="add"] {
+  border-style: dashed;
+}
+
+.track-watch-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .track-watch-product {
   display: flex;
   flex-direction: column;

@@ -1,7 +1,8 @@
 import { carrierMismatch, isMismatchDismissed } from "../lib/carrierCheck.ts";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pollActiveTracks } from "../lib/dailySync.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
 import { fetchSyncStatus } from "../lib/syncStatusApi.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
@@ -20,6 +21,7 @@ import {
 } from "../lib/trackWatchBoard.ts";
 import { boardKeys } from "../queries/boardData.ts";
 import type { Shipment } from "../types.ts";
+import { OrderImageQuick, type ImageTarget } from "./OrderImageQuick.tsx";
 
 export type TrackWatchKindFilter = "all" | TrackWatchKind | "customs";
 
@@ -33,6 +35,8 @@ type Row = {
   trackingNo: string;
   /** v2.63.0 for 「承运商可能填错」 (and its 「忽略」, kept per package + carrier + number) */
   packageId?: string;
+  /** v3.3.0 商品图：按订单取主图；不在服务端的单没有 */
+  orderId?: string;
   carrierRaw: string;
   kind: TrackWatchKind | "ok" | "customs";
   reason: string;
@@ -80,6 +84,7 @@ function shipmentToOkRow(s: Shipment): Row {
     providerHint: providerFromCarrier || "",
     trackingNo: String(s.trackingNo || "").trim(),
     packageId: s.serverPackageId,
+    orderId: s.serverOrderId,
     carrierRaw,
     kind: col === "customs" || s.packageStage === "customs" ? "customs" : "ok",
     reason: s.latest || "在途正常",
@@ -229,6 +234,7 @@ export function TrackWatchBoard({
           providerHint: "",
           trackingNo: issue.trackingNo,
           packageId: issue.serverPackageId,
+          orderId: issue.serverOrderId,
           carrierRaw: issue.carrier,
           kind: issue.kind,
           reason: issue.reason,
@@ -250,6 +256,19 @@ export function TrackWatchBoard({
       ),
     [rows, currentPage],
   );
+
+  // 商品主图（v3.3.0）：只取这一页的，和首页看板、我的转运同一个接口。
+  const orderIds = useMemo(() => [...new Set(visible.map((r) => r.orderId).filter((x): x is string => Boolean(x)))].sort(), [visible]);
+  const thumbs = useQuery({
+    queryKey: [...MAIN_THUMBS_KEY, orderIds.join(",")],
+    queryFn: () => fetchMainThumbs(orderIds),
+    enabled: apiOnline && orderIds.length > 0,
+    staleTime: 60_000,
+    // 翻页、筛选时先留着已经有的图，不闪
+    placeholderData: (prev) => prev,
+  });
+  const [image, setImage] = useState<ImageTarget | null>(null);
+  const closeImage = useCallback(() => setImage(null), []);
 
   useEffect(() => {
     if (restoreScrollY == null || restored.current) return;
@@ -386,6 +405,8 @@ export function TrackWatchBoard({
                     tabIndex={0}
                     onClick={() => onSelect?.(item.pageId)}
                     onKeyDown={(e) => {
+                      // 行里的按钮（图片、复制）自己处理回车
+                      if (e.target !== e.currentTarget) return;
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         onSelect?.(item.pageId);
@@ -393,27 +414,35 @@ export function TrackWatchBoard({
                     }}
                   >
                       <td data-label="商品和单号">
-                        <div className="track-watch-product">
-                          <span className="track-watch-name" title={item.name}>
-                            {item.name}
-                          </span>
-                          <span className="track-watch-platform">{item.route}</span>
-                          <span className="track-watch-track-row">
-                            <code className="mono-track">{item.trackingNo || "待回传"}</code>
-                            {item.trackingNo ? (
-                              <button
-                                type="button"
-                                className="btn-ghost btn-sm track-watch-copy"
-                                aria-label={`复制单号 ${item.trackingNo}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void copyTracking(item.pageId, item.trackingNo);
-                                }}
-                              >
-                                {copiedId === item.pageId ? "已复制" : "复制"}
-                              </button>
-                            ) : null}
-                          </span>
+                        <div className="track-watch-item">
+                          <WatchThumb
+                            name={item.name}
+                            imageId={item.orderId ? thumbs.data?.[item.orderId] : undefined}
+                            state={!item.orderId || !apiOnline ? "none" : thumbs.data ? "ready" : "loading"}
+                            onOpen={(imageId) => setImage({ mode: imageId ? "view" : "add", imageId, orderId: item.orderId!, name: item.name, packageId: item.packageId })}
+                          />
+                          <div className="track-watch-product">
+                            <span className="track-watch-name" title={item.name}>
+                              {item.name}
+                            </span>
+                            <span className="track-watch-platform">{item.route}</span>
+                            <span className="track-watch-track-row">
+                              <code className="mono-track">{item.trackingNo || "待回传"}</code>
+                              {item.trackingNo ? (
+                                <button
+                                  type="button"
+                                  className="btn-ghost btn-sm track-watch-copy"
+                                  aria-label={`复制单号 ${item.trackingNo}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void copyTracking(item.pageId, item.trackingNo);
+                                  }}
+                                >
+                                  {copiedId === item.pageId ? "已复制" : "复制"}
+                                </button>
+                              ) : null}
+                            </span>
+                          </div>
                         </div>
                       </td>
                       <td data-label="承运商">
@@ -510,6 +539,28 @@ export function TrackWatchBoard({
           </div>
         )}
       </div>
+      {image ? <OrderImageQuick target={image} onClose={closeImage} onError={setMsg} /> : null}
     </section>
+  );
+}
+
+/** 每行最前面的商品图：有图点开看大图，没图点一下添加（上传、粘贴、图片或商品页链接）。 */
+function WatchThumb({ name, imageId, state, onOpen }: { name: string; imageId?: string; state: "ready" | "loading" | "none"; onOpen: (imageId?: string) => void }) {
+  if (!imageId && state !== "ready") return <span className="track-watch-thumb" data-state={state} aria-hidden="true" />;
+  const label = imageId ? `看「${name}」的图片` : `给「${name}」添加图片`;
+  return (
+    <button
+      type="button"
+      className="track-watch-thumb"
+      data-state={imageId ? "image" : "add"}
+      aria-label={label}
+      title={imageId ? "点开看大图" : "添加图片：上传、粘贴，或贴图片 / 商品页链接"}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(imageId);
+      }}
+    >
+      {imageId ? <img src={imageUrl(imageId, "thumb")} alt="" loading="lazy" /> : <span aria-hidden="true">＋<br />加图</span>}
+    </button>
   );
 }
