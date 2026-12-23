@@ -15812,7 +15812,7 @@ img.wh-pkg-thumb {
 .mail-pill[data-tone="warn"] {
   border-color: var(--warning);
   background: var(--warning-bg);
-  color: var(--warning-ink, #5f4100);
+  color: var(--warning);
 }
 
 .mail-pill[data-tone="warn"] .mail-pill-dot {
@@ -15877,7 +15877,7 @@ img.wh-pkg-thumb {
   border: 1px solid var(--warning);
   border-radius: 6px;
   background: var(--warning-bg);
-  color: var(--warning-ink, #5f4100);
+  color: var(--warning);
   font-size: 0.8rem;
   line-height: 1.45;
 }
@@ -16546,7 +16546,7 @@ html[data-theme="ink"] .mrp-day[data-edge] > span {
 .est-conf[data-level="fair"] {
   border-color: var(--warning);
   background: var(--warning-bg);
-  color: var(--warning-ink, #5f4100);
+  color: var(--warning);
 }
 
 .est-conf[data-level="rough"] {
@@ -18473,6 +18473,116 @@ html[data-theme="ink"] .tm-page {
   color: var(--warning);
 }
 
+.mail-set-count {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* v3.4.0 接好几个邮箱：一行一个 */
+.mail-set-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-set-list > li {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.mail-set-list > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.mail-set-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.mail-set-who {
+  display: grid;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.mail-set-who b {
+  overflow-wrap: anywhere;
+}
+
+.mail-set-who small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.mail-set-list > li[data-off] .mail-set-who {
+  opacity: 0.65;
+}
+
+.mail-set-row-actions {
+  display: inline-flex;
+  gap: 12px;
+}
+
+.mail-set-form {
+  display: grid;
+  gap: 8px;
+}
+
+.mail-set-form[data-framed] {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.mail-set-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.mail-set-add .field-hint {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.mail-set-unsupported {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  background: var(--warning-bg);
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+
+.mail-set-unsupported p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.mail-set-unsupported ol {
+  display: grid;
+  gap: 4px;
+  list-style: decimal;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.mail-set-unsupported a {
+  color: var(--accent);
+  font-weight: 650;
+}
+
 .mail-set-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -18513,13 +18623,6 @@ html[data-theme="ink"] .tm-page {
 
 .mail-set-host {
   grid-column: 1;
-}
-
-.mail-set-ssl {
-  align-self: end;
-  padding: 0 0 8px;
-  color: var(--muted);
-  font-size: 0.78rem;
 }
 
 .mail-set-input,
@@ -18576,6 +18679,7 @@ html[data-theme="ink"] .tm-page {
 }
 
 .mail-set-msg {
+  scroll-margin: 72px 0 24px;
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
@@ -18650,35 +18754,44 @@ html[data-theme="ink"] .tm-page {
   cursor: pointer;
 }
 
-.mail-howto-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  padding: 3px;
+.mail-howto-pick {
+  min-height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-
-.mail-howto-tabs button {
-  min-height: 32px;
-  border: 0;
   border-radius: 6px;
-  background: none;
-  color: var(--muted);
+  background: var(--surface-2);
+  color: var(--ink);
   font: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
+  font-size: 0.875rem;
 }
 
-.mail-howto-tabs button[aria-selected="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 650;
+.mail-howto-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.mail-howto-links a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.mail-howto footer > .btn-primary {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mail-howto-links a:not([class]) {
+  color: var(--accent);
+  font-size: 0.82rem;
 }
 
 .mail-howto ol {
   display: grid;
   gap: 6px;
+  list-style: decimal;
   margin: 0;
   padding-left: 20px;
   font-size: 0.88rem;
@@ -18720,10 +18833,6 @@ html[data-theme="ink"] .tm-page {
 
   .mail-set-host {
     grid-column: auto;
-  }
-
-  .mail-howto-tabs {
-    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -26154,8 +26263,21 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .mrp-direct .mrp-actions {
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.mrp-mailbox {
+  max-width: 220px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
 }
 
 /* 手机上只放一个月，这个「上个月」按钮才出现；电脑上占位，标题保持居中。 */

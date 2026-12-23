@@ -8,10 +8,12 @@ import {
   mailPullButtonLabel,
   mailPullSummary,
   mailShortTime,
+  mailTroubles,
   prefsWindow,
   readMailPullPrefs,
   writeMailPullPrefs,
   type MailStateView,
+  type MailboxStateView,
 } from "../src/lib/mailApi.ts";
 import { presetSettingsSection, takeSettingsSection } from "../src/lib/settingsNav.ts";
 
@@ -76,9 +78,33 @@ describe("邮件接入状态卡片", () => {
     expect(mailPullSummary({ ok: false })).toBe("拉取失败");
   });
 
+  it("several mailboxes: says which one is being read, and which one failed (v3.4.0)", () => {
+    const run = { startedAt: "2026-12-11T01:30:00Z", done: 3, total: 12, stopRequested: false, mailbox: { id: "b", label: "ab***yz@gmail.com", index: 2, count: 3 } };
+    expect(mailProgress(run).text).toBe("第 2/3 个 ab***yz@gmail.com · 正在拉取 3 / 12 封");
+    expect(mailProgress({ ...run, total: null }).text).toBe("第 2/3 个 ab***yz@gmail.com · 正在登录邮箱…");
+    expect(mailPill("some_failed")).toEqual({ label: "有邮箱出错", tone: "warn" });
+
+    const m = (id: string, over: Partial<MailboxStateView> = {}): MailboxStateView => ({
+      id, label: `${id}***@qq.com`, service: "QQ 邮箱", enabled: true, state: "ok", paused: false, lastAt: null, error: null, errorKind: null, ...over,
+    });
+    const auth = m("a", { state: "auth_failed", paused: true, error: "登录失败：…", errorKind: "auth" });
+    expect(mailTroubles({ mailboxes: [auth, m("b")] })).toEqual([{ id: "a", text: "a***@qq.com 登录失败，自动拉取已暂停", error: "登录失败：…" }]);
+    expect(mailTroubles({ mailboxes: [m("a", { state: "failed", errorKind: "network" }), m("b", { state: "no_auth" })] }).map((t) => t.text)).toEqual([
+      "a***@qq.com 连不上邮件服务器",
+      "b***@qq.com 没有可用的授权码，没在读",
+    ]);
+    // 只有一个在用：用卡片原来的提示；停用的不算出错
+    expect(mailTroubles({ mailboxes: [auth, m("b", { enabled: false, state: "disabled" })] })).toEqual([]);
+    expect(mailTroubles(undefined)).toEqual([]);
+
+    const mailboxes = [{ id: "a", label: "a***@qq.com", ok: false, message: "登录失败" }, { id: "b", label: "b***@qq.com", ok: true }];
+    expect(mailPullSummary({ ok: true, fetched: 2, inserted: 1, mailboxes, message: "a***@qq.com：登录失败" })).toBe("拉取完成：拉取 2 封，新增 1。a***@qq.com 没读成");
+    expect(mailPullSummary({ ok: true, fetched: 0, inserted: 0, mailboxes, message: "a***@qq.com：登录失败" })).toBe("拉取完成：拉取 0 封，新增 0。a***@qq.com 没读成");
+  });
+
   it("remembers the pull range and unread choice", () => {
     expect(readMailPullPrefs()).toEqual({ preset: "since_last", window: null, unreadOnly: false });
-    writeMailPullPrefs({ preset: "7d", window: null, unreadOnly: true });
+    writeMailPullPrefs({ preset: "7d", window: null, unreadOnly: true, mailboxId: "only-this-time" });
     expect(readMailPullPrefs()).toEqual({ preset: "7d", window: null, unreadOnly: true });
     const w = { from: "2026-12-01T00:00", to: "2026-12-11T23:59" };
     writeMailPullPrefs({ preset: "custom", window: w, unreadOnly: false });

@@ -1,15 +1,17 @@
 /** mailIngest · imapSync (split from server/services/mailIngest.ts). */
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs } from "../../db/schema.ts";
+import { createHash } from "node:crypto";
 import dnsPromises from "node:dns/promises";
 import { isIP } from "node:net";
 import { isBlockedAddress } from "../remoteImage.ts";
 import { incrementalBatchMax, loadMailCheckpoint, mailboxKey, planMailFetch, saveMailCheckpoint } from "../mailCheckpoint.ts";
-import { deriveRunStatus, finishSyncRun, startSyncRun, withSyncLock } from "../syncRuns.ts";
+import { finishSyncRun, startSyncRun, withSyncLock } from "../syncRuns.ts";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
-import { effectiveMailConfig } from "../appSettings.ts";
-import { mailPublicStatus } from "./config.ts";
+import { isReadyMailAccount, mailAccounts, type ReadyMailAccount } from "../appSettings.ts";
+import { mailSourceOf } from "../../../shared/domain/mailProviders.ts";
+import { mailAccountLabels, mailPublicStatus, maskMailUser } from "./config.ts";
 import { processSourceRecord } from "./process.ts";
 import { checkWindow, imapBounds, type MailWindow } from "../../../src/domain/mailWindow.ts";
 import { sweepUnprocessedSources, upsertSourceRecord } from "./sourceStore.ts";
@@ -21,8 +23,10 @@ import {
   mailErrorKind,
   mailStopRequested,
   setMailAuthPause,
+  setMailLiveMailbox,
   setMailLiveTotal,
   tickMailLive,
+  type MailErrorKind,
 } from "./liveState.ts";
 import { linkHostsOf } from "./linkHosts.ts";
 
@@ -57,6 +61,281 @@ export async function checkMailHostAllowed(host: string): Promise<{ ok: true } |
 
 type ProcessTally = { recognized: number; review: number; ignored: number };
 
+/** v3.4.0 一次拉取里，某一个邮箱读得怎么样。 */
+export type MailboxOutcome = {
+  id: string;
+  /** 打码后的地址 */
+  label: string;
+  ok: boolean;
+  /** 登录失败后暂停中，这次没去读 */
+  paused?: boolean;
+  /** 点了停止，还没轮到它 */
+  skipped?: boolean;
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  message?: string;
+  errorKind?: MailErrorKind | null;
+};
+
+const NO_MAILBOX_MSG =
+  "还没设置邮箱：到「设置 → 邮件接入」填邮箱和授权码（或在 .env 填 MAIL_PROVIDER / MAIL_USER / MAIL_AUTH_CODE）";
+const PAUSED_MSG = "登录失败后自动拉取已暂停：到「设置 → 数据接入」更换授权码，或在「录入与运维」手动重试";
+
+type PullOptions = {
+  limit: number;
+  range: MailPullRange;
+  unreadOnly: boolean;
+  win: Extract<ReturnType<typeof checkWindow>, { ok: true }> | null;
+};
+
+type PullResult = {
+  ok: boolean;
+  message?: string;
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  outside: number;
+  backlog: number;
+  stopped: boolean;
+  empty: boolean;
+  fetchMode: "initial" | "incremental" | "range";
+  insertedIds: string[];
+};
+
+/**
+ * 没有 Message-ID 的信拿什么当编号。早先用 uid-N，两个同一家的邮箱会撞号、丢掉一封，
+ * 所以改用内容算：同一封信不管从哪个邮箱进来都一样。
+ */
+function contentId(parts: (string | undefined)[]): string {
+  return `nomid-${createHash("sha256").update(parts.map((p) => p ?? "").join("\u0000")).digest("hex").slice(0, 40)}`;
+}
+
+/** 登录一个邮箱，把信存成来源记录。只读信，不处理；不抛错。 */
+async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptions): Promise<PullResult> {
+  const { user, authCode: pass, host, port } = account;
+  const { limit, range, unreadOnly, win } = opts;
+  const source = mailSourceOf(account.provider);
+  const out: PullResult = {
+    ok: false,
+    fetched: 0,
+    inserted: 0,
+    duplicates: 0,
+    outside: 0,
+    backlog: 0,
+    stopped: false,
+    empty: false,
+    fetchMode: "initial",
+    insertedIds: [],
+  };
+
+  const hostCheck = await checkMailHostAllowed(host);
+  if (!hostCheck.ok) return { ...out, message: hostCheck.message };
+
+  const client = new ImapFlow({
+    host,
+    port,
+    secure: true,
+    auth: { user, pass },
+    logger: false,
+    connectionTimeout: 30_000,
+    greetingTimeout: 30_000,
+  });
+  // Without a listener an async socket error would crash the process.
+  client.on("error", () => {});
+  let connected = false;
+
+  try {
+    await client.connect();
+    connected = true;
+    try {
+      const lock = await client.getMailboxLock("INBOX");
+      try {
+        const mailbox = client.mailbox || null;
+        const total = mailbox ? mailbox.exists || 0 : 0;
+        const uidValidity = String(mailbox ? mailbox.uidValidity ?? "" : "");
+        const key = mailboxKey(host, user, "INBOX");
+        const checkpoint = await loadMailCheckpoint(db, key);
+        let maxUidSeen = checkpoint?.lastUid ?? 0;
+
+        const ingest = async (msg: {
+          uid: number;
+          size?: number;
+          source?: Buffer;
+          envelope?: { messageId?: string; subject?: string };
+          internalDate?: Date | string;
+        }) => {
+          tickMailLive();
+          if (!win && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
+          if (
+            (typeof msg.size === "number" && msg.size > MAX_MAIL_BYTES) ||
+            (msg.source && msg.source.length > MAX_MAIL_BYTES)
+          ) {
+            return;
+          }
+          const parsed = await simpleParser(msg.source || Buffer.alloc(0));
+          const messageId = String(parsed.messageId || msg.envelope?.messageId || "")
+            .replace(/[<>\s]/g, "")
+            .slice(0, 256);
+          const subject = String(
+            parsed.subject || msg.envelope?.subject || "",
+          );
+          const text = String(
+            parsed.text ||
+              (typeof parsed.html === "string"
+                ? parsed.html.replace(/<[^>]+>/g, " ")
+                : "") ||
+              "",
+          );
+          const sentAt = parsed.date || (msg.internalDate ? new Date(msg.internalDate) : null);
+          const receivedAt = sentAt ?? new Date();
+          // A chosen window leaves 「自上次拉取以来」 where it was: mails between
+          // the last pull and this window must still come next time.
+          if (win) {
+            // IMAP searches by whole days; cut to the minute here.
+            const t = receivedAt.getTime();
+            if (t < win.fromMs || t > win.toMs) {
+              out.outside += 1;
+              return;
+            }
+          }
+          out.fetched += 1;
+
+          const write = await upsertSourceRecord(db, {
+            source,
+            externalId: messageId || contentId([sentAt?.toISOString(), parsed.from?.text, subject, text]),
+            legacyId: messageId ? undefined : `uid-${msg.uid}`,
+            receivedAt,
+            subject,
+            rawText: text,
+            sender: parsed.from?.text,
+            linkHosts: linkHostsOf(parsed.html),
+          });
+          if (write.inserted) {
+            out.inserted += 1;
+            out.insertedIds.push(write.record.id);
+          } else if (write.reason === "duplicate") {
+            out.duplicates += 1;
+          }
+        };
+
+        const query = {
+          uid: true,
+          size: true,
+          envelope: true,
+          source: true,
+          internalDate: true,
+        } as const;
+        const unread = unreadOnly ? { seen: false } : {};
+        const searchUids = async (q: Record<string, unknown>) =>
+          ((await client.search({ ...q, ...unread }, { uid: true })) || []) as number[];
+
+        /** Fetch by UID in small batches; stop between batches when asked. */
+        const fetchUids = async (uids: number[]) => {
+          setMailLiveTotal(uids.length);
+          for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
+            if (mailStopRequested()) {
+              out.stopped = true;
+              break;
+            }
+            let chunk = uids.slice(i, i + FETCH_CHUNK);
+            const fetchAll = (
+              client as unknown as {
+                fetchAll?: (
+                  range: number[],
+                  q: { uid: true; size: true },
+                  opts: { uid: true },
+                ) => Promise<{ uid: number; size?: number }[]>;
+              }
+            ).fetchAll;
+            if (typeof fetchAll === "function") {
+              const metas = await fetchAll.call(client, chunk, { uid: true, size: true }, { uid: true });
+              const oversized = new Set<number>();
+              for (const m of metas) {
+                if (typeof m.size === "number" && m.size > MAX_MAIL_BYTES) {
+                  oversized.add(m.uid);
+                  if (!win && m.uid > maxUidSeen) maxUidSeen = m.uid;
+                }
+              }
+              if (oversized.size) chunk = chunk.filter((u) => !oversized.has(u));
+              if (!chunk.length) continue;
+            }
+            for await (const msg of client.fetch(chunk, query, { uid: true })) {
+              await ingest(msg as Parameters<typeof ingest>[0]);
+            }
+          }
+        };
+
+        if (win || range !== "since_last") {
+          // v2.34.0 日历选择: one window of at most 90 days. 最近 7 / 30 天:
+          // re-reads that window; mails already in are duplicates.
+          out.fetchMode = "range";
+          const bounds = win
+            ? imapBounds(win.fromMs, win.toMs)
+            : { since: new Date(Date.now() - (range === "7d" ? 7 : 30) * 86_400_000) };
+          const uids = total ? (await searchUids(bounds)).sort((a, b) => a - b) : [];
+          const cap = incrementalBatchMax();
+          out.backlog = Math.max(0, uids.length - cap);
+          await fetchUids(uids.slice(-cap));
+        } else {
+          const plan = planMailFetch({
+            checkpoint,
+            uidValidity,
+            searchUids:
+              checkpoint && checkpoint.uidValidity === uidValidity && total
+                ? await searchUids({ uid: `${checkpoint.lastUid + 1}:*` })
+                : [],
+          });
+          out.fetchMode = plan.mode;
+          if (plan.mode === "incremental") {
+            out.backlog = plan.remaining;
+            await fetchUids(plan.uids);
+          } else if (total) {
+            // First run (or mailbox recreated): backfill the newest `limit`.
+            const uids = (await searchUids({ all: true })).sort((a, b) => a - b);
+            await fetchUids(uids.slice(-limit));
+          } else {
+            setMailLiveTotal(0);
+          }
+        }
+
+        if (!win && uidValidity && (maxUidSeen > 0 || !checkpoint)) {
+          await saveMailCheckpoint(db, key, {
+            uidValidity,
+            lastUid:
+              maxUidSeen ||
+              // Nothing taken: start from just below the next UID.
+              Math.max(0, Number(mailbox?.uidNext ?? 1) - 1),
+          });
+        }
+        out.empty = !total;
+      } finally {
+        lock.release();
+      }
+    } finally {
+      try {
+        await client.logout();
+      } catch {
+        /* ignore */
+      }
+    }
+    return { ...out, ok: true };
+  } catch (err) {
+    // Never store or return the authorization code, even inside a server message.
+    let message = explainMailError(err, pass, user, host);
+    if (connected && mailErrorKind(message) === "other") {
+      // Logged in fine; something broke while reading or saving mail.
+      message = `拉取失败：${message.replace(/^连接失败：/, "")}`;
+    }
+    return { ...out, message };
+  }
+}
+
+/**
+ * 读邮件：启用的邮箱一个接一个登录去读（v3.4.0，同一时间只开一个连接），每个邮箱
+ * 各记读到哪、各自暂停；一个失败不影响后面的。整次拉取记一条 sync_runs，
+ * 每个邮箱的结果在操作记录 mail.sync 的 diff.mailboxes 里。
+ */
 export async function syncMailInbox(
   db: AppDb,
   opts?: {
@@ -69,6 +348,8 @@ export async function syncMailInbox(
     unreadOnly?: boolean;
     /** v2.34.0 range "window": Shanghai wall-clock from / to, at most 90 days. */
     window?: MailWindow;
+    /** v3.4.0 只读这一个；不给 = 启用的都读 */
+    mailboxId?: string;
   },
 ) {
   const mode = opts?.mode || "manual";
@@ -80,303 +361,116 @@ export async function syncMailInbox(
   if (win && !win.ok) {
     return { ok: false as const, runStatus: "skipped" as const, message: win.message };
   }
-  const pause = mailAuthPause();
-  if (pause && mode !== "manual") {
-    // Scheduled pulls wait until a manual pull works or the board restarts.
+  const only = opts?.mailboxId;
+  if (only) {
+    const one = mailAccounts().find((a) => a.id === only);
+    const why = !one
+      ? "找不到这个邮箱，可能已经删掉了"
+      : !one.enabled
+        ? "这个邮箱已停用，先在「设置 → 数据接入」启用"
+        : !isReadyMailAccount(one)
+          ? "这个邮箱还没填授权码"
+          : null;
+    if (why) return { ok: false as const, runStatus: "skipped" as const, message: why };
+  }
+  const targets = () => mailAccounts().filter(isReadyMailAccount).filter((a) => !only || a.id === only);
+  // Scheduled pulls wait until a manual pull works, the mailbox is saved again or the board restarts.
+  const isPaused = (id: string) => mode !== "manual" && Boolean(mailAuthPause(id));
+  const before = targets();
+  if (before.length && before.every((a) => isPaused(a.id))) {
     return {
       ok: false as const,
       paused: true as const,
       runStatus: "skipped" as const,
-      message: "邮箱登录失败后自动拉取已暂停：改好 .env 的授权码并重启，或在「录入与运维」手动重试",
+      message: `邮箱${PAUSED_MSG}`,
     };
   }
   return withSyncLock("mail_sync", async () => {
     const run = await startSyncRun(db, { kind: "mail_sync", mode });
-    const status = mailPublicStatus();
-    if (!status.configured) {
-      await finishSyncRun(db, run.id, {
-        status: "failed",
-        error: "还没设置邮箱：到「设置 → 邮件接入」填邮箱和授权码（或在 .env 填 MAIL_PROVIDER / MAIL_USER / MAIL_AUTH_CODE）",
-      });
+    const accounts = targets();
+    if (!accounts.length) {
+      await finishSyncRun(db, run.id, { status: "failed", error: NO_MAILBOX_MSG });
       return {
         ok: false as const,
         runId: run.id,
         runStatus: "failed" as const,
-        message: "还没设置邮箱：到「设置 → 邮件接入」填邮箱和授权码（或在 .env 填 MAIL_PROVIDER / MAIL_USER / MAIL_AUTH_CODE）",
+        message: NO_MAILBOX_MSG,
       };
     }
 
-    const cfg = effectiveMailConfig();
-    const user = cfg.user!;
-    const pass = cfg.authCode!;
-    const host = cfg.host!;
-    const port = cfg.port;
     const limit = Math.min(
-      Math.max(opts?.limit || status.syncLimit, 1),
+      Math.max(opts?.limit || mailPublicStatus().syncLimit, 1),
       100,
     );
-    const source =
-      status.provider === "qq" ? "qq_mail" : status.provider || "mail";
-
-    const hostCheck = await checkMailHostAllowed(host);
-    if (!hostCheck.ok) {
-      await finishSyncRun(db, run.id, {
-        status: "failed",
-        error: hostCheck.message,
-      });
-      return {
-        ok: false as const,
-        runId: run.id,
-        runStatus: "failed" as const,
-        fetched: 0,
-        inserted: 0,
-        duplicates: 0,
-        processed: 0,
-        source,
-        message: hostCheck.message,
-      };
-    }
-
-    const client = new ImapFlow({
-      host,
-      port,
-      secure: true,
-      auth: { user, pass },
-      logger: false,
-      connectionTimeout: 30_000,
-      greetingTimeout: 30_000,
-    });
-    // Without a listener an async socket error would crash the process.
-    client.on("error", () => {});
-
-    let fetched = 0;
-    let inserted = 0;
-    let duplicates = 0;
-    let processed = 0;
-    const insertedIds: string[] = [];
-    let fetchMode: "initial" | "incremental" | "range" = "initial";
-    let backlog = 0;
-    let stopped = false;
-    let outside = 0;
+    const labels = mailAccountLabels();
+    // 只设了一个邮箱时，错误里不带是哪个
+    const several = labels.size > 1;
+    const sum = { fetched: 0, inserted: 0, duplicates: 0, processed: 0, outside: 0, backlog: 0 };
     const tally: ProcessTally = { recognized: 0, review: 0, ignored: 0 };
+    const outcomes: MailboxOutcome[] = [];
+    let last: PullResult | null = null;
+    let stopped = false;
+    let swept = 0;
     beginMailLive(run.id);
-    let connected = false;
 
     try {
-      await client.connect();
-      connected = true;
-      try {
-        const lock = await client.getMailboxLock("INBOX");
-        try {
-          const mailbox = client.mailbox || null;
-          const total = mailbox ? mailbox.exists || 0 : 0;
-          const uidValidity = String(mailbox ? mailbox.uidValidity ?? "" : "");
-          const key = mailboxKey(host, user, "INBOX");
-          const checkpoint = await loadMailCheckpoint(db, key);
-          let maxUidSeen = checkpoint?.lastUid ?? 0;
-
-          const ingest = async (msg: {
-            uid: number;
-            size?: number;
-            source?: Buffer;
-            envelope?: { messageId?: string; subject?: string };
-            internalDate?: Date | string;
-          }) => {
-            tickMailLive();
-            if (!win && msg.uid > maxUidSeen) maxUidSeen = msg.uid;
-            if (
-              (typeof msg.size === "number" && msg.size > MAX_MAIL_BYTES) ||
-              (msg.source && msg.source.length > MAX_MAIL_BYTES)
-            ) {
-              return;
-            }
-            const parsed = await simpleParser(msg.source || Buffer.alloc(0));
-            const messageId =
-              (parsed.messageId || msg.envelope?.messageId || `uid-${msg.uid}`)
-                .toString()
-                .replace(/[<>\s]/g, "")
-                .slice(0, 256);
-            const subject = String(
-              parsed.subject || msg.envelope?.subject || "",
-            );
-            const text = String(
-              parsed.text ||
-                (typeof parsed.html === "string"
-                  ? parsed.html.replace(/<[^>]+>/g, " ")
-                  : "") ||
-                "",
-            );
-            const receivedAt =
-              parsed.date ||
-              (msg.internalDate ? new Date(msg.internalDate) : new Date());
-            // A chosen window leaves 「自上次拉取以来」 where it was: mails between
-            // the last pull and this window must still come next time.
-            if (win?.ok) {
-              // IMAP searches by whole days; cut to the minute here.
-              const t = receivedAt.getTime();
-              if (t < win.fromMs || t > win.toMs) {
-                outside += 1;
-                return;
-              }
-            }
-            fetched += 1;
-
-            const write = await upsertSourceRecord(db, {
-              source,
-              externalId: messageId || `uid-${msg.uid}`,
-              receivedAt,
-              subject,
-              rawText: text,
-              sender: parsed.from?.text,
-              linkHosts: linkHostsOf(parsed.html),
-            });
-            if (write.inserted) {
-              inserted += 1;
-              insertedIds.push(write.record.id);
-            } else if (write.reason === "duplicate") {
-              duplicates += 1;
-            }
-          };
-
-          const query = {
-            uid: true,
-            size: true,
-            envelope: true,
-            source: true,
-            internalDate: true,
-          } as const;
-          const unread = unreadOnly ? { seen: false } : {};
-          const searchUids = async (q: Record<string, unknown>) =>
-            ((await client.search({ ...q, ...unread }, { uid: true })) || []) as number[];
-
-          /** Fetch by UID in small batches; stop between batches when asked. */
-          const fetchUids = async (uids: number[]) => {
-            setMailLiveTotal(uids.length);
-            for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
-              if (mailStopRequested()) {
-                stopped = true;
-                break;
-              }
-              let chunk = uids.slice(i, i + FETCH_CHUNK);
-              const fetchAll = (
-                client as unknown as {
-                  fetchAll?: (
-                    range: number[],
-                    q: { uid: true; size: true },
-                    opts: { uid: true },
-                  ) => Promise<{ uid: number; size?: number }[]>;
-                }
-              ).fetchAll;
-              if (typeof fetchAll === "function") {
-                const metas = await fetchAll.call(client, chunk, { uid: true, size: true }, { uid: true });
-                const oversized = new Set<number>();
-                for (const m of metas) {
-                  if (typeof m.size === "number" && m.size > MAX_MAIL_BYTES) {
-                    oversized.add(m.uid);
-                    if (!win && m.uid > maxUidSeen) maxUidSeen = m.uid;
-                  }
-                }
-                if (oversized.size) chunk = chunk.filter((u) => !oversized.has(u));
-                if (!chunk.length) continue;
-              }
-              for await (const msg of client.fetch(chunk, query, { uid: true })) {
-                await ingest(msg as Parameters<typeof ingest>[0]);
-              }
-            }
-          };
-
-          if (win?.ok) {
-            // v2.34.0 日历选择: one window of at most 90 days.
-            fetchMode = "range";
-            const uids = total ? (await searchUids(imapBounds(win.fromMs, win.toMs))).sort((a, b) => a - b) : [];
-            const cap = incrementalBatchMax();
-            backlog = Math.max(0, uids.length - cap);
-            await fetchUids(uids.slice(-cap));
-          } else if (range !== "since_last") {
-            // 最近 7 / 30 天: re-reads that window; mails already in are duplicates.
-            fetchMode = "range";
-            const days = range === "7d" ? 7 : 30;
-            const since = new Date(Date.now() - days * 86_400_000);
-            const uids = total ? (await searchUids({ since })).sort((a, b) => a - b) : [];
-            const cap = incrementalBatchMax();
-            backlog = Math.max(0, uids.length - cap);
-            await fetchUids(uids.slice(-cap));
-          } else {
-            const plan = planMailFetch({
-              checkpoint,
-              uidValidity,
-              searchUids:
-                checkpoint && checkpoint.uidValidity === uidValidity && total
-                  ? await searchUids({ uid: `${checkpoint.lastUid + 1}:*` })
-                  : [],
-            });
-            fetchMode = plan.mode;
-            if (plan.mode === "incremental") {
-              backlog = plan.remaining;
-              await fetchUids(plan.uids);
-            } else if (total) {
-              // First run (or mailbox recreated): backfill the newest `limit`.
-              const uids = (await searchUids({ all: true })).sort((a, b) => a - b);
-              await fetchUids(uids.slice(-limit));
-            } else {
-              setMailLiveTotal(0);
-            }
-          }
-
-          if (!win && uidValidity && (maxUidSeen > 0 || !checkpoint)) {
-            await saveMailCheckpoint(db, key, {
-              uidValidity,
-              lastUid:
-                maxUidSeen ||
-                // Nothing taken: start from just below the next UID.
-                Math.max(0, Number(mailbox?.uidNext ?? 1) - 1),
-            });
-          }
-
-          if (!total) {
-            await finishSyncRun(db, run.id, {
-              status: "ok",
-              total: 0,
-              synced: 0,
-              skipped: 0,
-            });
-            setMailAuthPause(null);
-            return {
-              ok: true as const,
-              runId: run.id,
-              runStatus: "ok" as const,
-              fetched: 0,
-              inserted: 0,
-              duplicates: 0,
-              processed: 0,
-              recognized: 0,
-              review: 0,
-              fetchMode,
-              message: "收件箱为空",
-            };
-          }
-        } finally {
-          lock.release();
+      for (const [i, snapshot] of accounts.entries()) {
+        const label = labels.get(snapshot.id) ?? "邮箱";
+        const none = { id: snapshot.id, label, fetched: 0, inserted: 0, duplicates: 0 };
+        if (isPaused(snapshot.id)) {
+          outcomes.push({ ...none, ok: false, paused: true, message: mailAuthPause(snapshot.id)?.message, errorKind: "auth" });
+          continue;
         }
-      } finally {
-        try {
-          await client.logout();
-        } catch {
-          /* ignore */
+        if (stopped || mailStopRequested()) {
+          stopped = true;
+          outcomes.push({ ...none, ok: true, skipped: true });
+          continue;
+        }
+        // 前面的在读时，这个可能刚被停用、删掉或换了授权码
+        const account = targets().find((a) => a.id === snapshot.id);
+        if (!account) continue;
+        if (several) setMailLiveMailbox({ id: account.id, label, index: i + 1, count: accounts.length });
+
+        const r = await pullMailbox(db, account, { limit, range, unreadOnly, win: win?.ok ? win : null });
+        last = r;
+        sum.fetched += r.fetched;
+        sum.inserted += r.inserted;
+        sum.duplicates += r.duplicates;
+        sum.outside += r.outside;
+        sum.backlog += r.backlog;
+        if (r.stopped) stopped = true;
+        const errorKind = r.ok ? null : mailErrorKind(r.message);
+        outcomes.push({
+          ...none,
+          ok: r.ok,
+          fetched: r.fetched,
+          inserted: r.inserted,
+          duplicates: r.duplicates,
+          ...(r.ok ? {} : { message: r.message, errorKind }),
+        });
+        if (r.ok) setMailAuthPause(account.id, null);
+        else if (errorKind === "auth" && mailAccounts().find((a) => a.id === account.id)?.savedAt === account.savedAt) {
+          setMailAuthPause(account.id, r.message!);
+        }
+
+        // 读完一个就处理一个：后面的邮箱出错，前面的已经进来了
+        if (opts?.process !== false) {
+          for (const id of r.insertedIds) {
+            const result = await processSourceRecord(db, id);
+            if (!result.ok) continue;
+            sum.processed += 1;
+            const action = "action" in result ? result.action : null;
+            if (action === "order_created" || action === "order_updated") tally.recognized += 1;
+            else if (action === "review_enqueued") tally.review += 1;
+            else if (action === "ignored") tally.ignored += 1;
+          }
         }
       }
 
-      let swept = 0;
-      if (opts?.process !== false) {
-        for (const id of insertedIds) {
-          const result = await processSourceRecord(db, id);
-          if (!result.ok) continue;
-          processed += 1;
-          const action = "action" in result ? result.action : null;
-          if (action === "order_created" || action === "order_updated") tally.recognized += 1;
-          else if (action === "review_enqueued") tally.review += 1;
-          else if (action === "ignored") tally.ignored += 1;
-        }
+      const read = outcomes.filter((o) => !o.paused && !o.skipped);
+      const failed = read.filter((o) => !o.ok);
+      const allFailed = read.length > 0 && failed.length === read.length;
+      if (!allFailed && opts?.process !== false) {
         // G4: also drain backlog left pending/processing/failed from prior crashes.
         const sweep = await sweepUnprocessedSources(db, {
           limit: Math.max(limit, 20),
@@ -385,93 +479,95 @@ export async function syncMailInbox(
         swept = sweep.processed;
       }
 
+      const line = (o: MailboxOutcome) => (several ? `${o.label}：${o.message || "拉取失败"}` : o.message || "拉取失败");
+      const errorText = failed.map(line).join("；");
+      const source = accounts.length === 1 ? mailSourceOf(accounts[0]!.provider) : "mail";
       await db.insert(auditLogs).values({
         actor: "mail_job",
         action: "mail.sync",
         objectType: "sync_run",
         objectId: run.id,
-        summary: `同步 ${source} fetched=${fetched} inserted=${inserted} dup=${duplicates} processed=${processed} swept=${swept}`,
+        summary: `同步 ${accounts.length === 1 ? source : `${read.length} 个邮箱`} fetched=${sum.fetched} inserted=${sum.inserted} dup=${sum.duplicates} processed=${sum.processed} swept=${swept}${failed.length ? ` failed=${failed.length}` : ""}`,
         diff: {
-          host,
-          user: status.userMasked,
-          fetched,
-          inserted,
-          duplicates,
-          processed,
+          ...(accounts.length === 1 ? { host: accounts[0]!.host, user: labels.get(accounts[0]!.id) } : {}),
+          fetched: sum.fetched,
+          inserted: sum.inserted,
+          duplicates: sum.duplicates,
+          processed: sum.processed,
           recognized: tally.recognized,
           review: tally.review,
           ignored: tally.ignored,
           swept,
           mode,
-          fetchMode,
+          fetchMode: last?.fetchMode,
           range,
           window: win?.ok ? opts?.window : undefined,
           unreadOnly,
           stopped,
-          backlog,
-          outside,
+          backlog: sum.backlog,
+          outside: sum.outside,
+          mailboxes: outcomes,
         },
       });
 
-      const runStatus = stopped
-        ? ("partial" as const)
-        : deriveRunStatus({
-            synced: inserted,
-            failed: 0,
-            skipped: duplicates,
-          });
+      const runStatus = allFailed
+        ? ("failed" as const)
+        : failed.length || stopped
+          ? ("partial" as const)
+          : ("ok" as const);
       await finishSyncRun(db, run.id, {
         status: runStatus,
-        total: fetched,
-        synced: inserted,
-        failed: 0,
-        skipped: duplicates,
-        error: stopped ? MAIL_STOPPED_MESSAGE : undefined,
+        total: sum.fetched,
+        synced: sum.inserted,
+        failed: failed.length,
+        skipped: sum.duplicates,
+        error: errorText || (stopped ? MAIL_STOPPED_MESSAGE : undefined),
       });
-      setMailAuthPause(null);
 
-      return {
-        ok: true as const,
+      const base = {
         runId: run.id,
+        fetched: sum.fetched,
+        inserted: sum.inserted,
+        duplicates: sum.duplicates,
+        processed: sum.processed,
+        source,
+        mailboxes: outcomes,
+      };
+      if (allFailed) return { ...base, ok: false as const, runStatus: "failed" as const, message: errorText };
+      return {
+        ...base,
+        ok: true as const,
         runStatus,
-        fetched,
-        inserted,
-        duplicates,
-        processed,
         recognized: tally.recognized,
         review: tally.review,
         swept,
-        source,
-        fetchMode,
-        backlog,
+        fetchMode: last?.fetchMode ?? ("initial" as const),
+        backlog: sum.backlog,
         stopped,
-        outside,
+        outside: sum.outside,
+        failedMailboxes: failed.length,
+        message: failed.length ? errorText : accounts.length === 1 && last?.empty ? "收件箱为空" : undefined,
       };
     } catch (err) {
-      // Never store or return the authorization code, even inside a server message.
-      let message = explainMailError(err, pass, user);
-      if (connected && mailErrorKind(message) === "other") {
-        // Logged in fine; something broke while reading or saving mail.
-        message = `拉取失败：${message.replace(/^连接失败：/, "")}`;
-      }
-      if (mailErrorKind(message) === "auth") setMailAuthPause(message);
+      // 读信的错误在 pullMailbox 里已经接住；到这里的是处理邮件或写库出错
+      const message = `拉取失败：${redactSecrets(err instanceof Error ? err.message : String(err), accounts).slice(0, 200)}`;
       await finishSyncRun(db, run.id, {
         status: "failed",
-        total: fetched,
-        synced: inserted,
+        total: sum.fetched,
+        synced: sum.inserted,
         failed: 1,
-        skipped: duplicates,
+        skipped: sum.duplicates,
         error: message,
       });
       return {
         ok: false as const,
         runId: run.id,
         runStatus: "failed" as const,
-        fetched,
-        inserted,
-        duplicates,
-        processed,
-        source,
+        fetched: sum.fetched,
+        inserted: sum.inserted,
+        duplicates: sum.duplicates,
+        processed: sum.processed,
+        mailboxes: outcomes,
         message,
       };
     } finally {
@@ -518,39 +614,31 @@ export async function testMailLogin(input: {
     } catch {
       /* already closed */
     }
-    return { ok: false, message: explainMailError(err, input.authCode, input.user), ms: Date.now() - started };
+    return { ok: false, message: explainMailError(err, input.authCode, input.user, input.host), ms: Date.now() - started };
   }
 }
 
 const countCache = new Map<string, { at: number; count: number }>();
 const COUNT_TTL_MS = 60_000;
 
-/**
- * v2.34.0 「预计拉取约 N 封」: log in, search the window's days, count.
- * IMAP searches whole days, so the number is approximate. Cached a minute
- * per window so moving around the calendar does not keep logging in.
- */
-export async function countMailWindow(input: {
-  window: MailWindow;
-  unreadOnly?: boolean;
-  nowMs?: number;
-}): Promise<{ ok: true; count: number; cached: boolean } | { ok: false; message: string }> {
-  const win = checkWindow(input.window, input.nowMs ?? Date.now());
-  if (!win.ok) return { ok: false, message: win.message };
-  const status = mailPublicStatus();
-  if (!status.configured) return { ok: false, message: "还没设置邮箱" };
-  const cfg = effectiveMailConfig();
-  const hostCheck = await checkMailHostAllowed(cfg.host!);
+/** 登录一个邮箱，数一段日期里有几封。 */
+async function countOneMailbox(
+  account: ReadyMailAccount,
+  win: { fromMs: number; toMs: number },
+  input: { window: MailWindow; unreadOnly?: boolean },
+): Promise<{ ok: true; count: number; cached: boolean } | { ok: false; message: string }> {
+  const { host, user, authCode, port } = account;
+  const hostCheck = await checkMailHostAllowed(host);
   if (!hostCheck.ok) return { ok: false, message: hostCheck.message };
-  const key = `${cfg.host}|${cfg.user}|${input.window.from}|${input.window.to}|${input.unreadOnly ? 1 : 0}`;
+  const key = `${host}|${user}|${input.window.from}|${input.window.to}|${input.unreadOnly ? 1 : 0}`;
   const hit = countCache.get(key);
   const now = Date.now();
   if (hit && now - hit.at < COUNT_TTL_MS) return { ok: true, count: hit.count, cached: true };
   const client = new ImapFlow({
-    host: cfg.host!,
-    port: cfg.port,
+    host,
+    port,
     secure: true,
-    auth: { user: cfg.user!, pass: cfg.authCode! },
+    auth: { user, pass: authCode },
     logger: false,
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
@@ -583,8 +671,44 @@ export async function countMailWindow(input: {
     } catch {
       /* already closed */
     }
-    return { ok: false, message: explainMailError(err, cfg.authCode ?? undefined, cfg.user ?? undefined) };
+    return { ok: false, message: explainMailError(err, authCode, user, host) };
   }
+}
+
+/**
+ * v2.34.0 「预计拉取约 N 封」: log in, search the window's days, count.
+ * IMAP searches whole days, so the number is approximate. Cached a minute
+ * per mailbox and window so moving around the calendar does not keep logging
+ * in. v3.4.0: 几个邮箱一个接一个数、加起来；登录失败暂停中的不去试，免得被锁。
+ */
+export async function countMailWindow(input: {
+  window: MailWindow;
+  unreadOnly?: boolean;
+  nowMs?: number;
+  mailboxId?: string;
+}): Promise<{ ok: true; count: number; cached: boolean; missing: number } | { ok: false; message: string }> {
+  const win = checkWindow(input.window, input.nowMs ?? Date.now());
+  if (!win.ok) return { ok: false, message: win.message };
+  const accounts = mailAccounts()
+    .filter(isReadyMailAccount)
+    .filter((a) => !input.mailboxId || a.id === input.mailboxId);
+  if (!accounts.length) return { ok: false, message: "还没设置邮箱" };
+  let count = 0;
+  let cached = true;
+  let missing = 0;
+  let message = "";
+  for (const a of accounts) {
+    const pause = mailAuthPause(a.id);
+    const r = pause ? { ok: false as const, message: pause.message } : await countOneMailbox(a, win, input);
+    if (r.ok) {
+      count += r.count;
+      cached &&= r.cached;
+    } else {
+      missing += 1;
+      message ||= r.message;
+    }
+  }
+  return missing === accounts.length ? { ok: false, message } : { ok: true, count, cached, missing };
 }
 
 export function resetMailCountCache() {
@@ -596,28 +720,43 @@ function redactToken(text: string, value: string): string {
   return text.split(value).join("***");
 }
 
+/** 去掉授权码，连同登录时用到的几种 base64 写法。 */
+function redactSecret(raw: string, secret: string, user?: string): string {
+  let out = raw.split(secret).join("***");
+  const forms = [
+    Buffer.from(secret, "utf8").toString("base64"),
+    ...(user
+      ? [
+          Buffer.from(`\0${user}\0${secret}`, "utf8").toString("base64"),
+          Buffer.from(`${user}\0${user}\0${secret}`, "utf8").toString("base64"),
+        ]
+      : []),
+  ];
+  for (const f of forms) {
+    out = redactToken(out, f);
+    out = redactToken(out, f.replace(/=+$/, ""));
+  }
+  return out;
+}
+
+function redactSecrets(raw: string, accounts: ReadyMailAccount[]): string {
+  return accounts.reduce((text, a) => redactSecret(text, a.authCode, a.user), raw);
+}
+
+const MICROSOFT_HOST = /(?:^|\.)(?:office365\.com|outlook\.com|hotmail\.com|live\.com)$/i;
+
 /** Turn an IMAP / network error into a hint the user can act on. */
-export function explainMailError(err: unknown, secret?: string, user?: string) {
+export function explainMailError(err: unknown, secret?: string, user?: string, host?: string) {
   const e = err as { message?: string; code?: string; authenticationFailed?: boolean; responseText?: string };
   let raw = String(e?.responseText || e?.message || err || "");
-  if (secret) {
-    raw = raw.split(secret).join("***");
-    const forms = [
-      Buffer.from(secret, "utf8").toString("base64"),
-      ...(user
-        ? [
-            Buffer.from(`\0${user}\0${secret}`, "utf8").toString("base64"),
-            Buffer.from(`${user}\0${user}\0${secret}`, "utf8").toString("base64"),
-          ]
-        : []),
-    ];
-    for (const f of forms) {
-      raw = redactToken(raw, f);
-      raw = redactToken(raw, f.replace(/=+$/, ""));
-    }
-  }
+  if (secret) raw = redactSecret(raw, secret, user);
+  // 服务器的回话里可能带着完整地址；页面和日志里只留打码的
+  if (user) raw = raw.replace(new RegExp(user.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), () => maskMailUser(user) ?? "***");
   raw = raw.slice(0, 200);
   if (e?.authenticationFailed || /auth|login|password|LOGIN|invalid credentials/i.test(raw)) {
+    if (host && MICROSOFT_HOST.test(host)) {
+      return `登录失败：微软已经不让第三方程序用密码或应用密码登录 Outlook / Hotmail。请在 Outlook 里设自动转发，转到已经接好的邮箱。${raw ? `（${raw}）` : ""}`;
+    }
     return `登录失败：邮箱或授权码不对（注意要填授权码，不是邮箱登录密码），并确认邮箱已开启 IMAP。${raw ? `（${raw}）` : ""}`;
   }
   if (/ENOTFOUND|EAI_AGAIN/i.test(String(e?.code) + raw)) {

@@ -13,13 +13,19 @@
  * not in the database, so backups and exports never contain the backup
  * password. A value set here wins over .env; an empty value falls back to .env.
  *
- * Mail (v2.27.0): the 设置页 takes the mailbox again (`mailbox` block): service,
- * address, IMAP host / port, and the authorization code sealed with
+ * Mail: the 设置页 keeps a list of mailboxes (`mailboxes`, v3.4.0): service,
+ * address, IMAP host / port, on / off, and the authorization code sealed with
  * secretBox.ts (AES-256-GCM, key in data/secret.key) — never stored in plain
- * text and never sent back to the page. A saved mailbox wins over MAIL_* in
- * .env; without one, .env still works. The old plain `mail` block from
+ * text and never sent back to the page. Saved mailboxes win over MAIL_* in
+ * .env; without any, .env still works. The old plain `mail` block from
  * v1.x is still removed at start (dropPageMailSettings).
+ *
+ * v2.27.0–v3.3.0 kept a single `mailbox`. It is read as the first entry when
+ * there is no list, and still written (first enabled mailbox) so an older
+ * version keeps working after a downgrade. An older version drops the list
+ * when it saves any setting; what is left then is that one mailbox.
  */
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -32,9 +38,14 @@ import {
 import { dirname, resolve } from "node:path";
 import { checkSyncSchedule, type SyncScheduleConfig } from "./syncSchedule.ts";
 import { isSealedBox, open, openField, seal, secretKeyPath, type SealedBox } from "./secretBox.ts";
+import { mailHostFor, mailProvider } from "../../shared/domain/mailProviders.ts";
 
-/** v2.27.0 设置页填的邮箱（授权码加密保存） */
+/** 设置页填的一个邮箱（授权码加密保存） */
 export type PageMailbox = {
+  /** v3.4.0 不随地址变；v3.3.0 及更早存的那个是 "main" */
+  id: string;
+  /** v3.4.0 false = 停用：不读，设置和授权码留着 */
+  enabled: boolean;
   provider: string;
   user: string;
   host: string;
@@ -45,6 +56,8 @@ export type PageMailbox = {
   savedAt: string;
 };
 
+/** 最多接几个：逐个读，太多一轮要很久 */
+export const MAILBOX_MAX = 10;
 
 /** v3 异地备份的一个位置；verifiedAt = 试恢复通过的时间 */
 export type OffsiteTarget = { dir: string; verifiedAt: string };
@@ -56,21 +69,12 @@ export type AppSettings = {
   dailySync: SyncScheduleConfig | null;
   setupDone: boolean;
   backup: { password?: string; offsite?: OffsiteTarget[] };
-  mailbox: PageMailbox | null;
+  /** v3.4.0 按添加的先后排 */
+  mailboxes: PageMailbox[];
   /** v2.38.0 true（默认）= 定时同步时自动读邮箱；false = 只在你点「拉取」时读。 */
   mailAuto: boolean;
   updatedAt: string | null;
 };
-
-/** Mail services with a known IMAP host; "custom" needs host + port. */
-export const MAIL_PRESETS: { id: string; name: string; host: string; port: number; help: string }[] = [
-  { id: "qq", name: "QQ 邮箱", host: "imap.qq.com", port: 993, help: "QQ 邮箱网页版 → 设置 → 账号与安全 → 安全设置 → 开启「IMAP/SMTP 服务」，按提示生成授权码。" },
-  { id: "163", name: "网易 163 邮箱", host: "imap.163.com", port: 993, help: "163 邮箱网页版 → 设置 → POP3/SMTP/IMAP → 开启 IMAP 服务，生成授权码。" },
-  { id: "126", name: "网易 126 邮箱", host: "imap.126.com", port: 993, help: "126 邮箱网页版 → 设置 → POP3/SMTP/IMAP → 开启 IMAP 服务，生成授权码。" },
-  { id: "gmail", name: "Gmail", host: "imap.gmail.com", port: 993, help: "Google 账号开启两步验证后，在「应用专用密码」里生成 16 位密码。" },
-  { id: "outlook", name: "Outlook / Hotmail", host: "outlook.office365.com", port: 993, help: "Outlook 个人账号需开启两步验证并生成应用密码。" },
-  { id: "custom", name: "其他邮箱", host: "", port: 993, help: "填写邮箱服务商提供的 IMAP 服务器地址和端口（一般是 993）。" },
-];
 
 export const TRACK_POLL_CHOICES = [0, 15, 30, 60, 120, 360];
 
@@ -80,11 +84,32 @@ export function appSettingsPath() {
 }
 
 function emptySettings(): AppSettings {
-  return { trackPollMinutes: null, dailySync: null, setupDone: false, backup: {}, mailbox: null, mailAuto: true, updatedAt: null };
+  return { trackPollMinutes: null, dailySync: null, setupDone: false, backup: {}, mailboxes: [], mailAuto: true, updatedAt: null };
 }
 
 function str(v: unknown, max = 512) {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
+}
+
+function readMailbox(raw: unknown): PageMailbox | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  const provider = str(m.provider, 20);
+  const user = str(m.user, 200);
+  const host = str(m.host, 200);
+  const port = Number(m.port);
+  if (!provider || !user || !host || !Number.isInteger(port) || port <= 0 || port >= 65536) return null;
+  return {
+    id: str(m.id, 40) ?? "main",
+    enabled: m.enabled !== false,
+    provider,
+    user,
+    host,
+    port,
+    auth: isSealedBox(m.auth) ? m.auth : null,
+    verifiedAt: typeof m.verifiedAt === "string" ? m.verifiedAt : null,
+    savedAt: typeof m.savedAt === "string" ? m.savedAt : new Date(0).toISOString(),
+  };
 }
 
 function sanitize(raw: unknown, plain: { found: boolean } = { found: false }): AppSettings {
@@ -118,23 +143,11 @@ function sanitize(raw: unknown, plain: { found: boolean } = { found: false }): A
     })
     .filter((t): t is OffsiteTarget => t !== null);
   if (offsite.length) out.backup.offsite = offsite.slice(0, 2);
-  const m = (r.mailbox && typeof r.mailbox === "object" ? r.mailbox : null) as Record<string, unknown> | null;
-  if (m) {
-    const provider = str(m.provider, 20);
-    const user = str(m.user, 200);
-    const host = str(m.host, 200);
-    const port = Number(m.port);
-    if (provider && user && host && Number.isInteger(port) && port > 0 && port < 65536) {
-      out.mailbox = {
-        provider,
-        user,
-        host,
-        port,
-        auth: isSealedBox(m.auth) ? m.auth : null,
-        verifiedAt: typeof m.verifiedAt === "string" ? m.verifiedAt : null,
-        savedAt: typeof m.savedAt === "string" ? m.savedAt : new Date(0).toISOString(),
-      };
-    }
+  // 有列表就只认列表；没有（v3.3.0 及更早写的）就把单个邮箱当第一个。
+  const list = Array.isArray(r.mailboxes) ? r.mailboxes : r.mailbox ? [r.mailbox] : [];
+  for (const raw of list.slice(0, MAILBOX_MAX)) {
+    const m = readMailbox(raw);
+    if (m && !out.mailboxes.some((x) => x.id === m.id)) out.mailboxes.push(m);
   }
   if (typeof r.updatedAt === "string") out.updatedAt = r.updatedAt;
   return out;
@@ -183,8 +196,11 @@ export function readAppSettings(): AppSettings {
 function writeAppSettings(next: AppSettings): AppSettings {
   const path = appSettingsPath();
   mkdirSync(dirname(path), { recursive: true });
+  const first = next.mailboxes.find((m) => m.enabled) ?? next.mailboxes[0];
   const disk = {
     ...next,
+    // v3.3.0 及更早只认这一个字段
+    mailbox: first ? { provider: first.provider, user: first.user, host: first.host, port: first.port, auth: first.auth, verifiedAt: first.verifiedAt, savedAt: first.savedAt } : null,
     backup: {
       ...next.backup,
       password: next.backup.password ? seal(next.backup.password, mailKeyPath()) : undefined,
@@ -264,70 +280,138 @@ export function setSetupDone(done: boolean) {
 
 export const mailKeyPath = () => secretKeyPath(appSettingsPath());
 
-/** 设置页的邮箱：authCode 解不开时为 null（unreadable = true）。 */
-export function pageMailbox() {
-  const m = readAppSettings().mailbox;
-  if (!m) return null;
-  const authCode = m.auth ? open(m.auth, mailKeyPath()) : null;
-  return { ...m, authCode, unreadable: Boolean(m.auth && authCode === null) };
-}
-
-export type MailboxInput = { provider: string; user: string; host: string; port: number; authCode?: string | null; verifiedAt?: string | null };
-
-/**
- * 保存设置页的邮箱。authCode：字符串 = 换新的；undefined = 留着原来的；null = 清掉。
- * 传 null 整个删掉（回到 .env）。
- */
-export function saveMailbox(input: MailboxInput | null) {
-  const current = readAppSettings();
-  if (!input) return writeAppSettings({ ...current, mailbox: null });
-  const prev = current.mailbox;
-  const auth =
-    input.authCode === undefined ? (prev?.auth ?? null) : input.authCode === null ? null : seal(input.authCode, mailKeyPath());
-  return writeAppSettings({
-    ...current,
-    mailbox: {
-      provider: input.provider,
-      user: input.user,
-      host: input.host,
-      port: input.port,
-      auth,
-      verifiedAt: input.verifiedAt ?? null,
-      savedAt: new Date().toISOString(),
-    },
+/** 设置页存的邮箱，按添加的先后。authCode 解不开时为 null（unreadable = true）。 */
+export function pageMailboxes() {
+  return readAppSettings().mailboxes.map((m) => {
+    const authCode = m.auth ? open(m.auth, mailKeyPath()) : null;
+    return { ...m, authCode, unreadable: Boolean(m.auth && authCode === null) };
   });
 }
 
+export type MailboxInput = {
+  /** 不给 = 新加一个 */
+  id?: string;
+  provider: string;
+  user: string;
+  host: string;
+  port: number;
+  authCode?: string | null;
+  verifiedAt?: string | null;
+};
+
 /**
- * Mail credentials: the 设置页 mailbox when one is saved, else .env
+ * 加一个邮箱或改一个。authCode：字符串 = 换新的；undefined = 留着原来的；null = 清掉。
+ * 改的时候保留顺序和停用状态。返回它的 id。
+ */
+export function saveMailbox(input: MailboxInput): string {
+  const current = readAppSettings();
+  const prev = input.id ? current.mailboxes.find((m) => m.id === input.id) : undefined;
+  const auth =
+    input.authCode === undefined ? (prev?.auth ?? null) : input.authCode === null ? null : seal(input.authCode, mailKeyPath());
+  const next: PageMailbox = {
+    id: prev?.id ?? randomUUID(),
+    enabled: prev?.enabled ?? true,
+    provider: input.provider,
+    user: input.user,
+    host: input.host,
+    port: input.port,
+    auth,
+    verifiedAt: input.verifiedAt ?? null,
+    savedAt: new Date().toISOString(),
+  };
+  writeAppSettings({
+    ...current,
+    mailboxes: prev ? current.mailboxes.map((m) => (m.id === prev.id ? next : m)) : [...current.mailboxes, next],
+  });
+  return next.id;
+}
+
+/** 停用 / 启用一个邮箱。 */
+export function setMailboxEnabled(id: string, enabled: boolean) {
+  const current = readAppSettings();
+  writeAppSettings({ ...current, mailboxes: current.mailboxes.map((m) => (m.id === id ? { ...m, enabled } : m)) });
+}
+
+/** 删掉一个邮箱；全删光就回到 .env。 */
+export function removeMailbox(id: string) {
+  const current = readAppSettings();
+  writeAppSettings({ ...current, mailboxes: current.mailboxes.filter((m) => m.id !== id) });
+}
+
+/** 一个可以读信的邮箱来源：设置页存的，或 .env 里那个（id = "env"）。 */
+export type MailAccount = {
+  id: string;
+  enabled: boolean;
+  provider: string | null;
+  user: string | null;
+  authCode: string | null;
+  host: string | null;
+  port: number;
+  source: "settings" | "env";
+  unreadable: boolean;
+  savedAt: string | null;
+};
+
+/**
+ * 所有邮箱，含停用的。设置页存过就只认设置页的，一个都没存才用 .env
  * (MAIL_PROVIDER / MAIL_USER / MAIL_AUTH_CODE / MAIL_IMAP_HOST / MAIL_IMAP_PORT).
  */
-export function effectiveMailConfig() {
-  const page = pageMailbox();
-  if (page) {
-    return {
-      provider: page.provider,
-      user: page.user,
-      authCode: page.authCode,
-      host: page.host,
-      port: page.port,
+export function mailAccounts(): MailAccount[] {
+  const page = pageMailboxes();
+  if (page.length) {
+    return page.map((m) => ({
+      id: m.id,
+      enabled: m.enabled,
+      provider: m.provider,
+      user: m.user,
+      authCode: m.authCode,
+      host: m.host,
+      port: m.port,
       source: "settings" as const,
-    };
+      unreadable: m.unreadable,
+      savedAt: m.savedAt,
+    }));
   }
-  const env = (k: string) => String(process.env[k] || "").trim() || undefined;
+  const env = (k: string) => String(process.env[k] || "").trim() || null;
   const provider = env("MAIL_PROVIDER");
   const user = env("MAIL_USER");
   const authCode = env("MAIL_AUTH_CODE");
-  const preset = MAIL_PRESETS.find((p) => p.id === provider);
-  const host = env("MAIL_IMAP_HOST") || preset?.host;
-  const port = Number(env("MAIL_IMAP_PORT") || 0) || preset?.port || 993;
+  if (!provider && !user && !authCode) return [];
+  const known = mailProvider(provider);
+  return [
+    {
+      id: "env",
+      enabled: true,
+      provider,
+      user,
+      authCode,
+      host: env("MAIL_IMAP_HOST") || (known ? mailHostFor(known, user || "") : "") || null,
+      port: Number(env("MAIL_IMAP_PORT") || 0) || known?.port || 993,
+      source: "env",
+      unreadable: false,
+      savedAt: null,
+    },
+  ];
+}
+
+export type ReadyMailAccount = MailAccount & { provider: string; user: string; authCode: string; host: string };
+
+/** 启用、填全了、授权码解得开：可以登录去读。 */
+export function isReadyMailAccount(a: MailAccount): a is ReadyMailAccount {
+  return Boolean(a.enabled && a.provider && a.user && a.authCode && a.host);
+}
+
+/** 排在最前面的可用邮箱；都不可用时是第一个，给「设到哪一步了」用。 */
+export function effectiveMailConfig() {
+  const all = mailAccounts();
+  const a = all.find(isReadyMailAccount) ?? all[0];
   return {
-    provider: provider || null,
-    user: user || null,
-    authCode: authCode || null,
-    host: host || null,
-    port,
-    source: provider || user || authCode ? ("env" as const) : null,
+    provider: a?.provider ?? null,
+    user: a?.user ?? null,
+    authCode: a?.authCode ?? null,
+    host: a?.host ?? null,
+    port: a?.port ?? 993,
+    source: a?.source ?? null,
   };
 }
 

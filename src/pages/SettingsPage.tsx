@@ -19,7 +19,7 @@ import { AiModelSettings } from "../components/AiModelSettings.tsx";
 import { AiLogSettings } from "../components/AiLogSettings.tsx";
 import { SalesChannelsSettings } from "../components/SalesChannelsSettings.tsx";
 import { PAGE_VERSION } from "../lib/aboutApi.ts";
-import { pollLabel, type BoardSettings, fetchSettings } from "../lib/settingsApi.ts";
+import { mailboxesText, pollLabel, type BoardSettings, fetchSettings } from "../lib/settingsApi.ts";
 import { takeSettingsSection } from "../lib/settingsNav.ts";
 
 type SettingsSectionId =
@@ -54,7 +54,7 @@ const SETTINGS_DIR: {
     title: "数据接入",
     blurb: (s) =>
       s.mail.configured
-        ? `已绑定邮箱（${s.mail.userMasked || "已配置"}），也可经录入页导入或 API 推送。`
+        ? `已绑定邮箱（${mailboxesText(s.mail, "已配置")}），也可经录入页导入或 API 推送。`
         : "绑定转运商通知邮箱，或经录入页 / API 写入运单。",
     cta: () => "管理接入",
   },

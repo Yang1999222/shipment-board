@@ -1,4 +1,4 @@
-import { mailProgress } from "../lib/mailApi.ts";
+import { mailProgress, mailTroubles } from "../lib/mailApi.ts";
 import type { MailPull } from "../lib/useMailPull.ts";
 import { MailRangePicker } from "./MailRangePicker.tsx";
 
@@ -13,29 +13,35 @@ export function HomeMailPullButton({ mail, disabled, onOpenSettings }: { mail: M
     );
   }
   const last = view?.lastSuccess;
+  const mailboxes = (view?.mailboxes ?? []).filter((m) => m.enabled && m.state !== "no_auth");
+  // 选好的邮箱后来停用或删掉了：回到全部
+  const shown = { ...prefs, mailboxId: mailboxes.some((m) => m.id === prefs.mailboxId) ? prefs.mailboxId : null };
   return (
     <MailRangePicker
       direct
-      prefs={prefs}
+      prefs={shown}
+      mailboxes={mailboxes}
+      onMailbox={(mailboxId) => mail.savePrefs({ ...shown, mailboxId })}
       disabled={disabled || !view || mail.busy}
       busy={mail.busy}
       apiOnline
       lastPullAt={last ? last.finishedAt || last.startedAt : null}
-      onUnreadOnly={(unreadOnly) => mail.savePrefs({ ...prefs, unreadOnly })}
+      onUnreadOnly={(unreadOnly) => mail.savePrefs({ ...shown, unreadOnly })}
       onApply={(next) => {
-        const use = { ...prefs, ...next };
+        const use = { ...shown, ...next };
         mail.savePrefs(use);
         void mail.pull({ use });
       }}
-      onSplitPull={(windows) => void mail.pull({ windows })}
+      onSplitPull={(windows) => void mail.pull({ windows, use: shown })}
     />
   );
 }
 
-/** 同步栏下面一行：拉取进度、登录失败、拉取结果。 */
+/** 同步栏下面一行：拉取进度、哪个邮箱出错、拉取结果。 */
 export function HomeMailPullStatus({ mail, onOpenSettings }: { mail: MailPull; onOpenSettings?: () => void }) {
   const { view, running, pulling, msg } = mail;
   const progress = mailProgress(running);
+  const troubles = mailTroubles(view);
   return (
     <>
       {mail.busy ? (
@@ -53,6 +59,13 @@ export function HomeMailPullStatus({ mail, onOpenSettings }: { mail: MailPull; o
             <span style={{ width: `${Math.round(progress.ratio * 100)}%` }} />
           </div>
         </div>
+      ) : troubles.length ? (
+        <p className="form-msg" role="alert">
+          {troubles.map((t) => t.text).join("；")}。{view?.state === "some_failed" ? "别的邮箱照常读。" : null}
+          <button type="button" className="fwd-link" onClick={onOpenSettings}>
+            去处理
+          </button>
+        </p>
       ) : view?.state === "auth_failed" ? (
         <p className="form-msg" role="alert">
           {view.autoPaused ? "邮箱登录失败，自动拉取已暂停。" : "邮箱登录失败。"}
