@@ -158,7 +158,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const PROVIDER: Record<string, string> = { [A]: "qq", [B]: "gmail", [C]: "yahoojp" };
+const PROVIDER: Record<string, string> = { [A]: "qq", [B]: "gmail", [C]: "yahoo-jp" };
 const add = async (user: string, over: Record<string, unknown> = {}) => {
   const r = await call(db, "PUT", "/api/settings/mail", { provider: PROVIDER[user] ?? "qq", user, authCode: PASS[user], ...over });
   expect(r.json).toMatchObject({ ok: true });
@@ -220,6 +220,47 @@ describe("设置：加、改、停用、删除", () => {
     expect(r).toMatchObject({ status: 400, json: { code: "provider_unsupported" } });
     expect(r.json.message).toContain("微软");
     expect(fake.logins).toEqual([]);
+  });
+
+  it("an Outlook mailbox saved by an older version is kept and still tried; the failure says why", async () => {
+    const user = "old.demo@outlook.com";
+    writeFileSync(file, JSON.stringify({ mailbox: { provider: "outlook", user, host: "outlook.office365.com", port: 993, auth: seal("OLDCODE-1", join(dir, "secret.key")), verifiedAt: null, savedAt: "2026-12-01T00:00:00.000Z" } }));
+    const r = await syncMailInbox(db);
+    expect(fake.logins).toEqual([user]);
+    expect(r.message).toMatch(/登录失败.*OAuth2.*重定向/);
+    expect((await settings()).mailboxes).toMatchObject([{ provider: "outlook", hasAuthCode: true }]);
+    fake.boxes.set(user, { pass: "NEWCODE-1", mails: [] } satisfies FakeBox);
+    expect((await call(db, "PUT", "/api/settings/mail", { id: "main", provider: "outlook", user, authCode: "NEWCODE-1" })).json).toMatchObject({ ok: true });
+  });
+
+  it("iCloud: the part before @ is tried once, only when the login is refused", async () => {
+    const user = "ivy.demo@icloud.com";
+    const test = (body: object) => call(db, "POST", "/api/settings/mail/test", body);
+    const cloud = { provider: "icloud", user, authCode: "APPLE-CODE-1" };
+    fake.boxes.set("ivy.demo", { pass: "APPLE-CODE-1", mails: [] } satisfies FakeBox);
+    expect((await test(cloud)).json).toMatchObject({ ok: true });
+    expect(fake.logins).toEqual([user, "ivy.demo"]);
+
+    // 两次都被拒：不再试，授权码和地址都不露
+    fake.logins = [];
+    const bad = await test({ ...cloud, authCode: "APPLE-WRONG-2" });
+    expect(bad.json.message).toMatch(/^登录失败.*App 专用密码/);
+    expect(bad.text).not.toMatch(/APPLE-WRONG-2|ivy\.demo/);
+    expect(fake.logins).toHaveLength(2);
+
+    // 连不上：不重试；完整地址能登：只登一次
+    fake.boxes.set(user, { pass: "APPLE-CODE-1", mails: [], down: true } satisfies FakeBox);
+    fake.logins = [];
+    expect((await test(cloud)).json.ok).toBe(false);
+    boxOf(user).down = false;
+    expect((await test(cloud)).json.ok).toBe(true);
+    expect(fake.logins).toEqual([user, user]);
+
+    // 别家不试
+    fake.logins = [];
+    const qq = await test({ provider: "qq", user: A, authCode: "NOPE-1" });
+    expect(fake.logins).toEqual([A]);
+    expect(qq.json.message).toContain("改了 QQ 密码，授权码会失效");
   });
 
   it("a saved code is only reused for the same address, server and port", async () => {
@@ -284,7 +325,7 @@ describe("旧设置", () => {
   });
 
   it(".env still works alone, and gives way once a mailbox is saved on the page", async () => {
-    vi.stubEnv("MAIL_PROVIDER", "sina");
+    vi.stubEnv("MAIL_PROVIDER", "sina-vip");
     vi.stubEnv("MAIL_USER", "demo@vip.sina.com");
     vi.stubEnv("MAIL_AUTH_CODE", "ENVCODE-1");
     expect(mailAccounts()).toMatchObject([{ id: "env", source: "env", host: "imap.vip.sina.com", port: 993 }]);

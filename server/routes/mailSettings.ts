@@ -20,7 +20,8 @@ import { checkRateLimit } from "../rateLimit.ts";
 import { auditLogs } from "../db/schema.ts";
 import type { AppDb } from "../db/client.ts";
 import { MAILBOX_MAX, pageMailboxes, removeMailbox, saveMailbox, setMailboxEnabled } from "../services/appSettings.ts";
-import { MAIL_PROVIDERS, mailHostFor, mailProvider } from "../../shared/domain/mailProviders.ts";
+import { MAIL_PROVIDERS } from "../../shared/mailProviders.ts";
+import { mailProvider } from "../../shared/domain/mailSources.ts";
 import { testMailLogin } from "../services/mailIngest/imapSync.ts";
 import { setMailAuthPause } from "../services/mailIngest/liveState.ts";
 import { mailAccountLabels, maskMailUser } from "../services/mailIngest/config.ts";
@@ -43,10 +44,13 @@ export function checkMailInput(body: Record<string, unknown>): Checked {
   const provider = String(body.provider ?? "").trim();
   const preset = mailProvider(provider);
   if (!preset) return { ok: false, code: "bad_provider", message: "请选择邮箱服务商" };
-  if (preset.unsupported) return { ok: false, code: "provider_unsupported", message: preset.unsupported.reason };
   const user = String(body.user ?? "").trim();
   if (!USER_RE.test(user)) return { ok: false, code: "bad_user", message: "邮箱地址看起来不对，例如 name@qq.com" };
-  const host = preset.id === "custom" ? String(body.host ?? "").trim().toLowerCase() : mailHostFor(preset, user);
+  // 接不了的只拦新加的；以前存过的照常能测试、换授权码
+  if (!preset.supported && !pageMailboxes().some((m) => m.provider === provider && m.user.toLowerCase() === user.toLowerCase())) {
+    return { ok: false, code: "provider_unsupported", message: preset.note || `${preset.name}现在接不了` };
+  }
+  const host = preset.id === "custom" ? String(body.host ?? "").trim().toLowerCase() : preset.host;
   if (!HOST_RE.test(host)) return { ok: false, code: "bad_host", message: "IMAP 服务器地址看起来不对，例如 imap.example.com" };
   const portRaw = preset.id === "custom" ? Number(body.port ?? 993) : preset.port;
   if (!Number.isInteger(portRaw) || portRaw < 1 || portRaw > 65535) return { ok: false, code: "bad_port", message: "端口要是 1–65535 的数字，一般是 993" };

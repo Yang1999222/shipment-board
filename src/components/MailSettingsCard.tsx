@@ -1,13 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import {
-  MAIL_GROUP_LABEL,
-  MAIL_PROVIDERS,
-  mailHostFor,
-  mailProvider,
-  providerForAddress,
-  type MailProvider,
-} from "../../shared/domain/mailProviders.ts";
+import { MAIL_PROVIDERS, providerForAddress, type MailProvider } from "../../shared/mailProviders.ts";
+import { MAIL_GROUPS, mailProvider, takesPassword } from "../../shared/domain/mailSources.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { fetchMailState, mailShortTime, mailStateKey, type MailboxStateView } from "../lib/mailApi.ts";
 import {
@@ -183,8 +177,12 @@ function badgeOf(m: SavedMailbox, live: MailboxStateView | undefined): Badge {
   return { tone: "ok", text: "已连接" };
 }
 
+/** 还没选服务商 */
+const NOT_CHOSEN: MailProvider = { id: "", name: "", host: "", port: 993, domains: [], steps: [], url: "", urlLabel: "", official: null, supported: true };
+
 function initialForm(m: SavedMailbox | null): MailForm {
-  const p = mailProvider(m?.provider) ?? MAIL_PROVIDERS[0]!;
+  // 存着的服务商不认识了：当「其他邮箱」，服务器地址照旧
+  const p = m ? (mailProvider(m.provider) ?? mailProvider("custom")!) : NOT_CHOSEN;
   return { id: m?.id, provider: p.id, user: m?.user || "", host: m?.host || p.host, port: m?.port || p.port, authCode: "" };
 }
 
@@ -214,13 +212,16 @@ function MailSettingsForm({
   const howto = useRef<HTMLDialogElement>(null);
   const [guide, setGuide] = useState(form.provider);
 
-  const preset = mailProvider(form.provider) ?? MAIL_PROVIDERS[0]!;
+  const preset = mailProvider(form.provider) ?? NOT_CHOSEN;
   const custom = preset.id === "custom";
+  // 接不了的只拦新加的；以前存过的照常能改、能试
+  const blocked = !preset.supported && saved?.provider !== preset.id;
+  const codeLabel = takesPassword(preset.id) ? "授权码或密码" : "授权码";
   const sameUser = Boolean(saved && saved.user.toLowerCase() === form.user.trim().toLowerCase());
   // 存过授权码、邮箱地址没改、也没点「更换」：不用再填
   const codeKept = Boolean(saved?.hasAuthCode && !saved.unreadable && sameUser && !replacing);
   const code = form.authCode?.trim() || "";
-  const canSubmit = Boolean(form.user.trim() && (codeKept || code) && (!custom || form.host.trim()));
+  const canSubmit = Boolean(form.provider && form.user.trim() && (codeKept || code) && (!custom || form.host.trim()));
   const domain = form.user.trim().toLowerCase().split("@")[1] ?? "";
   // 个人邮箱选错了服务商（公司域名常见）：先说一声，免得白试
   const mismatch = domain.includes(".") && preset.domains.length > 0 && !preset.domains.includes(domain);
@@ -229,14 +230,14 @@ function MailSettingsForm({
     setForm((f) => ({ ...f, ...patch }));
     setResult(null);
   };
-  const withProvider = (p: MailProvider, user: string): Partial<MailForm> => ({
+  const withProvider = (p: MailProvider): Partial<MailForm> => ({
     provider: p.id,
-    host: p.id === "custom" ? (custom ? form.host : "") : mailHostFor(p, user),
+    host: p.id === "custom" ? (custom ? form.host : "") : p.host,
     port: p.id === "custom" && custom ? form.port : p.port,
   });
   const typeUser = (user: string) => {
-    const p = picked ? preset : (providerForAddress(user) ?? preset);
-    set({ user, ...withProvider(p, user) });
+    // 认不出（公司域名、还没填完）就空着让人选，不猜一家
+    set({ user, ...(picked ? {} : withProvider(providerForAddress(user) ?? NOT_CHOSEN)) });
   };
 
   const payload = (): MailForm => ({ ...form, user: form.user.trim(), authCode: codeKept ? undefined : code });
@@ -290,22 +291,23 @@ function MailSettingsForm({
             value={form.provider}
             onChange={(e) => {
               setPicked(true);
-              set(withProvider(mailProvider(e.target.value)!, form.user));
+              set(withProvider(mailProvider(e.target.value)!));
             }}
           >
-            {(["cn", "intl", "other"] as const).map((g) => (
-              <optgroup key={g} label={MAIL_GROUP_LABEL[g]}>
-                {MAIL_PROVIDERS.filter((p) => p.group === g).map((p) => (
+            {form.provider ? null : <option value="">填好地址自动选，或自己选</option>}
+            {MAIL_GROUPS.map((g) => (
+              <optgroup key={g.label} label={g.label}>
+                {g.providers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
-                    {p.unsupported ? "（要用转发）" : ""}
+                    {p.supported ? "" : "（不能直接接）"}
                   </option>
                 ))}
               </optgroup>
             ))}
           </select>
         </label>
-        {preset.unsupported ? null : (
+        {blocked ? null : (
           <>
             <label className="mail-set-host">
               <span>IMAP 服务器</span>
@@ -319,7 +321,7 @@ function MailSettingsForm({
         )}
       </div>
 
-      {preset.unsupported ? (
+      {blocked ? (
         <Unsupported provider={preset} />
       ) : (
         <>
@@ -328,8 +330,9 @@ function MailSettingsForm({
               @{domain} 不是{preset.name}的地址。公司邮箱请选对应的企业邮箱；列表里没有的选「其他邮箱」，自己填服务器。
             </p>
           ) : null}
+          {preset.note ? <p className="mail-set-note">{preset.note}</p> : null}
           <label className="mail-set-code" htmlFor={`${ids}-code`}>
-            <span>授权码{preset.codeName === "授权码" ? "" : `（${preset.codeName}）`}</span>
+            <span>{codeLabel}</span>
           </label>
           {codeKept ? (
             <div className="mail-set-kept">
@@ -346,7 +349,7 @@ function MailSettingsForm({
                 type={showCode ? "text" : "password"}
                 autoComplete="new-password"
                 spellCheck={false}
-                placeholder={saved?.hasAuthCode && !sameUser ? "换了邮箱地址，请填这个邮箱的授权码" : "粘贴邮箱生成的授权码"}
+                placeholder={saved?.hasAuthCode && !sameUser ? "换了邮箱地址，请填这个邮箱的授权码" : takesPassword(preset.id) ? "粘贴授权码，或填邮箱密码" : "粘贴邮箱生成的授权码"}
                 value={form.authCode || ""}
                 onChange={(e) => set({ authCode: e.target.value })}
               />
@@ -361,16 +364,16 @@ function MailSettingsForm({
             </div>
           )}
           <p className="field-hint">
-            多数邮箱要先在网页版开启 IMAP，再生成授权码，不是登录密码。授权码加密保存在这台电脑的看板里，页面上不会再显示。{" "}
+            {takesPassword(preset.id) ? "这家有授权码就填授权码，没有就填邮箱密码。" : "多数邮箱要先在网页版开启 IMAP，再生成授权码，不是登录密码。"}它会加密保存在这台电脑的看板里，页面上不会再显示。{" "}
             <button
               type="button"
               className="mail-set-link"
               onClick={() => {
-                setGuide(form.provider);
+                setGuide(form.provider || "qq");
                 howto.current?.showModal();
               }}
             >
-              {custom ? "怎么填" : `${preset.name} 怎么拿授权码`}
+              {custom ? "怎么填" : !preset.id ? "怎么拿授权码" : `${preset.name} 怎么${takesPassword(preset.id) ? "接" : "拿授权码"}`}
             </button>
           </p>
         </>
@@ -381,7 +384,7 @@ function MailSettingsForm({
           {result.text}
         </p>
       ) : null}
-      {saved?.verifiedAt && !failing && !result && !preset.unsupported ? <p className="field-hint">上次验证 {formatRelativeZh(saved.verifiedAt)} · 登录成功</p> : null}
+      {saved?.verifiedAt && !failing && !result && !blocked ? <p className="field-hint">上次验证 {formatRelativeZh(saved.verifiedAt)} · 登录成功</p> : null}
 
       <div className="mail-set-actions">
         {saved?.hasAuthCode ? (
@@ -395,7 +398,7 @@ function MailSettingsForm({
             取消
           </button>
         ) : null}
-        {preset.unsupported ? null : (
+        {blocked ? null : (
           <>
             <button type="button" className="btn-secondary btn-sm" disabled={!canSubmit || Boolean(busy)} onClick={() => void test()}>
               {busy === "test" ? "正在连接…" : "测试连接"}
@@ -416,9 +419,9 @@ function MailSettingsForm({
 function Unsupported({ provider }: { provider: MailProvider }) {
   return (
     <div className="mail-set-unsupported" role="note">
-      <p>{provider.unsupported!.reason}</p>
+      <p>{provider.note}</p>
       <ol>
-        {provider.unsupported!.steps.map((s) => (
+        {provider.steps.map((s) => (
           <li key={s}>{s}</li>
         ))}
       </ol>
@@ -426,7 +429,7 @@ function Unsupported({ provider }: { provider: MailProvider }) {
         <a href={provider.url} target="_blank" rel="noreferrer noopener">
           {provider.urlLabel} ↗
         </a>
-        <a href={provider.docs} target="_blank" rel="noreferrer noopener">
+        <a href={provider.official ?? provider.url} target="_blank" rel="noreferrer noopener">
           微软的说明 ↗
         </a>
       </p>
@@ -441,7 +444,7 @@ function HowToDialog({ dialogRef, id, setId }: { dialogRef: React.RefObject<HTML
     <dialog ref={dialogRef} className="mail-howto" aria-labelledby={titleId} onClick={(e) => e.target === e.currentTarget && dialogRef.current?.close()}>
       <div className="mail-howto-body">
         <header>
-          <h3 id={titleId}>怎么拿邮箱授权码</h3>
+          <h3 id={titleId}>{p.supported ? "怎么接这个邮箱" : `${p.name} 的邮件怎么进来`}</h3>
           <button type="button" className="mail-howto-x" aria-label="关闭" onClick={() => dialogRef.current?.close()}>
             ×
           </button>
@@ -453,7 +456,7 @@ function HowToDialog({ dialogRef, id, setId }: { dialogRef: React.RefObject<HTML
             </option>
           ))}
         </select>
-        {p.unsupported ? (
+        {!p.supported ? (
           <Unsupported provider={p} />
         ) : (
           <>
@@ -470,22 +473,23 @@ function HowToDialog({ dialogRef, id, setId }: { dialogRef: React.RefObject<HTML
                 </code>
               </p>
             ) : null}
+            {p.note ? <p className="mail-howto-warn">{p.note}</p> : null}
             <p className="mail-howto-warn">
-              {p.codeName.includes("登录密码")
-                ? "这里填的是登录密码，会加密保存在这台电脑的看板里；改了密码要回来更新。"
+              {takesPassword(p.id)
+                ? "填的授权码或密码会加密保存在这台电脑的看板里；改了密码要回来更新。"
                 : "授权码一般只显示一次，复制后直接粘贴到看板；如果泄露了，到邮箱设置里停用后重新生成。"}
             </p>
           </>
         )}
         <footer>
           <span className="mail-howto-links">
-            {p.url && !p.unsupported ? (
+            {p.url && p.supported ? (
               <a className="btn-secondary btn-sm" href={p.url} target="_blank" rel="noreferrer noopener">
                 {p.urlLabel} ↗
               </a>
             ) : null}
-            {p.docs && !p.unsupported ? (
-              <a href={p.docs} target="_blank" rel="noreferrer noopener">
+            {p.official && p.supported ? (
+              <a href={p.official} target="_blank" rel="noreferrer noopener">
                 官方说明 ↗
               </a>
             ) : null}

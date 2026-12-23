@@ -38,7 +38,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { checkSyncSchedule, type SyncScheduleConfig } from "./syncSchedule.ts";
 import { isSealedBox, open, openField, seal, secretKeyPath, type SealedBox } from "./secretBox.ts";
-import { mailHostFor, mailProvider } from "../../shared/domain/mailProviders.ts";
+import { mailProvider } from "../../shared/domain/mailSources.ts";
 
 /** 设置页填的一个邮箱（授权码加密保存） */
 export type PageMailbox = {
@@ -385,7 +385,7 @@ export function mailAccounts(): MailAccount[] {
       provider,
       user,
       authCode,
-      host: env("MAIL_IMAP_HOST") || (known ? mailHostFor(known, user || "") : "") || null,
+      host: env("MAIL_IMAP_HOST") || known?.host || null,
       port: Number(env("MAIL_IMAP_PORT") || 0) || known?.port || 993,
       source: "env",
       unreadable: false,
