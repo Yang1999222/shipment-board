@@ -45,7 +45,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
     try {
       const r = await applyTidyNames(Object.fromEntries(picked.map((u) => [u.orderId, nameOf(u)])));
       const done = [r.orders ? `${r.orders} 单` : "", r.packages ? `${r.packages} 个包裹` : ""].filter(Boolean).join("、");
-      onDone([done ? `已统一 ${done} 的写法` : "已经是统一的写法，没有要改的", r.skipped.length ? `${r.skipped.length} 单和别的单重复，没动，先合并` : ""].filter(Boolean).join("；"));
+      onDone([done ? `已统一 ${done}的写法` : "已经是统一的写法，没有要改的", r.skipped.length ? `${r.skipped.length} 单和别的单重复，没动，先合并` : ""].filter(Boolean).join("；"));
     } catch (e) {
       setError(`${(e as Error).message}。什么都没改，可以再试一次。`.replace("。。", "。"));
       setBusy(false);
