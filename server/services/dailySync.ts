@@ -65,7 +65,7 @@ function overall(steps: DailyStep[]): SyncRunStatus {
 const OFFLINE_TAG = "[network] ";
 /** 第 1、2、3 次没通以后，过多久再试；都不通就等下一次定时。 */
 const RETRY_AFTER_MIN = [5, 15, 30];
-/** 只数这段时间里连着没通的；补查时这段时间里查到过的不再查，不多用额度。 */
+/** 只数这段时间里连着没通的。 */
 const RETRY_WINDOW_MS = 2 * 3_600_000;
 
 type PastRun = { status: string; error: string | null; startedAt: Date | string; finishedAt: Date | string | null };
