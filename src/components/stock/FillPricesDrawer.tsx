@@ -22,6 +22,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
   const orders = q.data?.orders ?? [];
   const draftOf = (o: UnpricedOrder): PriceDraft => drafts[o.orderId] ?? { amount: "", currency: o.currency };
   const bad = (d: PriceDraft) => Boolean(d.amount.trim()) && readAmount(d.amount, d.currency) == null;
+  const odd = orders.filter((o) => draftOf(o).pasted && draftOf(o).currency !== o.currency).length;
   const written = orders.filter((o) => draftOf(o).amount.trim());
   const set = (o: UnpricedOrder, patch: Partial<PriceDraft>) => setPriceDrafts({ ...readPriceDrafts(), [o.orderId]: { ...draftOf(o), pasted: false, ...patch } });
 
@@ -77,7 +78,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
       busy={busy}
       foot={<>
         <p className="trade-foot-sum"><span>已填 {written.length} 单</span><small>{orders.length > written.length ? `还有 ${orders.length - written.length} 单空着，可以下次再填` : "都填了"}</small></p>
-        <button ref={saveRef} type="button" className="btn-primary" disabled={busy || !written.length} onClick={() => void save()}>{busy ? "正在保存…" : `保存 ${written.length} 单`}</button>
+        <button ref={saveRef} type="button" className="btn-primary" disabled={busy || !written.length} onClick={() => void save()}>{busy ? "正在保存…" : written.length ? `保存 ${written.length} 单` : "保存"}</button>
       </>}
     >
       <div className="trade-form">
@@ -90,7 +91,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
               onPaste={(e) => { e.preventDefault(); takeText(e.clipboardData.getData("text/plain")); }}
               onChange={(e) => takeText(e.target.value)}
             />
-            <div role="status">{pasted ? <PasteResult result={pasted} /> : null}</div>
+            <div role="status">{pasted ? <PasteResult result={pasted} odd={odd} /> : null}</div>
           </div>
         ) : null}
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
@@ -109,15 +110,16 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
   );
 }
 
-function PasteResult({ result: r }: { result: PasteSummary | "none" }) {
+function PasteResult({ result: r, odd }: { result: PasteSummary | "none"; /** 填好了、但币种和站点默认不一样的单数 */ odd: number }) {
   if (r === "none") return <p className="price-result" data-tone="warn">没认出订单号。请在「我的订单」页面全选后再复制。</p>;
   const lines = [
     r.filled ? `填好 ${r.filled} 单，看过再保存` : "",
     r.choose ? `${r.choose} 单要你选一个金额，下面标出来了` : "",
+    odd ? `${odd} 单的币种和站点默认的不一样，确认一下` : "",
     r.noAmount ? `${r.noAmount} 单有单号，没认出合计金额` : "",
     r.unknown ? `${r.unknown} 个单号不在下面这张表里（已经有金额，或看板里没有这单）` : "",
   ].filter(Boolean);
-  return <p className="price-result" data-tone={r.filled ? undefined : "warn"}>{lines.join("；")}。</p>;
+  return <p className="price-result" data-tone={r.filled && !r.choose && !odd ? undefined : "warn"}>{lines.join("；")}。</p>;
 }
 
 function PriceRow({ order: o, draft: d, wrong, busy, onChange }: { order: UnpricedOrder; draft: PriceDraft; wrong: boolean; busy: boolean; onChange: (patch: Partial<PriceDraft>) => void }) {
@@ -126,7 +128,7 @@ function PriceRow({ order: o, draft: d, wrong, busy, onChange }: { order: Unpric
   const settled = options.some((x) => isPicked(d, x));
   const note = `price-note-${o.orderId}`;
   return (
-    <li className="price-row" data-choose={(choose && !settled) || undefined}>
+    <li className="price-row" data-choose={(choose && !settled) || (d.pasted && d.currency !== o.currency) || undefined}>
       <Thumb src={o.thumb} name={o.name} />
       <span>
         <strong>{o.name}{o.kinds > 1 ? ` 等 ${o.kinds} 种` : ""}</strong>

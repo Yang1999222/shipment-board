@@ -28407,6 +28407,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .price-options button[aria-pressed="true"] {
   border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
   color: var(--accent);
 }
 
@@ -28434,6 +28435,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     flex: 1;
     min-width: 0;
     height: 42px;
+  }
+
+  .price-options small {
+    flex: 1 0 100%;
   }
 
   .price-paste textarea {
