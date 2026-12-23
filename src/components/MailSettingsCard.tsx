@@ -178,6 +178,8 @@ function badgeOf(m: SavedMailbox, live: MailboxStateView | undefined): Badge {
   if (!m.hasAuthCode) return { tone: "warn", text: "没填授权码" };
   if (live?.state === "auth_failed") return { tone: "error", text: "登录失败" };
   if (live?.state === "failed") return { tone: "error", text: live.errorKind === "network" ? "连不上" : "拉取失败" };
+  // 跳过登录测试存的、也还没读过信：不说「已连接」
+  if (live?.state !== "ok" && !m.verifiedAt) return { tone: "", text: "没测试过" };
   return { tone: "ok", text: "已连接" };
 }
 

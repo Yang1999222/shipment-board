@@ -12,7 +12,7 @@
 
 > **新增订单草稿（v2.25.1）**：`src/lib/addOrderDraft.ts` 把 `AddOrderPanel` 没提交的内容存进 sessionStorage（键 `wuliu-add-order-draft-v1:<headingId>`，有内容才存），`ToolsPage` / `LedgerPage` 用 `hasDraft` 决定回来时是否直接打开录入面板。
 
-> **设置页邮件接入（v2.27.0）**：`server/services/secretBox.ts`（v2.66.5 起实现在 `scripts/lib/secretBox.mjs`，服务端和物流供应商设置共用，多了 `openField`：明文旧值也能读，并告诉调用方要改写成密文；AES-256-GCM，钥匙 `secret.key` 在 app-settings.json 旁边，`SECRET_KEY_PATH` 可改）；`appSettings.ts` 的 `mailbox` 块（provider / user / host / port / 加密的 auth / verifiedAt）、`pageMailbox` / `saveMailbox`，`effectiveMailConfig` 页面优先、`.env` 兜底；`server/routes/mailSettings.ts`（GET / test / PUT 先登录成功才存 / DELETE auth / DELETE，`mail_test` 限流，审计不含授权码）；前端 `src/lib/mailSettingsApi.ts` + `src/components/MailSettingsCard.tsx`（表单 + 说明弹窗），挂在 `DataIntake` 下面；`storageLocation` 搬数据文件夹时带上 `secret.key`。
+> **邮件接入（v2.27.0 在设置页填，v3.4.0 可接多个）**：授权码经 `secretBox` 加密，钥匙 `secret.key` 在设置文件旁边；设置里存一个邮箱列表，`syncMailInbox` 一个接一个读，各自报错和暂停；旧的单个邮箱自动变成第一个。加密、数据格式、去重规则、接口和邮箱服务商表见 [`MAIL.md`](./MAIL.md)。
 
 > **转运标签（v2.44.0）**：规则在 `src/domain/shippingTags.ts`（`SHIPPING_PRESETS`、`parseKeywords`、`matchKeyword`、`shippingConflicts`），页面和服务端共用。表结构：`tags.preset / icon / keywords / auto_tag`，`order_tags.source`（manual / auto / dismissed，迁移 0019）。`server/services/tags.ts`：`tagIdsByOrder` 和计数都排除 dismissed；手动去掉一律记成 dismissed，手动加用 upsert 改回 manual；`autoTagOrders(db, orderIds | "all", onlyTags?)` 按订单明细（没取消的）商品名匹配，有任何行（含 dismissed）就不动，满 `ORDER_TAG_MAX` 不加；`addShippingPresets` 新建或关联同名标签。调用点：`POST /api/orders`、`POST /api/forwarding/add-package` 建好后、每日同步（汇率之后、镜像之前）、保存开启自动识别的规则时、`POST /api/tags/auto-apply`。预设图标以代码为准（`presetOf(preset).icon`）。冲突提示在 `ForwardingPage` 勾选条和 `ConsolidationPreviewPanel`，不影响能不能合箱。
 
@@ -199,12 +199,13 @@ shipment-status/
 | `ServerTrackPanel` | 服务端轨迹刷新 |
 | `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层 |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
-| `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
-| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、登录失败、结果） |
+| `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 有邮箱出错（v3.4.0，逐个列出是哪个、怎么了）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
+| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、哪个邮箱出错、结果） |
+| `MailSettingsCard` | 设置 → 数据接入「邮件接入」（v3.4.0 起一行一个邮箱）：修改、停用、删除、添加；填地址按后缀认服务商，自己选过就不再跟着变；Outlook 只显示原因和转发步骤 |
 | `NotionSyncBar` `ImportCutoverBar` | v3 起没有入口（撤下 Notion），下个大版本删 |
 | `LocalDraftsBar` | v3 录入与运维：早期存在浏览器里的草稿还没入库时才显示，一键补进台账（原「试导入对照」的一半） |
 | `MailSampleCard` | v3 设置 → 数据接入「复制脱敏邮件样本」：选一封 → 看脱敏后的全文 → 漏掉的词自己补上 → 复制 |
-| `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月 |
+| `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月；接了两个以上邮箱时可以只拉一个（v3.4.0，不记到下次） |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
 | `RecentUpdates` | 最近动态（v2.67.0 起行首显示商品主图，取图同 `fetchMainThumbs`；没有主图显示类型图标） |
 | `pages/ProvidersPage` | 侧栏「物流供应商」：按分类列出供应商卡片，填密钥（密码框，保存后不回显）、测试连接、选用、清除 |
@@ -313,8 +314,9 @@ shipment-status/
 | `orders.ts` → `orders/` | `queries` 查询 · `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
 | `tasks.ts` | 待办开闭、恢复（`reopenTask`）、延期；`findPackageByTracking`（主单号或分段单号，不分大小写、忽略空格） |
 | `reviewItems.ts` | 核实队列、批量确认有运单缺键；关联时单号优先填进订单里的空包裹 |
-| `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度、停止请求、登录失败后暂停定时拉取（内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
-| `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID |
+| `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（v2.20.0 每批 10 封，可停止；最近 7/30 天、仅未读；错误去掉授权码，登录后的错误记「拉取失败」）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，内存里，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
+| `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
+| `shared/domain/mailProviders.ts` | v3.4.0 邮箱服务商目录（服务器、地址后缀、拿授权码的步骤、官方链接），页面和服务端共用；见 [`MAIL.md`](./MAIL.md) |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
 | `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先 |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
@@ -342,7 +344,7 @@ shipment-status/
 | `../logFile.ts` | 日志文件：把 console 输出同时写进 `<数据文件夹>/logs/board-YYYY-MM-DD.log`，打码（`key=value` 类、`Bearer …`、网址里的密码、按形状识别的 Notion / `sk-` / GitHub 令牌）、按天保留、单日上限；写失败不抛错 |
 | `about.ts` | 设置 →「关于与诊断」：版本（package.json）、构建号（`BUILD_COMMIT` 或 git）、数据量、备份、日志位置 |
 | `../storageLocation.ts` | 数据存放位置：指针文件 `data/storage-location.json` → 启动最早期设置 `PGLITE_DATA_DIR` / `APP_SETTINGS_PATH` / `PROVIDER_SETTINGS_PATH` / `BACKUP_DIR`（`.env` 设了的不动）；待搬的数据文件夹在数据库打开前复制（不删旧文件，失败回退） |
-| `appSettings.ts` | 设置页保存的自动查件间隔、向导状态、备份密码、邮箱（v2.27.0，授权码经 `secretBox` 加密）→ `data/app-settings.json`（`APP_SETTINGS_PATH`；0600，不进库、不进备份 / 导出）；页面填的优先，空的回退 `.env` |
+| `appSettings.ts` | 设置页保存的自动查件间隔、向导状态、备份密码、邮箱（v2.27.0，授权码经 `secretBox` 加密；v3.4.0 起是列表）→ `data/app-settings.json`（`APP_SETTINGS_PATH`；0600，不进库、不进备份 / 导出）；页面填的优先，空的回退 `.env` |
 | `fxRates.ts` | 汇率：今日价（open.er-api → exchangerate-api）、历史价（frankfurter / 欧洲央行）、存 `fx_rates`、内存索引、按日 / 就近 / 内置取价、订单金额折合人民币（核心算法用 `src/fx/core`）；`FX_REFRESH=0` 关闭联网。v2.3.0：`pickRates` 每个币种建一次有序日期索引（WeakMap 挂在汇率表上）后二分查找，`cachedCnyPerUnit` 缓存单位汇率；`amountToCny` 先用订单的锁定汇率 `orders.fx_rate`（来源 `manual`） |
 | `bill.ts` | 账单：某年按月 / 平台 / 币种合计 + 明细；已取消不计，没金额 / 币种不明列为未计入；`backfillOrderRates` 给外币订单补下单日历史汇率（启动、日同步） |
 | `autoBackup.ts` | 每日备份：`snapshotGzip`（v2.17.3）让运行中的 PGlite 只导出不压缩的 tar，再流式交给 Node zlib 压成 `.tar.gz`（以前 `dumpDataDir("gzip")` 在 JS 里同步压，卡看板 3–4 s）；到点时 3 分钟内有人用过（`server/http/activity.ts`，页面定时拉的不算）就每分钟再看，最多推迟 3 小时（`backupMayRunNow`，状态 `waitingForIdle`）；有备份密码时加密成 `.tar.gz.enc`（`backupPassword()`：`BACKUP_PASSWORD` 优先，其次设置页保存的），先写临时文件再改名，保留最新 `BACKUP_KEEP` 份；按最新备份文件时间排下一次 |
@@ -438,7 +440,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 | 类别 | 典型变量 |
 |------|----------|
 | 库 | 看板只用 PGlite（`PGLITE_DATA_DIR`）。`DATABASE_URL` / `POSTGRES_PASSWORD` 只给 drizzle-kit 和可选的 `docker-compose.yml` Postgres（v2.36.2：端口只绑 127.0.0.1，密码必须在 `.env` 设，不再写死） |
-| 邮件 | 可选：设置页「邮件接入」（v2.27.0，授权码加密、只写不读，优先）或 `.env` 的 `MAIL_*`（IMAP）。v1.x 明文保存的旧 `mail` 块启动时删除（`appSettings.dropPageMailSettings`）；不配时数据靠手动导入或 `POST /api/source-records` |
+| 邮件 | 可选：设置页「邮件接入」（v2.27.0，授权码加密、只写不读，优先；v3.4.0 起可以接多个）或 `.env` 的 `MAIL_*`（IMAP，只能一个；页面上加了邮箱就不再读它）。v1.x 明文保存的旧 `mail` 块启动时删除（`appSettings.dropPageMailSettings`）；不配时数据靠手动导入或 `POST /api/source-records` |
 | Notion | `NOTION_*` |
 | 轨迹 | 推荐在「物流供应商」页设置（`PROVIDER_SETTINGS_PATH`，默认 `data/provider-settings.json`）；`.env` 仍可用：`TRACK_PROVIDER` · `TRACKINGMORE_API_KEY` · `SHIP24_API_KEY` · `AFTERSHIP_API_KEY` · `KUAIDI100_*` · `KDNIAO_*` · `SF_*` · `TRACK_WEBHOOK_TOKEN` 等 |
 | 监听 | `API_HOST` · `API_PORT`（默认 `127.0.0.1:43125`）· `VITE_DEV_HOST` |
@@ -485,7 +487,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 | 前端 lib | `tests/*.test.ts` |
 | 供应商 | `tests/providers.*` |
 | P0 邮件样本 | `p0/samples/emails` + `expected` + `coverage-matrix.md` |
-| 数据接入 / 设置 | `tests/server/settingsHttp`（旧版保存的授权码启动时删除、页面邮箱接口已去掉、脚本推送邮件 → 去重 → 识别、直接建单加运单、跨站推送被拒） · `dataIntakeExamples`（设置页的示例原样执行：Windows CI 用 PowerShell 5，其他用 curl；有无访问密码、中文不乱码） · `appSettings`（`.env` 邮箱）· `mailSettings`（v2.27.0 页面填邮箱：加密、只写不读、登录成功才存、页面优先于 `.env`） |
+| 数据接入 / 设置 | `tests/server/settingsHttp`（旧版保存的授权码启动时删除、页面邮箱接口已去掉、脚本推送邮件 → 去重 → 识别、直接建单加运单、跨站推送被拒） · `dataIntakeExamples`（设置页的示例原样执行：Windows CI 用 PowerShell 5，其他用 curl；有无访问密码、中文不乱码） · `appSettings`（`.env` 邮箱）· `mailSettings`（v2.27.0 页面填邮箱：加密、只写不读、登录成功才存、页面优先于 `.env`） · `mailboxes`（v3.4.0 多个邮箱：逐个读、各自暂停、去重、停用、旧设置兼容、不外露） · `tests/mailProviders`（服务商目录） |
 | 真起服务的测试 | `tests/server/helpers/testServer.ts`：用当前 node 直接起 tsx（不经 `npx`），单独的进程组，结束时整组关掉（Windows 用 `taskkill /T`）；数据库、设置、日志、备份都放临时文件夹，后台任务默认关闭。v2.51.1 起拆出 `testServerEnv` / `spawnTestServer` / `stopProcessTree`，给需要自己管进程的测试用（同端口第二个看板、模拟启动器按退出码 75 重启）；`tests/server/testServerUsage.test.ts` 保证没有测试绕开它 |
 | AI 助手页 | v2.66.0 `pages/AiAssistantPage.tsx`（侧栏 `aiAssistant`，默认置顶在 trackWatch 后面；`boardNav.withAiAssistantPin` 给存过置顶的补一次，标记 `wuliu.pins.aiAssistant`）。三栏沿用 `.aia` 布局，页面专用 `.aiw-*`。会话存储 `lib/aiSessions.ts`：localStorage `wuliu-ai-chat-sessions`（≤30 个 × 60 条）+ 当前会话 `wuliu-ai-chat-current`，改动发 `wuliu:ai-chat-sessions` 事件（别的标签页走 `storage` 事件）；第一次读时从旧的 sessionStorage `wuliu-ai-chat` / `wuliu-ai-chat-history` 搬。逻辑 `lib/useAiConversation.ts`（`useSyncExternalStore` 订阅；`send` / `retry` / `regenerate` 记住会话 id，回答写回原会话；`pending` 只对等回答的会话为真），显示 `components/AiChatParts.tsx`（`AiMessageList`、`ToolFold`、`RefTable`、`StageBars`、`ActionCard`、`PickPanel`）。`.ai-chat-tools` / `.ai-chat-ref` 的样式用 `:is(.ai-chat, .aiw)` 两处共用。「在抽屉中打开」= 回主界面 + `openAiChat()`（抽屉读的就是当前会话）。测试 `tests/aiSessions.test.ts` |
 | AI 对话抽屉 | v2.55.0 `components/AiChatDrawer.tsx`（App 里常驻，Ctrl+J / ⌘J 或顶栏 `BoardTopBar.extra` 按钮开关，非模态、无遮罩）；`lib/aiChat.ts`：`askAi` 等接口、`openAiChat()` / `onOpenAiChat()` 全局事件（AI 解读卡「追问 AI」用）、对话记录（v2.66.0 起见「AI 助手页」一行）、`parseBlocks` 安全排版。回答里的包裹按 `serverPackageId` 找 `pageId` 打开详情。测试：`tests/aiChat.test.ts`、`tests/server/aiChat.test.ts`。v2.56.0 按 Stitch v1.7.1：480px + `.ai-chat-backdrop` 遮罩、`aria-modal`、Tab 循环；顶部换模型（存在 `ChatStore.model`）、历史（`archiveChat` / `loadHistory`，sessionStorage `wuliu-ai-chat-history`，10 段）；`ToolFold`、`RefTable`、`StageBars`、出处角标、复制 / 重新生成 / 有用没用（`POST /api/ai/logs/:id/feedback` → `ai_calls.feedback`，迁移 0024）；底部 `QUICK_PROMPTS`、`PickPanel`（App 传 `pickList`）、本月用量 |
