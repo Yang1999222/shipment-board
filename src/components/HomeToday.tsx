@@ -4,6 +4,7 @@ import { summaryName } from "../../shared/domain/aiSummary.ts";
 import type { StockQuery } from "../../shared/contracts/stock.ts";
 import { TODO_LABEL } from "../../shared/domain/stock.ts";
 import type { TidyKind } from "../../shared/domain/tidy.ts";
+import { turnStarterOn } from "../lib/categoryStarter.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { fetchStock, fetchToday, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
@@ -51,7 +52,10 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   const openTidy = (kind: TidyKind) => {
     if (kind === "review") onOpenView("review");
     // 还没建过分类时，清单顶上有「一键加常用分类」
-    else if (kind === "category") onOpenUncategorized();
+    else if (kind === "category") {
+      turnStarterOn();
+      onOpenUncategorized();
+    }
     else if (kind === "mail") trade.open({ kind: "mail" });
     else if (kind === "price") trade.open({ kind: "prices" });
   };
