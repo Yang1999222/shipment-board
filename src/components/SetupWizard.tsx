@@ -12,18 +12,17 @@ import { GateChrome } from "./GateChrome.tsx";
 import { TrackPollPicker } from "./TrackPollPicker.tsx";
 
 /** Stitch _17: three progress segments (workspace → providers → done). */
-const STEPS = ["工作区与口令", "物流与查件", "核对完成"] as const;
+const STEPS = ["工作区", "物流与查件", "核对完成"] as const;
 
 const STEP_SUBTITLE: Record<(typeof STEPS)[number], string> = {
-  工作区与口令: "完成基础工作区设置后，即可开始录入运单与追踪物流动态",
+  工作区: "完成基础工作区设置后，即可开始录入运单与追踪物流动态",
   物流与查件: "确认数据入口与查件通道，便于追踪物流动态",
   核对完成: "设定自动检测周期后即可进入主界面",
 };
 
 /**
  * 初始设置向导: first open or from 设置.
- * Stitch _17 full-page GateChrome; step 1 matches workspace / currency / password chrome.
- * Access password itself stays in .env (BOARD_API_TOKEN); the field is a reminder only.
+ * Stitch _17 full-page GateChrome. v3.7：去掉了填了不起作用的「访问口令」。
  */
 export function SetupWizard({
   settings,
@@ -41,7 +40,6 @@ export function SetupWizard({
   const [step, setStep] = useState(0);
   const [workspace, setWorkspace] = useState(() => readWorkspaceName());
   const [currency, setCurrency] = useState(() => readBaseCurrency());
-  const [passHint, setPassHint] = useState("");
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [err, setErr] = useState("");
@@ -141,19 +139,7 @@ export function SetupWizard({
                   <option value="HKD">HKD - 港币</option>
                 </select>
               </label>
-              <label className="field">
-                <span>设置访问口令</span>
-                <input
-                  type="password"
-                  value={passHint}
-                  onChange={(e) => setPassHint(e.target.value)}
-                  placeholder="提醒：真实口令在 .env 的 BOARD_API_TOKEN"
-                  autoComplete="new-password"
-                />
-              </label>
-              <p className="field-hint">
-                口令由服务端环境变量控制；此处填写不会改写 .env。工作区名称与本位币保存在本机浏览器。
-              </p>
+              <p className="field-hint">名称和本位币只存在这台电脑的浏览器里。只在本机用不需要密码；想用手机或别的电脑打开，先到「设置 → 访问登录」照着做。</p>
             </div>
           ) : null}
 
@@ -161,15 +147,14 @@ export function SetupWizard({
             <>
               <ul className="setup-summary">
                 <li>
-                  <strong>数据接入</strong>：侧栏「更多 → 录入与运维」手动导入，或
-                  <code> POST /api/source-records</code>。
+                  <strong>录订单</strong>：在「录入与运维」手动录、粘贴邮件或导入表格；在设置里接上邮箱，会自动读。
                   {settings.mail.configured
                     ? ` ${mailboxesText(settings.mail, "已设置的邮箱")} 也会自动读取。`
                     : ""}
                 </li>
                 <li>
                   <strong>查件通道</strong>：现在用 {settings.provider.activeName}
-                  {settings.provider.isMock ? "（模拟数据）" : ""}。可在「物流供应商」填 key。
+                  {settings.provider.isMock ? "（模拟数据）" : ""}。可在「物流供应商」页填密钥。
                 </li>
               </ul>
               <p className="field-hint">

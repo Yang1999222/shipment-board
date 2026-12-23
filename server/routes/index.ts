@@ -35,6 +35,8 @@ import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
 import { brandRoutes } from "./brands.ts";
 import { forwarderFeeRoutes } from "./forwarderFees.ts";
+import { tidyRoutes } from "./tidy.ts";
+import { tidyNamesRoutes } from "./tidyNames.ts";
 
 /**
  * Every API route. Patterns are disjoint per method, so order only matters
@@ -42,6 +44,7 @@ import { forwarderFeeRoutes } from "./forwarderFees.ts";
  */
 export const ROUTES: readonly Route[] = [
   ...opsRoutes,
+  ...tidyRoutes,
   ...mailRoutes,
   ...trackRoutes,
   ...providerRoutes,
@@ -77,4 +80,5 @@ export const ROUTES: readonly Route[] = [
   ...salesImportRoutes,
   ...brandRoutes,
   ...forwarderFeeRoutes,
+  ...tidyNamesRoutes,
 ];

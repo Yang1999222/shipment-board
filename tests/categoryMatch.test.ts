@@ -4,7 +4,7 @@ import { CATEGORY_PRESETS, SERIES_KEYS } from "../src/domain/categoryPresets.ts"
 import { CATEGORY_CHILD_MAX, CATEGORY_KEYWORD_MAX, categoryNameProblem, categoryPicker, planPresets, type CategoryLike } from "../src/domain/categories.ts";
 import { categoryChunks, matchText } from "../src/domain/categoryMatch.ts";
 import { KEYWORD_LEN_MAX, parseKeywords } from "../src/domain/shippingTags.ts";
-import { readStarterOff, shouldOfferStarter, turnStarterOff } from "../src/lib/categoryStarter.ts";
+import { readStarterOff, shouldOfferStarter, turnStarterOff, turnStarterOn } from "../src/lib/categoryStarter.ts";
 
 const pick = categoryPicker(planPresets([]).list);
 const of = (...names: string[]) => pick(names)?.name ?? null;
@@ -158,10 +158,14 @@ describe("提示条", () => {
     expect(shouldOfferStarter(data(3, 0), false)).toBe(true);
     expect(shouldOfferStarter(data(3, 0), true)).toBe(false);
     const m = new Map<string, string>();
-    const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+    const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
     expect(readStarterOff(s)).toBe(false);
     turnStarterOff(s);
     expect(m.size).toBe(1);
     expect(readStarterOff(s)).toBe(true);
+    // 从「数据整理」点进来，重新给看
+    turnStarterOn(s);
+    expect(m.size).toBe(0);
+    expect(readStarterOff(s)).toBe(false);
   });
 });

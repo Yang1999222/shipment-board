@@ -3,6 +3,8 @@
  * Injectable so tests can use an in-memory fake without a token.
  */
 
+import { platformKey } from "../../shared/domain/names.ts";
+
 export type NotionPageRef = {
   id: string;
   url?: string;
@@ -122,27 +124,21 @@ export function createNotionRestClient(
     },
 
     async findPageByOrderNo({ databaseId, orderNo, platform }) {
-      const and: unknown[] = [
-        {
-          property: "订单号",
-          rich_text: { equals: orderNo },
-        },
-      ];
-      if (platform) {
-        and.push({
-          property: "购物平台",
-          rich_text: { equals: platform },
-        });
-      }
       const result = await request("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
-        page_size: 2,
-        filter: { and },
+        page_size: platform ? 20 : 2,
+        filter: { property: "订单号", rich_text: { equals: orderNo } },
       });
-      const results = (result.results as NotionPageRef[]) || [];
+      // 平台在这里比，不交给 Notion：那边可能还是旧写法，按字面比会找不到，再建一页就重复了
+      const results = ((result.results as NotionPageRef[]) || []).filter((p) => !platform || platformKey(plainText(p.properties?.["购物平台"])) === platformKey(platform));
       if (results.length === 1) return results[0]!;
       return null;
     },
   };
+}
+
+function plainText(prop: unknown): string {
+  const parts = (prop as { rich_text?: { plain_text?: string; text?: { content?: string } }[] } | undefined)?.rich_text ?? [];
+  return parts.map((t) => t.plain_text ?? t.text?.content ?? "").join("");
 }
 
 /** In-memory Notion client for unit tests. */
@@ -202,7 +198,7 @@ export function createMemoryNotionClient(): NotionClient & {
           .map((t) => t.text?.content || "")
           .join("");
         if (gotOrder !== needle) continue;
-        if (platform && gotPlatform && gotPlatform !== platform) continue;
+        if (platform && gotPlatform && platformKey(gotPlatform) !== platformKey(platform)) continue;
         return { id, url: page.url, properties: page.properties };
       }
       return null;

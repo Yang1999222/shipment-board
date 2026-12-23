@@ -8,6 +8,7 @@
  * - 只复用商品图、商品名称、采购来源、仓库；物流单号和转运商不复用。
  */
 import { desc, eq, inArray } from "drizzle-orm";
+import { isPlaceholderPlatform, platformName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
 import { mediaImages, orderItems, orderPackages, orders, packageForwarding, productPresets } from "../db/schema.ts";
 
@@ -33,7 +34,8 @@ export function productNameKey(name: string): string {
   return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-const LOCAL = new Set(["本地录入", "manual", "local"]);
+/** 占位写法不算平台 */
+const realPlatform = (p: string | null) => (!p || isPlaceholderPlatform(p) ? null : platformName(p));
 
 /** 台账里的历史商品（同名合并，最近的在前）。 */
 export async function productHistory(db: AppDb): Promise<ReuseProduct[]> {
@@ -95,7 +97,7 @@ export async function productHistory(db: AppDb): Promise<ReuseProduct[]> {
       hit.uses += 1;
       // 最近那次没有的信息，用更早的补上
       hit.imageId ??= image;
-      hit.platform ??= LOCAL.has(r.platform) ? null : r.platform;
+      hit.platform ??= realPlatform(r.platform);
       if (!hit.forwarder && f) {
         hit.forwarder = f.forwarder;
         hit.warehouse = f.warehouse;
@@ -106,7 +108,7 @@ export async function productHistory(db: AppDb): Promise<ReuseProduct[]> {
     out.set(key, {
       key,
       name: r.name.trim(),
-      platform: LOCAL.has(r.platform) ? null : r.platform,
+      platform: realPlatform(r.platform),
       forwarder: f?.forwarder ?? null,
       warehouse: f?.warehouse ?? null,
       imageId: image,
@@ -129,7 +131,7 @@ export async function productReuseView(db: AppDb) {
       id: p.id,
       key: p.nameKey,
       name: p.name,
-      platform: p.platform ?? h?.platform ?? null,
+      platform: realPlatform(p.platform) ?? h?.platform ?? null,
       forwarder: p.forwarder ?? h?.forwarder ?? null,
       warehouse: p.warehouse ?? h?.warehouse ?? null,
       imageId: h?.imageId ?? null,
@@ -153,7 +155,7 @@ export async function savePreset(
   const values = {
     nameKey: productNameKey(name),
     name,
-    platform: platform && !LOCAL.has(platform) ? platform : null,
+    platform: realPlatform(platform),
     forwarder: clip(input.forwarder, 20),
     warehouse: clip(input.warehouse, 80),
     lastUsedAt: new Date(),

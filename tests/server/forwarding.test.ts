@@ -83,7 +83,7 @@ describe("我的转运", () => {
       forwarder: "myus",
       warehouse: "美国特拉华州转运仓",
       domesticTrackingNo: "SF1234567890",
-      domesticCarrier: "顺丰",
+      domesticCarrier: "顺丰速运",
     });
     expect(p[id.mail!].forwarder).toBe("buyandship");
     expect(p[id.unknown!]).toBeUndefined();

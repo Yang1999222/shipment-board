@@ -10,6 +10,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, packageForwarding, packages } from "../db/schema.ts";
+import { carrierName } from "../../shared/domain/names.ts";
 import { currentActor } from "../identity.ts";
 
 export type ForwarderId = "myus" | "buyandship" | "jchere" | "other";
@@ -143,7 +144,7 @@ export async function listPackageForwarding(db: AppDb): Promise<Map<string, Pack
       how: forwarder ? how : "text",
       warehouse,
       domesticTrackingNo: domestic ? String(domestic.tracking_no) : null,
-      domesticCarrier: domestic ? ((domestic.carrier as string | null) ?? null) : null,
+      domesticCarrier: domestic?.carrier == null ? null : carrierName(domestic.carrier as string),
     });
   }
   return out;

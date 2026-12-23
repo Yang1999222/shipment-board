@@ -1,6 +1,7 @@
 /** orders · queries (split from server/services/orders.ts). */
 import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import type { MatchCandidate, PackageStage } from "../../../src/domain/types.ts";
+import { carrierName, platformKey } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
 import { events, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
@@ -101,6 +102,13 @@ const BOARD_PACKAGE_COLUMNS = {
 
 export type OrderListView = "full" | "board";
 
+/** 库里和这个平台是同一个的各种写法。 */
+async function platformSpellings(db: AppDb, platform: string): Promise<string[]> {
+  const key = platformKey(platform);
+  const rows = await db.selectDistinct({ platform: orders.platform }).from(orders);
+  return [platform, ...rows.map((r) => r.platform).filter((p) => platformKey(p) === key)];
+}
+
 export async function listOrders(
   db: AppDb,
   filters?: { status?: string; platform?: string },
@@ -108,7 +116,7 @@ export async function listOrders(
 ) {
   const where = and(
     filters?.status ? eq(orders.status, filters.status) : undefined,
-    filters?.platform ? eq(orders.platform, filters.platform) : undefined,
+    filters?.platform ? inArray(orders.platform, await platformSpellings(db, filters.platform)) : undefined,
   );
   return buildOrderList(db, where, view);
 }
@@ -328,8 +336,8 @@ export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> 
 
   for (const row of linked) {
     const trackingKey =
+      buildTrackingKey(carrierName(row.carrier), row.trackingNo) ||
       row.carrierTrackingKey ||
-      buildTrackingKey(row.carrier, row.trackingNo) ||
       undefined;
     if (!trackingKey) continue;
     candidates.push({ id: row.orderId, trackingKey });

@@ -35,6 +35,17 @@ export function turnStarterOff(s: Store | null = store()): void {
   for (const f of listeners) f();
 }
 
+/** 从「数据整理」点进来的：以前关过也重新给看，不然清单里没有「一键加常用分类」。 */
+export function turnStarterOn(s: (Store & Pick<Storage, "removeItem">) | null = store() as Storage | null): void {
+  offNow = false;
+  try {
+    s?.removeItem(KEY);
+  } catch {
+    /* 只在这次有效 */
+  }
+  for (const f of listeners) f();
+}
+
 export function useStarterOff(): boolean {
   return useSyncExternalStore(
     (f) => {

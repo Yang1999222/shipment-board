@@ -7,6 +7,7 @@ import { consolidateGate } from "../../src/domain/consolidationPreview.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { PackageStage } from "../../src/domain/types.ts";
 import type { BoxPackage, BoxView } from "../../shared/domain/boxes.ts";
+import { carrierName } from "../../shared/domain/names.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import type { AppDb } from "../db/client.ts";
 import {
@@ -329,7 +330,7 @@ export async function listBoxes(db: AppDb): Promise<BoxView[]> {
         status: b.status as BoxView["status"],
         forwarder: b.forwarder,
         warehouse: b.warehouse,
-        carrier: b.carrier,
+        carrier: carrierName(b.carrier) || null,
         trackingNo: b.trackingNo,
         note: b.note,
         createdAt: b.createdAt.toISOString(),
@@ -401,7 +402,7 @@ export async function createSplit(
     const [child] = await db
       .insert(packages)
       .values({
-        carrier: part.carrier || parent.carrier || input.forwarder || null,
+        carrier: carrierName(part.carrier || parent.carrier || input.forwarder) || null,
         trackingNo: part.trackingNo || null,
         stage: asStage(part.stage),
         latestSummary: "拆箱出库",
@@ -414,7 +415,7 @@ export async function createSplit(
     await ensurePackageLeg(db, child!.id);
     await mirrorPackageOntoOpenLeg(db, child!.id, {
       stage: asStage(part.stage),
-      carrier: part.carrier || parent.carrier || input.forwarder || null,
+      carrier: carrierName(part.carrier || parent.carrier || input.forwarder) || null,
       trackingNo: part.trackingNo || null,
       latestSummary: "拆箱出库",
     });
