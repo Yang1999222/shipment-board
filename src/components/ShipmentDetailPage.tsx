@@ -88,7 +88,12 @@ export function ShipmentDetailPage({
   /** When true, shell already shows the page title — keep a compact back row. */
   embedded?: boolean;
 }) {
-  const [display, setDisplay] = useState<Shipment | null>(shipment);
+  const [loaded, setDisplay] = useState<Shipment | null>(shipment);
+  // 预计日期是到手还是到仓，要等转运信息读到才知道，可能比详情晚：总是用列表里最新的
+  const display = useMemo(
+    () => (loaded && shipment && loaded.pageId === shipment.pageId ? { ...loaded, eta: shipment.eta, etaAt: shipment.etaAt } : loaded),
+    [loaded, shipment],
+  );
   const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
   // v2.40.0 时间概览：「首条轨迹」= 时间线里最早的一条
   const nowMs = useNow();

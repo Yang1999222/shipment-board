@@ -49,13 +49,13 @@ export function shanghaiWeek(nowMs = Date.now()): { today: string; sunday: strin
 
 /**
  * 本周预计到达：还没签收、预计送达在今天到本周日之间的运单，按日期先后。
- * 已经过了预计日期还没到的不算（它们在「轨迹停更」或物流动态检测里）。
+ * 走转运的只知道哪天到仓，不算到达。已经过了预计日期还没到的不算（它们在「轨迹停更」或物流动态检测里）。
  */
 export function weekArrivals(shipments: Shipment[], nowMs = Date.now()): Shipment[] {
   const { today, sunday } = shanghaiWeek(nowMs);
   const hits: { s: Shipment; day: string }[] = [];
   for (const s of shipments) {
-    if (isShipmentDone(s)) continue;
+    if (isShipmentDone(s) || s.etaAt === "warehouse") continue;
     const day = etaDay(s.eta);
     if (day && day >= today && day <= sunday) hits.push({ s, day });
   }

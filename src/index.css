@@ -15690,11 +15690,9 @@ img.wh-pkg-thumb {
   line-height: 1.5;
 }
 
-.eta-late {
-  margin: 0;
+.eta-main[data-overdue] .eta-date {
   color: var(--warning);
-  font-size: 0.78rem;
-  font-weight: 650;
+  font-size: 1.05rem;
 }
 
 .eta-progress {
@@ -21995,6 +21993,11 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
     gap: 1px;
     background: var(--line);
   }
+
+  /* 五格排三列或两列都差一格，最后一格占两格，不露底色 */
+  .detail-times-cell:nth-child(5):last-child {
+    grid-column: span 2;
+  }
 }
 
 @media (max-width: 700px) {
@@ -22330,6 +22333,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 .ledger-table .ledger-col-eta {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.ledger-table .ledger-col-eta[data-overdue] {
+  color: var(--warning);
 }
 
 .ledger-table .ledger-col-actions {
@@ -27099,6 +27106,16 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   gap: 4px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.trade-date[data-overdue] {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.trade-date[data-overdue] time,
+.home-kanban-eta[data-overdue] {
+  color: var(--warning);
 }
 
 .trade-date em {

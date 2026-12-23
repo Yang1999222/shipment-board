@@ -53,6 +53,7 @@ import { lanUrls, listensBeyondThisComputer } from "../scripts/lib/lanUrls.mjs";
 import { ROUTES } from "./routes/index.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
+import { backfillMailArrivals } from "./services/mailIngest/arrivals.ts";
 import { startBackupScheduler } from "./services/autoBackup.ts";
 import { startOffsiteSync } from "./services/offsiteBackup.ts";
 import { noteRequest } from "./http/activity.ts";
@@ -315,6 +316,12 @@ async function main() {
     startOrderListWarmer(db, (d) => orderListBody(d, "board"));
     // Exchange rates: today's quote and order-date history, in the background.
     void refreshIfStale(db).then(() => backfillOrderRates(db));
+    // 升级后第一次打开：旧邮件里写的到货日补给还空着的订单（每封只读一次，不联网）。
+    if (!isWriteFrozen()) {
+      void backfillMailArrivals(db)
+        .then((r) => r.filled && console.log(`[邮件] 从旧邮件补了 ${r.filled} 单的到货日`))
+        .catch((err) => console.warn("[邮件] 补到货日没做成，下次同步再试：", err instanceof Error ? err.message : err));
+    }
     dailyScheduler = startDailySyncScheduler(db);
     // 最近删除：满 30 天的永久清除（v2.31.0）。
     trashPurger = startTrashPurger(db);

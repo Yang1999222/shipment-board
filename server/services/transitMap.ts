@@ -18,6 +18,7 @@ import { CUSTOMS_DONE_RE, CUSTOMS_RE, DOMESTIC_RE, findMilestones, type TrackEve
 import { carrierKey, shanghaiDay, transitStats } from "./eta.ts";
 import { forwarderName, listPackageForwarding } from "./forwarding.ts";
 import { asFieldLocks } from "./orders/writes.ts";
+import { listPackageRoutes } from "./packageRoute.ts";
 import { loadCustomPlaces } from "./customPlaces.ts";
 import type { CustomPlace } from "../../src/domain/places.ts";
 
@@ -173,6 +174,7 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
     .from(forwardingWarehouses);
   const whByCode = new Map(whs.map((w) => [w.code.toUpperCase(), w]));
   const fwd = await listPackageForwarding(db);
+  const routes = await listPackageRoutes(db, fwd);
   const stats = await transitStats(db);
 
   const packagesOut: MapPackage[] = [];
@@ -200,11 +202,11 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
     const destination = placeIn((r.dest_text as string | null) || "")?.key ?? null;
 
     const last = evs[evs.length - 1];
-    // 预计送达：和运单详情一样（手动设定 > 系统日期 > 按同承运商估）
+    // 预计送达：和运单详情一样（手动设定 > 系统日期 > 按同承运商估；走转运的系统日期是到仓的，不用）
     const locks = asFieldLocks(r.field_locks as never);
     const manual = Boolean(r.order_id && locks.expectedDeliveryDate?.locked);
     const toDay = (v: unknown) => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0, 10) : null);
-    let eta = manual ? toDay(r.order_eta) : toDay(r.pkg_eta) || toDay(r.order_eta);
+    let eta = manual ? toDay(r.order_eta) : routes[id]?.route === "forwarding" ? null : toDay(r.pkg_eta) || toDay(r.order_eta);
     let etaFrom: string | null = null;
     let etaTo: string | null = null;
     if (!eta && evs.length) {

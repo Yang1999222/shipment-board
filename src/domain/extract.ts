@@ -1,4 +1,5 @@
 import { isPlausibleItemName } from "../lib/displayName.ts";
+import { readArrivalDay, siteOfMerchant } from "./mailArrival.ts";
 import { parsePasteHeuristic } from "../lib/pasteParse.ts";
 import { normalizeTrackingNo } from "../lib/tracking.ts";
 import { UPS_USPS_CARRIER, findUspsImpb, isUspsImpb } from "./uspsImpb.ts";
@@ -19,6 +20,10 @@ export type MailExtractInput = {
   bodyText?: string | null;
   /** HTML 邮件里链接的域名（去标签后正文看不到），空格分隔 */
   linkHosts?: string | null;
+  /** 收信时间：没写年份的日期、「明天」「周四」按它推；不给就不推 */
+  receivedAt?: Date | string | null;
+  /** 手动粘贴的信：receivedAt 是粘贴那天，不是收信那天 */
+  pasted?: boolean;
 };
 
 export type MailExtract = {
@@ -36,6 +41,7 @@ export type MailExtract = {
   currency?: string;
   statusHint?: string;
   orderedAt?: string;
+  /** 邮件说的到货日 YYYY-MM-DD（走转运的是到转运仓那天）；拿不准就没有 */
   eta?: string;
   engine: "merchant" | "heuristic" | "merged";
   merchant?: "amazon_jp" | "amazon_de" | "amazon_uk" | "amazon_us" | "amazon_unknown" | "buyship" | "generic";
@@ -288,7 +294,6 @@ function fromHeuristic(input: MailExtractInput): PartialExtract {
     currency: c.currency,
     statusHint: c.statusHint,
     orderedAt: c.orderedAt,
-    eta: c.eta,
     merchant: "generic",
   };
 }
@@ -309,6 +314,8 @@ export function extractMail(input: MailExtractInput): MailExtract {
   const merchant = extractAmazon(parts) || extractBuyShip(parts);
   const heuristic = fromHeuristic(input);
 
+  const eta = readArrivalDay({ subject: parts.subject, body: parts.body, receivedAt: input.receivedAt, pasted: input.pasted, site: siteOfMerchant(merchant?.merchant) });
+
   const bodyBullet = amazonBodyBulletProducts(parts.body)[0];
 
   if (!merchant) {
@@ -325,6 +332,7 @@ export function extractMail(input: MailExtractInput): MailExtract {
     }
     return {
       ...heuristic,
+      eta,
       itemName: preferFullerProductName(heuristic.itemName, bodyBullet),
       engine: "heuristic",
       warnings,
@@ -350,7 +358,7 @@ export function extractMail(input: MailExtractInput): MailExtract {
     currency: prefer(merchant.currency, heuristic.currency),
     statusHint: prefer(merchant.statusHint, heuristic.statusHint),
     orderedAt: prefer(merchant.orderedAt, heuristic.orderedAt),
-    eta: prefer(merchant.eta, heuristic.eta),
+    eta,
     engine:
       heuristic.orderNo || heuristic.trackingNo ? "merged" : "merchant",
     merchant: merchant.merchant,

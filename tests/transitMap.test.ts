@@ -154,8 +154,8 @@ describe("前端拼数据", () => {
       [2, "tokyo", "current"],
       [3, "hangzhou", "todo"],
     ]);
-    expect(etaText(rows[0]!)).toBe("预计送达 12/13–12/15");
-    expect(etaText(rows[1]!)).toBe("预计送达 12/20");
-    expect(etaText(rows[2]!)).toBe("预计送达待定");
+    expect(etaText(rows[0]!, Date.parse("2026-12-10T04:00:00Z"))).toBe("预计送达 12/13–12/15");
+    expect(etaText(rows[1]!, Date.parse("2026-12-10T04:00:00Z"))).toBe("预计送达 12/20");
+    expect(etaText(rows[2]!, Date.parse("2026-12-10T04:00:00Z"))).toBe("预计送达待定");
   });
 });

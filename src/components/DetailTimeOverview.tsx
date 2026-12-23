@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { etaCountdown, mdTime, STALE_HIGHLIGHT_HOURS, toMs, weekdayOfDay } from "../lib/detailTimes.ts";
+import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { fetchPackageTrackMeta } from "../lib/ordersApi.ts";
 import { formatRelativeZh, quietHoursSince } from "../lib/relativeTime.ts";
 import type { Shipment } from "../types.ts";
@@ -55,7 +56,8 @@ export function DetailTimeOverview({
   const lastEventAt = mine?.eventAt || shipment.eventAt || null;
   const quietH = quietHoursSince(lastEventAt, nowMs);
   const stale = quietH != null && quietH >= STALE_HIGHLIGHT_HOURS && Boolean(shipment.trackingNo) && shipment.packageStage !== "delivered";
-  const etaDay = /^\d{4}-\d{2}-\d{2}/.test(shipment.eta || "") ? shipment.eta.slice(0, 10) : "";
+  const eta = arrivalLabel(shipment, nowMs);
+  const etaDay = eta?.day ?? "";
   const etaManual = Boolean(shipment.fieldLocks?.expectedDeliveryDate?.locked);
   const rel = (iso: string | null) => (toMs(iso) === null ? "" : formatRelativeZh(iso, nowMs));
 
@@ -77,10 +79,10 @@ export function DetailTimeOverview({
     },
     {
       id: "eta",
-      label: "预计送达",
+      label: eta ? (eta.overdue ? eta.name.replace("预计", "原定") : eta.name) : "预计送达",
       value: etaDay ? `${etaDay.slice(5)} ${weekdayOfDay(etaDay)}` : "暂无",
       sub: etaDay ? etaCountdown(etaDay, nowMs) : "到「预计送达」卡片里设",
-      tone: etaDay ? "accent" : undefined,
+      tone: eta?.overdue ? "amber" : etaDay ? "accent" : undefined,
       tag: etaDay && etaManual ? "手动" : undefined,
     },
   ];

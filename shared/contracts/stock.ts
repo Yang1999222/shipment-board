@@ -14,7 +14,7 @@ export const PROFIT_KEYS = ["profit", "profitMonth", "byBrand", "byChannel", "mo
 
 /** 手 = 你手动定的；邮 = 邮件里的；轨 = 轨迹里实际发生的；估 = 按历史估的 */
 export type DateSource = "manual" | "mail" | "track" | "estimate";
-export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean };
+export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean; /** 过了这天还没到，过了几天；没过就没有这一项 */ overdue?: number };
 
 export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货，或有费用没汇率 */ approx: boolean; feesByCount: boolean };
 

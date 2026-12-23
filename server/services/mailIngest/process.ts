@@ -9,6 +9,7 @@ import { sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
 import { and, eq, inArray } from "drizzle-orm";
+import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
 import { getSourceRecord, keepsMailBody } from "./sourceStore.ts";
 
@@ -222,7 +223,11 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     from: row.sender,
     linkHosts: row.linkHosts,
     bodyText: row.rawText,
+    receivedAt: row.receivedAt,
+    pasted: row.source === "manual",
   });
+  // 读出来的到货日记在这封信上：后来的信改了日期要比先后，补读旧信也靠它认哪些读过
+  const arrivalDay = extracted.eta ?? "";
   // 是亚马逊邮件但判断不了哪个站：可以更新已有订单，不能新建。
   const unknownSite = extracted.merchant === "amazon_unknown";
   const hasKeys = extractHasKeys(extracted);
@@ -286,6 +291,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       .set({
         processStatus: "processed",
         processResult: {
+          arrivalDay,
           action: "review_enqueued",
           reviewItemId: review.id,
           reason: "extract_fail",
@@ -331,6 +337,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       .set({
         processStatus: "processed",
         processResult: {
+          arrivalDay,
           action: "review_enqueued",
           reviewItemId: review.id,
           reason: "untrusted_sender",
@@ -357,7 +364,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       currency: extracted.currency,
       amount: extracted.amount,
       orderedAt: extracted.orderedAt,
-      expectedDeliveryDate: extracted.eta,
+      // 旧信后进来（补拉更早的邮件）不能把新信改过的日期盖回去
+      expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, decision.targetId, row.receivedAt)) ? extracted.eta : undefined,
       latestSummary:
         extracted.statusHint ||
         extracted.itemName ||
@@ -383,6 +391,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       .set({
         processStatus: "processed",
         processResult: {
+          arrivalDay,
           action: "order_updated",
           orderId: decision.targetId,
           matchReason: decision.reason,
@@ -427,6 +436,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         .set({
           processStatus: "processed",
           processResult: {
+            arrivalDay,
             action: "order_created",
             orderId: created.order?.id,
             matchReason: decision.reason,
@@ -464,6 +474,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       .set({
         processStatus: "processed",
         processResult: {
+          arrivalDay,
           action: "review_enqueued",
           reviewItemId: review.id,
           conflict: created.conflict,
@@ -494,6 +505,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     .set({
       processStatus: "processed",
       processResult: {
+        arrivalDay,
         action: "review_enqueued",
         reviewItemId: review.id,
         reason: decision.reason,

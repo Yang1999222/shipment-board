@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { copyText } from "../lib/aboutApi.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import {
@@ -483,7 +484,7 @@ function HomeColumn({
     const pageId = s.pageId || s.id;
     const isStale = isStaleShipment(s, nowMs);
     const thumb = thumbOf(s);
-    const eta = etaShort(s.eta);
+    const eta = arrivalLabel(s, nowMs);
     return (
       <li key={pageId}>
         <button
@@ -514,7 +515,7 @@ function HomeColumn({
           ) : null}
           <span className="home-kanban-card-foot">
             <TrackClock eventAt={s.eventAt} nowMs={nowMs} />
-            {eta ? <span className="home-kanban-eta tabular-nums">预计 {eta}</span> : null}
+            {eta ? <span className="home-kanban-eta tabular-nums" data-overdue={eta.overdue || undefined}>{eta.text}</span> : null}
           </span>
         </button>
       </li>
@@ -628,7 +629,7 @@ function HomeQuickDrawer({
   const [copied, setCopied] = useState("");
   const pageId = s.pageId || s.id;
   const isStale = isStaleShipment(s, nowMs);
-  const eta = /^\d{4}-\d{2}-\d{2}/.test(s.eta || "") ? s.eta.slice(0, 10) : "";
+  const eta = arrivalLabel(s, nowMs);
 
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
@@ -685,8 +686,8 @@ function HomeQuickDrawer({
           </section>
 
           <dl className="home-qd-facts">
-            <dt>预计送达</dt>
-            <dd className="tabular-nums">{eta || "暂无"}</dd>
+            <dt>{eta?.name ?? "预计送达"}</dt>
+            <dd className="tabular-nums">{eta ? (eta.overdue ? eta.text : eta.day) : "暂无"}</dd>
             <dt>承运商</dt>
             <dd>{s.carrier || "—"}</dd>
             <dt>单号</dt>

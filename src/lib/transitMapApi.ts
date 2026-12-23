@@ -1,4 +1,6 @@
 import { boardFetch } from "./boardFetch.ts";
+import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
+import { shanghaiToday } from "./etaApi.ts";
 import { isStaleShipment } from "./homePipeline.ts";
 import { STALE_WATCH_MS } from "./staleWatch.ts";
 import { placeByKey, setCustomPlaces, type CustomPlace, type Place } from "../domain/places.ts";
@@ -219,7 +221,9 @@ export function routeStops(r: MapRow): RouteStop[] {
   return stops;
 }
 
-export function etaText(r: Pick<MapPackage, "eta" | "etaFrom" | "etaTo">): string {
+export function etaText(r: Pick<MapPackage, "eta" | "etaFrom" | "etaTo">, nowMs = Date.now()): string {
+  const late = overdueDays(r.eta, shanghaiToday(nowMs));
+  if (r.eta && late) return overdueText(r.eta, late, Boolean(r.etaFrom));
   if (r.etaFrom && r.etaTo && r.etaFrom !== r.etaTo) return `预计送达 ${shortDay(r.etaFrom)}–${shortDay(r.etaTo)}`;
   if (r.eta) return `预计送达 ${shortDay(r.eta)}`;
   return "预计送达待定";

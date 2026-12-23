@@ -17,6 +17,7 @@ import {
   type WarehouseBuckets,
   type WarehousePackage,
 } from "../lib/warehousesApi.ts";
+import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { useNow } from "../lib/useNow.ts";
 
 /** 每组最多列几件，多的去我的转运看。 */
@@ -235,7 +236,8 @@ function PackageRow({
       freeTone = left < 0 ? "over" : left <= 3 ? "warn" : undefined;
     }
   } else {
-    dateText = s.eta ? `预计 ${shortTime(s.eta)} 到仓` : "未到仓";
+    const eta = arrivalLabel(s, nowMs);
+    dateText = !eta || eta.name !== "预计到仓" ? "未到仓" : eta.overdue ? eta.text : `预计 ${shortTime(s.eta)} 到仓`;
     freeText = `入仓后起算 ${w.freeDays} 天免费期`;
   }
 

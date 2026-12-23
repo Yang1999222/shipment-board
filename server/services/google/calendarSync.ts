@@ -27,6 +27,9 @@ import { listTasks, updateTaskDue } from "../tasks.ts";
 import { listReviewItems } from "../reviewItems.ts";
 import { listTaskLinks, type TaskLink } from "../taskLinks.ts";
 import { apiOrderToShipments } from "../../../src/lib/serverOrders.ts";
+import { withArrivalKind } from "../../../src/lib/arrivalKind.ts";
+import { inboundDays } from "../inboundDay.ts";
+import { listPackageRoutes } from "../packageRoute.ts";
 import { withStaleWatch } from "../../../src/lib/staleWatch.ts";
 import { buildCalendarIndex, type CalItem, type CalKind } from "../../../src/lib/calendarItems.ts";
 import type { ApiOrder } from "../../../src/lib/ordersApi.ts";
@@ -130,7 +133,7 @@ async function boardCalendar(db: AppDb, nowMs: number): Promise<{ items: CalItem
   const orders = (JSON.parse(ordersJson) as { orders: ApiOrder[] }).orders;
   const tasks = JSON.parse(JSON.stringify(taskRows)) as ApiTask[];
   const reviewItems = JSON.parse(JSON.stringify(reviewRows)) as ApiReviewItem[];
-  const shipments = withStaleWatch(orders.flatMap(apiOrderToShipments), nowMs);
+  const shipments = withStaleWatch(withArrivalKind(orders.flatMap(apiOrderToShipments), { routes: await listPackageRoutes(db), warehoused: Object.fromEntries(await inboundDays(db)) }), nowMs);
   const index = buildCalendarIndex({ shipments, tasks, reviewItems, orders, nowMs });
   const links = new Map<string, LinkLite[]>();
   for (const l of await listTaskLinks(db, tasks.map((t) => t.id))) {
