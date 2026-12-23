@@ -424,12 +424,7 @@ server orders (+ 本地 localStorage 票) + Notion 静态快照
 
 ### 5.4 Notion（v3 已撤下）
 
-日同步和页面都不再调用，下面的代码和表保留到下一个大版本。
-
-```text
-订单变更 → notionMirror 扁平化 → notion_mirrors / Notion API
-快照 / import → 回填本库（过滤非物流平台）
-```
+日同步和页面都不再调用；`notionMirror`、`notion_mirrors` 表和导入代码保留到下一个大版本。
 
 ---
 
