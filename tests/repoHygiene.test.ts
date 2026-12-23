@@ -36,7 +36,9 @@ describe.skipIf(!tracked)("仓库里不放真实资料", () => {
 
   it("no unexpectedly large files (a data export would be)", () => {
     const allowed = new Set(["package-lock.json", "docs/CHANGELOG.md", "src/index.css"]);
-    const big = files.filter((f) => !allowed.has(f) && statSync(f).size > 120_000);
+    // Windows checks text out with CRLF; count those as LF so the limit is the same everywhere
+    const size = (f: string) => readFileSync(f, "latin1").replaceAll("\r\n", "\n").length;
+    const big = files.filter((f) => !allowed.has(f) && statSync(f).size > 120_000 && size(f) > 120_000);
     expect(big).toEqual([]);
   });
 

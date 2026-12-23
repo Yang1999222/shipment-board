@@ -71,7 +71,7 @@ describe("页面留在后台时要收起来的东西", () => {
 describe("写法检查", () => {
   const files = readdirSync("src", { recursive: true, encoding: "utf8" })
     .filter((f) => /\.tsx?$/.test(f) && !f.endsWith("pageHidden.ts"))
-    .map((f) => ({ f, text: readFileSync(join("src", f), "utf8") }));
+    .map((f) => ({ f: f.replaceAll("\\", "/"), text: readFileSync(join("src", f), "utf8") }));
 
   it("用了 showModal 的都接了 keepModal", () => {
     const used = files.filter(({ text }) => /\.showModal\(/.test(text));
