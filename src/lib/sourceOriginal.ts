@@ -45,7 +45,7 @@ export function buildMailboxOpenLink(input: {
     .toLowerCase();
   const externalId = String(input.externalId || "").trim();
   const subject = String(input.subject || "").trim();
-  const isUidFallback = /^uid-\d+$/i.test(externalId);
+  const isUidFallback = /^(?:uid-\d+|nomid-[0-9a-f]+)$/i.test(externalId);
   const messageId = !isUidFallback ? normalizeMessageId(externalId) : "";
 
   const isGmail =

@@ -2,6 +2,7 @@
 import { isActionableMailClassification } from "../../../src/domain/classify.ts";
 import type { MailClassification } from "../../../src/domain/types.ts";
 import { buildDedupeKey } from "../../../src/domain/mergeKey.ts";
+import { MAIL_SOURCES } from "../../../shared/domain/mailProviders.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
 import { and, asc, desc, eq, gte, inArray, lt, ne, notInArray } from "drizzle-orm";
@@ -51,6 +52,29 @@ export function keepsMailBody(classification: MailClassification, subject?: stri
   );
 }
 
+/**
+ * 同一封信从另一个邮箱进来过（抄送给两个邮箱，或两个邮箱之间自动转发）：编号一样、
+ * 标题也一样才算。标题不同的当成另一封：就算真是同一封，后面按订单号和运单号对，
+ * 也只会更新同一单。没有 Message-ID 的信，再和旧版本存的 uid-N 对一下标题和时间。
+ */
+async function sameMailElsewhere(
+  db: AppDb,
+  input: { source: string; externalId: string; subject: string; receivedAt: Date; legacyId?: string },
+): Promise<boolean> {
+  if (!MAIL_SOURCES.includes(input.source)) return false;
+  const subject = input.subject || null;
+  // 按 dedupeKey 查，走唯一索引；每个来源一个键
+  const keys = MAIL_SOURCES.map((s) => buildDedupeKey(s, input.externalId)).filter((k): k is string => Boolean(k));
+  const legacy = input.legacyId ? buildDedupeKey(input.source, input.legacyId) : null;
+  const rows = await db
+    .select({ key: sourceRecords.dedupeKey, subject: sourceRecords.subject, receivedAt: sourceRecords.receivedAt })
+    .from(sourceRecords)
+    .where(inArray(sourceRecords.dedupeKey, legacy ? [...keys, legacy] : keys));
+  return rows.some(
+    (r) => r.subject === subject && (r.key !== legacy || new Date(r.receivedAt).getTime() === input.receivedAt.getTime()),
+  );
+}
+
 export async function upsertSourceRecord(
   db: AppDb,
   input: {
@@ -63,6 +87,8 @@ export async function upsertSourceRecord(
     sender?: string;
     /** HTML 邮件里链接的域名 */
     linkHosts?: string;
+    /** v3.4.0 邮件没有 Message-ID 时，v3.3.0 及更早存的 externalId（uid-N） */
+    legacyId?: string;
   },
 ) {
   // v2.20.0: one mail with a NUL byte used to fail the whole pull.
@@ -82,7 +108,7 @@ export async function upsertSourceRecord(
     .from(sourceRecords)
     .where(eq(sourceRecords.dedupeKey, dedupeKey))
     .limit(1);
-  if (existing[0]) {
+  if (existing[0] || (await sameMailElsewhere(db, input))) {
     return { inserted: false as const, reason: "duplicate" as const };
   }
 
