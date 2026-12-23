@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { fetchHealth, waitForRestart } from "../lib/backupsApi.ts";
-import { fetchUpdateStatus, startBoardUpgrade, type BoardSettings, type UpdateStatus } from "../lib/settingsApi.ts";
+import { fetchUpdateStatus, newerUpdate, startBoardUpgrade, type BoardSettings, type UpdateStatus } from "../lib/settingsApi.ts";
 import { formatSyncClock } from "../lib/syncHealth.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 
@@ -10,8 +10,9 @@ import { ConfirmDialog } from "./ConfirmDialog.tsx";
  * and restarts; this page waits and reloads. Same checks and the same
  * automatic data backup as 升级看板.bat.
  */
-export function UpdatePanel({ settings }: { settings: BoardSettings }) {
-  const [status, setStatus] = useState<UpdateStatus | null>(settings.update ?? null);
+export function UpdatePanel({ settings, looking = false }: { settings: BoardSettings; /** 打开设置页时正在自动查 */ looking?: boolean }) {
+  const [mine, setStatus] = useState<UpdateStatus | null>(null);
+  const status = newerUpdate(settings.update, mine);
   const [checking, setChecking] = useState(false);
   const [asking, setAsking] = useState(false);
   const [phase, setPhase] = useState<"idle" | "starting" | "waiting" | "slow">("idle");
@@ -25,7 +26,7 @@ export function UpdatePanel({ settings }: { settings: BoardSettings }) {
     setChecking(true);
     setMsg(null);
     try {
-      const r = await fetchUpdateStatus(true);
+      const r = await fetchUpdateStatus("now");
       setStatus(r.update);
       if (r.update.error) setMsg({ ok: false, text: r.update.error });
       else if (!r.update.available) setMsg({ ok: true, text: `已经是最新版本 v${r.update.current}。` });
@@ -41,7 +42,7 @@ export function UpdatePanel({ settings }: { settings: BoardSettings }) {
     setChecking(true);
     setMsg(null);
     try {
-      const r = await fetchUpdateStatus(true);
+      const r = await fetchUpdateStatus("now");
       setStatus(r.update);
       if (r.update.error) setMsg({ ok: false, text: r.update.error });
       else if (r.update.canUpgrade) setAsking(true);
@@ -82,6 +83,7 @@ export function UpdatePanel({ settings }: { settings: BoardSettings }) {
       <p className="update-now">
         当前版本 <strong>v{s.current}</strong>
         {s.checkedAt ? ` · 上次检查 ${formatSyncClock(s.checkedAt)}` : " · 还没检查过"}
+        {looking && !checking ? " · 正在看有没有新版本…" : ""}
       </p>
 
       {s.available && s.latest ? (
@@ -144,7 +146,7 @@ export function UpdatePanel({ settings }: { settings: BoardSettings }) {
       </div>
 
       <p className="field-hint">
-        升级前会自动备份一份数据（备份文件夹 / safety）。升级后不满意，可以关掉看板双击「回到上个版本.bat」。看板开着时每 12 小时会自己检查一次。
+        升级前会自动备份一份数据（备份文件夹 / safety）。升级后不满意，可以关掉看板双击「回到上个版本.bat」。看板开着时每 12 小时会自己检查一次，打开设置页时也会查。
       </p>
 
       {msg ? (

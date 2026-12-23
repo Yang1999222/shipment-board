@@ -128,8 +128,15 @@ export type UpdateStatus = {
 };
 
 /** check = true goes online (git fetch); false returns the last result. */
-export function fetchUpdateStatus(check: boolean) {
-  return call<{ ok: true; update: UpdateStatus }>(`/api/settings/update${check ? "?check=1" : ""}`);
+/** auto = 打开设置页时顺便查：10 分钟内查过的直接给上次的结果 */
+export function fetchUpdateStatus(check: "now" | "auto") {
+  return call<{ ok: true; update: UpdateStatus }>(`/api/settings/update?check=${check === "now" ? "1" : "auto"}`);
+}
+
+/** 两份检查结果里较新的那份（打开设置时读的、自动查的、点「检查更新」查的）。 */
+export function newerUpdate<T extends { checkedAt: string | null }>(a: T | null | undefined, b: T | null | undefined): T | null {
+  if (!a || !b) return a ?? b ?? null;
+  return (b.checkedAt ?? "") > (a.checkedAt ?? "") ? b : a;
 }
 
 export function startBoardUpgrade(version: string) {

@@ -10,6 +10,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { dispatch } from "../../server/http/router.ts";
 import { ROUTES } from "../../server/routes/index.ts";
 import { UPGRADE_EXIT_CODE, setShutdownHandler } from "../../server/lifecycle.ts";
+import { runAs, type Identity } from "../../server/identity.ts";
 import { appVersion } from "../../server/services/about.ts";
 import { fetchTags } from "../../scripts/lib/fetchTags.mjs";
 import { notesBetween, releaseVersions, setGitRunnerForTests, startUpgrade } from "../../server/services/selfUpdate.ts";
@@ -139,6 +140,30 @@ describe("self update", () => {
     calls = [];
     expect(await fetchTags(async (args) => (calls.push(args), { ok: false }), 1)).toEqual({ ok: false });
     expect(fetches()).toBe(3);
+  });
+
+  it("v3.4.2: opening 设置 looks again when the last check is over 10 minutes old", async () => {
+    const fetches = () => calls.filter((c) => c[0] === "fetch").length;
+    await call(db, "GET", "/api/settings/update?check=1");
+    calls = [];
+    expect((await call(db, "GET", "/api/settings/update?check=auto")).json.update.latest).toBe(next);
+    expect(fetches()).toBe(0);
+
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
+    try {
+      vi.stubEnv("UPDATE_CHECK", "0");
+      await call(db, "GET", "/api/settings/update?check=auto");
+      expect(fetches()).toBe(0);
+      vi.stubEnv("UPDATE_CHECK", "");
+      const member = { kind: "member", id: "m1", name: "demo", role: "member" } as unknown as Identity;
+      expect((await runAs(member, () => call(db, "GET", "/api/settings/update?check=auto"))).status).toBe(200);
+      expect(fetches()).toBe(0);
+      const r = await call(db, "GET", "/api/settings/update?check=auto");
+      expect(fetches()).toBe(1);
+      expect(Date.parse(r.json.update.checkedAt)).toBe(Date.now());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("v2.66.3: a package-lock.json rewritten by npm does not block; it is restored before switching", async () => {

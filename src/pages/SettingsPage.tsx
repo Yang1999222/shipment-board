@@ -1,5 +1,6 @@
 import { BrandSettings } from "../components/BrandSettings.tsx";
 import { CategorySettings } from "../components/CategorySettings.tsx";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { UpdatePanel } from "../components/UpdatePanel.tsx";
 import { SyncSchedulePicker } from "../components/SyncSchedulePicker.tsx";
@@ -19,7 +20,7 @@ import { AiModelSettings } from "../components/AiModelSettings.tsx";
 import { AiLogSettings } from "../components/AiLogSettings.tsx";
 import { SalesChannelsSettings } from "../components/SalesChannelsSettings.tsx";
 import { PAGE_VERSION } from "../lib/aboutApi.ts";
-import { mailboxesText, pollLabel, type BoardSettings, fetchSettings } from "../lib/settingsApi.ts";
+import { mailboxesText, pollLabel, type BoardSettings, fetchSettings, fetchUpdateStatus, newerUpdate } from "../lib/settingsApi.ts";
 import { takeSettingsSection } from "../lib/settingsNav.ts";
 
 type SettingsSectionId =
@@ -186,7 +187,7 @@ const SETTINGS_DIR: {
 /** 设置: Stitch directory + compact cards; full sections expand without removing features. */
 export function SettingsPage({
   onOpenUncategorized,
-  settings,
+  settings: saved,
   loadError,
   onSettings,
   onOpenProviders,
@@ -224,6 +225,10 @@ export function SettingsPage({
     const el = document.getElementById(`settings-panel-${expanded}`);
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [expanded]);
+
+  // v3.4.2 打开设置页就看一眼有没有新版本：看板自己半天才查一次，刚发布的会显示不出来
+  const look = useQuery({ queryKey: ["updateLook"], queryFn: () => fetchUpdateStatus("auto"), enabled: Boolean(saved?.update), staleTime: 0, retry: false });
+  const settings = saved && { ...saved, update: newerUpdate(saved.update, look.data?.update) ?? undefined };
 
   if (loadError) {
     return (
@@ -339,7 +344,7 @@ export function SettingsPage({
                       <TrackPollPicker settings={settings} onSaved={onSettings} id="settings-track-poll" />
                     ) : null}
                     {item.id === "sync" ? <SyncSchedulePicker settings={settings} onSaved={onSettings} /> : null}
-                    {item.id === "update" ? <UpdatePanel settings={settings} /> : null}
+                    {item.id === "update" ? <UpdatePanel settings={settings} looking={look.isFetching} /> : null}
                     {item.id === "provider" ? (
                       <>
                         <p className="field-hint">

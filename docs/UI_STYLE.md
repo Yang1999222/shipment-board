@@ -19,7 +19,7 @@
 | 次要筛选 | 收进「更多筛选」折叠条 | `.ledger-more-filters` |
 | 按钮 | `.btn-primary`、`.btn-secondary`、`.btn-ghost`、`.btn-danger` | `src/index.css` |
 | 需跟进 | 琥珀色（`--warning-bg` / `--warning`），左侧色条 + 文字说明，和首页停更卡片一致 | `.home-kanban-stale-badge` |
-| 详情与表单 | 点一行从右侧滑出抽屉 | `src/components/OrderDrawer.tsx` |
+| 详情与表单 | 点一行从右侧滑出抽屉；电脑上不盖侧栏（v3.4.2） | `src/components/OrderDrawer.tsx` |
 
 ## 2. 参考图和现有界面的差异（以右列为准）
 

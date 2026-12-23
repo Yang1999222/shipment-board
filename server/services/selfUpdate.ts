@@ -219,6 +219,12 @@ export async function startUpgrade(target: string): Promise<UpgradeResult> {
   }
 }
 
+/** 打开设置页时要不要顺便查一次（v3.4.2）：10 分钟内查过的不再查；UPDATE_CHECK=0 = 不自动上网查。 */
+export function updateCheckDue(nowMs = Date.now()): boolean {
+  if (process.env.UPDATE_CHECK === "0") return false;
+  return !last?.checkedAt || nowMs - Date.parse(last.checkedAt) > 10 * 60_000;
+}
+
 /** Check quietly once after start and then twice a day (UPDATE_CHECK=0 turns it off). */
 export function startUpdateChecker() {
   if (process.env.UPDATE_CHECK === "0") return { stop() {} };

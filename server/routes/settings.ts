@@ -7,7 +7,7 @@
  */
 import { lastRemoteVisit } from "../forwarded.ts";
 import { configuredAllowedHosts } from "../requestGuard.ts";
-import { currentActor, requireAdmin } from "../identity.ts";
+import { currentActor, currentIdentity, requireAdmin } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
@@ -42,7 +42,7 @@ import { backupDir } from "../services/autoBackup.ts";
 import { saveStorageLocation, storagePayload } from "../storageLocation.ts";
 import { aboutPayload } from "../services/about.ts";
 import { canRestart } from "../lifecycle.ts";
-import { checkForUpdate, lastUpdateStatus, startUpgrade } from "../services/selfUpdate.ts";
+import { checkForUpdate, lastUpdateStatus, startUpgrade, updateCheckDue } from "../services/selfUpdate.ts";
 import { configuredBoardToken, trustContainerNetwork } from "../auth.ts";
 import { lanUrls, listensBeyondThisComputer } from "../../scripts/lib/lanUrls.mjs";
 
@@ -223,6 +223,7 @@ export const settingsRoutes: Route[] = [
   },
   {
     // 版本更新: ?check=1 fetches tags from GitHub (git), otherwise the last result.
+    // ?check=auto（v3.4.2 打开设置页时）：上次查得太久了才查，管理员以外的只给上次的结果。
     method: "GET",
     pattern: "/api/settings/update",
     handle: async ({ res, url }) => {
@@ -235,6 +236,8 @@ export const settingsRoutes: Route[] = [
           send(res, 429, { ok: false, message: limited.message });
           return;
         }
+        status = await checkForUpdate();
+      } else if (url.searchParams.get("check") === "auto" && currentIdentity().role === "admin" && updateCheckDue()) {
         status = await checkForUpdate();
       } else {
         status = lastUpdateStatus();
