@@ -40,6 +40,7 @@ export type CategoryView = {
   unsoldDays: number | null;
 };
 
+/** uncategorized：还等着归类的单数，已取消的、人设成未分类的不算 */
 export type CategoriesView = { ok: true; categories: CategoryView[]; uncategorized: number; total: number };
 
 export type CategoryFail = { ok: false; status: number; code: string; message: string; field?: string; count?: number };
@@ -83,8 +84,17 @@ export async function listCategories(db: AppDb): Promise<CategoriesView> {
     top.count = list.filter((c) => c.parentId === top.id).reduce((n, c) => n + c.count, 0) + (byId.get(top.id) || 0);
   }
   const [{ n: total } = { n: 0 }] = await db.select({ n: count() }).from(orders);
-  const classified = list.filter((c) => !c.parentId).reduce((n, c) => n + c.count, 0);
-  return { ok: true, categories: list, uncategorized: Math.max(0, Number(total) - classified), total: Number(total) };
+  return { ok: true, categories: list, uncategorized: (await waitingOrders(db)).size, total: Number(total) };
+}
+
+/** 还等着归类的单：没归过类，也没取消。人设成未分类的有一行空的，不在里面。 */
+async function waitingOrders(db: AppDb): Promise<Set<string>> {
+  const rows = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .leftJoin(orderCategories, eq(orderCategories.orderId, orders.id))
+    .where(and(isNull(orderCategories.orderId), sql`${orders.status} !~* '已取消|cancel'`));
+  return new Set(rows.map((r) => r.id));
 }
 
 /** 订单 → 分类 id（没归类的不在里面）。给订单列表 / 订单详情用。 */
@@ -378,10 +388,12 @@ export async function previewCategoryPresets(db: AppDb, withKeywords = false): P
   const plan = planPresets(await categoryRules(db), withKeywords);
   const pick = categoryPicker(plan.list);
   const hits = new Map<string, number>();
+  const waiting = await waitingOrders(db);
   let classified = 0;
-  for (const texts of (await namesToClassify(db, "all")).values()) {
+  for (const [orderId, texts] of await namesToClassify(db, "all")) {
     const hit = pick(texts);
     if (!hit) continue;
+    waiting.delete(orderId);
     hits.set(hit.id, (hits.get(hit.id) ?? 0) + 1);
     classified += 1;
   }
@@ -391,8 +403,7 @@ export async function previewCategoryPresets(db: AppDb, withKeywords = false): P
       .filter((c) => c.isNew || c.newKeywords || c.orders);
     return node.isNew || shown.length ? [{ name: node.name, color: node.color, isNew: node.isNew, orders: shown.reduce((n, c) => n + c.orders, 0), children: shown }] : [];
   });
-  const { uncategorized } = await listCategories(db);
-  return { ok: true, tops, added: plan.added, skipped: plan.skipped, keywords: plan.keywords, classified, left: Math.max(0, uncategorized - classified) };
+  return { ok: true, tops, added: plan.added, skipped: plan.skipped, keywords: plan.keywords, classified, left: waiting.size };
 }
 
 /**

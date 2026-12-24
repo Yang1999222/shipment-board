@@ -194,6 +194,18 @@ describe("货物分类", () => {
     await mem.client.close();
   });
 
+  it("还等着归类的个数：已取消的、人设成未分类的不算，预览里「还剩几单」也一样", async () => {
+    const before = (await list()).uncategorized;
+    const a = await makeOrder("Acme 认不出的甲");
+    const b = await makeOrder("Acme 认不出的乙");
+    expect((await list()).uncategorized).toBe(before + 2);
+    await call(db, "POST", "/api/categories/apply", { orderIds: [a.id], categoryId: null });
+    await call(db, "POST", `/api/orders/${b.id}/cancel`, {});
+    expect((await list()).uncategorized).toBe(before);
+    const pre = (await call(db, "GET", "/api/categories/presets")).json;
+    expect(pre.left).toBe(before - pre.classified);
+  });
+
   it("comes back with the order after delete + restore (to 未分类 if the category was deleted meanwhile)", async () => {
     const o = await makeOrder("Acme 运动手环 恢复");
     const watch = await byName("智能穿戴");

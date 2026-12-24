@@ -14,14 +14,16 @@ export function TidyPanel({ enabled = true, onOpen }: { enabled?: boolean; onOpe
     writeTidyHidden(v);
   };
   const away = all.length - list.length;
-  if (!list.length) return away ? <p className="tidy-away"><button type="button" className="od-link" onClick={() => put({})}>有 {away} 项数据整理先不管了，点开看看</button></p> : null;
+  // 收起来的只是不列，数还是不准，这句不能跟着没
+  const off = numbersOff(all);
+  if (!list.length) return away ? <p className="tidy-away">{off ? "件数和占用资金现在不准。" : null}<button type="button" className="od-link" onClick={() => put({})}>有 {away} 项数据整理先不管了，点开看看</button></p> : null;
   return (
     <section className="trade-panel tidy" aria-labelledby="tidy-title">
       <div className="od-section-head">
         <h2 id="tidy-title">数据整理</h2>
         {away ? <button type="button" className="od-link" onClick={() => put({})}>另有 {away} 项先不管了</button> : null}
       </div>
-      <p className="od-muted">{numbersOff(list) ? "件数和占用资金现在不准。从第一项开始，从上往下一项项来。" : "从上往下一项项来，都是看过、确认了才会改。"}</p>
+      <p className="od-muted">{numbersOff(list) ? "件数和占用资金现在不准。从第一项开始，从上往下一项项来。" : off ? `件数和占用资金现在不准：要改的那项你点了先不管，点「另有 ${away} 项先不管了」能找回来。` : "从上往下一项项来，都是看过、确认了才会改。"}</p>
       <ol className="tidy-list">
         {list.map((i, n) => {
           const t = tidyText(i);
