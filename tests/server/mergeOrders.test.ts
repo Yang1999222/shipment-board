@@ -456,6 +456,15 @@ describe("合掉的单上已取消的包裹", () => {
     expect(await unitsOf(a.id)).toMatchObject([{ id: unitId, state: "sold" }, { state: "unlisted" }]);
   });
 
+  it("保留的那张没取消，它自己有一个已取消的包裹：照旧留在它上面", async () => {
+    const a = await manual({ tracking: "JD9300000301" });
+    const [old] = await db.insert(packages).values({ carrier: "DHL", trackingNo: "JD9300000309", stage: "cancelled" }).returning();
+    await db.insert(orderPackages).values({ orderId: a.id, packageId: old!.id });
+    const b = await byMail();
+    await merged({ keepId: a.id, dropIds: [b.id] });
+    expect((await db.select().from(orderPackages)).map((l) => [l.orderId, l.packageId]).sort()).toEqual([[a.id, a.packageId], [a.id, old!.id]].sort());
+  });
+
   it("件数照已取消的那张、别的单也没动过：合完是已取消，写明", async () => {
     const a = await manual({ tracking: "JD9300000301", stage: "cancelled" });
     const b = await byMail();

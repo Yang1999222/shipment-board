@@ -5,7 +5,7 @@
  *   放不下时：只有一张单有动过的件，就改成以那张为准；几张都有，就不合并，说清是哪几件。
  * - 订单字段：保留的缺什么补什么，两边都有的以保留的为准，手动锁定的不动（mergeFields.ts）。
  * - 包裹、待办、轨迹、图片、标签、分类、费用、来信记录、核实项都改挂到保留的单（mergePackages.ts 管同单号的包裹）。
- * - 取消没取消，跟着商品为准的那张：以没取消的为准时，已取消的包裹都不带（保留的那张自己的也不带），不然整单会变成已取消、库存件跟着没了；
+ * - 取消没取消，跟着商品为准的那张：以没取消的为准时，合掉的单上已取消的包裹不带过来（保留的那张本来已取消，它自己的也不留），不然整单会变成已取消、库存件跟着没了；
  *   它们的费用挂到留下的包裹，没有包裹可挂就不合并。以已取消的为准、没取消的单上却有动过的件时，改成以那张为准。
  * - separateIds：同一个订单买了几样、分开录的，留着不动，和保留的一起记成「不是重复的」。
  * - 被合掉的存进「最近删除」，30 天内恢复时搬走的东西会搬回去（unmerge.ts）。
@@ -135,7 +135,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
-  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, dead: isDead(base) ? (isDead(keepId) ? "none" : "dropped") : "all", logOf, notes, refuse: (m) => refuse(409, m), now });
+  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, dead: isDead(keepId) ? (isDead(base) ? "none" : "all") : "dropped", logOf, notes, refuse: (m) => refuse(409, m), now });
   const stays = (id: string) => gone.get(id) ?? id;
   const stayPut = (l: { orderId: string; packageId: string }) => l.orderId === keepId && !gone.has(l.packageId) && !behind.has(l.packageId);
   const kept = new Set(links.filter(stayPut).map((l) => l.packageId));

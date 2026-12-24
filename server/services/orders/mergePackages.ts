@@ -29,7 +29,7 @@ type Input = {
   links: readonly Link[];
   /** 同一个订单号、这次留着不动的单上的包裹：合掉的单上有同单号的，并进那一个，不带到保留的单上 */
   siblings: ReadonlySet<string>;
-  /** 哪些单上已取消的包裹不带：都不带、只是合掉的单上的不带、都带（合完本来就是已取消） */
+  /** 哪些单上已取消的包裹不带：都不带（保留的单本来已取消，合完不该是）、只是合掉的单上的不带、都带（合完本来就是已取消） */
   dead: "all" | "dropped" | "none";
   logOf: (orderIds: string[]) => MergeLog;
   notes: string[];
