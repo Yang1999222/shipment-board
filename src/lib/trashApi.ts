@@ -20,7 +20,7 @@ export type TrashEntry = {
 };
 
 export type DeleteReply = { ok: true; deleted: TrashEntry[]; missing: unknown[] } | { ok: false; message: string };
-export type RestoreReply = { ok: true; restored: TrashEntry[]; failed: { id: string; title: string; reason: string }[] };
+export type RestoreReply = { ok: true; restored: TrashEntry[]; failed: { id: string; title: string; reason: string }[]; /** 恢复成了，但有一处和删之前不一样 */ notes: { id: string; title: string; note: string }[] };
 
 /** react-query key：设置 · 最近删除。 */
 export const TRASH_KEY = ["trash"] as const;

@@ -573,8 +573,10 @@ describe("5 保留的那张后来自己也删了", () => {
   it("只删了保留那张上搬过来的一个包裹，再恢复合掉的，再恢复那个包裹：包裹和费用都在", async () => {
     const { h, m } = await plainPair("h");
     await ok("POST", "/api/shipments/delete", { items: [{ orderId: h.id, packageId: m.pkgs[1] }] });
+    const [box] = await trashOf(h.id);
     await back(m.id);
-    await back(h.id);
+    // 那个包裹是合掉的单带来的，单子回来后归它：按编号找
+    expect(await ok("POST", "/api/trash/restore", { ids: [box!.id] })).toMatchObject({ failed: [] });
     expect([...(await boxes(h.id)), ...(await boxes(m.id))].map((x) => x.split(" ")[0]).sort()).toEqual([T1, T1, T2]);
     expect((await db.select().from(costEntries)).reduce((s, c) => s + Number(c.amount), 0)).toBe(40);
   });
