@@ -258,7 +258,7 @@ export function LedgerPage({
 
       <details className="ledger-more-filters">
         <summary>
-          更多筛选 · 平台{view.tagChoices.options.length ? " · 标签" : ""}{view.categories?.length ? " · 货物分类" : ""}
+          更多筛选 · 平台{view.tagChoices.options.length ? " · 标签" : ""}{view.categories?.length || view.category ? " · 货物分类" : ""}
           {view.tag ? <span className="ledger-filter-on">已按标签筛选</span> : null}
           {view.category ? <span className="ledger-filter-on">已按分类筛选</span> : null}
         </summary>
@@ -268,7 +268,8 @@ export function LedgerPage({
           onChange={view.setPlatform}
         />
         <TagFilter options={view.tagChoices.options} none={view.tagChoices.none} value={view.tag} onChange={view.setTag} />
-        {view.categories?.length ? (
+        {/* 一个分类都没有时也能从「去分类」筛进来，要看得到、关得掉 */}
+        {view.categories?.length || view.category ? (
           <CategoryFilter options={view.categoryChoices.options} none={view.categoryChoices.none} todo={view.categoryChoices.todo} value={view.category} onChange={view.setCategory} />
         ) : null}
       </details>
