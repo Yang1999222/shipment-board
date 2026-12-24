@@ -8,8 +8,10 @@ import { auditLogs, orders, sourceRecords } from "../../server/db/schema.ts";
 import { fillOrderDays } from "../../server/services/mailIngest/orderDays.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
+import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { patchOrderFields } from "../../server/services/orders/writes.ts";
 import { fillOrderDaysByNo } from "../../server/services/orders/fillDays.ts";
+import { call } from "./googleFake.ts";
 
 let db: AppDb;
 let client: PGlite;
@@ -113,5 +115,13 @@ describe("粘贴订单页认出来的下单日期", () => {
     for (const day of ["2026-13-01", "2026-02-30", "2999-01-01", "昨天", ""]) expect(await fillOrderDaysByNo(db, [{ orderNo: A, day }])).toMatchObject({ ok: false });
     expect(await fillOrderDaysByNo(db, [])).toMatchObject({ ok: false });
     expect(await dayOf(a)).toBeNull();
+  });
+  it("走接口也一样；帮手不能记", async () => {
+    const a = await order(A);
+    const body = { items: [{ orderNo: A, day: "2026-12-01" }] };
+    expect((await runAs({ ...LOCAL_IDENTITY, role: "helper" }, () => call(db, "POST", "/api/stock/order-days", body))).status).toBe(403);
+    expect(await dayOf(a)).toBeNull();
+    expect((await call(db, "POST", "/api/stock/order-days", body)).json).toMatchObject({ ok: true, changed: 1 });
+    expect(await dayOf(a)).toBe("2026-12-01");
   });
 });
