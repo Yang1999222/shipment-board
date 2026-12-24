@@ -565,14 +565,91 @@ describe("4 恢复以后再来信", () => {
     await healthy({ 件: 2, 占用: 100 });
   });
 
-  it("合着时来的信：写着保留那张的包裹的、没写单号的、确认信，恢复后都不动", async () => {
+  it("合着时来的信：写着保留那张的包裹的、没写单号的，恢复后都不动", async () => {
     const { a, b } = await pair();
     await merge(a, b);
     await mail("签收", [[CUP, 1]], { track: T1 });
     await mail("签收", [[CUP, 1]]);
-    await mail("确认", [[CUP, 2]], { total: 2000 });
     await back(b);
-    expect(await ownerOf()).toEqual([a, b, a, a, a]);
+    expect(await ownerOf()).toEqual([a, b, a, a]);
+  });
+
+  it("合着时来的确认信写的是整单：恢复后哪张都不算，「按邮件核对」不叫人把另一张的件加上；另一张删了才归剩下的", async () => {
+    const { a, b } = await pair();
+    await merge(a, b);
+    await mail("确认", [[CUP, 2]], { total: 2000 });
+    expect((await fixes()).flatMap((f) => f.lines)).toEqual([[CUP, 1, 2]]);
+    await back(b);
+    expect(await ownerOf()).toEqual([a, b, undefined]);
+    expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
+    await drop(b);
+    expect((await fixes()).map((f) => [f.id, f.lines])).toEqual([[a, [[CUP, 1, 2]]]]);
+  });
+
+  it("另一张是核实队列里拆分新建的、保留的是它：合着时来的确认信，恢复后归整单那张", async () => {
+    const { a, b } = await pair();
+    await db.update(orders).set({ orderNo: NO, accountKey: "review|split|demo0001" }).where(eq(orders.id, b));
+    await db.update(orders).set({ orderNo: NO }).where(eq(orders.id, a));
+    await merge(b, a);
+    await mail("确认", [[CUP, 2]], { total: 2000 });
+    await back(a);
+    expect(await ownerOf()).toEqual([a, b, a]);
+    expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
+  });
+
+  it.each([["没合并过", false], ["合并时来的、又恢复", true]])("同号两张时来的确认信（%s），删掉一张以后：自动改件数和「按邮件核对」都认它", async (_, merged) => {
+    for (const [sure, want] of [[1, 1], [2, 2]] as const) {
+      await client.exec("truncate orders, packages, source_records, audit_logs, deleted_shipments, review_items cascade");
+      const m = await born("发货", [[CUP, 1]], { track: T1, total: 1000 });
+      const h = await manual([[CUP, 1]]);
+      if (merged) await merge(m, h);
+      await mail("确认", [[CUP, sure]], { total: 1000 * sure });
+      if (merged) await back(h);
+      await drop(h);
+      // 确认信说 1 件的，另一个快递单号是换了单号重发；说 2 件的是第二箱
+      expect((await mail("发货", [[CUP, 1]], { track: T2, total: 1000 })).orderId).toBe(m);
+      expect(await goods(m)).toEqual({ [CUP]: want });
+      expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
+    }
+  });
+
+  describe("两张是两样商品，合着时来信", () => {
+    /** a 是杯子、有 T1，b 是台灯、有 T2 */
+    const two = async (split: boolean, byMail: boolean) => {
+      const a = await born("发货", [[CUP, 1]], { track: T1, total: 1000 });
+      await db.update(orders).set({ orderNo: "250-9688888-1000001", mergeKey: null }).where(eq(orders.id, a));
+      const b = byMail ? await born("发货", [[LAMP, 1]], { track: T2, total: 1000 }) : await manual([[LAMP, 1]], { track: T2 });
+      await db.update(orders).set(split ? { orderNo: NO, accountKey: "review|split|demo0001", mergeKey: null } : { orderNo: `订单编号 ${NO}` }).where(eq(orders.id, b));
+      await db.update(orders).set({ orderNo: NO }).where(eq(orders.id, a));
+      return { a, b };
+    };
+    const rows = async (id: string) => (await db.select().from(orderItems).where(eq(orderItems.orderId, id))).map((i) => `${i.name}×${i.quantity}`).sort();
+    const COMBOS = [false, true].flatMap((split) => [false, true].flatMap((byMail) => (["a", "b"] as const).flatMap((keep) => (["a", "b"] as const).map((from) => ({ split, byMail, keep, from })))));
+
+    it.each(COMBOS)("各种信都来过再恢复：两张还是各自那一样，一件不多（拆分新建 $split，邮件建 $byMail，留 $keep，件数照 $from）", async ({ split, byMail, keep, from }) => {
+      const x = await two(split, byMail);
+      const k = x[keep];
+      const d = keep === "a" ? x.b : x.a;
+      await merge(k, d, x[from]);
+      const was = await rows(k);
+      expect(was).toEqual([`${from === "a" ? CUP : LAMP}×1`]);
+      await mail("签收", [[CUP, 1]], { track: T1 });
+      await mail("签收", [[LAMP, 1]], { track: T2 });
+      await mail("确认", [[CUP, 1], [LAMP, 1]], { total: 2000 });
+      await ok("GET", `/api/orders/${k}`); // 打开详情会从信里补全商品名
+      expect(await rows(k)).toEqual(was);
+      await back(d);
+      expect([await rows(x.a), await rows(x.b)]).toEqual([[`${CUP}×1`], [`${LAMP}×1`]]);
+      expect(((await ok("GET", "/api/stock?size=200")) as StockPage).units).toHaveLength(2);
+      expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
+    });
+
+    it("合着时件数照邮件那张的：少的那样列在「按邮件核对」里", async () => {
+      const { a, b } = await two(false, true);
+      await merge(a, b, a);
+      await mail("确认", [[CUP, 1], [LAMP, 1]], { total: 2000 });
+      expect((await fixes()).flatMap((f) => f.lines)).toEqual([[LAMP, null, 1]]);
+    });
   });
 
   it("合着时来的信、恢复后保留的单又跟着信走：同一批信不数两遍", async () => {
