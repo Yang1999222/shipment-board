@@ -22,7 +22,7 @@ import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
-import { amountTyped } from "./touched.ts";
+import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
 import { keptApart } from "./apart.ts";
 import { mergedInto } from "./mergedInto.ts";
 
@@ -277,6 +277,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     held,
   );
   const merged = mergeResult.merged;
+  const money = { was: { amount: existing.amount, currency: existing.currency }, now: { amount: merged.amount as string | null, currency: merged.currency as string | null } } satisfies MoneyMove;
 
   await db
     .update(orders)
@@ -382,6 +383,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       applied: mergeResult.applied,
       skippedLocked: mergeResult.skippedLocked,
       conflicts: mergeResult.conflicts,
+      ...(byMail && !sameMoney(money.was, money.now) ? { money } : {}),
     },
   });
 

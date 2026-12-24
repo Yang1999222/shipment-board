@@ -1,5 +1,5 @@
 /** 金额是不是人定的：人定的，邮件不能改，也不提示要改。 */
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs } from "../../db/schema.ts";
 import { mergedInto } from "./mergedInto.ts";
@@ -32,3 +32,20 @@ export async function typedAmounts(db: AppDb, orderIds: readonly string[]): Prom
 }
 
 export const amountTyped = async (db: AppDb, orderId: string): Promise<boolean> => (await typedAmounts(db, [orderId])).has(orderId);
+
+type Money = { amount: string | null; currency: string | null };
+/** 信把金额从多少改成了多少。写在改金额的那条操作记录的 diff.money 里，恢复合掉的单时照着退。 */
+export type MoneyMove = { was: Money; now: Money };
+export const sameMoney = (a: Money, b: Money): boolean => (a.amount == null ? b.amount == null : b.amount != null && Number(a.amount) === Number(b.amount)) && a.currency === b.currency;
+
+/** 把 dropId 合进来以后，金额只被信改过的，退回信改之前的数。人填过、改过的不退，返回 null。 */
+export async function moneyBeforeMails(db: AppDb, order: Money & { id: string }, dropId: string): Promise<Money | null> {
+  const about = and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, order.id));
+  const [merge] = await db.select({ at: auditLogs.createdAt }).from(auditLogs).where(and(about, eq(auditLogs.action, "order.merge"), sql`${auditLogs.diff}->'dropIds' @> to_jsonb(${dropId}::text)`)).orderBy(desc(auditLogs.createdAt)).limit(1);
+  if (!merge) return null;
+  const money = sql<MoneyMove | null>`${auditLogs.diff}->'money'`;
+  const moves = await db.select({ money }).from(auditLogs).where(and(about, gt(auditLogs.createdAt, merge.at), sql`${money} IS NOT NULL`)).orderBy(desc(auditLogs.createdAt));
+  let back: Money | null = null;
+  for (const { money: m } of moves) if (m && sameMoney(back ?? order, m.now)) back = m.was;
+  return back && !(await amountTyped(db, order.id)) ? back : null;
+}

@@ -14,6 +14,7 @@ import { storedMails } from "../mailIngest/amounts.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { inTrash } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { moneyBeforeMails } from "./touched.ts";
 import { sameNumberOrders, trackingOwners, trackingText } from "./queries.ts";
 
 const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
@@ -91,8 +92,10 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   const [keep] = await tx.select().from(orders).where(eq(orders.id, u.keepId)).for("update");
   if (!keep) return;
   const cols = getTableColumns(orders) as Record<string, PgColumn>;
-  const back: Record<string, unknown> = {};
-  for (const { f, from, to } of u.filled) if (cols[f] && plain(keep[f as keyof typeof keep]) === plain(to)) back[f] = asColumn(cols[f], from);
+  // 合着时来的信把金额改成了整单的：先退掉，再退合并时补的
+  const back: Record<string, unknown> = { ...(await moneyBeforeMails(tx, keep, u.dropId)) };
+  const now: Record<string, unknown> = { ...keep, ...back };
+  for (const { f, from, to } of u.filled) if (cols[f] && plain(now[f]) === plain(to)) back[f] = asColumn(cols[f], from);
   await tx.update(orders).set({ ...back, rowVersion: keep.rowVersion + 1, updatedAt: new Date() }).where(eq(orders.id, u.keepId));
   // 还合着的别的单也带来过同一个包裹、标签的，留着
   const others = await stillMerged(tx, u);
