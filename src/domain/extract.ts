@@ -12,7 +12,7 @@ import {
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
 import { findQuantity, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
-import { findTotalAmount } from "../../shared/domain/money.ts";
+import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
 
 export type MailExtractInput = {
   subject?: string | null;
@@ -64,6 +64,12 @@ function blob(input: MailExtractInput): MailParts {
   const body = String(input.bodyText || "").slice(0, 20_000);
   const linkHosts = String(input.linkHosts || "");
   return { subject, from, linkHosts, body, full: [subject, from, body].join("\n") };
+}
+
+/** 这一单实付多少：信里有几个订单时按单号取，拿不准就没有。 */
+function paidIn(mail: Pick<MailParts, "subject" | "body">, orderNo?: string): ParsedMoney | null {
+  const read = readMailMoney(mail);
+  return (read.get(orderNo ?? "") ?? (read.size === 1 ? [...read.values()][0] : undefined))?.paid ?? null;
 }
 
 const PRODUCT_CAPTURE = "{2,240}";
@@ -216,7 +222,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
   else if (/已订购|ご注文の確認|订单确认|order confirmation|Your Amazon\.[a-z.]+ order/i.test(full)) statusHint = "待发货";
   else if (/已取消|cancell?ed/i.test(full)) statusHint = "已取消";
 
-  const money = findTotalAmount(full);
+  const money = paidIn(input, orderNo);
   const currency = money?.currency ?? (site && mentionsSiteCurrency(full, site.site) ? site.currency : undefined);
 
   // 一封邮件里有几个订单时，分不清哪件是哪单的
@@ -283,6 +289,8 @@ function fromHeuristic(input: MailExtractInput): PartialExtract {
   );
   const c = parsed.candidates[0];
   if (!c) return {};
+  // 粘贴识别的金额很宽（随便一个「EUR 5.90」都算），信里可能是押金、税费或退款，这里只认写明合计的
+  const money = paidIn({ subject: String(input.subject || ""), body: String(input.bodyText || "").slice(0, 20_000) }, c.orderNo);
   return {
     platform: c.platform,
     orderNo: c.orderNo,
@@ -290,8 +298,8 @@ function fromHeuristic(input: MailExtractInput): PartialExtract {
     carrier: c.carrier,
     itemName: cleanCandidate(c.itemName),
     quantity: c.quantity,
-    amount: c.amount,
-    currency: c.currency,
+    amount: money?.amount,
+    currency: money?.currency ?? c.currency,
     statusHint: c.statusHint,
     orderedAt: c.orderedAt,
     merchant: "generic",
@@ -354,7 +362,8 @@ export function extractMail(input: MailExtractInput): MailExtract {
     ),
     quantity: prefer(merchant.quantity, heuristic.quantity),
     items: merchant.items,
-    amount: prefer(merchant.amount, heuristic.amount),
+    // 转运商信里的钱是运费，不是货款
+    amount: isAmazon ? merchant.amount : undefined,
     currency: prefer(merchant.currency, heuristic.currency),
     statusHint: prefer(merchant.statusHint, heuristic.statusHint),
     orderedAt: prefer(merchant.orderedAt, heuristic.orderedAt),

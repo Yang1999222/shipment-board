@@ -1,4 +1,4 @@
-/** 补价格：列出所有没登记金额的单，一次填一批；可以粘贴亚马逊订单页的文字自动对上，看过再保存。 */
+/** 补价格：列出所有没登记金额的单，一次填一批；可以粘贴亚马逊订单页的文字自动对上，或点邮件里写过的金额，看过再保存。 */
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { UnpricedOrder } from "../../../shared/contracts/stock.ts";
@@ -146,6 +146,17 @@ function PriceRow({ order: o, draft: d, wrong, busy, onChange }: { order: Unpric
       </span>
       {wrong ? <small id={note} className="price-wrong">{d.currency === "JPY" ? "日元填整数，比如 12345" : "看不懂这个金额，比如 1234.56"}</small> : null}
       {d.currency !== o.currency && d.amount.trim() ? <small className="price-note">币种和站点默认的 {o.currency} 不一样，确认一下</small> : null}
+      {o.mailed.length ? (
+        <span className="price-options" role="group" aria-label={`${o.name} 邮件里的金额`}>
+          <small>邮件里写过，点一下填上</small>
+          {o.mailed.map((x) => (
+            <span key={`${x.amount}${x.currency}`} className="price-mailed">
+              <button type="button" className="btn-secondary btn-sm" aria-pressed={isPicked(d, x)} disabled={busy} onClick={() => onChange({ amount: x.amount, currency: x.currency })}>{Number(x.amount).toLocaleString("zh-CN")} {x.currency}</button>
+              <small>{x.what}</small>
+            </span>
+          ))}
+        </span>
+      ) : null}
       {choose ? (
         <span className="price-options" role="group" aria-label={`${o.name} 粘贴里的金额`}>
           <small>{options.length > 1 ? "粘贴里有几个金额，选一个" : "粘贴里是"}</small>

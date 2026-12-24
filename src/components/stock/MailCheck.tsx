@@ -13,13 +13,14 @@ export function MailCheckNotice({ onOpen, enabled = true }: { onOpen: () => void
   if (!n) return null;
   return (
     <div className="trade-panel trade-notice" role="status">
-      <p><strong>{n} 单和邮件里写的对不上</strong><span>件数记错、少记了商品，或者没填金额。看过再改，库存和占用资金会跟着变。</span></p>
+      <p><strong>{n} 单和邮件里写的对不上</strong><span>件数记错、少记了商品，或者金额没填、少记了。看过再改，库存和占用资金会跟着变。</span></p>
       <button type="button" className="btn-secondary" onClick={onOpen}>去核对</button>
     </div>
   );
 }
 
-const money = (amount: string, currency: string) => `${Number(amount).toLocaleString("zh-CN")} ${currency}`;
+const plain = (amount: string) => Number(amount).toLocaleString("zh-CN");
+const money = (amount: string, currency: string) => `${plain(amount)} ${currency}`;
 
 export function MailCheckDrawer({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {
   const q = useMailFixes();
@@ -48,7 +49,7 @@ export function MailCheckDrawer({ onClose, onDone }: { onClose: () => void; onDo
       foot={<button type="button" className="btn-primary" disabled={busy || !picked.length} onClick={() => void send({ apply: picked }, (n) => onDone(`已按邮件改好 ${n} 单`))}>按邮件改 {picked.length} 单</button>}
     >
       <div className="trade-form">
-        <p className="od-muted">件数和少记的商品只查自动收邮件建的单；金额只补空的。每单改了什么会记在操作记录里。</p>
+        <p className="od-muted">件数和少记的商品只查自动收邮件建的单；金额只补没填的，和自动建单时只记了商品价、漏了税和运费的；你自己填过的不会列出来。每单改了什么会记在操作记录里。</p>
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
         <ul className="trade-picked" aria-label="和邮件对不上的订单">
           {fixes.map((f) => (
@@ -75,6 +76,6 @@ function changesOf(f: MailFix): { what: string; from?: string; to: string }[] {
   const many = f.lines.length > 1;
   return [
     ...f.lines.map((l) => (l.from == null ? { what: "少记了", to: `${l.name} × ${l.to}` } : { what: many ? `${l.name.slice(0, 20)} 件数` : "件数", from: `${l.from} 件`, to: `${l.to} 件` })),
-    ...(f.amount ? [{ what: "金额", from: "没填", to: money(f.amount.amount, f.amount.currency) }] : []),
+    ...(f.amount ? [{ what: "金额", from: f.amount.from == null ? "没填" : plain(f.amount.from), to: money(f.amount.amount, f.amount.currency) }] : []),
   ];
 }

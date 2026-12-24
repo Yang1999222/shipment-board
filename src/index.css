@@ -28627,6 +28627,34 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   color: var(--accent);
 }
 
+.price-mailed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+/* v3.7 转运商邮件里的费用：对不上的说明占整行 */
+.trade-picked > .fee-row {
+  flex-wrap: wrap;
+}
+
+.trade-picked > .fee-row > .fee-why {
+  flex: 1 0 100%;
+  color: var(--warning);
+}
+
+.fee-row .fee-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.fee-row small {
+  overflow-wrap: anywhere;
+}
+
 .price-row select {
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -28653,7 +28681,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     height: 42px;
   }
 
-  .price-options small {
+  .price-options > small {
     flex: 1 0 100%;
   }
 
