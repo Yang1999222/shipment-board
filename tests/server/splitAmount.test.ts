@@ -86,11 +86,11 @@ describe("没合并过，来了整单 2000 的确认信", () => {
     expect(await advice()).toEqual([]);
   });
 
-  it.each(APART)("%s：整单那张空着、另一张 1000：不填 2000，也不叫人填 2000", async (kind) => {
+  it.each(APART)("%s：整单那张空着、另一张 1000：不填 2000，只提示差的 1000", async (kind) => {
     const { a, b } = await pair(kind, [null, 1000]);
     await total(2000);
     expect(await paid(a, b)).toEqual([null, 1000]);
-    expect(await advice()).toEqual([]);
+    expect(await advice()).toEqual([1000]);
   });
 
   it.each(["「号-2」", "拆分新建"] as const)("%s：另一张空着：照旧写进整单那张，不再叫人给另一张填", async (kind) => {
@@ -107,11 +107,11 @@ describe("没合并过，来了整单 2000 的确认信", () => {
     expect(await advice()).toEqual([]);
   });
 
-  it.each(APART)("%s：人填过的一律不动", async (kind) => {
+  it.each(APART)("%s：人填过的一律不动，空着的那张提示差的 500", async (kind) => {
     const { a, b } = await pair(kind, [1500, null], true);
     await total(2000);
     expect(await paid(a, b)).toEqual([1500, null]);
-    expect(await advice()).toEqual([]);
+    expect(await advice()).toEqual([500]);
   });
 
   it("另一张取消了：它的金额不算，照旧写进整单那张", async () => {
@@ -121,12 +121,12 @@ describe("没合并过，来了整单 2000 的确认信", () => {
     expect(await paid(a)).toEqual([2000]);
   });
 
-  it("没有确认信：两封发货信加起来的数也是整单的，不叫人填给空着的那张", async () => {
+  it("没有确认信：另一张的包裹不算，空着的那张只提示自己那一箱的 1000，不是加起来的 2000", async () => {
     const { b } = await pair("旧写法同号", [null, 1000]);
     await db.update(orders).set({ orderNo: NO, accountKey: "review|split|demo0001" }).where(eq(orders.id, b));
     await mail("发货", 1, { track: T1, total: 1000 });
     await mail("发货", 1, { track: T2, total: 1000 });
-    expect(await advice()).toEqual([]);
+    expect(await advice()).toEqual([1000]);
   });
 });
 
@@ -142,8 +142,8 @@ describe("合着时来了整单 2000 的确认信，再恢复", () => {
     expect(await paid(k)).toEqual([2000]);
     await back(d);
     expect(await paid(x.a, x.b)).toEqual(amounts);
-    // 只要有一张记着金额，就不叫人把整单的填给另一张
-    if (amounts.some((v) => v != null)) expect(await advice()).toEqual([]);
+    // 只要有一张记着金额，就不叫人把整单的填给另一张，只提示差的
+    if (amounts.some((v) => v != null)) expect(await advice()).toEqual(amounts.some((v) => v == null) ? [1000] : []);
     // 恢复以后再来一封重发的确认信：两张都有金额的还是各自的
     if (amounts.every((v) => v != null)) {
       await total(2000);

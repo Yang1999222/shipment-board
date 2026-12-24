@@ -20,6 +20,12 @@ export function wholeOrderNo(raw: string | null | undefined): string {
   return /^(.*\d)\s*[-–—‐‑]\s*\d{1,2}$/.exec(cleanOrderNo(raw))?.[1] ?? "";
 }
 
+/** 一段文字里所有的亚马逊订单号（统一写法，去重）。 */
+export function amazonOrderNos(text: string): string[] {
+  const s = text.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  return [...new Set([...s.matchAll(new RegExp(AMAZON, "g"))].map((m) => `${m[1]}-${m[2]}-${m[3]}`))];
+}
+
 /** 比较用：大小写、空格、横线写法不同也算同一个。太短的（容易撞）返回空，不参与比较。 */
 export function orderNoKey(raw: string | null | undefined): string {
   const k = cleanOrderNo(raw).replace(/[\s\-–—‐‑_.]/g, "").toUpperCase();

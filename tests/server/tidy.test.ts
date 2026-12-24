@@ -10,6 +10,13 @@ import type { ApiOrder } from "../../src/lib/ordersApi.ts";
 import { apiOrderToShipments } from "../../src/lib/serverOrders.ts";
 import { call } from "./googleFake.ts";
 
+/** 只让「转运费用」这一项出错；几张表是几项共用的，弄坏表会连累别的 */
+const broken = vi.hoisted(() => ({ fee: false }));
+vi.mock("../../server/services/forwarderFees.ts", async (load) => {
+  const real = await load<typeof import("../../server/services/forwarderFees.ts")>();
+  return { ...real, forwarderFees: (...a: Parameters<typeof real.forwarderFees>) => (broken.fee ? Promise.reject(new Error("demo")) : real.forwarderFees(...a)) };
+});
+
 let db: AppDb;
 let client: PGlite;
 beforeEach(async () => {
@@ -99,10 +106,10 @@ it("有一项数不出来：说清楚是哪一项，别的照常；好了以后�
   await db.insert(orderItems).values({ orderId: o!.id, name: "DEMO 杯子", quantity: 1 });
   await db.insert(reviewItems).values({ reason: "missing_keys", proposed: {} } as never);
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  await client.exec("alter table review_items rename to review_items_away");
-  expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }], missed: ["review"] });
-  expect(log.mock.calls.flat().join()).toContain("review 没数出来");
-  await client.exec("alter table review_items_away rename to review_items");
+  broken.fee = true;
+  expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }, { kind: "review", total: 1 }], missed: ["fee"] });
+  expect(log.mock.calls.flat().join()).toContain("fee 没数出来");
+  broken.fee = false;
   log.mockRestore();
   expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }, { kind: "review", total: 1 }], missed: [] });
 });

@@ -5,7 +5,8 @@
  * - 页面按「下单日期」一类的字切成一张张订单卡，合计只算给同一张卡里的订单号；
  * - 小计、税前、退款、预授权、单价都不当合计；
  * - 同一张卡里「请款额 / Grand Total」优先于「订单总计」，再其次是「合计」；
- * - 同一单号认出几个不同的金额就全部给出来，由用户选。
+ * - 同一单号认出几个不同的金额就全部给出来，由用户选；
+ * - 下单日期只认写了年份、紧跟在「下单日期」一类字后面的。
  */
 import { AMAZON_SITES, siteFromPlatform } from "./amazonSite.ts";
 import { orderNoKey } from "./orderNo.ts";
@@ -66,7 +67,20 @@ function clean(text: string): string {
 }
 
 type Total = PastedAmount & { at: number; rank: number };
-type Card = { numbers: { no: string; at: number; end: number }[]; totals: Total[] };
+type Card = { numbers: { no: string; at: number; end: number }[]; totals: Total[]; /** 这张卡开头写的下单日期 */ day?: string };
+
+const MONTH_NAMES = ["jan", "feb", "mar|mär|mae", "apr", "may|mai", "jun", "jul", "aug", "sep", "oct|okt", "nov", "dec|dez"].map((m) => new RegExp(`^(?:${m})`, "i"));
+/** 紧跟在「下单日期」后面的日期，要写了年份才算：2026年12月3日、December 3, 2026、3. Dezember 2026 */
+const DAY_AFTER = /^\s{0,20}[:：]?\s{0,20}(?:(20\d{2})\s?[-/.年]\s?(\d{1,2})\s?[-/.月]\s?(\d{1,2})(?!\d)|([a-zä]{3,9})\.?\s(\d{1,2}),?\s(20\d{2})(?!\d)|(\d{1,2})\.?\s([a-zä]{3,9})\.?,?\s(20\d{2})(?!\d))/i;
+
+function dayAfter(text: string): string | undefined {
+  const m = DAY_AFTER.exec(text);
+  if (!m) return undefined;
+  const month = m[2] ? Number(m[2]) : MONTH_NAMES.findIndex((re) => re.test(m[4] ?? m[8]!)) + 1;
+  const day = `${m[1] ?? m[6] ?? m[9]}-${String(month).padStart(2, "0")}-${(m[3] ?? m[5] ?? m[7])!.padStart(2, "0")}`;
+  const real = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(real.getTime()) && real.toISOString().slice(0, 10) === day ? day : undefined;
+}
 
 const same = (a: PastedAmount, b: PastedAmount) => a.amount === b.amount && a.currency === b.currency;
 export const mergeAmounts = (...lists: (readonly PastedAmount[])[]): PastedAmount[] =>
@@ -78,10 +92,13 @@ function best(totals: readonly Total[]): PastedAmount[] {
   return mergeAmounts(totals.filter((t) => t.rank === top));
 }
 
-export function readOrderPaste(raw: string): PastedOrder[] {
+/** 粘贴的文字切成一张张订单卡 */
+function readCards(raw: string): Card[] {
   const text = clean(raw);
   const numbers = [...text.matchAll(ORDER_NO)].map((m) => ({ no: m[0], at: m.index, end: m.index + m[0].length }));
-  const starts = [0, ...[...text.matchAll(PLACED)].map((m) => m.index)];
+  const placed = [...text.matchAll(PLACED)];
+  const starts = [0, ...placed.map((m) => m.index)];
+  const days = [undefined, ...placed.map((m) => dayAfter(text.slice(m.index + m[0].length, m.index + m[0].length + 80)))];
   const totals: Total[] = [];
   for (const { rank, re } of TOTALS)
     for (const m of text.matchAll(re)) {
@@ -98,12 +115,30 @@ export function readOrderPaste(raw: string): PastedOrder[] {
   starts.forEach((start, i) => {
     const end = starts[i + 1] ?? Infinity;
     const inside = <T extends { at: number }>(list: T[]) => list.filter((x) => x.at >= start && x.at < end);
-    const card = { numbers: inside(numbers), totals: inside(totals) };
+    const card: Card = { numbers: inside(numbers), totals: inside(totals), day: days[i] };
     const prev = cards.at(-1);
     // 单号写在「下单日期」前面的版式：这一段没有单号，紧挨着的上一段有单号没合计，是同一单
-    if (!card.numbers.length && prev && !prev.totals.length && new Set(prev.numbers.map((n) => n.no)).size === 1 && start - prev.numbers.at(-1)!.end < 160) prev.totals.push(...card.totals);
-    else cards.push(card);
+    if (!card.numbers.length && prev && !prev.totals.length && new Set(prev.numbers.map((n) => n.no)).size === 1 && start - prev.numbers.at(-1)!.end < 160) {
+      prev.totals.push(...card.totals);
+      prev.day ??= card.day;
+    } else cards.push(card);
   });
+  return cards;
+}
+
+export type PastedDay = { orderNo: string; day: string };
+/** 认出来的下单日期。一张卡里有几个单号的、同一单写了两个日期的，说不准是谁的，不要。 */
+export function readOrderDays(raw: string): PastedDay[] {
+  const found = new Map<string, Set<string>>();
+  for (const { numbers, day } of readCards(raw)) {
+    const own = new Set(numbers.map((n) => n.no));
+    if (day && own.size === 1) for (const no of own) found.set(no, (found.get(no) ?? new Set()).add(day));
+  }
+  return [...found].flatMap(([orderNo, days]) => (days.size === 1 ? [{ orderNo, day: [...days][0]! }] : []));
+}
+
+export function readOrderPaste(raw: string): PastedOrder[] {
+  const cards = readCards(raw);
 
   const out = new Map<string, PastedAmount[]>();
   const add = (no: string, amounts: PastedAmount[]) => out.set(no, mergeAmounts(out.get(no) ?? [], amounts));

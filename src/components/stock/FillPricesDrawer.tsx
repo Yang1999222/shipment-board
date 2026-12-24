@@ -1,9 +1,9 @@
 /** 补价格：列出所有没登记金额的单，一次填一批；可以粘贴亚马逊订单页的文字自动对上，或点邮件里写过的金额，看过再保存。 */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { UnpricedOrder } from "../../../shared/contracts/stock.ts";
-import { applyPaste, isPicked, readAmount, readOrderPaste, type PasteSummary, type PriceDraft } from "../../../shared/domain/orderPaste.ts";
-import { fetchUnpriced, fillOrderCosts, UNPRICED_KEY } from "../../lib/stockApi.ts";
+import { applyPaste, isPicked, readAmount, readOrderDays, readOrderPaste, type PastedDay, type PasteSummary, type PriceDraft } from "../../../shared/domain/orderPaste.ts";
+import { fetchUnpriced, fillOrderCosts, fillOrderDays, UNPRICED_KEY } from "../../lib/stockApi.ts";
 import { dropPriceDrafts, readPriceDrafts, setPriceDrafts, usePriceDrafts } from "../../lib/priceDrafts.ts";
 import { CurrencySelect } from "../CostForm.tsx";
 import { Drawer, Thumb } from "./parts.tsx";
@@ -11,9 +11,12 @@ import { Drawer, Thumb } from "./parts.tsx";
 const BATCH = 500;
 
 export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {
+  const queryClient = useQueryClient();
   const q = useQuery({ queryKey: UNPRICED_KEY, queryFn: fetchUnpriced });
   const drafts = usePriceDrafts();
   const [pasted, setPasted] = useState<PasteSummary | "none" | null>(null);
+  const [days, setDays] = useState<PastedDay[]>([]);
+  const [daysSaved, setDaysSaved] = useState("");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -29,10 +32,25 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
   const takeText = (text: string) => {
     if (!text.trim()) return;
     const found = readOrderPaste(text);
+    setDays(readOrderDays(text));
+    setDaysSaved("");
     if (!found.length) return setPasted("none");
     const r = applyPaste(orders, readPriceDrafts(), found);
     setPriceDrafts(r.drafts);
     setPasted(r.summary);
+  };
+  const saveDays = async () => {
+    setBusy(true);
+    try {
+      let changed = 0;
+      for (let i = 0; i < days.length; i += BATCH) changed += (await fillOrderDays(days.slice(i, i + BATCH))).changed;
+      setDays([]);
+      setDaysSaved(changed ? `记上了 ${changed} 单的下单日期，已经有日期的没动` : "这些单都已经有下单日期，或不在看板里，没有要记的");
+      if (changed) void queryClient.invalidateQueries();
+    } catch (e) {
+      setDaysSaved((e as Error).message);
+    }
+    setBusy(false);
   };
   const onEnter = (e: KeyboardEvent<HTMLUListElement>) => {
     if (e.key !== "Enter" || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
@@ -85,13 +103,22 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
         {orders.length ? (
           <div className="price-paste">
             <label htmlFor="price-paste">从亚马逊粘贴</label>
-            <small id="price-paste-hint">打开亚马逊「我的订单」，全选、复制，粘贴到这里，会按订单号填好金额。有几页就分几次粘贴。文字只在这台设备上认，不上传也不保存。</small>
+            <small id="price-paste-hint">打开亚马逊「我的订单」，全选、复制，粘贴到这里，会按订单号填好金额，也能认出下单日期。有几页就分几次粘贴。文字只在这台设备上认，不上传也不保存。</small>
             <textarea
               id="price-paste" rows={2} value="" aria-describedby="price-paste-hint" placeholder="在这里粘贴" disabled={busy} autoComplete="off" spellCheck={false}
               onPaste={(e) => { e.preventDefault(); takeText(e.clipboardData.getData("text/plain")); }}
               onChange={(e) => takeText(e.target.value)}
             />
-            <div role="status">{pasted ? <PasteResult result={pasted} odd={odd} /> : null}</div>
+            <div role="status">
+              {pasted ? <PasteResult result={pasted} odd={odd} /> : null}
+              {daysSaved ? <p className="price-result">{daysSaved}。</p> : null}
+            </div>
+            {days.length ? (
+              <span className="price-days">
+                <small>还认出 {days.length} 单的下单日期，折人民币要用</small>
+                <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void saveDays()}>记到空着的单上</button>
+              </span>
+            ) : null}
           </div>
         ) : null}
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}

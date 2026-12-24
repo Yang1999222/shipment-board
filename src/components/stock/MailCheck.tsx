@@ -76,6 +76,6 @@ function changesOf(f: MailFix): { what: string; from?: string; to: string }[] {
   const many = f.lines.length > 1;
   return [
     ...f.lines.map((l) => (l.from == null ? { what: "少记了", to: `${l.name} × ${l.to}` } : { what: many ? `${l.name.slice(0, 20)} 件数` : "件数", from: `${l.from} 件`, to: `${l.to} 件` })),
-    ...(f.amount ? [{ what: "金额", from: f.amount.from == null ? "没填" : plain(f.amount.from), to: money(f.amount.amount, f.amount.currency) }] : []),
+    ...(f.amount ? [{ what: f.amount.what ? `金额（${f.amount.what}）` : "金额", from: f.amount.from == null ? "没填" : plain(f.amount.from), to: money(f.amount.amount, f.amount.currency) }] : []),
   ];
 }
