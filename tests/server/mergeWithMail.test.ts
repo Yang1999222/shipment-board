@@ -734,3 +734,172 @@ describe("5 转运费记在合掉那张的包裹上", () => {
     await healthy({ 件: 2, 占用: 135, 没成本: 1 });
   });
 });
+
+/**
+ * 旧版本把同一样商品从信里读出来几遍，一张单里有同名、没标价的两行。库存只算一份、按多的那行（shared/domain/stock.ts 的 foldRepeats），
+ * 件都在其中一行下面。合并、恢复、来信、核对、改名，都不能让它变成两样各算一份。
+ */
+describe("7 同一样商品记成了两行", () => {
+  /** 把一张单改成两行：有库存的那行 `stocked` 件，另一行 `other` 件，编号排在它前面或后面。 */
+  async function twoRows(orderId: string, stocked: number, other: number, at: "前" | "后", name = CUP) {
+    await ok("GET", "/api/stock?size=1");
+    const [row] = await db.update(orderItems).set({ name, quantity: stocked, unitPrice: null }).where(eq(orderItems.orderId, orderId)).returning();
+    const tail = String(++n).padStart(12, "0");
+    await db.insert(orderItems).values({ id: at === "前" ? `00000000-0000-4000-8000-${tail}` : `ffffffff-ffff-4fff-bfff-${tail}`, orderId, name, quantity: other });
+    await ok("GET", "/api/stock?size=1");
+    return row!.id;
+  }
+  /** 每张单在库的件、多出来的件；总占用。 */
+  async function stock() {
+    const page = (await ok("GET", "/api/stock?size=200")) as StockPage;
+    const list = await rowsOf<{ id: string; n: number; extra: number }>("select o.id, count(u.id) filter (where not u.surplus)::int as n, count(u.id) filter (where u.surplus)::int as extra from orders o left join order_items i on i.order_id = o.id left join stock_units u on u.order_item_id = i.id group by o.id");
+    expect(await reconcileStock(db), "再对一次账还有变化").toBeFalsy();
+    expect(await orphans(), "找不到主人的行").toEqual([]);
+    return { ...Object.fromEntries(list.map((r) => [r.id, r.extra ? `${r.n} 件，多出 ${r.extra}` : r.n])), 占用: Number(page.capital!.total) };
+  }
+  const unitsOf = async (orderId: string) => (await rowsOf<{ id: string }>(`select u.id from stock_units u join order_items i on i.id = u.order_item_id where i.order_id = '${orderId}' and u.sale_state = 'unlisted' order by u.seq`)).map((u) => u.id);
+  async function sell(orderId: string, count: number) {
+    const [ch] = await db.insert(salesChannels).values({ name: "DEMO 重复行", nameKey: "demo 重复行" }).onConflictDoUpdate({ target: salesChannels.nameKey, set: { name: "DEMO 重复行" } }).returning();
+    for (const id of (await unitsOf(orderId)).slice(0, count)) await ok("POST", "/api/sales", { unitIds: [id], channelId: ch!.id, price: "300" });
+  }
+  const rows = async (id: string) => (await db.select().from(orderItems).where(eq(orderItems.orderId, id)).orderBy(orderItems.id)).map((i) => [i.name, i.quantity, i.unitPrice == null ? null : Number(i.unitPrice)]);
+
+  describe.each(["前", "后"] as const)("另一行排在有库存的%s面", (at) => {
+    it("合进来的那张有标价：标价补给有库存的那行，还是 7 件；恢复后和原来一样", async () => {
+      const m = await born("确认", [[CUP, 7, 1000]], { total: 7000 });
+      const h = await manual([[CUP, 7]], { amount: "7000" });
+      await twoRows(h, 4, 7, at);
+      await sell(h, 2);
+      const was = [await stock(), await rows(h), await rows(m)];
+      await merge(h, m);
+      expect(await stock()).toEqual({ [h]: 7, 占用: 250 });
+      await back(m);
+      expect([await stock(), await rows(h), await rows(m)]).toEqual(was);
+    });
+
+    it("两张都卖过：卖过的件搬到有库存的那行，没有多出来的件；恢复后和原来一样", async () => {
+      const h = await manual([[CUP, 7]], { amount: "7000" });
+      await twoRows(h, 4, 7, at);
+      const m = await manual([[CUP, 7]], { amount: "7000", no: `\u202b${NO}` });
+      await sell(h, 2);
+      await sell(m, 3);
+      const was = [await stock(), await rows(h), await rows(m)];
+      await merge(h, m);
+      expect((await stock())[h]).toBe(7);
+      await back(m);
+      expect([await stock(), await rows(h), await rows(m)]).toEqual(was);
+    });
+
+    it("只有合掉的那张卖过 6 件，留的那张有库存的一行写着 4 件：实际有 7 件，放得下", async () => {
+      const h = await manual([[CUP, 7]], { amount: "7000" });
+      await twoRows(h, 4, 7, at);
+      const m = await manual([[CUP, 6]], { amount: "7000", no: `\u202b${NO}` });
+      await sell(m, 6);
+      const r = await merge(h, m);
+      expect(r.notes).toEqual([]);
+      expect((await stock())[h]).toBe(7);
+    });
+
+    it("合并后再核对：一行补了标价，两行还是当一行列、一起改，库存跟着变；恢复后各归各的", async () => {
+      const h = await born("确认", [[CUP, 1, 1500]], { total: 1500 });
+      await twoRows(h, 4, 7, at);
+      const m = await manual([[CUP, 1]], { amount: "1500", no: `订单编号 ${NO}` });
+      await db.update(orderItems).set({ unitPrice: "1500" }).where(eq(orderItems.orderId, m));
+      await merge(h, m);
+      expect((await stock())[h]).toBe(7);
+      expect((await fixes()).map((f) => f.lines)).toEqual([[[CUP, 7, 1]]]);
+      await ok("POST", "/api/stock/mail-check", { apply: [h] });
+      expect(await stock()).toEqual({ [h]: 1, 占用: 75 });
+      expect(await fixes()).toEqual([]);
+      await back(m);
+      expect(await stock()).toEqual({ [h]: 1, [m]: 1, 占用: 150 });
+      expect(await fixes()).toEqual([]);
+    });
+
+    it.each([["照留下的那张", false], ["照合掉的那张", true]] as const)("核对改完再合并，件数%s：还是 1 件；恢复后和合并前一样", async (_, theirs) => {
+      const m = await born("确认", [[CUP, 1, 1500]], { total: 1500 });
+      await twoRows(m, 4, 7, at);
+      await ok("POST", "/api/stock/mail-check", { apply: [m] });
+      const h = await manual([[CUP, 1]], { amount: "1500" });
+      const was = [await stock(), await rows(h), await rows(m)];
+      await merge(h, m, theirs ? m : h);
+      expect(await stock()).toEqual({ [h]: 1, 占用: 75 });
+      expect(await fixes()).toEqual([]);
+      await back(m);
+      expect([await stock(), await rows(h), await rows(m)]).toEqual(was);
+      expect(await fixes()).toEqual([]);
+    });
+
+    it.each([["照留下的那张", false], ["照合掉的那张", true]] as const)("两张各有两行，件数%s：合完、恢复、核对，库存都只算一份", async (_, theirs) => {
+      const m = await born("确认", [[CUP, 1, 1500]], { total: 1500 });
+      await twoRows(m, 3, 5, at);
+      const h = await manual([[CUP, 7]], { amount: "7000" });
+      await twoRows(h, 4, 7, at);
+      await sell(m, 1);
+      const was = [await stock(), await rows(h), await rows(m)];
+      expect(was[0]).toMatchObject({ [h]: 7, [m]: 5 });
+      await merge(h, m, theirs ? m : h);
+      expect((await stock())[h]).toBe(theirs ? 5 : 7);
+      expect((await fixes()).map((f) => f.lines), "件数照自己填的那张时不查件数").toEqual(theirs ? [[[CUP, 5, 1]]] : []);
+      await back(m);
+      expect([await stock(), await rows(h), await rows(m)]).toEqual(was);
+      expect((await fixes()).map((f) => [f.id, f.lines])).toEqual([[m, [[CUP, 5, 1]]]]);
+      await ok("POST", "/api/stock/mail-check", { apply: [m] });
+      expect(await stock()).toMatchObject({ [h]: 7, [m]: 1 });
+    });
+
+    it("留下的那张锁了商品名、件数照合掉的那张：两行一起改名", async () => {
+      const m = await born("确认", [[CUP, 1, 1500]], { total: 1500 });
+      await twoRows(m, 4, 7, at);
+      const h = await manual([[CUP, 1]], { amount: "1500" });
+      await ok("PATCH", `/api/orders/${h}`, { itemName: "DEMO 我起的名字" });
+      const was = [await stock(), await rows(h), await rows(m)];
+      await merge(h, m, m);
+      expect((await stock())[h]).toBe(7);
+      expect((await rows(h)).map((r) => r[0])).toEqual(["DEMO 我起的名字", "DEMO 我起的名字"]);
+      await back(m);
+      expect([await stock(), await rows(h), await rows(m)]).toEqual(was);
+    });
+
+    it("两张都只有一样、名字写得不一样，其中一张记成了两行：照样当同一样", async () => {
+      const h = await manual([[CUP, 7]], { amount: "7000" });
+      await twoRows(h, 4, 7, at);
+      const m = await manual([["DEMO 水杯", 7]], { amount: "7000", no: `\u202b${NO}` });
+      await sell(h, 1);
+      await sell(m, 1);
+      const was = await stock();
+      expect(was).toMatchObject({ [h]: 7, [m]: 7 });
+      await merge(h, m);
+      expect((await stock())[h]).toBe(7);
+      await back(m);
+      expect(await stock()).toEqual(was);
+    });
+
+    it("又来一封列了标价的信：标价给有库存的那行，库存不变", async () => {
+      const h = await born("确认", [[CUP, 1, 1500]], { total: 1500 });
+      await twoRows(h, 7, 1, at);
+      await sell(h, 2);
+      await mail("发货", [[CUP, 1, 1500]], { track: T1 });
+      expect(await stock(), "卖过的两件没有变成多出来的").toMatchObject({ [h]: 7 });
+      expect((await fixes()).map((f) => f.lines)).toEqual([[[CUP, 7, 1]]]);
+    });
+
+    it("在页面上改名：两行一起改，库存不变", async () => {
+      const h = await manual([[CUP, 7]], { amount: "7000" });
+      await twoRows(h, 4, 7, at);
+      await ok("PATCH", `/api/orders/${h}`, { itemName: "DEMO 我起的名字" });
+      expect((await stock())[h]).toBe(7);
+    });
+
+    it("信里的商品名更全：打开详情时两行一起改名，库存不变", async () => {
+      const short = "DEMO 保温杯";
+      const h = await born("确认", [[CUP, 1, 1500]], { total: 1500 });
+      await db.update(orders).set({ notes: null }).where(eq(orders.id, h));
+      await twoRows(h, 4, 7, at, short);
+      await sell(h, 2);
+      await ok("GET", `/api/orders/${h}`);
+      expect((await rows(h)).map((r) => r[0])).toEqual([CUP, CUP]);
+      expect((await stock())[h]).toBe(7);
+    });
+  });
+});

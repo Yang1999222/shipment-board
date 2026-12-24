@@ -6,6 +6,7 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DuplicateGroup, DuplicateOrder, OrderSource } from "../../../shared/contracts/duplicates.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose, realAccount, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
+import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { writeEpoch } from "../../db/writeEpoch.ts";
@@ -80,7 +81,7 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
       const boxes = parcels(o.id);
       return {
         id: o.id, orderNo: o.orderNo, platform: o.platform, status: o.status, name: (live[0] ?? own[0])?.name ?? noted(o),
-        quantity: live.reduce((n, i) => n + i.quantity, 0), amount: o.amount, currency: o.currency,
+        quantity: foldRepeats(live).reduce((n, i) => n + i.quantity, 0), amount: o.amount, currency: o.currency,
         packages: boxes.length, trackingNos: boxes.flatMap((b) => b.no?.trim() || []), createdDay: shanghaiDay(o.createdAt), source: sources.get(o.id)!,
         traded: used.filter((u) => u.traded && orderOfItem.get(u.unit.orderItemId) === o.id).length, recommended: o.id === best.id, separate: isSeparate(sides.get(o.id)!, best),
       };

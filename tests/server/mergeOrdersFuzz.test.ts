@@ -99,7 +99,8 @@ const AT = (h: number) => new Date(Date.UTC(2026, 11, 1, 0) + h * 3_600_000);
 const STAGES = ["pending_ship", "in_transit", "in_transit", "awaiting_pickup", "at_warehouse", "delivered", "delivered", "cancelled"];
 type Made = { ids: string[]; packageIds: string[]; log: string[] };
 
-async function build(r: Rng): Promise<Made> {
+async function build(r: Rng, seed: number): Promise<Made> {
+  const twice = rng(seed + 4_000_000);
   const log: string[] = [];
   const say = (s: string) => log.push(s);
   const n = r.pick([2, 2, 3, 4]);
@@ -117,7 +118,7 @@ async function build(r: Rng): Promise<Made> {
   const ids: string[] = [];
   const itemIds: string[] = [];
   const packageIds: string[] = [];
-  const money = () => String(r.int(10, 90) * 10);
+  const money = (from = r) => String(from.int(10, 90) * 10);
   for (let i = 0; i < n; i++) {
     const id = r.id();
     ids.push(id);
@@ -140,6 +141,12 @@ async function build(r: Rng): Promise<Made> {
     }));
     if (items.length > 1 && r.chance(0.25)) items[r.int(0, items.length - 1)]!.cancelled = true;
     if (r.chance(0.04)) items.length = 0;
+    // 旧版本从信里把同一样商品读出来两遍：同名、都没标价的两行，编号先后不定
+    if (items.length && twice.chance(0.4)) {
+      const it = twice.pick(items);
+      Object.assign(it, { unitPrice: null, sku: null, cancelled: false });
+      items.splice(twice.int(0, items.length), 0, { ...it, id: twice.id(), quantity: twice.int(1, 7) });
+    }
     if (items.length) await db.insert(orderItems).values(items);
     itemIds.push(...items.map((x) => x.id));
     say(`单${i} ${platform} [${items.map((x) => `${x.name.slice(5)}×${x.quantity}${x.cancelled ? "(取消)" : ""}`).join(", ")}] 锁 ${Object.keys(o.fieldLocks!).join(",") || "无"}`);
@@ -217,6 +224,14 @@ async function build(r: Rng): Promise<Made> {
 
   for (const id of ids) await refreshOrderStatus(db, id);
   await ensureStock(db);
+  // 后来的信、核对把标价写在两行里的一行；写在哪行，件都不能换行
+  for (const l of repeated(await rowsOf<Row>("select * from order_items order by id"))) {
+    if (!twice.chance(0.4)) continue;
+    const it = twice.pick(l);
+    await db.execute(sql`update order_items set unit_price = ${money(twice)} where id = ${String(it.id)}`);
+    say(`  两行 ${l.map((x) => String(x.id).slice(0, 4)).join("、")}，标价写在 ${String(it.id).slice(0, 4)}`);
+  }
+  await ensureStock(db);
 
   // 库存动作都走接口，和真用时一样
   const post = async (path: string, body: object) => {
@@ -264,6 +279,12 @@ async function build(r: Rng): Promise<Made> {
 }
 
 // —— 检查 ——
+/** 同一张单里同名的几行（造的时候都是记重复了的） */
+function repeated(items: Row[]): Row[][] {
+  const by = new Map<string, Row[]>();
+  for (const i of items) if (!i.cancelled) by.set(`${i.order_id}|${i.name}`, [...(by.get(`${i.order_id}|${i.name}`) ?? []), i]);
+  return [...by.values()].filter((l) => l.length > 1);
+}
 const track = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const ACTED = (d: Dump) => {
   const sold = new Set(list(d, "sale_lines").map((l) => l.stock_unit_id));
@@ -291,6 +312,7 @@ function checkMerged(before: Dump, after: Dump, keepId: string, ids: string[], a
     else for (const c of ["sale_state", "listing_id", "listed_at", "sold_at", "needs_check", "checked_at"]) if (!same(was[c], now[c])) add(`动过的件 ${c} 变了`, { id, from: was[c], to: now[c] });
   }
   for (const m of missing("stock_moves")) if (m.actor !== "system") add("人做的库存记录没了", m);
+  for (const u of list(after, "stock_units")) if (u.surplus && !before.get("stock_units")!.get(String(u.id))?.surplus) add("合并后冒出多出来的件", u);
   const cancelled = (d: Dump, id: string) => /已取消/.test(String(d.get("orders")!.get(id)?.status));
   if (!cancelled(before, base) && cancelled(after, keepId)) add("没取消的单，合完变成已取消", { 原来: before.get("orders")!.get(keepId)!.status, 件: [list(before, "stock_units").length, list(after, "stock_units").length] });
   // 1b 费用
@@ -364,12 +386,15 @@ function checkMerged(before: Dump, after: Dump, keepId: string, ids: string[], a
 
 /** 库存和订单对得上：不多不少 */
 async function checkStock(d: Dump, orderIds: string[], add: (sig: string, detail?: unknown) => void, when: string) {
+  const twins = new Map(repeated(list(d, "order_items")).flatMap((l) => l.map((i) => [i.id, l] as const)));
+  const at = (i: Row) => list(d, "stock_units").filter((u) => u.order_item_id === i.id && !u.surplus).length;
   for (const i of list(d, "order_items")) {
     if (!orderIds.includes(String(i.order_id))) continue;
-    const units = list(d, "stock_units").filter((u) => u.order_item_id === i.id && !u.surplus);
+    // 记重复了的几行只算一份，按多的那行，件都在一行下面
+    const all = twins.get(i.id) ?? [i];
     const cancelled = i.cancelled || /已取消/.test(String(d.get("orders")!.get(String(i.order_id))!.status));
-    const want = cancelled ? 0 : Number(i.quantity);
-    if (units.length !== want) add(`${when}：件数不对`, { item: i, units: units.length });
+    const want = cancelled ? 0 : Math.max(...all.map((x) => Number(x.quantity)));
+    if (all.reduce((n, x) => n + at(x), 0) !== want || all.filter((x) => at(x)).length > 1) add(`${when}：件数不对`, { 商品: all, 件: all.map(at), 应有: want });
   }
   if (await reconcileStock(db)) add(`${when}：对完账再对还有变化`);
 }
@@ -460,7 +485,7 @@ async function round(seed: number): Promise<Round> {
   const add = (sig: string, detail?: unknown) => {
     if (!findings.some((f) => f.sig === sig)) findings.push({ sig, detail: JSON.stringify(detail ?? null).slice(0, 600) });
   };
-  const { ids, log } = await build(r);
+  const { ids, log } = await build(r, seed);
   await deletedBefore(seed, log);
   const order = r.shuffle(ids);
   const keepId = order[0]!;
@@ -563,7 +588,7 @@ async function severalMerges(seed: number): Promise<Round> {
   const add = (sig: string, detail?: unknown) => {
     if (!findings.some((f) => f.sig === sig)) findings.push({ sig, detail: JSON.stringify(detail ?? null).slice(0, 600) });
   };
-  const { ids, log } = await build(r);
+  const { ids, log } = await build(r, seed);
   await deletedBefore(seed, log);
   const name = (id: string) => `单${ids.indexOf(id)}`;
   const [first, ...rows] = r.shuffle(ids) as [string, ...string[]];
