@@ -17,6 +17,7 @@ import { auditLogs, consolidationPackages, costEntries, orderItems, sourceRecord
 import { currentActor } from "../identity.ts";
 import { fail, type StockFail } from "./actionResult.ts";
 import { addCost } from "./costs.ts";
+import { feeKey } from "./feeKey.ts";
 import { detectForwarder, forwarderName } from "./forwarding.ts";
 import { shanghaiDay } from "./fxRates.ts";
 import { isTrustedSender } from "./mailIngest/senders.ts";
@@ -103,7 +104,7 @@ async function pending(db: AppDb): Promise<Fee[]> {
       ?? (!read.trackingNos.length ? "信里没写单号，不知道是哪个包裹的"
         : !packageIds.length ? "信里的单号在看板里找不到包裹"
           : !scope ? `信里说到 ${packageIds.length} 个包裹，看板里不是正好一箱。先把它们合箱，再回来记` : null);
-    const key = read.amount == null || !packageIds.length ? m.id : `${packageIds.join(",")}|${read.amount}|${read.currency}`;
+    const key = read.amount == null || !packageIds.length ? m.id : feeKey(packageIds, read.amount, read.currency);
     if (handled.some((h) => samePayment(h, paidFor(key)))) continue;
     // 记在包裹上、它在的箱子上，或箱里别的包裹上的，都算这里的费用
     const near = new Set([...packageIds, ...mine.map(([id]) => id)]);

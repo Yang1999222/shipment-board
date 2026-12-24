@@ -22,7 +22,8 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { MAIL_KEEP as KEEP, mailAmounts, storedMails } from "../mailIngest/amounts.ts";
 import { isTrustedSender } from "../mailIngest/senders.ts";
-import { amountTouched, amountTyped } from "./touched.ts";
+import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
+import { amountTouched } from "./touched.ts";
 import { asFieldLocks } from "./writes.ts";
 
 const cache = new WeakMap<object, { epoch: number; value: Promise<MailFix[]> }>();
@@ -101,18 +102,25 @@ function linesOff(listed: OrderLine[], own: Item[], locked: boolean): MailFixLin
 
 /** 给了 `only` 就只看这几单。 */
 async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
+  const into = await mergedInto(db, only);
   const [heads, rows, logs] = await Promise.all([
     db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders),
     db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, currency: orders.currency, locks: orders.fieldLocks, status: orders.status }).from(orders).where(only && inArray(orders.id, only)),
     db.select({ id: auditLogs.objectId, action: auditLogs.action, actor: auditLogs.actor, touched: amountTouched }).from(auditLogs)
-      .where(and(eq(auditLogs.objectType, "order"), or(inArray(auditLogs.action, ["order.create", "order.merge", KEEP]), amountTouched), only && inArray(auditLogs.objectId, only))),
+      .where(and(eq(auditLogs.objectType, "order"), or(inArray(auditLogs.action, ["order.create", KEEP]), amountTouched), only && inArray(auditLogs.objectId, [...only, ...[...into.values()].flatMap((m) => m.ids)]))),
   ]);
   const kept = new Set(logs.filter((l) => l.action === KEEP).map((l) => l.id));
   const byMail = new Set(logs.filter((l) => l.action === "order.create" && l.actor === "mail_job").map((l) => l.id));
   const touched = new Set(logs.filter((l) => l.touched).map((l) => l.id));
-  const merged = new Set(logs.filter((l) => l.action === "order.merge").map((l) => l.id));
+  // 合并过的单，件数、金额各照的是谁，就看谁：是不是邮件建的、点没点过「不用改」、金额人改没改过
+  const may = new Map(rows.map((o) => {
+    const m = into.get(o.id) ?? alone(o.id);
+    const free = (ids: string[]) => !ids.some((id) => kept.has(id));
+    const byLetter = byMail.has(m.amount.at(-1)!) && !m.amount.some((id) => touched.has(id));
+    return [o.id, { lines: byMail.has(m.items.at(-1)!) && free(m.items), amount: (o.amount == null || byLetter) && free(amountOwners(m, o.amount == null)) }];
+  }));
   const apart = await keptApart(db, heads);
-  const wanted = rows.filter((o) => !kept.has(o.id) && !apart.has(o.id) && !/取消/.test(o.status ?? "") && (byMail.has(o.id) || o.amount == null));
+  const wanted = rows.filter((o) => !apart.has(o.id) && !/取消/.test(o.status ?? "") && (may.get(o.id)!.lines || may.get(o.id)!.amount));
   if (!wanted.length) return [];
   const ids = wanted.map((o) => o.id);
   const [mails, items] = await Promise.all([readMails(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
@@ -121,17 +129,19 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
     const reads = mails.get(o.id) ?? [];
     const listed = wholeOrder(reads);
     const own = itemsOf.get(o.id) ?? [];
-    const goodsOnly = o.amount != null && byMail.has(o.id) && !touched.has(o.id) && cents(Number(o.amount)) === goodsTotal(reads);
-    return { o, listed, own, goodsOnly, lines: byMail.has(o.id) ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [] };
+    const { lines, amount } = may.get(o.id)!;
+    // 旧版本自动建的单，有的只记了商品价，漏了税和运费
+    const asks = amount && !asFieldLocks(o.locks).amount?.locked && (o.amount == null || cents(Number(o.amount)) === goodsTotal(reads));
+    return { o, listed, own, asks, lines: lines ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [] };
   });
   // 金额按件数改好以后的样子看：只有发货信时，信里的件数够整单才当整单实付。不然改完件数，同一单又冒出来要再点一次
   const pieces = new Map(looked.filter((x) => x.lines.length).map(({ o, own, lines }) => [o.id, own.reduce((n, i) => n + i.quantity, 0) + lines.reduce((n, l) => n + l.to - (l.from ?? 0), 0)]));
-  const paid = await mailAmounts(db, looked.filter(({ o, goodsOnly }) => (o.amount == null || goodsOnly) && !asFieldLocks(o.locks).amount?.locked).map((x) => x.o), pieces);
+  const paid = await mailAmounts(db, looked.filter((x) => x.asks).map((x) => x.o), pieces);
   const out: MailFix[] = [];
   for (const { o, listed, own, lines } of looked) {
     const sure = paid.get(o.id)?.paid;
-    // 比登记的少，多半是用了优惠或积分，不是漏记。合并时从另一张带过来的金额，要看那一张是不是人填的
-    const short = o.amount != null && sure?.confirmed && sure.currency === o.currency && sure.amount > Number(o.amount) && !(merged.has(o.id) && (await amountTyped(db, o.id)));
+    // 比登记的少，多半是用了优惠或积分，不是漏记
+    const short = o.amount != null && sure?.confirmed && sure.currency === o.currency && sure.amount > Number(o.amount);
     const amount = sure && (o.amount == null || short) ? { amount: String(sure.amount), currency: sure.currency, from: o.amount == null ? null : String(Number(o.amount)) } : null;
     if (lines.length || amount) out.push({ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: own[0]?.name ?? listed[0]?.name ?? "", lines, amount });
   }

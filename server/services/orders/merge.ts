@@ -28,7 +28,9 @@ import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
+import type { MergeDiff } from "./mergedInto.ts";
 import { mergeFields } from "./mergeFields.ts";
+import { settlePaid } from "./mergeMoney.ts";
 import { mergePackages } from "./mergePackages.ts";
 import { matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
 import { emptyUndo, type MergeUndo, plain, type Plain, stillMerged, swapAll, swapIds } from "./unmerge.ts";
@@ -251,6 +253,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   if (removed.length) await tx.delete(packages).where(inArray(packages.id, removed));
 
   const f = mergeFields(keep, drops, (o) => asFieldLocks(o.fieldLocks), new Set(items.map((i) => i.name.trim())), siblings.length > 0);
+  const { paid, lateTop } = await settlePaid(tx, { keep, dropIds, f, notes, shared: siblings.length > 0 });
   const next: Order = { ...keep, ...f.patch };
   if (base !== keepId) {
     const lock = asFieldLocks(rows.get(base)!.fieldLocks).itemName;
@@ -274,7 +277,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const theirTags = new Set([...logs.values()].flatMap((l) => (l.payload.orderTags ?? []).map((t) => t.tagId)));
   for (const e of await stillMerged(tx, { keepId, dropId: keepId })) {
     const text = JSON.stringify(e.payload);
-    if (!touched.some((id) => text.includes(id)) && !e.undo.filled.some((x) => changed.has(x.f)) && !e.undo.added.tags.some((id) => theirTags.has(id))) continue;
+    if (e.undo.dropId !== lateTop && !touched.some((id) => text.includes(id)) && !e.undo.filled.some((x) => changed.has(x.f)) && !e.undo.added.tags.some((id) => theirTags.has(id))) continue;
     e.undo.later = [...e.undo.later, ...dropIds];
     await tx.update(deletedShipments).set({ payload: e.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, e.id));
   }
@@ -308,7 +311,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   await tx.insert(auditLogs).values({
     actor, action: "order.merge", objectType: "order", objectId: keepId,
     summary: `合并重复订单 ${cleanOrderNo(keep.orderNo)}：${dropIds.length} 张并进这一单，30 天内可在「最近删除」恢复`,
-    diff: { dropIds, itemsFrom: base, trashIds, filled: f.filled, differs: f.differs, packages: Object.fromEntries(gone), leftPackages: [...trashed], units: plan.moves.length },
+    diff: { ...({ dropIds, trashIds, itemsFrom: base, amount: paid } satisfies MergeDiff), filled: f.filled, differs: f.differs, packages: Object.fromEntries(gone), leftPackages: [...trashed], units: plan.moves.length },
   });
   if (separateIds.length) await markSeparate(tx, [keepId, ...separateIds], cleanOrderNo(keep.orderNo));
   // 并进的包裹还挂着别的单的，那几张的状态也要重算
@@ -426,8 +429,11 @@ async function fixItems(
 async function repoint(tx: AppDb, swap: ReadonlyMap<string, string | null>, dropId: string, keepId: string, undo: MergeUndo, n: number) {
   const any = [...swap.keys()].join("|");
   undo.swap = [...swap];
-  for (const r of await tx.select({ id: sourceRecords.id, v: sourceRecords.processResult }).from(sourceRecords).where(sql`${sourceRecords.processResult}::text ~ ${any}`)) {
+  for (const r of await tx.select({ id: sourceRecords.id, v: sourceRecords.processResult }).from(sourceRecords).where(sql`${sourceRecords.processResult}::text ~ ${`${any}|${keepId}`}`)) {
+    const at = r.v as { orderId?: unknown; arrivalOrderId?: unknown };
+    if (at.orderId === keepId || at.arrivalOrderId === keepId) undo.mails.push(r.id);
     const after = swapIds(r.v, swap);
+    if (plain(after) === plain(r.v)) continue;
     await tx.update(sourceRecords).set({ processResult: after }).where(eq(sourceRecords.id, r.id));
     undo.texts.push({ t: "source", col: "processResult", id: r.id, before: r.v, after, n });
   }

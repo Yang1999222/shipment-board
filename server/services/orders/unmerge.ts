@@ -2,15 +2,18 @@
  * 从「最近删除」恢复一张被合掉的单时，把合并搬走的东西搬回去（trash.ts 的恢复调它）。
  * 只搬还在保留那张单上的；合并之后又被人改过、挪走的不动。
  */
-import { and, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, ne, or, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../../db/client.ts";
 import {
   auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
 } from "../../db/schema.ts";
+import { swapFeeKey } from "../feeKey.ts";
+import { storedMails } from "../mailIngest/amounts.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { inTrash } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { trackingOwners, trackingText } from "./queries.ts";
 
 const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
 export type MovedTable = keyof typeof MOVED;
@@ -33,6 +36,8 @@ export type MergeUndo = {
   /** 编号换成了哪个：[原来的, 现在的]；现在没有对应的是 null */
   swap: [string, string | null][];
   texts: TextSwap[];
+  /** 合并时已经记在保留的单上的信；不在里面的是合着时来的 */
+  mails: string[];
   /** 更早删掉的包裹，在最近删除里的编号 */
   trash: { id: string; own: boolean; swap: [string, string][] }[];
   /** 合并前每件在哪个包裹、到手日期；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
@@ -46,12 +51,12 @@ export type MergeUndo = {
 };
 
 export const emptyUndo = (keepId: string, dropId: string): MergeUndo => ({
-  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [], lastEvents: [], later: [],
+  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], mails: [], trash: [], units: [], replaced: [], lastEvents: [], later: [],
 });
 
-/** JSON 里整个等于某个编号的文字换成另一个（null = 没有了）；换完重复的去掉。 */
+/** JSON 里整个等于某个编号的文字换成另一个（null = 没有了）；换完重复的去掉。转运费的记号里拼着包裹编号，也换。 */
 export function swapIds(v: unknown, map: ReadonlyMap<string, string | null>): unknown {
-  if (typeof v === "string") return map.has(v) ? map.get(v)! : v;
+  if (typeof v === "string") return map.has(v) ? map.get(v)! : swapFeeKey(v, map);
   if (Array.isArray(v)) {
     const out = v.map((x) => swapIds(x, map));
     if (JSON.stringify(out) === JSON.stringify(v)) return v;
@@ -107,6 +112,7 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   const others = await stillMerged(tx, u);
   await moveBack(tx, u, others);
   await swapBack(tx, u, others);
+  await mailsBack(tx, u, others);
   for (const o of others) if (o.dirty) await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
 
   if (u.trash.length) {
@@ -201,6 +207,32 @@ async function swapBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void>
     const table = s.t === "source" ? sourceRecords : reviewItems;
     const col = (getTableColumns(table) as Record<string, PgColumn>)[s.col]!;
     const [row] = await tx.select({ v: col }).from(table).where(eq(table.id, s.id));
-    if (row && plain(row.v) === plain(was)) await tx.update(table).set({ [s.col]: now } as never).where(eq(table.id, s.id));
+    if (!row) continue;
+    const next = plain(row.v) === plain(was) ? now : s.t === "source" ? undoKeys(row.v, was, now) : row.v;
+    if (plain(next) !== plain(row.v)) await tx.update(table).set({ [s.col]: next } as never).where(eq(table.id, s.id));
+  }
+}
+
+/** 合着时信上又添了记号（读过金额、转运费处理过）：没再变过的那几样照样退，添的留着。 */
+function undoKeys(v: unknown, was: unknown, now: unknown): unknown {
+  const [cur, a, b] = [v, was, now].map((x) => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null));
+  if (!cur || !a || !b) return v;
+  return { ...cur, ...Object.fromEntries(Object.keys(a).filter((k) => k in b && plain(cur[k]) === plain(a[k])).map((k) => [k, b[k]])) };
+}
+
+/**
+ * 合着时来的信记在保留的单上。信里的单号是搬回去的包裹的，跟着包裹走，不然「按邮件核对」会让保留的单多记一件。
+ * 没写单号的、两张单都有这个单号的，不动。
+ */
+async function mailsBack(tx: AppDb, u: MergeUndo, others: readonly Other[]): Promise<void> {
+  const known = new Set([...u.mails, ...[u, ...others.map((o) => o.undo)].flatMap((x) => x.texts.map((t) => t.id))]);
+  const at = (k: string) => sql`${sourceRecords.processResult}->>${k} = ${u.keepId}`;
+  const fresh = (await tx.select({ id: sourceRecords.id, v: sourceRecords.processResult }).from(sourceRecords).where(or(at("orderId"), at("arrivalOrderId")))).filter((r) => !known.has(r.id));
+  if (!fresh.length) return;
+  const [mails, owners] = [await storedMails(tx, fresh.map((r) => r.id)), await trackingOwners(tx)];
+  for (const r of fresh) {
+    const has = new Set(owners.get(trackingText(mails.get(r.id)?.trackingNo))?.map((o) => o.orderId));
+    if (!has.has(u.dropId) || has.has(u.keepId)) continue;
+    await tx.update(sourceRecords).set({ processResult: swapIds(r.v, new Map([[u.keepId, u.dropId]])) }).where(eq(sourceRecords.id, r.id));
   }
 }

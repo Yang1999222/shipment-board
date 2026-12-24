@@ -1,7 +1,6 @@
 /**
  * v3.7 合并重复的单（orders/merge.ts）和收信的新规则（件数加起来、人填的金额不改、按邮件核对、转运费）碰在一起：
  * 信都真的走一遍收信，单都从真的入口建，合并、恢复、核对都走接口。单号、金额、商品全是编的。
- * it.fails = 现在还不成立的，修好以后改成 it。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
@@ -199,8 +198,8 @@ describe("1 合并后又来信", () => {
     await healthy({ 件: 2, 占用: 140 });
   });
 
-  // 第一步同号的还有第三张，金额不补（只提示一句「没填 / 2800」）；第二步两张都是空的，2800 只剩「最近删除」里有，也不再提。一次合三张就能带过来
-  it.fails("三张分两步合、只有先合掉的那张填过金额：合完还是人填的 2800，不变成信里的数", async () => {
+  // 第一步同号的还有第三张，整单金额不补给其中一张；第二步号不再共用了，从最近删除里找回来（mergeMoney.ts）
+  it("三张分两步合、只有先合掉的那张填过金额：合完还是人填的 2800，不变成信里的数", async () => {
     const m = await born("发货", [[CUP, 2, 1500]], { track: T1 });
     const h = await manual([[CUP, 2]], { amount: "2800" });
     const x = await manual([[CUP, 2]], { no: `\u202b${NO}` });
@@ -208,6 +207,52 @@ describe("1 合并后又来信", () => {
     await merge(m, x);
     await mail("确认", [[CUP, 2, 1500]], { total: 3000 });
     expect(await amount(m)).toBe(2800);
+  });
+
+  it("三张分两步合、填过金额的先并进留着的那张：最后一步补上；恢复要倒着来，恢复了金额就退掉", async () => {
+    const m = await born("发货", [[CUP, 2, 1500]], { track: T1 });
+    const h = await manual([[CUP, 2]], { amount: "2800" });
+    const x = await manual([[CUP, 2]], { no: `\u202b${NO}` });
+    await merge(m, h);
+    expect(await amount(m)).toBeNull();
+    const r = await merge(m, x);
+    expect(r.filled).toContain("金额");
+    await mail("确认", [[CUP, 2, 1500]], { total: 3000 });
+    expect(await amount(m)).toBe(2800);
+    await healthy({ 件: 2, 占用: 140 });
+    await expect(back(h)).rejects.toThrow("恢复失败");
+    await back(x);
+    expect(await amount(m)).toBeNull();
+    await back(h);
+    expect([await amount(m), await amount(h), await amount(x)]).toEqual([null, 2800, null]);
+    // 邮件那张信里写了单价，3000 日元
+    await healthy({ 件: 6, 占用: 290, 没成本: 2 });
+  });
+
+  it("四张分三步合、有两张填过不同的金额：不猜，说清楚；一样的就补上", async () => {
+    const run = async (second: string) => {
+      await client.exec("truncate orders, packages, source_records, audit_logs, deleted_shipments, review_items cascade");
+      const m = await born("发货", [[CUP, 2, 1500]], { track: T1 });
+      const h = await manual([[CUP, 2]], { amount: "2800" });
+      const x = await manual([[CUP, 2]], { no: `\u202b${NO}` });
+      const y = await manual([[CUP, 2]], { no: `单号 ${NO}`, amount: second });
+      await merge(x, h);
+      await merge(m, y);
+      const r = await merge(m, x);
+      return [await amount(m), (r.notes as string[]).filter((t) => t.includes("不同的金额"))];
+    };
+    expect(await run("2800")).toEqual([2800, []]);
+    expect(await run("2900")).toEqual([null, ["之前合掉的几张填过不同的金额（2900 JPY、2800 JPY），没有替你选，在订单里补上。"]]);
+  });
+
+  it("三张分两步合、先合掉的那张的金额是信里来的：不当成人填的，照旧等信来补", async () => {
+    const m = await born("确认", [[CUP, 2, 1500]], { total: 3000 });
+    const h = await manual([[CUP, 2]]);
+    const x = await manual([[CUP, 2]], { no: `\u202b${NO}` });
+    await merge(x, m);
+    expect((await merge(h, x)).filled).not.toContain("金额");
+    await mail("确认", [[CUP, 2, 1500]], { total: 3300 });
+    expect(await amount(h)).not.toBeNull();
   });
 
   it("三张一次合完：金额带过来，来信不盖掉", async () => {
@@ -244,8 +289,7 @@ describe("1 合并后又来信", () => {
     await healthy({ 件: 2, 占用: 50 });
   });
 
-  // 「按邮件核对」只看留着的那张是谁建的（mailCheck.ts byMail），不看件数照的是哪张（合并记录里的 itemsFrom）：不加，也没人提醒少了一件
-  it.fails("没有确认信，留着的是人录的、件数照邮件那张：第二个包裹来了，至少要在「按邮件核对」里列出来", async () => {
+  it("没有确认信，留着的是人录的、件数照邮件那张：第二个包裹来了，至少要在「按邮件核对」里列出来", async () => {
     const m = await born("发货", [[CUP, 1]], { track: T1 });
     const h = await manual([[CUP, 5]], { amount: "2000" });
     await merge(h, m, m);
@@ -255,8 +299,7 @@ describe("1 合并后又来信", () => {
     expect([await goods(h), (await fixes()).flatMap((f) => f.lines)]).toEqual([{ [CUP]: 1 }, [[CUP, 1, 2]]]);
   });
 
-  // 同一个原因，反过来：合并时明明选了照人录的，还让改成信里的
-  it.fails("件数照人录的那张、留着的是邮件建的：人填的件数，「按邮件核对」不该说它错", async () => {
+  it("件数照人录的那张、留着的是邮件建的：人填的件数，「按邮件核对」不该说它错", async () => {
     const m = await born("确认", [[CUP, 2]], { total: 2000 });
     const h = await manual([[CUP, 3]]);
     await merge(m, h, h);
@@ -283,8 +326,7 @@ describe("合掉的那张点过「不用改」", () => {
     expect(await look(m)).toMatchObject({ goods: { [CUP]: 1 }, amount: 2000 });
   });
 
-  // 「不用改」只记在合掉的那张上（amounts.ts keptOrders、mailCheck.ts kept 都按订单自己的编号查），合并以后就不算数了
-  it.fails("合进人录的那张、金额和件数照它：重发的确认信也不改", async () => {
+  it("合进人录的那张、金额和件数照它：重发的确认信也不改", async () => {
     const m = await kept();
     const h = await manual([[CUP, 3]]);
     await merge(h, m, m);
@@ -293,7 +335,7 @@ describe("合掉的那张点过「不用改」", () => {
     expect(await amount(h)).toBe(2000);
   });
 
-  it.fails("合进另一张邮件建的、件数照它：「按邮件核对」不再列一遍", async () => {
+  it("合进另一张邮件建的、件数照它：「按邮件核对」不再列一遍", async () => {
     const a = await born("确认", [[CUP, 2]], { total: 2000 });
     await db.update(orders).set({ orderNo: "250-9688888-1000001", mergeKey: null }).where(eq(orders.id, a));
     const m = await kept();
@@ -301,6 +343,50 @@ describe("合掉的那张点过「不用改」", () => {
     await merge(a, m, m);
     expect(await goods(a)).toEqual({ [CUP]: 1 });
     expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
+  });
+});
+
+describe("「不用改」跟着合并走", () => {
+  const kept = async (paid: string | null) => {
+    const m = await born("确认", [[CUP, 2]], { total: 2000 });
+    await db.update(orders).set({ amount: paid }).where(eq(orders.id, m));
+    await db.update(orderItems).set({ quantity: 1 }).where(eq(orderItems.orderId, m));
+    await ok("POST", "/api/stock/mail-check", { keep: [m] });
+    return m;
+  };
+
+  it("隔了两层也算；恢复出去以后就不算了", async () => {
+    const m = await kept("2000");
+    const x = await manual([[CUP, 3]]);
+    const h = await manual([[CUP, 3]], { no: `\u202b${NO}` });
+    // 合前两张的时候，第三张还不是这个号，金额才会一层层带过来
+    await db.update(orders).set({ orderNo: "250-9688888-1000001" }).where(eq(orders.id, h));
+    await merge(x, m, m);
+    await db.update(orders).set({ orderNo: NO }).where(eq(orders.id, h));
+    await merge(h, x, x);
+    await mail("确认", [[CUP, 2]], { total: 2200 });
+    expect(await look(h)).toMatchObject({ goods: { [CUP]: 1 }, amount: 2000 });
+    expect(await fixes()).toEqual([]);
+    await back(x);
+    await drop(x);
+    await mail("确认", [[CUP, 2]], { total: 2300 });
+    expect(await amount(h)).toBe(2300);
+  });
+
+  it("金额空着的点过「不用改」，并进另一张也空着的：来信不自动填", async () => {
+    const m = await kept(null);
+    const h = await manual([[CUP, 3]]);
+    await merge(h, m);
+    await mail("确认", [[CUP, 2]], { total: 2200 });
+    expect(await amount(h)).toBeNull();
+  });
+
+  it("金额和件数都照留着的那张：合掉的那张点过「不用改」，不管它", async () => {
+    const m = await kept("2000");
+    const h = await manual([[CUP, 3]], { amount: "1800" });
+    await merge(h, m);
+    expect(await look(h)).toMatchObject({ goods: { [CUP]: 3 }, amount: 1800 });
+    expect(await fixes()).toEqual([]);
   });
 });
 
@@ -365,15 +451,13 @@ describe("3 合并后点「按邮件核对」改了件数，再恢复", () => {
     await healthy({ 件: 5, 占用: 240 });
   });
 
-  // 合着时改过的件数跟着商品走，这是合并本来的规矩；毛病在前一步，不该让改（上面「人填的件数，不该说它错」那条）。
-  // 现在的结果：人录的变 2 件，邮件那张还是错的 7 件，又列出来要再点一次
-  it.fails("件数照合掉的人录那张、核对时改了：恢复后，人录的那张还是人填的 3 件", async () => {
+  // 合着时改过的件数跟着商品走，所以前一步就不该让改
+  it("件数照合掉的人录那张：核对不列它，恢复后人录的那张还是人填的 3 件", async () => {
     const m = await wrong();
     const h = await manual([[CUP, 3]], { amount: "2800" });
     await merge(m, h, h);
-    const list = (await fixes()).flatMap((f) => f.lines);
-    if (list.length) await ok("POST", "/api/stock/mail-check", { apply: [m] });
-    await healthy({ 件: list.length ? 2 : 3, 占用: 100 });
+    expect(await fixes()).toEqual([]);
+    await healthy({ 件: 3, 占用: 100 });
     await back(h);
     expect(await goods(m)).toEqual({ [CUP]: 7 });
     expect(await goods(h)).toEqual({ [CUP]: 3 });
@@ -444,13 +528,18 @@ describe("4 恢复以后再来信", () => {
     await healthy({ 件: 3, 占用: 125 });
   });
 
-  // 恢复时只把合并前就有的信改回去（unmerge.ts swapBack）；合着时来的信一直记在保留的单上，包裹却回去了。
-  // 照着点一下，保留的单就多出一件没买过的货
-  it.fails("合着时来的、说的是合掉那张包裹的信：恢复后「按邮件核对」不把它算在保留的单上", async () => {
+  /** 两张都是邮件建的，各一个包裹：a 有 T1，b 有 T2 */
+  const pair = async () => {
     const a = await born("发货", [[CUP, 1]], { track: T1, total: 1000 });
     await db.update(orders).set({ orderNo: "250-9688888-1000001", mergeKey: null }).where(eq(orders.id, a));
     const b = await born("发货", [[CUP, 1]], { track: T2, total: 1000 });
     await db.update(orders).set({ orderNo: `订单编号 ${NO}` }).where(eq(orders.id, a));
+    return { a, b };
+  };
+  const ownerOf = async () => (await db.select({ v: sourceRecords.processResult }).from(sourceRecords).orderBy(sourceRecords.receivedAt)).map((r) => (r.v as { orderId?: string }).orderId);
+
+  it("合着时来的、说的是合掉那张包裹的信：恢复后「按邮件核对」不把它算在保留的单上", async () => {
+    const { a, b } = await pair();
     await merge(a, b);
     expect((await mail("签收", [[CUP, 1]], { track: T2 })).orderId).toBe(a);
     await back(b);
@@ -459,8 +548,58 @@ describe("4 恢复以后再来信", () => {
     expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
   });
 
-  // order.merge 的记录一直在，process.ts countsFollowMail 就当它一直是合并过的。现在要去「按邮件核对」点一下才加
-  it.fails("恢复后把那张又删了、只剩一张：来信进剩下的那张，件数照样跟着信走，和没合并过一样", async () => {
+  it("合着时来的信：写着保留那张的包裹的、没写单号的、确认信，恢复后都不动", async () => {
+    const { a, b } = await pair();
+    await merge(a, b);
+    await mail("签收", [[CUP, 1]], { track: T1 });
+    await mail("签收", [[CUP, 1]]);
+    await mail("确认", [[CUP, 2]], { total: 2000 });
+    await back(b);
+    expect(await ownerOf()).toEqual([a, b, a, a, a]);
+  });
+
+  it("合着时来的信、恢复后保留的单又跟着信走：同一批信不数两遍", async () => {
+    const { a, b } = await pair();
+    await merge(a, b);
+    await mail("签收", [[CUP, 1]], { track: T2 });
+    await back(b);
+    expect(await ownerOf()).toEqual([a, b, b]);
+    await healthy({ 件: 2, 占用: 100 });
+    await drop(b);
+    expect((await mail("发货", [[CUP, 1]], { track: T3, total: 1000 })).orderId).toBe(a);
+    expect(await look(a)).toMatchObject({ goods: { [CUP]: 2 }, boxes: [T1, T3] });
+    expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
+    expect(((await ok("GET", "/api/stock?size=200")) as StockPage).units).toHaveLength(2);
+  });
+
+  it("合并前的信，合着时又添了记号（转运费点过「不用记」）：恢复后照样跟着包裹回去，记号留着", async () => {
+    const { a, b } = await pair();
+    const id = await bill(T2, 85);
+    await db.update(sourceRecords).set({ processResult: { action: "order_updated", orderId: b } }).where(eq(sourceRecords.id, id));
+    await merge(a, b);
+    await ok("POST", "/api/tidy/forwarder-fees", { skip: [id] });
+    await back(b);
+    expect(await ownerOf()).toEqual([a, b, b]);
+    await bill(T2, 85, "货物已发出");
+    expect(await bills()).toEqual([]);
+  });
+
+  it("并进来两张、先后恢复：合着时来的信各回各家", async () => {
+    const { a, b } = await pair();
+    const c = await manual([[CUP, 1]], { track: T3 });
+    await merge(a, b);
+    await mail("签收", [[CUP, 1]], { track: T2 });
+    await merge(a, c);
+    await mail("签收", [[CUP, 1]], { track: T3 });
+    await mail("签收", [[CUP, 1]], { track: T2 });
+    await back(b);
+    expect(await ownerOf()).toEqual([a, b, b, a, b]);
+    await back(c);
+    expect(await ownerOf()).toEqual([a, b, b, c, b]);
+    await healthy({ 件: 3, 占用: 100, 没成本: 1 });
+  });
+
+  it("恢复后把那张又删了、只剩一张：来信进剩下的那张，件数照样跟着信走，和没合并过一样", async () => {
     const m = await born("发货", [[CUP, 1]], { track: T1, total: 1000 });
     const h = await manual([[CUP, 1]]);
     await merge(m, h);
@@ -472,8 +611,7 @@ describe("4 恢复以后再来信", () => {
 });
 
 describe("4 恢复以后再来信：以后的信和没合并过一样", () => {
-  // 同一个原因：touched.ts amountTyped 还顺着合并记录找到那张人填的。金额不跟，「按邮件核对」也不列
-  it.fails("金额曾经从合掉的那张带过来、恢复时退掉了：以后的确认信改了实付，照样跟", async () => {
+  it("金额曾经从合掉的那张带过来、恢复时退掉了：以后的确认信改了实付，照样跟", async () => {
     const run = async (twice: boolean) => {
       await client.exec("truncate orders, packages, source_records, audit_logs, deleted_shipments, review_items cascade");
       const m = await born("发货", [[CUP, 1]], { track: T1 });
@@ -519,8 +657,7 @@ describe("5 转运费记在合掉那张的包裹上", () => {
     await healthy({ 件: 2, 占用: 135, 没成本: 1 });
   });
 
-  // 记号是「包裹编号|金额|币种」连在一起的一段文字，合并换编号只换整段相同的（unmerge.ts swapIds），这里没换到
-  it.fails("点过「不用记」的：合并以后，同一笔的另一封信不再冒出来", async () => {
+  it("点过「不用记」的：合并以后，同一笔的另一封信不再冒出来", async () => {
     const { m, id } = await both();
     await ok("POST", "/api/tidy/forwarder-fees", { skip: [id] });
     await bill(T1, 85, "货物已发出");
@@ -530,7 +667,7 @@ describe("5 转运费记在合掉那张的包裹上", () => {
     expect(await bills()).toEqual([]);
   });
 
-  it.fails("记过以后把费用改成实际付的 80：合并以后，同一笔的另一封信不再冒出来", async () => {
+  it("记过以后把费用改成实际付的 80：合并以后，同一笔的另一封信不再冒出来", async () => {
     const { m, id } = await both();
     await ok("POST", "/api/tidy/forwarder-fees", { apply: [id] });
     await db.update(costEntries).set({ amount: "80" });
@@ -564,6 +701,22 @@ describe("5 转运费记在合掉那张的包裹上", () => {
     await back(m);
     expect(await bills()).toEqual([]);
     await healthy({ 件: 2, 占用: 235 });
+  });
+
+  it("一封信说两个包裹、点过「不用记」：两个都换了编号，同一笔的另一封信也不冒出来", async () => {
+    const m = await born("发货", [[CUP, 1]], { track: T1, total: 1000 });
+    await mail("发货", [[CUP, 1]], { track: T2, total: 1000 });
+    const two = `${T1}\n运单号 ${T2}`;
+    await ok("POST", "/api/tidy/forwarder-fees", { skip: [await bill(two, 85)] });
+    await bill(two, 85, "货物已发出");
+    expect(await bills(), "合并前就不列").toEqual([]);
+    const h = await manual([[CUP, 1]], { track: T1 });
+    await ok("POST", `/api/orders/${h}/packages`, { carrier: "京东", trackingNo: T2, stage: "in_transit" });
+    await merge(h, m);
+    expect(await bills()).toEqual([]);
+    const keys = (await db.select({ v: sourceRecords.processResult }).from(sourceRecords)).flatMap((r) => (r.v as { forwarderFee?: { key: string } }).forwarderFee?.key ?? []);
+    const now = (await db.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, h))).map((l) => l.id).sort();
+    expect(keys).toEqual([`${now.join(",")}|85|CNY`]);
   });
 
   it("合掉那张的包裹在箱子里、费用记在箱子上：合并、恢复都照旧摊到件上", async () => {
