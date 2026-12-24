@@ -62,7 +62,8 @@ export function useOrderActions({
       }
       const one = r.restored.length === 1 ? r.restored[0]! : null;
       const head = one ? `已恢复 ${one.title}` : `已恢复 ${r.restored.length} 个运单`;
-      const tail = r.failed.length ? `；${r.failed.length} 个没有恢复：${r.failed[0]!.reason}` : "，已重新开始物流跟踪";
+      const note = r.notes[0] ? `；${one ? "" : `「${r.notes[0].title}」`}${r.notes[0].note}${r.notes.length > 1 ? `（一共 ${r.notes.length} 处）` : ""}` : "";
+      const tail = r.failed.length ? `；${r.failed.length} 个没有恢复：${r.failed[0]!.reason}${note}` : note || "，已重新开始物流跟踪";
       notify(
         head + tail,
         r.failed.length ? "error" : "ok",
@@ -281,13 +282,7 @@ export function useOrderActions({
       }
       if (result.conflict) {
         await data.refreshAll();
-        const hint = result.reviewItemId
-          ? `已入核实队列（${result.reviewItemId.slice(0, 8)}…）。`
-          : "";
-        return {
-          ok: false,
-          message: (result.message || "可能重复，未自动合并") + (hint ? ` ${hint}` : ""),
-        };
+        return { ok: false, message: result.message || "可能重复，没有自动合并" };
       }
       return {
         ok: false,

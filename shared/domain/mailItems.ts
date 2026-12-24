@@ -1,23 +1,31 @@
 /** 从购物邮件正文里读每件商品的名字、数量、标价（亚马逊各站的格式：「* 商品名 / 数量: 1 / 1,980 JPY」）。 */
 import { findTotalAmount, readMoneyLine } from "./money.ts";
+import { subjectFrame } from "./mailSubject.ts";
+import { calmSubject } from "./mailText.ts";
+import { normalizeTrackingNo } from "./tracking.ts";
 
 export type MailLine = { name: string; quantity: number; unitPrice?: number; currency?: string };
 
 const QTY_WORD = "(?:数量|數量|個数|Quantity|Qty|Menge|Anzahl)";
+/** 名字和数量挤在一行：「* 商品名 数量: 1 1234 JPY」 */
+const QTY_TAIL = new RegExp(`^(.*?\\S)\\s+(${QTY_WORD}\\s*[:：]\\s*\\d{1,3}(?!\\d).*)$`, "i");
 const QTY_LINE = new RegExp(`^${QTY_WORD}\\s*[:：]\\s*(\\d{1,3})(?!\\d)\\s*(.*)$`, "i");
 /** 商品名被折成几行时最多接几行；再多就不是商品名了。 */
 const NAME_LINES = 4;
+/** 一封信里最多认这么多种商品：真的订单没有这么多，超过的是乱写的信。 */
+const ITEMS_MAX = 200;
 
 export function readMailLines(body: string): MailLine[] {
-  const lines = body.split(/\r?\n/).map((l) => l.trim());
+  const lines = body.split("\n").map((l) => l.trim());
   const out: MailLine[] = [];
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length && out.length < ITEMS_MAX; i++) {
     const head = /^\*\s+(.+)$/.exec(lines[i]!);
     if (!head) continue;
-    const name = [head[1]!];
-    let qty: RegExpExecArray | null = null;
-    let j = i + 1;
-    for (; j < lines.length && name.length <= NAME_LINES; j++) {
+    const tail = QTY_TAIL.exec(head[1]!);
+    const name = [tail?.[1] ?? head[1]!];
+    let qty = tail ? QTY_LINE.exec(tail[2]!) : null;
+    let j = tail ? i : i + 1;
+    for (; !tail && j < lines.length && name.length <= NAME_LINES; j++) {
       const l = lines[j]!;
       if (!l) continue;
       qty = QTY_LINE.exec(l);
@@ -26,8 +34,7 @@ export function readMailLines(body: string): MailLine[] {
     }
     const quantity = Number(qty?.[1]);
     if (!quantity) continue;
-    const next = qty![2] || lines.slice(j + 1, j + 4).find(Boolean) || "";
-    const price = readMoneyLine(next);
+    const price = qty![2] ? readMoneyLine(qty![2], true) : readMoneyLine(lines.slice(j + 1, j + 4).find(Boolean) ?? "");
     out.push({ name: name.join(" "), quantity, ...(price ? { unitPrice: price.amount, currency: price.currency } : {}) });
     i = j;
   }
@@ -58,24 +65,124 @@ function unitPrices(lines: MailLine[], total: number | null): MailLine[] {
 const itemKey = (v: string) => v.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
 
 /** 是不是同一件商品：邮件标题里的名字常被截断，一个是另一个的开头也算。 */
-export function sameItem(a: string, b: string): boolean {
-  const x = itemKey(a);
-  const y = itemKey(b);
+export const sameItem = (a: string, b: string): boolean => sameKey(itemKey(a), itemKey(b));
+
+function sameKey(x: string, y: string): boolean {
   if (!x || !y) return false;
   return x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(y) || y.startsWith(x)));
 }
 
-const LABELLED = new RegExp(`(?<![A-Za-z])${QTY_WORD}\\s*[:：]?\\s*(\\d{1,3})(?![\\d.,]*\\d)`, "i");
+type Row = { name: string; quantity: number; unitPrice: string | number | null };
+
+/**
+ * 信里的每样对上单里的哪一行。自动改件数、补标价和「按邮件核对」都按这一条。
+ *
+ * - 名字一样的先对，再对一个是另一个开头的（标题里的名字常被截断）；不然「保温杯」会占掉「保温杯 蓝色」那一行。
+ * - 结果里没有的，是单里没有这一样；null 是有几行都像、分不清，不能当成没有。
+ * - pair：两边都只有一样时，名字对不上也当同一样。
+ */
+export function matchLines<T extends Row, L extends Pick<MailLine, "name" | "quantity" | "unitPrice">>(own: readonly T[], lines: readonly L[], pair = true): Map<L, T | null> {
+  const out = new Map<L, T | null>();
+  const free = new Set(own);
+  const give = (l: L, row: T | undefined) => {
+    if (row) out.set(l, row);
+    if (row) free.delete(row);
+    return Boolean(row);
+  };
+  const like = (l: L) => [...free].filter((i) => sameItem(i.name, l.name));
+  let rest = lines.filter((l) => {
+    const key = itemKey(l.name);
+    const named = key ? [...free].filter((i) => itemKey(i.name) === key) : [];
+    const priced = named.filter((i) => i.unitPrice != null && Number(i.unitPrice) === l.unitPrice);
+    const as = (list: T[]) => list.find((i) => i.quantity === l.quantity);
+    // 名字、标价都一样的几行没有分别，对哪一行都行
+    return !give(l, as(priced) ?? priced[0] ?? as(named) ?? (named.length === 1 ? named[0] : undefined));
+  });
+  // 对上一样，剩下的就可能只有一行像了：对到没有新的为止
+  for (let size = -1; size !== rest.length; ) {
+    size = rest.length;
+    rest = rest.filter((l) => {
+      const hits = like(l);
+      return !give(l, hits.length === 1 ? hits[0] : undefined);
+    });
+  }
+  for (const l of rest) {
+    if (like(l).length) out.set(l, null);
+    else if (pair && own.length === 1 && lines.length === 1) give(l, own[0]);
+  }
+  return out;
+}
+
+/** 一封信里列的商品。confirmed：是下单确认信（列的是整单）；trackingNo：这封信说的包裹；returned：退货、退款、取消、换货的信。 */
+export type MailRead = { confirmed: boolean; returned?: boolean; trackingNo?: string | null; items: MailLine[] };
+/** quantity 是能确定的最少件数；exact 是 false 时可能不止这些，只能往上加，不能据此改少。 */
+export type OrderLine = MailLine & { exact: boolean };
+
+const parcelKey = (v: string | null | undefined) => normalizeTrackingNo(String(v ?? "")).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+const longer = (a: string, b: string): string | undefined => (b.length > a.length ? b : a);
+
+/**
+ * 一单的几封信合起来是哪些商品、各几件。自动建单和「按邮件核对」都按这一条。
+ *
+ * - 有下单确认信：它列的是整单，只看它；重发的几封取最多的。
+ * - 只有发货信：不同快递单号的是不同包裹，件数相加；同一个单号发了几封（发出、派送中、签收）取最多的。
+ * - 没写快递单号的信，看不出是另一个包裹还是同一个又发了一封：只当「至少这么多」，exact 是 false。
+ *   整单只有这一封信列了这件商品时没有这个问题，照它写的算。
+ * - 退货、退款、取消、换货的信也列商品、也带单号，但不是又买的一箱：不看。
+ *
+ * 传进来的要是这一单收到过的全部信，只传最新一封会少算。
+ */
+export function orderLinesFromMails(reads: readonly MailRead[], fuller: (a: string, b: string) => string | undefined = longer): OrderLine[] {
+  const useful = reads.filter((r) => r.items.length && !r.returned);
+  const confirmed = useful.filter((r) => r.confirmed);
+  const whole = confirmed.length > 0;
+  type Seen = { line: MailLine; key: string; parcels: Map<string, number>; loose: number[] };
+  const out: Seen[] = [];
+  for (const r of whole ? confirmed : useful) {
+    // 一封信里的两行是两种商品，不能认成同一种
+    const used = new Set<Seen>();
+    const parcel = whole ? "order" : parcelKey(r.trackingNo);
+    for (const l of r.items) {
+      const key = itemKey(l.name);
+      const free = out.filter((x) => !used.has(x));
+      const named = free.filter((x) => x.key === key);
+      let hit = named.find((x) => x.line.unitPrice === l.unitPrice) ?? named[0] ?? free.find((x) => sameKey(x.key, key));
+      if (!hit) out.push((hit = { line: { ...l }, key, parcels: new Map(), loose: [] }));
+      used.add(hit);
+      hit.line.name = fuller(hit.line.name, l.name) || hit.line.name;
+      hit.key = itemKey(hit.line.name);
+      if (hit.line.unitPrice == null && l.unitPrice != null) Object.assign(hit.line, { unitPrice: l.unitPrice, currency: l.currency });
+      if (parcel) hit.parcels.set(parcel, Math.max(hit.parcels.get(parcel) ?? 0, l.quantity));
+      else hit.loose.push(l.quantity);
+    }
+  }
+  return out.map(({ parcels, loose, line }) => {
+    const sure = [...parcels.values()].reduce((n, q) => n + q, 0);
+    return { ...line, quantity: Math.max(sure, ...loose), exact: loose.length === 0 || (sure === 0 && loose.length === 1) };
+  });
+}
+
+const RETURNED = /退货|退貨|退款|换货|換貨|取消|返品|返金|交換|キャンセル|\breturn(?:s|ed|ing)?\b|refund|replacement|exchange|cancell?ed|rücksend|rückgabe|retoure|erstattung|umtausch|ersatz|storniert/i;
+/** 退货、退款、取消、换货的信。只看标题，商品名里的字不算。 */
+export const isReturnMail = (subject: string | null | undefined): boolean => RETURNED.test(subjectFrame(calmSubject(subject)));
+
+const LABELLED = new RegExp(`(?<![A-Za-z])${QTY_WORD}\\s*(?:[:：]\\s*)?(\\d{1,3})(?![\\d.,]*\\d)`, "i");
 /** 「×2」「x2」要独立成词：网址里的「x7」、网页编码「&#x27;」、尺寸「30×40cm」、型号「X100」都不是数量。 */
 const TIMES = /(?:^|[\s)）\]】」』\p{sc=Han}\p{sc=Hira}\p{sc=Kana}])[×✕x][ \t]?(\d{1,3})(?![\p{L}\p{N}.×✕-])/mu;
 
-/** 整段文字里的件数；读不准就不给。 */
-export function findQuantity(text: string): number | undefined {
+/** 整段文字里的件数；读不准就不给。网址里的「qty7」「x7」不算。 */
+export function findQuantity(raw: string): number | undefined {
+  const text = raw.replace(/(?:https?:\/\/|www\.)[^\s<>"]+/gi, " ");
   const n = Number(LABELLED.exec(text)?.[1] ?? TIMES.exec(text)?.[1]);
   return n >= 1 ? n : undefined;
 }
 
+const CONFIRMED = /已订购|订单确认|确认订单|ご注文の確認|注文確認|注文済み|\bOrdered\b|order confirm|order of|Bestellbestätigung|Bestellt\b|Ihre Bestellung/i;
+/** 「Ihre Bestellung wurde versandt」「Your order of … has been dispatched」是发货信，不是确认信 */
+const LATER = /versandt|verschickt|versendet|unterwegs|zugestellt|geliefert|dispatched|shipped|on its way|out for delivery|delivered|発送|出荷|配達|已发货|发货|配送|派送|送达|cancell?ed|storniert|取消|キャンセル|refund|退款|返金|erstattung/i;
+
 /** 下单确认邮件列的是整单；发货邮件可能只列这个包裹里的几件。 */
 export function isOrderConfirmation(subject: string | null | undefined): boolean {
-  return /已订购|订单确认|确认订单|ご注文の確認|注文確認|注文済み|\bOrdered\b|order confirm|order of|Bestellbestätigung|Bestellt\b|Ihre Bestellung/i.test(subject ?? "");
+  const frame = subjectFrame(calmSubject(subject));
+  return CONFIRMED.test(frame) && !LATER.test(frame);
 }

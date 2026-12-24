@@ -2,10 +2,12 @@
 import { currentActor } from "../../identity.ts";
 import { selectPackagesForFinalDelivery } from "../../../src/domain/consolidation.ts";
 import { recomputeOrderStatus } from "../../../src/domain/status.ts";
+import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { eq, inArray } from "drizzle-orm";
+import { withOrder } from "./lock.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
 
@@ -75,9 +77,10 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
       : undefined;
 
   // Empty item rows = legacy "no manifesto" (omit), not quantityUnknown ([]).
+  // 同名重复的几行只算一份，不然只买一件的单签收了还是「部分签收」
   const status = recomputeOrderStatus(forFinal, {
     items: items.length
-      ? items.map((it) => ({
+      ? foldRepeats(items).map((it) => ({
           quantity: it.quantity,
           cancelled: Boolean(it.cancelled),
         }))
@@ -98,11 +101,11 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
  * T17: cancel remaining delivery — mark items cancelled + packages cancelled,
  * recompute to 已取消 (never 已签收 via zero remaining qty).
  */
-export async function cancelOrder(
-  db: AppDb,
-  orderId: string,
-  opts?: { actor?: string; note?: string },
-) {
+export function cancelOrder(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
+  return withOrder(db, orderId, (tx) => cancel(tx, orderId, opts));
+}
+
+async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (!order) {
     return { ok: false as const, message: "订单不存在" };
@@ -157,11 +160,11 @@ export async function cancelOrder(
 }
 
 /** Human confirm that expected shipments are complete → may close as 已签收. */
-export async function confirmOrderFulfillment(
-  db: AppDb,
-  orderId: string,
-  opts?: { actor?: string; note?: string },
-) {
+export function confirmOrderFulfillment(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
+  return withOrder(db, orderId, (tx) => confirmFulfillment(tx, orderId, opts));
+}
+
+async function confirmFulfillment(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (!order) {
     return { ok: false as const, message: "订单不存在" };
@@ -197,11 +200,11 @@ export async function confirmOrderFulfillment(
 }
 
 /** §5.4: clear human fulfillment confirmation and recompute. */
-export async function undoConfirmOrderFulfillment(
-  db: AppDb,
-  orderId: string,
-  opts?: { actor?: string; note?: string },
-) {
+export function undoConfirmOrderFulfillment(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
+  return withOrder(db, orderId, (tx) => undoFulfillment(tx, orderId, opts));
+}
+
+async function undoFulfillment(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (!order) {
     return { ok: false as const, message: "订单不存在" };

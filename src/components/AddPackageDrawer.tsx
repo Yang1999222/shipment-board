@@ -11,6 +11,7 @@ import {
   removePreset,
   type ReuseProduct,
 } from "../lib/productReuse.ts";
+import { platformKey } from "../../shared/domain/names.ts";
 import { addPackage, FORWARDER_TABS, PURCHASE_SOURCES, type ForwarderId } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { guessCarrier, normalizeTrackingNo } from "../lib/tracking.ts";
@@ -180,7 +181,8 @@ export function AddPackageDrawer({
         set(value);
       } else if (field in reused) set(reused[field] || "");
     };
-    fill("platform", p.platform, platform, setPlatform);
+    // 历史里存的是 Amazon.co.jp 这种，选项写的是「日本亚马逊」：是同一个就选那一项
+    fill("platform", PURCHASE_SOURCES.find((x) => platformKey(x) === platformKey(p.platform)) ?? p.platform, platform, setPlatform);
     fill("warehouse", p.warehouse, warehouse, setWarehouse);
     if (!image) {
       if (p.imageId) {

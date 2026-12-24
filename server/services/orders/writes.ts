@@ -7,15 +7,25 @@ import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
-import { sameItem } from "../../../shared/domain/mailItems.ts";
+import { matchLines, type OrderLine } from "../../../shared/domain/mailItems.ts";
+import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
+import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
+import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
+import { foldRepeats, repeatsOf } from "../../../shared/domain/stock.ts";
+import { enrichOrderProductFromMail } from "../productFromMail.ts";
+import { savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
-import { getOrder } from "./queries.ts";
+import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
+import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
+import { keptApart } from "./apart.ts";
+import { mergedInto } from "./mergedInto.ts";
 
 const LOCKABLE_ORDER_FIELDS = [
   "notes",
@@ -84,17 +94,15 @@ function readableDate(v: unknown): Date | undefined {
 }
 
 export async function createOrder(db: AppDb, input: CreateOrderInput) {
-  const mergeKey = buildMergeKey({
-    platform: input.platform,
-    orderNo: input.orderNo,
-    accountKey: input.accountKey,
-  });
+  const platform = await savedPlatform(db, input.platform);
+  const orderNo = cleanOrderNo(input.orderNo) || undefined;
+  const ref = { platform, orderNo, accountKey: input.accountKey };
+  const mergeKey = buildMergeKey(ref);
 
   if (mergeKey) {
-    const existing = await db
-      .select()
-      .from(orders)
-      .where(eq(orders.mergeKey, mergeKey));
+    // 旧单存的可能是另一种写法（平台大小写、单号带前缀），键不一样也是同一单
+    const same = await sameOrdersInLedger(db, ref);
+    const existing = same.length ? await db.select().from(orders).where(inArray(orders.id, same.map((o) => o.id))) : [];
     if (existing.length === 1) {
       return {
         conflict: "duplicate_merge_key" as const,
@@ -115,10 +123,10 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
     const [order] = await dbTx
       .insert(orders)
       .values({
-        platform: input.platform,
+        platform,
         siteSource: input.siteSource,
         accountKey: input.accountKey,
-        orderNo: input.orderNo,
+        orderNo,
         mergeKey: mergeKey ?? undefined,
         orderedAt: readableDate(input.orderedAt),
         currency: input.currency,
@@ -147,7 +155,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
     let pkg = null;
     if (input.package?.trackingNo || input.package?.carrier) {
       const trackingNo = input.package.trackingNo;
-      const carrier = input.package.carrier;
+      const carrier = (await savedCarrier(dbTx, input.package.carrier)) || undefined;
       const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
       const [createdPkg] = await dbTx
         .insert(packages)
@@ -197,6 +205,11 @@ export type MailExtractUpdateInput = {
   expectedDeliveryDate?: string;
   latestSummary?: string;
   items?: { name: string; quantity?: number; unitPrice?: number }[];
+  /**
+   * 信里的商品和单里的名字对不上时：same = 两边都只有一样就当同一样（不写就是它）；
+   * other = 是另一样，列了价格就加一行；skip = 不是这一张的，不加
+   */
+  unmatched?: "same" | "other" | "skip";
   /** 发货、签收邮件里的合计可能只是这一个包裹的：只在订单还没金额时用 */
   amountIfEmpty?: boolean;
   package?: {
@@ -213,11 +226,11 @@ export type MailExtractUpdateInput = {
  * Empty incoming fields do not overwrite; locked human fields are preserved
  * and conflicting candidates are audited (T11).
  */
-export async function applyMailExtractUpdate(
-  db: AppDb,
-  orderId: string,
-  input: MailExtractUpdateInput,
-) {
+export function applyMailExtractUpdate(db: AppDb, orderId: string, input: MailExtractUpdateInput) {
+  return withOrder(db, orderId, (tx) => applyMail(tx, orderId, input));
+}
+
+async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInput) {
   const [existing] = await db
     .select()
     .from(orders)
@@ -226,8 +239,13 @@ export async function applyMailExtractUpdate(
     return { ok: false as const, message: "订单不存在" };
   }
 
-  const locks = asFieldLocks(existing.fieldLocks);
   const keepAmount = Boolean(input.amountIfEmpty) && existing.amount != null;
+  // 人填过、改过的金额（没锁的旧单也算），信不能改；信里写的不一样，记在下面的操作记录里
+  const byMail = (input.actor ?? "mail_job") === "mail_job";
+  const typed = byMail && !keepAmount && existing.amount != null && (input.amount != null || Boolean(input.currency)) && (await amountTyped(db, orderId));
+  const sameAmount = typed && input.amount != null && Number(input.amount) === Number(existing.amount);
+  const locks = asFieldLocks(existing.fieldLocks);
+  const held: FieldLocks = typed ? { amount: { locked: true, lockedAt: "", lockedBy: "user" }, currency: { locked: true, lockedAt: "", lockedBy: "user" }, ...locks } : locks;
   const fullerNotes =
     preferFullerProductName(existing.notes, input.notes) ||
     input.notes ||
@@ -250,16 +268,17 @@ export async function applyMailExtractUpdate(
       notes: fullerNotes,
       currency: keepAmount ? undefined : input.currency,
       amount:
-        input.amount !== undefined && input.amount !== null && !keepAmount
+        input.amount !== undefined && input.amount !== null && !keepAmount && !sameAmount
           ? String(input.amount)
           : undefined,
       expectedDeliveryDate: input.expectedDeliveryDate,
       latestSummary: input.latestSummary || (input.notes ? fullerNotes : undefined),
       orderedAt: input.orderedAt,
     },
-    locks,
+    held,
   );
   const merged = mergeResult.merged;
+  const money = { was: { amount: existing.amount, currency: existing.currency }, now: { amount: merged.amount as string | null, currency: merged.currency as string | null } } satisfies MoneyMove;
 
   await db
     .update(orders)
@@ -285,31 +304,32 @@ export async function applyMailExtractUpdate(
       .select()
       .from(orderItems)
       .where(eq(orderItems.orderId, orderId));
-    const used = new Set<string>();
-    for (const it of input.items) {
-      const only = currentItems.length === 1 && input.items.length === 1 ? currentItems[0] : undefined;
-      const hit = currentItems.find((c) => !used.has(c.id) && sameItem(c.name, it.name)) ?? only;
+    const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
+    // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
+    const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
+    const hits = matchLines(foldRepeats(currentItems), lines, unmatched === "same");
+    for (const it of lines) {
+      const hit = hits.get(it);
       if (hit) {
-        used.add(hit.id);
         // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
         const fuller = locks.itemName?.locked ? hit.name : preferFullerProductName(hit.name, it.name) || hit.name;
         // 标价只补空的。数量对不上不在这里改，也不多插一行（多一行就多算一份货），由「按邮件核对」列出来让人定
-        const unitPrice = hit.unitPrice == null && it.unitPrice != null ? String(it.unitPrice) : hit.unitPrice;
-        if (fuller !== hit.name || unitPrice !== hit.unitPrice) await db.update(orderItems).set({ name: fuller, unitPrice }).where(eq(orderItems.id, hit.id));
+        if (hit.unitPrice == null && it.unitPrice != null) await db.update(orderItems).set({ unitPrice: String(it.unitPrice) }).where(eq(orderItems.id, hit.priceRow));
+        // 同名的几行一起改名：只改一行，库存会当成两样各算一份
+        if (fuller !== hit.name) await db.update(orderItems).set({ name: fuller }).where(inArray(orderItems.id, [hit.id, ...hit.repeats]));
         continue;
       }
+      // 有几行都像、分不清的，和不是这一张的，不加
+      if (hit === null || unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
-      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity ?? 1, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
+      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
     }
   }
 
   let linkedPackageId: string | undefined;
   if (input.package?.trackingNo || input.package?.carrier) {
-    const trackingKey = buildTrackingKey(
-      input.package.carrier,
-      input.package.trackingNo,
-    );
+    const trackingKey = buildTrackingKey(carrierName(input.package.carrier), input.package.trackingNo);
     const linked = await db
       .select({ pkg: packages })
       .from(orderPackages)
@@ -318,8 +338,7 @@ export async function applyMailExtractUpdate(
 
     const already = linked.find((l) => {
       const key =
-        l.pkg.carrierTrackingKey ||
-        buildTrackingKey(l.pkg.carrier, l.pkg.trackingNo);
+        buildTrackingKey(carrierName(l.pkg.carrier), l.pkg.trackingNo) || l.pkg.carrierTrackingKey;
       if (trackingKey && key === trackingKey) return true;
       return (
         input.package?.trackingNo &&
@@ -358,7 +377,7 @@ export async function applyMailExtractUpdate(
     objectType: "order",
     objectId: orderId,
     summary: mergeResult.conflicts.length
-      ? `邮件匹配更新 ${input.matchReason || "update"}（${mergeResult.conflicts.length} 个锁定字段冲突）`
+      ? `邮件匹配更新 ${input.matchReason || "update"}（${mergeResult.conflicts.length} 个人改过的字段和信里不一样，没有动）`
       : `邮件匹配更新 ${input.matchReason || "update"}`,
     diff: {
       input,
@@ -366,18 +385,42 @@ export async function applyMailExtractUpdate(
       applied: mergeResult.applied,
       skippedLocked: mergeResult.skippedLocked,
       conflicts: mergeResult.conflicts,
+      ...(byMail && !sameMoney(money.was, money.now) ? { money } : {}),
     },
   });
 
   await refreshOrderStatus(db, orderId);
-  const full = await getOrder(db, orderId);
+  // 别的信里有更全的商品名就补上
+  await enrichOrderProductFromMail(db, orderId);
   return {
     ok: true as const,
-    order: full,
     packageId: linkedPackageId,
     conflicts: mergeResult.conflicts,
     skippedLocked: mergeResult.skippedLocked,
   };
+}
+
+/**
+ * 又来了一封信，件数跟着走。`before`、`now` 是这一单所有的信合起来的（不含、含这一封），所以同一封处理几遍也不会重复加。
+ * 登记的和之前那些信说的一样才跟；不一样的是人定的，或者旧版本记错的，列在「按邮件核对」里等人点。
+ * 要在锁着这一单的事务里调。
+ */
+export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
+  const own = foldRepeats(await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false))));
+  const said = new Map([...matchLines(own, before)].map(([l, i]) => [i, l]));
+  const changed = [...matchLines(own, now)].flatMap(([l, i]) => {
+    if (!i) return [];
+    const had = said.get(i);
+    const follows = l.quantity > i.quantity ? !had || had.quantity === i.quantity : l.quantity < i.quantity && l.exact && had?.quantity === i.quantity;
+    return follows ? [{ itemId: i.id, name: i.name, from: i.quantity, to: l.quantity, ...(i.repeats.length ? { repeats: i.repeats } : {}) }] : [];
+  });
+  if (!changed.length) return;
+  for (const c of changed) await db.update(orderItems).set({ quantity: c.to }).where(inArray(orderItems.id, [c.itemId, ...(c.repeats ?? [])]));
+  await db.insert(auditLogs).values({
+    actor: "mail_job", action: "order.mail_quantity", objectType: "order", objectId: orderId,
+    summary: `按来信改件数：${changed.map((c) => `「${c.name.slice(0, 40)}」${c.from} → ${c.to}`).join("，")}`, diff: { lines: changed },
+  });
+  await refreshOrderStatus(db, orderId);
 }
 
 export type PatchOrderFieldsInput = {
@@ -404,11 +447,11 @@ export type PatchOrderFieldsInput = {
 /**
  * Human patch: write values and lock changed fields so auto re-parse cannot overwrite (T11).
  */
-export async function patchOrderFields(
-  db: AppDb,
-  orderId: string,
-  input: PatchOrderFieldsInput,
-) {
+export function patchOrderFields(db: AppDb, orderId: string, input: PatchOrderFieldsInput) {
+  return withOrder(db, orderId, (tx) => patchFields(tx, orderId, input));
+}
+
+async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsInput) {
   const [existing] = await db
     .select()
     .from(orders)
@@ -450,23 +493,33 @@ export async function patchOrderFields(
 
   const has = (k: keyof PatchOrderFieldsInput) => Object.prototype.hasOwnProperty.call(input, k);
   if (has("platform") || has("orderNo")) {
-    const platform = has("platform") ? String(input.platform ?? "").trim() : existing.platform;
-    const orderNo = has("orderNo") ? String(input.orderNo ?? "").trim() || null : existing.orderNo;
+    const typed = platformName(input.platform);
+    // 只改大小写、空格的，照用户写的存；换成另一个平台的，跟着库里已有的写法
+    const platform = !has("platform") ? existing.platform : platformKey(typed) === platformKey(existing.platform) ? typed : await savedPlatform(db, typed);
+    const orderNo = has("orderNo") ? cleanOrderNo(input.orderNo) || null : existing.orderNo;
     if (!platform) return { ok: false as const, code: "invalid_field" as const, field: "platform", message: "购物平台不能为空" };
-    const mergeKey = buildMergeKey({ platform, orderNo, accountKey: existing.accountKey });
+    const ref = { platform, orderNo, accountKey: existing.accountKey };
+    let mergeKey = buildMergeKey(ref);
     if (mergeKey && mergeKey !== existing.mergeKey) {
-      const clash = await db.select({ id: orders.id }).from(orders).where(eq(orders.mergeKey, mergeKey));
-      if (clash.some((o) => o.id !== orderId)) {
+      const clash = (await sameOrdersInLedger(db, ref)).filter((o) => o.id !== orderId);
+      // 单号、平台没真的变（只是去掉前缀、换了写法）：早就重复着的另一张不拦，不然连金额都存不了；合并键撞了就先不换
+      const moved = sameOrderKey(ref) !== sameOrderKey(existing) || platformKey(platform) !== platformKey(existing.platform);
+      // 说过「不是重复的」也放行：要和同号的每一张都说过才算
+      const others = moved && clash.length ? new Set([...clash, ...(await sameNumberOrders(db, ref))].map((o) => o.id).filter((id) => id !== orderId)) : new Set<string>();
+      const apart = others.size ? await keptApart(db) : null;
+      const allowed = !moved || (apart !== null && [...others].every((id) => apart(orderId, id)));
+      if (allowed && clash.some((o) => o.mergeKey === mergeKey)) mergeKey = existing.mergeKey;
+      if (!allowed && clash.length) {
         return {
           ok: false as const,
           conflict: "duplicate_merge_key" as const,
-          message: `已有「${platform}」订单号 ${orderNo} 的另一笔订单，没有修改。要合并请用「合箱 / 拆分」或核实队列。`,
+          message: `已有「${platform}」订单号 ${orderNo} 的另一笔订单，没有修改。是同一单的话，可以在「重复的订单」里合并。`,
         };
       }
     }
     if (has("platform")) {
       patch.platform = platform;
-      if (platform !== existing.platform) patch.siteSource = "manual";
+      if (platformKey(platform) !== platformKey(existing.platform)) patch.siteSource = "manual";
       lockedNow.push("platform");
     }
     if (has("orderNo")) {
@@ -537,13 +590,11 @@ export async function patchOrderFields(
     .where(eq(orders.id, orderId));
 
   if (itemName) {
-    const [first] = await db
-      .select({ id: orderItems.id, name: orderItems.name })
-      .from(orderItems)
-      .where(eq(orderItems.orderId, orderId))
-      .limit(1); // the same row the list shows first (reads have no ORDER BY either)
+    const own = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+    const first = own[0]; // the same row the list shows first (reads have no ORDER BY either)
     if (first) {
-      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(eq(orderItems.id, first.id));
+      // 同名重复的几行一起改名：只改一行，库存会当成两样各算一份
+      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(own, first.id)));
     } else {
       await db.insert(orderItems).values({ orderId, name: itemName, quantity: 1 });
     }
@@ -588,12 +639,11 @@ export function normalizeRemark(raw: unknown): string | null {
  * no field lock or row version is needed because nothing but the user ever
  * writes this column, and editing a note must not conflict with other edits.
  */
-export async function setOrderRemark(
-  db: AppDb,
-  orderId: string,
-  rawRemark: unknown,
-  opts?: { actor?: string },
-) {
+export function setOrderRemark(db: AppDb, orderId: string, rawRemark: unknown, opts?: { actor?: string }) {
+  return withOrder(db, orderId, (tx) => writeRemark(tx, orderId, rawRemark, opts));
+}
+
+async function writeRemark(db: AppDb, orderId: string, rawRemark: unknown, opts?: { actor?: string }) {
   const [existing] = await db
     .select({ id: orders.id, remark: orders.remark })
     .from(orders)
@@ -625,12 +675,11 @@ export async function setOrderRemark(
  * rate = 1 单位订单币种折合多少人民币；null 清除，恢复按订单日期自动查汇率。
  * 人民币订单和没有金额 / 币种的订单不接受。
  */
-export async function setOrderFxRate(
-  db: AppDb,
-  orderId: string,
-  rawRate: unknown,
-  opts?: { actor?: string },
-) {
+export function setOrderFxRate(db: AppDb, orderId: string, rawRate: unknown, opts?: { actor?: string }) {
+  return withOrder(db, orderId, (tx) => writeFxRate(tx, orderId, rawRate, opts));
+}
+
+async function writeFxRate(db: AppDb, orderId: string, rawRate: unknown, opts?: { actor?: string }) {
   const [existing] = await db
     .select({ id: orders.id, fxRate: orders.fxRate, currency: orders.currency, amount: orders.amount })
     .from(orders)

@@ -22,7 +22,7 @@ export type CarrierFamily =
 
 /** Same order as scripts/providers/carrierCodes.mjs: more specific first. */
 const FAMILY_RULES: [RegExp, CarrierFamily][] = [
-  [/usps\s*派送|ups.*usps/i, "ups-usps"],
+  [/usps\s*派送|(?<!ups.*?)ups.*usps/i, "ups-usps"],
   [/fedex|联邦快递|フェデックス/i, "fedex"],
   [/^ups\b|^ups$|\bups\b|联合包裹/i, "ups"],
   [/usps|美国邮政/i, "usps"],

@@ -99,14 +99,14 @@ export function imgSources(html: string): string[] {
 
 /** Office / Excel / WPS 复制的表格内容。 */
 export function looksLikeOfficeTable(html: string): boolean {
-  return /urn:schemas-microsoft-com:office|<meta[^>]+(Excel|Microsoft|WPS)|ProgId|<table\b/i.test(html);
+  return /urn:schemas-microsoft-com:office|(?<!<meta[^>]*?)<meta[^>]+(Excel|Microsoft|WPS)|ProgId|<table\b/i.test(html);
 }
 
 /** 文字里的 http(s) 链接（一行一个，或空格隔开）。 */
 export function linksIn(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(/https?:\/\/[^\s<>"'，。]+/gi)) {
-    const u = m[0].replace(/[),.;!?）]+$/, "");
+    const u = m[0].replace(/(?<![),.;!?）])[),.;!?）]+$/, "");
     if (!out.includes(u)) out.push(u);
   }
   return out;

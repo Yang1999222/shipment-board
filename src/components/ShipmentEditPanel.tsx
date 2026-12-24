@@ -45,7 +45,7 @@ function shanghaiDay(iso: string | null | undefined): string {
 
 function trimZeros(v: string | null | undefined) {
   if (!v) return "";
-  return v.includes(".") ? v.replace(/\.?0+$/, "") : v;
+  return v.includes(".") ? v.replace(/(?:\.|(?<![0.]))0+$/, "") : v;
 }
 
 function formFrom(detail: ApiOrderDetail, packageId: string | undefined): Form {

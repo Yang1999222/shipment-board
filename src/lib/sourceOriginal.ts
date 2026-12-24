@@ -1,6 +1,7 @@
 import type { ApiReviewItem } from "./reviewApi.ts";
 import { parseMailHintsFromNotes } from "./reviewCard.ts";
 import { boardFetch } from "./boardFetch.ts";
+import { stripTags } from "../../shared/domain/stripTags.ts";
 
 export type MailboxOpenLink = {
   url: string;
@@ -134,6 +135,12 @@ function looksLikeCssOnly(text: string): boolean {
   return false;
 }
 
+/** 有没有标签：「<」加字母，后面某处有「>」。 */
+function hasTag(text: string): boolean {
+  const at = text.search(/<\/?[a-z]/i);
+  return at >= 0 && text.lastIndexOf(">") > at;
+}
+
 function stripTagBlock(html: string, tag: string): string {
   const lower = html.toLowerCase();
   const open = `<${tag}`;
@@ -194,11 +201,11 @@ function stripTagBlock(html: string, tag: string): string {
 export function readableMailBody(raw: string | null | undefined): string {
   const text = String(raw || "").trim();
   if (!text) return "";
-  if (looksLikeCssOnly(text) && !/<\/?[a-z][\s\S]*>/i.test(text)) {
+  if (looksLikeCssOnly(text) && !hasTag(text)) {
     // Truncated Campaign Monitor stylesheet with no message body.
     return "";
   }
-  if (!/<\/?[a-z][\s\S]*>/i.test(text) && !/^\s*body\s*\{/i.test(text)) {
+  if (!hasTag(text) && !/^\s*body\s*\{/i.test(text)) {
     return text;
   }
   let out = stripTagBlock(stripTagBlock(text, "script"), "style")
@@ -206,8 +213,8 @@ export function readableMailBody(raw: string | null | undefined): string {
     .replace(/<\/p>/gi, "\n\n")
     .replace(/<\/div>/gi, "\n")
     .replace(/<\/tr>/gi, "\n")
-    .replace(/<\/li>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<\/li>/gi, "\n");
+  out = stripTags(out)
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
@@ -215,7 +222,7 @@ export function readableMailBody(raw: string | null | undefined): string {
     .replace(/&#39;/gi, "'")
     .replace(/&quot;/gi, '"');
   out = out
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();

@@ -15,7 +15,7 @@ export const summaryKey = (year?: number) => [...TRADE_KEY, "summary", year ?? 0
 
 export type SalesQuery = { q?: string; status?: string; channel?: string; month?: string; page?: number; size?: number };
 
-async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+export async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const res = await boardFetch(path, { method, cache: "no-store", ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
   const data = (await res.json().catch(() => null)) as (T & { ok?: boolean; message?: string }) | null;
   if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.message || `没成功（HTTP ${res.status}）`), { status: res.status, body: data });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CATEGORY_FILTER_NONE,
+  CATEGORY_FILTER_TODO,
   CATEGORY_PRESETS,
   CATEGORY_TOP_MAX,
   categoryColor,
@@ -102,5 +103,16 @@ describe("category client helpers", () => {
     expect(categoryOptions(shipments, list, "gam").options.map((o) => o.label)).toContain("游戏");
     expect(shipments.filter((s) => matchesShipmentCategory(s, "dig", list)).map((s) => s.id)).toEqual(["a", "b"]);
     expect(shipments.filter((s) => matchesShipmentCategory(s, CATEGORY_FILTER_NONE, list)).map((s) => s.id)).toEqual(["c", "d"]);
+  });
+
+  it("待分类：没分类、没取消、也不是人设成未分类的；一单几个包裹算一单", () => {
+    const row = (id: string, serverOrderId: string, orderStatus = "运输中", categoryId?: string) => ({ id, serverOrderId, orderStatus, categoryId }) as unknown as Shipment;
+    const rows = [row("a1", "a"), row("a2", "a"), row("b", "b", "已取消"), row("c", "c", "Cancelled"), row("d", "d"), row("e", "e", "运输中", "aud")];
+    const leftOut = new Set(["d"]);
+    expect(rows.filter((s) => matchesShipmentCategory(s, CATEGORY_FILTER_TODO, list, leftOut)).map((s) => s.id)).toEqual(["a1", "a2"]);
+    expect(categoryOptions(rows, list, CATEGORY_FILTER_TODO, leftOut).todo).toBe(1);
+    // 没选「待分类」时不列出来；「未分类」照旧，取消的、人设的都在
+    expect(categoryOptions(rows, list, "", leftOut).todo).toBeNull();
+    expect(rows.filter((s) => matchesShipmentCategory(s, CATEGORY_FILTER_NONE, list, leftOut))).toHaveLength(6);
   });
 });

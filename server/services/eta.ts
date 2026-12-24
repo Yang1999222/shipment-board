@@ -10,8 +10,10 @@
 import { eq, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, orderPackages, orders, packages } from "../db/schema.ts";
+import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { currentActor } from "../identity.ts";
+import { lockOrder, orderGone } from "./orders/lock.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { enqueueNotionMirrorJob } from "./syncJobs.ts";
 import { listPackageRoutes } from "./packageRoute.ts";
@@ -48,8 +50,6 @@ export function statsOf(days: number[]): TransitStats | null {
   if (sorted.length < MIN_SAMPLES) return null;
   return { n: sorted.length, p25: quantileDays(sorted, 0.25), p50: quantileDays(sorted, 0.5), p75: quantileDays(sorted, 0.75) };
 }
-
-export const carrierKey = (c: unknown) => String(c ?? "").trim().toLowerCase();
 
 type StatsTable = { byCarrier: Map<string, TransitStats>; all: TransitStats | null };
 
@@ -175,7 +175,7 @@ export async function packageEta(db: AppDb, packageId: string, nowMs = Date.now(
         to: shanghaiDay(base + days.p75 * DAY),
         days,
         basis: byCarrier ? "carrier" : "all",
-        carrier: byCarrier ? pkg.carrier : null,
+        carrier: byCarrier ? carrierName(pkg.carrier) : null,
       };
     }
   }
@@ -209,7 +209,15 @@ export type RestoreResult =
   | { ok: false; status: number; code: string; message: string };
 
 /** 恢复系统估算：去掉手动设定（字段锁），预计送达改回系统给的日期（没有就清空）。 */
-export async function restoreSystemEta(db: AppDb, orderId: string, expectedVersion?: number): Promise<RestoreResult> {
+export function restoreSystemEta(db: AppDb, orderId: string, expectedVersion?: number): Promise<RestoreResult> {
+  return db.transaction((tx) => restoreEta(tx as unknown as AppDb, orderId, expectedVersion));
+}
+
+async function restoreEta(db: AppDb, orderId: string, expectedVersion?: number): Promise<RestoreResult> {
+  if (!(await lockOrder(db, orderId))) {
+    const gone = await orderGone(db, orderId);
+    return { ok: false, status: gone.conflict ? 409 : 404, code: gone.conflict ?? "not_found", message: gone.message };
+  }
   const [existing] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (!existing) return { ok: false, status: 404, code: "not_found", message: "订单不存在" };
   if (expectedVersion != null && existing.rowVersion !== expectedVersion) {

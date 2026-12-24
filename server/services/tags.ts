@@ -8,6 +8,7 @@ import type { AppDb } from "../db/client.ts";
 import { auditLogs, orderItems, orders, orderTags, tags } from "../db/schema.ts";
 import { matchKeyword, parseKeywords, presetOf, SHIPPING_PRESETS } from "../../src/domain/shippingTags.ts";
 import { currentActor } from "../identity.ts";
+import { lockOrder, orderGone } from "./orders/lock.ts";
 import {
   isTagColor,
   nextTagColor,
@@ -202,8 +203,11 @@ export async function setOrderTags(db: AppDb, orderId: string, tagIds: unknown):
   if (!Array.isArray(tagIds) || !tagIds.every((x) => typeof x === "string")) return fail(400, "invalid_field", "tagIds 要是标签 id 列表", "tagIds");
   const want = [...new Set(tagIds as string[])];
   if (want.length > ORDER_TAG_MAX) return fail(400, "too_many", `一单最多 ${ORDER_TAG_MAX} 个标签`, "tagIds");
-  const [order] = await db.select({ id: orders.id }).from(orders).where(eq(orders.id, orderId));
-  if (!order) return fail(404, "not_found", "订单不存在");
+  return db.transaction((tx) => writeTags(tx as unknown as AppDb, orderId, want));
+}
+
+async function writeTags(db: AppDb, orderId: string, want: string[]): Promise<{ ok: true; tagIds: string[] } | TagFail> {
+  if (!(await lockOrder(db, orderId))) return fail(404, "not_found", (await orderGone(db, orderId)).message);
   const known = await existingTagIds(db, want);
   const missing = want.filter((x) => !known.has(x));
   if (missing.length) return fail(400, "unknown_tag", "有标签已经被删掉了，刷新后再选", "tagIds");
@@ -211,10 +215,8 @@ export async function setOrderTags(db: AppDb, orderId: string, tagIds: unknown):
   const add = want.filter((x) => !before.includes(x));
   const remove = before.filter((x) => !want.includes(x));
   if (add.length || remove.length) {
-    await db.transaction(async (tx) => {
-      if (remove.length) await removeFromOrders(tx as unknown as AppDb, [orderId], remove);
-      if (add.length) await addManual(tx as unknown as AppDb, [orderId], add);
-    });
+    if (remove.length) await removeFromOrders(db, [orderId], remove);
+    if (add.length) await addManual(db, [orderId], add);
     const names = new Map((await listTags(db)).map((t) => [t.id, t.name]));
     const summary = [add.length ? `加上 ${add.map((x) => `「${names.get(x)}」`).join("")}` : "", remove.length ? `去掉 ${remove.map((x) => `「${names.get(x) ?? "已删标签"}」`).join("")}` : ""]
       .filter(Boolean)
@@ -237,8 +239,12 @@ export async function applyTag(
   if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === "string")) return fail(400, "invalid_field", "orderIds 要是订单 id 列表", "orderIds");
   const want = [...new Set((ids as string[]).filter((x) => UUID.test(x)))];
   if (want.length > TAG_APPLY_MAX) return fail(400, "too_many", `一次最多 ${TAG_APPLY_MAX} 单`, "orderIds");
-  const on = body.on !== false;
-  const real = want.length ? (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, want))).map((r) => r.id) : [];
+  return db.transaction((tx) => applyToOrders(tx as unknown as AppDb, tag, want, body.on !== false));
+}
+
+async function applyToOrders(db: AppDb, tag: { id: string; name: string }, want: string[], on: boolean): Promise<{ ok: true; changed: number; skipped: number }> {
+  const tagId = tag.id;
+  const real = want.length ? (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, want)).orderBy(orders.id).for("update")).map((r) => r.id) : [];
   let changed = 0;
   let skipped = 0;
   if (real.length) {

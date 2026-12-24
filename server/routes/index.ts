@@ -5,6 +5,7 @@ import { ledgerRoutes } from "./ledger.ts";
 import { mailRoutes } from "./mail.ts";
 import { membersRoutes } from "./members.ts";
 import { opsRoutes } from "./ops.ts";
+import { duplicateRoutes } from "./duplicates.ts";
 import { ordersRoutes } from "./orders.ts";
 import { packagesRoutes } from "./packages.ts";
 import { providerRoutes } from "./providers.ts";
@@ -34,6 +35,9 @@ import { stockRoutes } from "./stock.ts";
 import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
 import { brandRoutes } from "./brands.ts";
+import { forwarderFeeRoutes } from "./forwarderFees.ts";
+import { tidyRoutes } from "./tidy.ts";
+import { tidyNamesRoutes } from "./tidyNames.ts";
 
 /**
  * Every API route. Patterns are disjoint per method, so order only matters
@@ -41,6 +45,7 @@ import { brandRoutes } from "./brands.ts";
  */
 export const ROUTES: readonly Route[] = [
   ...opsRoutes,
+  ...tidyRoutes,
   ...mailRoutes,
   ...trackRoutes,
   ...providerRoutes,
@@ -64,6 +69,7 @@ export const ROUTES: readonly Route[] = [
   ...membersRoutes,
   ...backupRoutes,
   ...fxRoutes,
+  ...duplicateRoutes,
   ...ordersRoutes,
   ...packagesRoutes,
   ...tasksRoutes,
@@ -75,4 +81,6 @@ export const ROUTES: readonly Route[] = [
   ...salesChannelRoutes,
   ...salesImportRoutes,
   ...brandRoutes,
+  ...forwarderFeeRoutes,
+  ...tidyNamesRoutes,
 ];

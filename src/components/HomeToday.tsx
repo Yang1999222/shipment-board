@@ -3,6 +3,8 @@ import { useState } from "react";
 import { summaryName } from "../../shared/domain/aiSummary.ts";
 import type { StockQuery } from "../../shared/contracts/stock.ts";
 import { TODO_LABEL } from "../../shared/domain/stock.ts";
+import type { TidyKind } from "../../shared/domain/tidy.ts";
+import { turnStarterOn } from "../lib/categoryStarter.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { fetchStock, fetchToday, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
@@ -11,9 +13,9 @@ import { completeTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
 import { PaginationBar } from "./PaginationBar.tsx";
 import { CapitalBar } from "./stock/CapitalBar.tsx";
-import { MailCheckNotice } from "./stock/MailCheck.tsx";
 import { Profit, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
+import { TidyPanel } from "./TidyPanel.tsx";
 import { TodoPanel } from "./stock/TodoPanel.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
 import { useNow } from "../lib/useNow.ts";
@@ -21,12 +23,14 @@ import { useNow } from "../lib/useNow.ts";
 const ROWS = 20;
 
 /** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、AI 小结、每件一行总表。 */
-export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOrdersChanged, onTasksChanged }: {
+export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
   apiOnline: boolean;
   tasks: ApiTask[];
   notify: (text: string, tone?: "error") => void;
   onOpenView: (view: BoardViewId) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
+  /** 打开清单并筛出没分类的 */
+  onOpenUncategorized: () => void;
   onOrdersChanged: () => void;
   onTasksChanged: () => void | Promise<void>;
 }) {
@@ -43,6 +47,20 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   const goSales = (status: string) => {
     presetSales({ status });
     onOpenView("sales");
+  };
+
+  const openTidy = (kind: TidyKind) => {
+    if (kind === "review") onOpenView("review");
+    // 还没建过分类时，清单顶上有「一键加常用分类」
+    else if (kind === "category") {
+      turnStarterOn();
+      onOpenUncategorized();
+    }
+    else if (kind === "mail") trade.open({ kind: "mail" });
+    else if (kind === "dup") trade.open({ kind: "dups" });
+    else if (kind === "price") trade.open({ kind: "prices" });
+    else if (kind === "names") trade.open({ kind: "names" });
+    else if (kind === "fee") trade.open({ kind: "fees" });
   };
 
   if (today.error) return <p className="form-msg form-msg-error">{(today.error as Error).message}</p>;
@@ -71,9 +89,9 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
         </div>
       </div>
 
-      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{shanghaiMinute(Date.parse(d.summary.createdAt)).slice(5)} 写的</small></summary><p>{d.summary.content}</p></details> : null}
+      <TidyPanel enabled={apiOnline} onOpen={openTidy} />
 
-      <MailCheckNotice enabled={trade.full} onOpen={() => trade.open({ kind: "mail" })} />
+      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{shanghaiMinute(Date.parse(d.summary.createdAt)).slice(5)} 写的</small></summary><p>{d.summary.content}</p></details> : null}
 
       <div className="home-split">
         <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} goStock={goStock} goSales={goSales} />

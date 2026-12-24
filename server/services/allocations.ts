@@ -2,7 +2,7 @@
  * §5.2 item ↔ package quantity allocations for fulfillment coverage.
  */
 import { currentActor } from "../identity.ts";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -12,6 +12,7 @@ import {
   packages,
 } from "../db/schema.ts";
 import { refreshOrderStatus } from "./orders.ts";
+import { withOrder } from "./orders/lock.ts";
 
 export async function listAllocationsForOrder(db: AppDb, orderId: string) {
   const items = await db
@@ -41,18 +42,14 @@ export async function listAllocationsForOrder(db: AppDb, orderId: string) {
   return rows;
 }
 
-export async function replaceOrderAllocations(
-  db: AppDb,
-  orderId: string,
-  input: {
-    allocations: Array<{
-      orderItemId: string;
-      packageId: string;
-      quantity: number;
-    }>;
-    actor?: string;
-  },
-) {
+type AllocationInput = { allocations: Array<{ orderItemId: string; packageId: string; quantity: number }>; actor?: string };
+
+/** 锁住这张单再核对再换：两边同时保存、正好在合并，都排队。 */
+export function replaceOrderAllocations(db: AppDb, orderId: string, input: AllocationInput) {
+  return withOrder(db, orderId, (tx) => replaceAllocations(tx, orderId, input));
+}
+
+async function replaceAllocations(db: AppDb, orderId: string, input: AllocationInput) {
   const items = await db
     .select()
     .from(orderItems)
@@ -109,27 +106,15 @@ export async function replaceOrderAllocations(
   const actor = input.actor || currentActor();
   const itemIds = items.map((it) => it.id);
 
-  // Serialize replace per order to avoid delete/insert races under concurrency.
-  await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select id from orders where id = ${orderId} for update`,
-    );
-    if (itemIds.length) {
-      await tx
-        .delete(orderItemAllocations)
-        .where(inArray(orderItemAllocations.orderItemId, itemIds));
-    }
-    if (cleaned.length) {
-      await tx.insert(orderItemAllocations).values(cleaned);
-    }
-    await tx.insert(auditLogs).values({
-      actor,
-      action: "order.allocations_replace",
-      objectType: "order",
-      objectId: orderId,
-      summary: `更新商品分配 ${cleaned.length} 行`,
-      diff: { allocations: cleaned },
-    });
+  if (itemIds.length) await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, itemIds));
+  if (cleaned.length) await db.insert(orderItemAllocations).values(cleaned);
+  await db.insert(auditLogs).values({
+    actor,
+    action: "order.allocations_replace",
+    objectType: "order",
+    objectId: orderId,
+    summary: `更新商品分配 ${cleaned.length} 行`,
+    diff: { allocations: cleaned },
   });
 
   const status = await refreshOrderStatus(db, orderId);

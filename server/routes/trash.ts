@@ -5,8 +5,10 @@
  *                               → {ok, deleted:[TrashEntry], missing}
  *                               → 409 stock_in_use：有件已上架、卖过或出库，整批都没删（v3.1）
  *   GET  /api/trash             → {ok, days, items:[TrashEntry]}
- *   POST /api/trash/restore     {ids}        → {ok, restored, failed:[{id,title,reason}]}
+ *   POST /api/trash/restore     {ids}        → {ok, restored, failed:[{id,title,reason}], notes:[{id,title,note}]}
+ *                               notes：恢复成了，但和删之前有一处不一样（包裹已经没了、看板上还有一张同号的）
  *   POST /api/trash/purge       {ids} | {all:true}  → {ok, purged}（不可撤销）
+ *                               → 409 merged_inside：里面还合着别的单，没有一起勾上（v3.7）
  */
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
@@ -61,7 +63,9 @@ export const trashRoutes: Route[] = [
         send(res, 400, { ok: false, code: "bad_request", message: "没有要永久删除的运单" });
         return;
       }
-      send(res, 200, await purgeTrash(db, ids, { actor: currentActor() }));
+      const r = await purgeTrash(db, ids, { actor: currentActor() });
+      if (r.ok) send(res, 200, r);
+      else send(res, r.status, { ok: false, code: "merged_inside", message: r.message });
     },
   },
 ];

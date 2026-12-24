@@ -8,6 +8,7 @@
  * - 同一单号认出几个不同的金额就全部给出来，由用户选。
  */
 import { AMAZON_SITES, siteFromPlatform } from "./amazonSite.ts";
+import { orderNoKey } from "./orderNo.ts";
 
 export type PastedAmount = { amount: string; currency: string };
 export type PastedOrder = { orderNo: string; /** 空 = 有单号，没认出合计 */ amounts: PastedAmount[] };
@@ -47,7 +48,7 @@ const CUR = "JP¥|CN¥|US\\$|JPY|EUR|GBP|USD|CNY|RMB|[¥€£$]";
 const NUM = "\\d[\\d.,]*\\d|\\d";
 const TOTALS = LABELS.map(([rank, words]) => ({
   rank,
-  re: new RegExp(`(?<![\\p{L}\\p{N}-])(?:${words})[ \\t]*(?:\\([^()\\n]{0,30}\\))?[ \\t]*:?\\s{0,20}(?:(${CUR})\\s?(${NUM})|(${NUM})\\s?(${CUR}|円|元))`, "giu"),
+  re: new RegExp(`(?<![\\p{L}\\p{N}-])(?:${words})[ \\t]*(?:\\([^()\\n]{0,30}\\)[ \\t]*)?:?\\s{0,20}(?:(${CUR})\\s?(${NUM})|(${NUM})\\s?(${CUR}|円|元))`, "giu"),
 }));
 const CURRENCY: Record<string, string> = { "JP¥": "JPY", "¥": "JPY", 円: "JPY", "CN¥": "CNY", RMB: "CNY", 元: "CNY", US$: "USD", $: "USD", "€": "EUR", "£": "GBP" };
 /** 合计前面紧挨着这些词，就不是整单合计。 */
@@ -133,7 +134,7 @@ export function applyPaste(rows: readonly Row[], drafts: PriceDrafts, found: rea
   const next: Record<string, PriceDraft> = { ...drafts };
   const summary: PasteSummary = { filled: 0, choose: 0, noAmount: 0, unknown: 0 };
   for (const f of found) {
-    const hits = rows.filter((r) => r.orderNo?.trim() === f.orderNo);
+    const hits = rows.filter((r) => orderNoKey(r.orderNo) === orderNoKey(f.orderNo));
     if (!hits.length) summary.unknown++;
     else if (!f.amounts.length) summary.noAmount += hits.length;
     else

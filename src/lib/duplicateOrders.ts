@@ -1,3 +1,6 @@
+import { isPlaceholderPlatform, platformKey, platformName } from "../../shared/domain/names.ts";
+import { orderNoKey } from "../../shared/domain/orderNo.ts";
+import { sameOrderKey } from "../../shared/domain/sameOrder.ts";
 import { buildMergeKey } from "../domain/mergeKey.ts";
 import { normalizeTrackingNo } from "./tracking.ts";
 import type { Shipment } from "../types.ts";
@@ -19,23 +22,21 @@ export function findDuplicateShipments(
 ): DuplicateHit[] {
   const hits: DuplicateHit[] = [];
   const mergeKey =
-    candidate.mergeKey ||
-    buildMergeKey({
-      platform: candidate.platform,
-      orderNo: candidate.orderNo,
-    });
+    buildMergeKey({ platform: platformName(candidate.platform), orderNo: candidate.orderNo }) || candidate.mergeKey;
+  const same = sameOrderKey(candidate);
+  const no = orderNoKey(candidate.orderNo);
   const tracking = candidate.trackingNo
     ? normalizeTrackingNo(candidate.trackingNo)
     : "";
 
   for (const s of shipments) {
     const sKey = buildMergeKey({
-      platform: s.platform,
+      platform: platformName(s.platform),
       orderNo: s.orderId,
     });
     const sTrack = normalizeTrackingNo(s.trackingNo || "");
 
-    if (mergeKey && sKey && mergeKey === sKey) {
+    if ((mergeKey && mergeKey === sKey) || (same && same === sameOrderKey({ platform: s.platform, orderNo: s.orderId }))) {
       hits.push({
         shipmentId: s.pageId || s.id,
         name: s.name,
@@ -43,7 +44,7 @@ export function findDuplicateShipments(
         orderId: s.orderId,
         trackingNo: s.trackingNo,
         reason: "merge_key",
-        detail: `合并键相同：${mergeKey}`,
+        detail: `订单号相同：${candidate.orderNo}`,
       });
       continue;
     }
@@ -60,13 +61,12 @@ export function findDuplicateShipments(
       continue;
     }
     if (
-      candidate.orderNo &&
-      s.orderId &&
-      candidate.orderNo === s.orderId &&
+      no &&
+      no === orderNoKey(s.orderId) &&
       (!candidate.platform ||
         !s.platform ||
-        candidate.platform === s.platform ||
-        s.platform === "本地录入")
+        platformKey(candidate.platform) === platformKey(s.platform) ||
+        isPlaceholderPlatform(s.platform))
     ) {
       hits.push({
         shipmentId: s.pageId || s.id,

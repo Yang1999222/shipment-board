@@ -5,37 +5,44 @@ import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
+import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
+import { savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { and, desc, eq } from "drizzle-orm";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { withOrder } from "./lock.ts";
 import { resolveOrderRef } from "./queries.ts";
 
-export async function linkPackage(
-  db: AppDb,
-  orderIdOrRef: string,
-  pkgInput: {
-    carrier?: string;
-    trackingNo?: string;
-    stage?: PackageStage;
-    linkSource?: string;
-    /**
-     * Put the tracking number into a package of this order that has none yet
-     * (e.g. only a carrier was entered) instead of adding a second package,
-     * which would leave the empty one under 「缺运单号」.
-     */
-    fillEmpty?: boolean;
-  },
-) {
+type LinkInput = {
+  carrier?: string;
+  trackingNo?: string;
+  stage?: PackageStage;
+  linkSource?: string;
+  /**
+   * Put the tracking number into a package of this order that has none yet
+   * (e.g. only a carrier was entered) instead of adding a second package,
+   * which would leave the empty one under 「缺运单号」.
+   */
+  fillEmpty?: boolean;
+};
+
+export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
   const resolved = await resolveOrderRef(db, orderIdOrRef);
   if (!resolved.ok) {
     throw new Error(resolved.message);
   }
   const orderId = resolved.orderId;
+  const done = await withOrder(db, orderId, async (tx) => ({ ok: true as const, pkg: await link(tx, orderId, pkgInput) }));
+  if (!done.ok) throw new Error(done.message);
+  return done.pkg;
+}
 
+async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
+  const newCarrier = (await savedCarrier(db, pkgInput.carrier)) || undefined;
   const carrierTrackingKey = buildTrackingKey(
-    pkgInput.carrier,
+    newCarrier,
     pkgInput.trackingNo,
   );
 
@@ -47,8 +54,7 @@ export async function linkPackage(
     .where(eq(orderPackages.orderId, orderId));
   const existing = linked.find((row) => {
     const key =
-      row.pkg.carrierTrackingKey ||
-      buildTrackingKey(row.pkg.carrier, row.pkg.trackingNo);
+      buildTrackingKey(carrierName(row.pkg.carrier), row.pkg.trackingNo) || row.pkg.carrierTrackingKey;
     if (carrierTrackingKey && key === carrierTrackingKey) return true;
     return Boolean(
       pkgInput.trackingNo && row.pkg.trackingNo === pkgInput.trackingNo,
@@ -70,7 +76,7 @@ export async function linkPackage(
   }
 
   if (pkgInput.fillEmpty && pkgInput.trackingNo) {
-    const inputCarrier = String(pkgInput.carrier || "").trim().toLowerCase();
+    const inputCarrier = carrierKey(newCarrier);
     const empty = linked.find(
       (row) =>
         !String(row.pkg.trackingNo || "").trim() &&
@@ -78,10 +84,10 @@ export async function linkPackage(
         row.pkg.stage !== "cancelled" &&
         (!inputCarrier ||
           !row.pkg.carrier ||
-          row.pkg.carrier.trim().toLowerCase() === inputCarrier),
+          carrierKey(row.pkg.carrier) === inputCarrier),
     );
     if (empty) {
-      const carrier = pkgInput.carrier || empty.pkg.carrier || undefined;
+      const carrier = newCarrier || carrierName(empty.pkg.carrier) || undefined;
       const [filled] = await db
         .update(packages)
         .set({
@@ -107,7 +113,7 @@ export async function linkPackage(
   const [pkg] = await db
     .insert(packages)
     .values({
-      carrier: pkgInput.carrier,
+      carrier: newCarrier,
       trackingNo: pkgInput.trackingNo,
       carrierTrackingKey: carrierTrackingKey ?? undefined,
       stage: pkgInput.stage || "in_transit",

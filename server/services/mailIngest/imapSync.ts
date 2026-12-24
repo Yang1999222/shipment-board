@@ -30,6 +30,7 @@ import {
   type MailErrorKind,
 } from "./liveState.ts";
 import { linkHostsOf } from "./linkHosts.ts";
+import { stripTags } from "../../../shared/domain/stripTags.ts";
 
 export type MailPullRange = "since_last" | "7d" | "30d" | "window";
 
@@ -222,7 +223,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           const text = String(
             parsed.text ||
               (typeof parsed.html === "string"
-                ? parsed.html.replace(/<[^>]+>/g, " ")
+                ? stripTags(parsed.html)
                 : "") ||
               "",
           );
@@ -509,7 +510,7 @@ export async function syncMailInbox(
             if (!result.ok) continue;
             sum.processed += 1;
             const action = "action" in result ? result.action : null;
-            if (action === "order_created" || action === "order_updated") tally.recognized += 1;
+            if (action === "order_created" || action === "order_updated" || action === "order_known") tally.recognized += 1;
             else if (action === "review_enqueued") tally.review += 1;
             else if (action === "ignored") tally.ignored += 1;
           }

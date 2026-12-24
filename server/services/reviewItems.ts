@@ -22,6 +22,9 @@ import {
   createOrder,
   linkPackage,
   resolveOrderRef,
+  applyMailExtractUpdate,
+  sameNumberOrders,
+  sameOrdersInLedger,
   trackingOwners,
   trackingText,
 } from "./orders.ts";
@@ -459,15 +462,23 @@ export async function resolveReviewItem(
   const resolvedBy = input.resolvedBy || actor;
   const proposed = asProposed(item.proposed);
   let sideEffect: Record<string, unknown> | undefined;
-  /** 只有单号、又已经在看板里的，「新建」改成并进去：再建一单就重复了。真要另建走「拆分新建」。 */
+  /** 已经在看板里的（单号对上，或订单号对上），「新建」改成并进去：再建一单就重复了。真要另建走「拆分新建」。 */
   let merged = false;
+  let linkTo = input.action === "link_existing" ? input.targetOrderId : undefined;
 
   if (input.action === "confirm_create") {
     const norm = normalizeReviewProposed(proposed);
-    const owner = norm.orderNo ? undefined : (await trackingOwners(db)).get(trackingText(norm.trackingNo))?.[0];
+    const owner = norm.orderNo ? undefined : (await trackingOwners(db, norm.trackingNo ?? null)).get(trackingText(norm.trackingNo))?.[0];
     if (owner) {
       merged = true;
       sideEffect = { orderId: owner.orderId, packageId: owner.packageId };
+    } else {
+      const ref = { platform: input.platform?.trim() || norm.platform, orderNo: norm.orderNo };
+      const all = await sameNumberOrders(db, ref);
+      // 单号太短、认不出同号的，合并键一样的那张还是要认
+      const same = all.length ? all : await sameOrdersInLedger(db, ref);
+      if (same.length > 1) return { ok: false as const, message: `看板里已经有 ${same.length} 张这个订单号的单，没有再新建。是同一单的，先在「重复的订单」里合并；本来就是分开的，选「关联已有」挑一张。` };
+      linkTo = same[0]?.id;
     }
   }
 
@@ -475,16 +486,23 @@ export async function resolveReviewItem(
     // 包裹已经在那一单上，不用再写
   } else if (input.action === "ignore") {
     // no side effect
-  } else if (input.action === "link_existing") {
-    if (!input.targetOrderId) {
+  } else if (input.action === "link_existing" || linkTo) {
+    if (!linkTo) {
       return { ok: false as const, message: "link_existing 需要 targetOrderId" };
     }
-    const resolved = await resolveTargetOrderId(db, input.targetOrderId);
+    merged = input.action !== "link_existing";
+    const resolved = await resolveTargetOrderId(db, linkTo);
     if (!resolved.ok) {
       return { ok: false as const, message: resolved.message };
     }
     const targetOrderId = resolved.orderId;
-    const pkg = proposed.package as
+    if (merged) {
+      // 点的是「新建」：认出来的金额别丢，那一单没填才补
+      const norm = normalizeReviewProposed(proposed);
+      if (norm.amount != null) await applyMailExtractUpdate(db, targetOrderId, { amount: norm.amount, currency: norm.currency, amountIfEmpty: true, actor });
+    }
+    // 从「新建」转过来的，单号可能没写在 package 里（建单时也是这样认的）
+    const pkg = (merged ? normalizeReviewProposed(proposed).package : proposed.package) as
       | { carrier?: string; trackingNo?: string; stage?: string }
       | undefined;
     if (pkg?.trackingNo || pkg?.carrier) {
@@ -593,7 +611,7 @@ export async function resolveReviewItem(
   const updated = await closeReviewItem(db, item, {
     action: input.action,
     targetOrderId: input.targetOrderId,
-    note: merged ? "单号已经在看板里，并进那一单" : input.note,
+    note: merged ? "已经在看板里，并进那一单" : input.note,
     sideEffect,
     actor,
     resolvedBy,

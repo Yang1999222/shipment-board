@@ -171,11 +171,11 @@ describe("送达估算", () => {
     const opt = (await call(db, "GET", "/api/estimator/options")).json;
     expect(opt.origins).toEqual([{ value: "Acme 特拉华仓", n: 6 }]);
     expect(opt.carriers.map((c: { value: string }) => c.value)).toEqual(["Acme Express", "Demo Post", "Old Air"]);
-    expect(opt.domesticCarriers).toEqual([{ value: "SF", n: 6 }]);
+    expect(opt.domesticCarriers).toEqual([{ value: "顺丰速运", n: 6 }]);
     expect(opt).toMatchObject({ samples: 17, recentSamples: 12 });
 
     const d = (await call(db, "GET", `/api/estimator/packages/${transitPkg}`)).json;
-    expect(d).toMatchObject({ orderId: transitOrder, carrier: "Acme Express", origin: "Acme 特拉华仓", domesticCarrier: "SF", delivered: false });
+    expect(d).toMatchObject({ orderId: transitOrder, carrier: "Acme Express", origin: "Acme 特拉华仓", domesticCarrier: "顺丰速运", delivered: false });
     expect(d.shipDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect((await call(db, "GET", "/api/estimator/packages/nope")).status).toBe(404);
 

@@ -36,11 +36,11 @@ import { BOARD_VIEW_LABEL, type BoardViewId } from "./lib/boardNav.ts";
 import { PinnedAnalyses } from "./components/PinnedAnalyses.tsx";
 import { SalesImportButton } from "./components/SalesImportButton.tsx";
 import { pickRecentUpdates } from "./lib/recentUpdates.ts";
-import { apiOrderToShipmentsCached } from "./lib/serverOrders.ts";
+import { apiOrderToShipmentsCached, withSameNames } from "./lib/serverOrders.ts";
 import { withArrivalKind } from "./lib/arrivalKind.ts";
 import { FORWARDING_KEY, fetchForwarding } from "./lib/forwardingApi.ts";
 import { attachTags, useTags } from "./lib/tagsApi.ts";
-import { attachCategories, useCategories } from "./lib/categoriesApi.ts";
+import { attachCategories, CATEGORY_FILTER_TODO, useCategories } from "./lib/categoriesApi.ts";
 import { withStaleWatch } from "./lib/staleWatch.ts";
 import { trackWatchReportFor } from "./lib/trackWatchBoard.ts";
 import { fetchSettings, type BoardSettings } from "./lib/settingsApi.ts";
@@ -171,7 +171,7 @@ export default function App() {
     // v2.37.0 标签名字和颜色挂到运单上（清单、我的转运、搜索都读 s.tags）；v2.47.0 货物分类挂到 s.category
     () =>
       apiOnline
-        ? attachCategories(attachTags(withStaleWatch(withArrivalKind(serverOrders.flatMap(apiOrderToShipmentsCached), forwarding.data)), tagList.data), categoryList.data?.categories)
+        ? attachCategories(attachTags(withStaleWatch(withArrivalKind(withSameNames(serverOrders.flatMap(apiOrderToShipmentsCached)), forwarding.data)), tagList.data), categoryList.data?.categories)
         : [],
     [apiOnline, serverOrders, forwarding.data, tagList.data, categoryList.data],
   );
@@ -180,7 +180,7 @@ export default function App() {
   // 数据刚到（首屏）或点「完成」后，React 先画当前页，这些在后台分片算，不占一整块主线程。
   const deferredShipments = useDeferredValue(shipments);
   const onPage = nav.detailOpen ? null : nav.boardView;
-  const ledger = useLedgerView(onPage === "ledger" ? shipments : deferredShipments, tagList.data, categoryList.data?.categories);
+  const ledger = useLedgerView(onPage === "ledger" ? shipments : deferredShipments, tagList.data, categoryList.data?.categories, categoryList.data?.leftOut);
   const actions = useOrderActions({
     apiOnline,
     data,
@@ -230,13 +230,13 @@ export default function App() {
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
 
-  /** 到清单里看没分类的：别的筛选都放开，不然会看不全 */
+  /** 到清单里看待分类的：别的筛选都放开，不然会看不全 */
   function openUncategorized() {
     ledger.setFilter("all");
     ledger.setPlatform("");
     ledger.setTag("");
     ledger.setQuery("");
-    ledger.setCategory("__none");
+    ledger.setCategory(CATEGORY_FILTER_TODO);
     nav.selectBoardView("ledger");
   }
 
@@ -444,6 +444,7 @@ export default function App() {
               notify={actions.notify}
               onOpenView={nav.selectBoardView}
               onOpenShipment={openOrder}
+              onOpenUncategorized={openUncategorized}
               onOrdersChanged={refreshOrders}
               onTasksChanged={data.refreshTasks}
             />

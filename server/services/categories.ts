@@ -7,6 +7,7 @@ import { and, asc, count, eq, inArray, isNotNull, isNull, sql } from "drizzle-or
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, categories, orderCategories, orderItems, orders } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
+import { orderGone } from "./orders/lock.ts";
 import {
   CATEGORY_APPLY_MAX,
   CATEGORY_CHILD_MAX,
@@ -18,6 +19,7 @@ import {
   categoryPicker,
   categoryTree,
   planPresets,
+  waitsForCategory,
   type CategoryLike,
 } from "../../src/domain/categories.ts";
 import { parseUnsoldDays, UNSOLD_DAYS_MAX } from "../../shared/domain/brand.ts";
@@ -39,7 +41,8 @@ export type CategoryView = {
   unsoldDays: number | null;
 };
 
-export type CategoriesView = { ok: true; categories: CategoryView[]; uncategorized: number; total: number };
+/** uncategorized：还等着归类的单数，已取消的、人设成未分类的不算；leftOut：人设成未分类的订单 id，清单筛「待分类」时要扣掉 */
+export type CategoriesView = { ok: true; categories: CategoryView[]; uncategorized: number; leftOut: string[]; total: number };
 
 export type CategoryFail = { ok: false; status: number; code: string; message: string; field?: string; count?: number };
 
@@ -82,8 +85,19 @@ export async function listCategories(db: AppDb): Promise<CategoriesView> {
     top.count = list.filter((c) => c.parentId === top.id).reduce((n, c) => n + c.count, 0) + (byId.get(top.id) || 0);
   }
   const [{ n: total } = { n: 0 }] = await db.select({ n: count() }).from(orders);
-  const classified = list.filter((c) => !c.parentId).reduce((n, c) => n + c.count, 0);
-  return { ok: true, categories: list, uncategorized: Math.max(0, Number(total) - classified), total: Number(total) };
+  const { waiting, leftOut } = await withoutCategory(db);
+  return { ok: true, categories: list, uncategorized: waiting.size, leftOut: [...leftOut], total: Number(total) };
+}
+
+/** 没有分类的单分两种：waiting 还等着归类；leftOut 人设成未分类的（归类表里有一行空的）。 */
+async function withoutCategory(db: AppDb): Promise<{ waiting: Set<string>; leftOut: Set<string> }> {
+  const rows = await db
+    .select({ id: orders.id, status: orders.status, row: orderCategories.orderId })
+    .from(orders)
+    .leftJoin(orderCategories, eq(orderCategories.orderId, orders.id))
+    .where(isNull(orderCategories.categoryId));
+  const leftOut = new Set(rows.filter((r) => r.row).map((r) => r.id));
+  return { waiting: new Set(rows.filter((r) => waitsForCategory(r, leftOut)).map((r) => r.id)), leftOut };
 }
 
 /** 订单 → 分类 id（没归类的不在里面）。给订单列表 / 订单详情用。 */
@@ -292,8 +306,12 @@ export async function applyCategory(db: AppDb, orderIds: unknown, categoryId: un
     if (!target) return fail(404, "not_found", "没有这个分类", { field: "categoryId" });
     if (!target.parentId) return fail(400, "invalid_field", "只能归到二级分类", { field: "categoryId" });
   }
-  const found = (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, ids))).map((r) => r.id);
-  if (!found.length) return fail(404, "not_found", "订单不存在");
+  return db.transaction((tx) => writeCategory(tx as unknown as AppDb, ids, target));
+}
+
+async function writeCategory(db: AppDb, ids: string[], target: Row | null): Promise<{ ok: true; changed: number } | CategoryFail> {
+  const found = (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, ids)).orderBy(orders.id).for("update")).map((r) => r.id);
+  if (!found.length) return fail(404, "not_found", (await orderGone(db, ids[0]!)).message);
   const now = new Date();
   await db
     .insert(orderCategories)
@@ -373,10 +391,12 @@ export async function previewCategoryPresets(db: AppDb, withKeywords = false): P
   const plan = planPresets(await categoryRules(db), withKeywords);
   const pick = categoryPicker(plan.list);
   const hits = new Map<string, number>();
+  const { waiting } = await withoutCategory(db);
   let classified = 0;
-  for (const texts of (await namesToClassify(db, "all")).values()) {
+  for (const [orderId, texts] of await namesToClassify(db, "all")) {
     const hit = pick(texts);
     if (!hit) continue;
+    waiting.delete(orderId);
     hits.set(hit.id, (hits.get(hit.id) ?? 0) + 1);
     classified += 1;
   }
@@ -386,8 +406,7 @@ export async function previewCategoryPresets(db: AppDb, withKeywords = false): P
       .filter((c) => c.isNew || c.newKeywords || c.orders);
     return node.isNew || shown.length ? [{ name: node.name, color: node.color, isNew: node.isNew, orders: shown.reduce((n, c) => n + c.orders, 0), children: shown }] : [];
   });
-  const { uncategorized } = await listCategories(db);
-  return { ok: true, tops, added: plan.added, skipped: plan.skipped, keywords: plan.keywords, classified, left: Math.max(0, uncategorized - classified) };
+  return { ok: true, tops, added: plan.added, skipped: plan.skipped, keywords: plan.keywords, classified, left: waiting.size };
 }
 
 /**

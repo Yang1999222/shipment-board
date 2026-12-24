@@ -11,8 +11,9 @@ import {
   siteFromHosts,
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
-import { findQuantity, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
-import { findTotalAmount } from "../../shared/domain/money.ts";
+import { findQuantity, isOrderConfirmation, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
+import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
+import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
 
 export type MailExtractInput = {
   subject?: string | null;
@@ -59,22 +60,37 @@ const UPS = /\b(1Z[0-9A-Z]{16})\b/i;
 type MailParts = { subject: string; from: string; linkHosts: string; body: string; full: string };
 
 function blob(input: MailExtractInput): MailParts {
-  const subject = String(input.subject || "");
-  const from = String(input.from || "");
+  const subject = calmSubject(input.subject);
+  const from = calmSubject(input.from);
   const body = String(input.bodyText || "").slice(0, 20_000);
-  const linkHosts = String(input.linkHosts || "");
+  const linkHosts = String(input.linkHosts || "").slice(0, 20_000);
   return { subject, from, linkHosts, body, full: [subject, from, body].join("\n") };
+}
+
+/** 这一单实付多少：信里有几个订单时按单号取，拿不准就没有。 */
+function paidIn(mail: Pick<MailParts, "subject" | "body">, orderNo?: string): ParsedMoney | null {
+  const read = readMailMoney(mail);
+  return (read.get(orderNo ?? "") ?? (read.size === 1 ? [...read.values()][0] : undefined))?.paid ?? null;
 }
 
 const PRODUCT_CAPTURE = "{2,240}";
 
+/** 商品名最长 320 个字（isPlausibleItemName），加上引号、省略号也到不了这么长。 */
+const NAME_MAX = 1000;
+
+// 结尾的引号、省略号：只从一串的开头试起，长文字也不慢
+const QUOTES_END = /(?<!["“”」』'’])["“”」』'’]+$/;
+const ELLIPSIS_END = /(?<![….…])[….…]{2,}$/u;
+const DOTS_END = /(?<!\.)\.{2,}$/u;
+
 function cleanCandidate(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
+  if (!raw || raw.length > NAME_MAX) return undefined;
   const cleaned = raw
     .trim()
-    .replace(/^["“”「『'‘]+|["“”」』'’]+$/g, "")
-    .replace(/[….…]{2,}$/u, "")
-    .replace(/\.{2,}$/u, "")
+    .replace(/^["“”「『'‘]+/, "")
+    .replace(QUOTES_END, "")
+    .replace(ELLIPSIS_END, "")
+    .replace(DOTS_END, "")
     .trim();
   return isPlausibleItemName(cleaned) ? cleaned : undefined;
 }
@@ -82,7 +98,7 @@ function cleanCandidate(raw: string | undefined): string | undefined {
 function looksTruncatedProduct(raw: string | undefined): boolean {
   const s = String(raw || "").trim();
   if (!s) return false;
-  return /[….…]{2,}$/u.test(s) || /\.{3,}$/.test(s) || /…$/.test(s);
+  return ELLIPSIS_END.test(s) || s.endsWith("…");
 }
 
 /** Prefer the longer / non-truncated product title (mail body over subject). */
@@ -90,8 +106,8 @@ export function preferFullerProductName(
   a?: string | null,
   b?: string | null,
 ): string | undefined {
-  const rawA = String(a || "").trim();
-  const rawB = String(b || "").trim();
+  const rawA = String(a || "").trim().slice(0, NAME_MAX);
+  const rawB = String(b || "").trim().slice(0, NAME_MAX);
   const ca = cleanCandidate(rawA) || (isPlausibleItemName(rawA) ? rawA : "");
   const cb = cleanCandidate(rawB) || (isPlausibleItemName(rawB) ? rawB : "");
   if (!ca && !cb) return undefined;
@@ -99,7 +115,7 @@ export function preferFullerProductName(
   if (!cb) return ca || undefined;
 
   const stem = (s: string) =>
-    s.replace(/[….]+$/u, "").replace(/\s+/g, " ").trim();
+    s.replace(/(?<![….])[….]+$/u, "").replace(/\s+/g, " ").trim();
   const sa = stem(ca);
   const sb = stem(cb);
   if (sb.startsWith(sa) && sb.length > sa.length) return cb;
@@ -114,7 +130,7 @@ export function preferFullerProductName(
 function amazonBodyBulletProducts(body: string): string[] {
   const out: string[] = [];
   for (const line of body.split(/\n/)) {
-    const m = line.match(/^\s*\*\s+(.+?)\s*$/);
+    const m = line.match(/^\s*\*\s+(.*\S)\s*$/);
     if (!m?.[1]) continue;
     const hit = cleanCandidate(m[1]);
     if (hit) out.push(hit);
@@ -179,7 +195,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
 
   const orderNo =
     full.match(/(?:注文番号|订单编号)[:：\s（(]*([0-9]{3}-[0-9]{7}-[0-9]{7})/)?.[1] ||
-    full.match(/Order\s*#?\s*:?\s*([0-9]{3}-[0-9]{7}-[0-9]{7})/i)?.[1] ||
+    full.match(/Order\s*(?:#\s*)?(?::\s*)?([0-9]{3}-[0-9]{7}-[0-9]{7})/i)?.[1] ||
     findAmazonOrderNo(full);
 
   const site = detectAmazonSite({ from: input.from, linkHosts: input.linkHosts, text: full, orderNo });
@@ -216,7 +232,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
   else if (/已订购|ご注文の確認|订单确认|order confirmation|Your Amazon\.[a-z.]+ order/i.test(full)) statusHint = "待发货";
   else if (/已取消|cancell?ed/i.test(full)) statusHint = "已取消";
 
-  const money = findTotalAmount(full);
+  const money = paidIn(input, orderNo);
   const currency = money?.currency ?? (site && mentionsSiteCurrency(full, site.site) ? site.currency : undefined);
 
   // 一封邮件里有几个订单时，分不清哪件是哪单的
@@ -277,12 +293,12 @@ function extractBuyShip(
   };
 }
 
-function fromHeuristic(input: MailExtractInput): PartialExtract {
-  const parsed = parsePasteHeuristic(
-    [input.subject, String(input.bodyText || "").slice(0, 20_000)].filter(Boolean).join("\n"),
-  );
+function fromHeuristic({ subject, body }: MailParts): PartialExtract {
+  const parsed = parsePasteHeuristic([subject, calmText(body)].filter(Boolean).join("\n"));
   const c = parsed.candidates[0];
   if (!c) return {};
+  // 粘贴识别的金额很宽（随便一个「EUR 5.90」都算），信里可能是押金、税费或退款，这里只认写明合计的
+  const money = paidIn({ subject, body }, c.orderNo);
   return {
     platform: c.platform,
     orderNo: c.orderNo,
@@ -290,8 +306,8 @@ function fromHeuristic(input: MailExtractInput): PartialExtract {
     carrier: c.carrier,
     itemName: cleanCandidate(c.itemName),
     quantity: c.quantity,
-    amount: c.amount,
-    currency: c.currency,
+    amount: money?.amount,
+    currency: money?.currency ?? c.currency,
     statusHint: c.statusHint,
     orderedAt: c.orderedAt,
     merchant: "generic",
@@ -303,18 +319,29 @@ function prefer<T>(a: T | undefined, b: T | undefined): T | undefined {
   return b;
 }
 
+/** 几百上千处像日期的字，不是到货通知；逐个比对又很慢，不读了。 */
+const DATE_LIKE = /\d ?[-/.月]|[日周曜]|星期|day|tag|tomorrow|morgen|heute|mittwoch|明天|今天/gi;
+const DATES_MAX = 800;
+
 /**
  * Merchant-first mail extractor (P2-3).
  * Never invents keys — empty fields stay empty; caller may send to review.
+ *
+ * `linesOnly`：只要订单号、运单号和商品（回头核对几千封旧信时用）。亚马逊的信这几样都认出来了，
+ * 就不再跑粘贴识别、不找到货日，省掉一大半时间；别的信照旧全跑。
  */
-export function extractMail(input: MailExtractInput): MailExtract {
+export function extractMail(input: MailExtractInput, linesOnly = false): MailExtract {
   const parts = blob(input);
   const warnings: string[] = [];
 
   const merchant = extractAmazon(parts) || extractBuyShip(parts);
-  const heuristic = fromHeuristic(input);
+  // 确认信本来就没有运单号；别的信没认出运单号时，粘贴识别认得的写法更多，还要再试
+  if (linesOnly && merchant?.orderNo && merchant.merchant !== "buyship" && (merchant.trackingNo || isOrderConfirmation(parts.subject)))
+    return { ...merchant, engine: "merchant", warnings };
+  const heuristic = fromHeuristic(parts);
 
-  const eta = readArrivalDay({ subject: parts.subject, body: parts.body, receivedAt: input.receivedAt, pasted: input.pasted, site: siteOfMerchant(merchant?.merchant) });
+  const crowded = (parts.body.match(DATE_LIKE)?.length ?? 0) > DATES_MAX;
+  const eta = crowded ? undefined : readArrivalDay({ subject: parts.subject, body: calmText(parts.body), receivedAt: input.receivedAt, pasted: input.pasted, site: siteOfMerchant(merchant?.merchant) });
 
   const bodyBullet = amazonBodyBulletProducts(parts.body)[0];
 
@@ -354,7 +381,8 @@ export function extractMail(input: MailExtractInput): MailExtract {
     ),
     quantity: prefer(merchant.quantity, heuristic.quantity),
     items: merchant.items,
-    amount: prefer(merchant.amount, heuristic.amount),
+    // 转运商信里的钱是运费，不是货款
+    amount: isAmazon ? merchant.amount : undefined,
     currency: prefer(merchant.currency, heuristic.currency),
     statusHint: prefer(merchant.statusHint, heuristic.statusHint),
     orderedAt: prefer(merchant.orderedAt, heuristic.orderedAt),

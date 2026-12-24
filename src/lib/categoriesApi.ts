@@ -4,10 +4,11 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { boardFetch } from "./boardFetch.ts";
-import { categoryColor, categoryPath, CATEGORY_FILTER_NONE, categoryTree, matchesCategoryFilter } from "../domain/categories.ts";
+import { countBoardUnits } from "./boardUnits.ts";
+import { categoryColor, categoryPath, CATEGORY_FILTER_NONE, CATEGORY_FILTER_TODO, categoryTree, matchesCategoryFilter, waitsForCategory } from "../domain/categories.ts";
 import type { Shipment, ShipmentCategory } from "../types.ts";
 
-export { CATEGORY_FILTER_NONE, CATEGORY_TOP_MAX, CATEGORY_NAME_MAX, categoryTree, categoryPath } from "../domain/categories.ts";
+export { CATEGORY_FILTER_NONE, CATEGORY_FILTER_TODO, CATEGORY_TOP_MAX, CATEGORY_NAME_MAX, categoryTree, categoryPath } from "../domain/categories.ts";
 
 export type BoardCategory = {
   id: string;
@@ -22,7 +23,8 @@ export type BoardCategory = {
   unsoldDays: number | null;
 };
 
-export type CategoriesData = { categories: BoardCategory[]; uncategorized: number; total: number };
+/** uncategorized：还等着归类的单数；leftOut：人设成未分类的订单 id */
+export type CategoriesData = { categories: BoardCategory[]; uncategorized: number; leftOut: string[]; total: number };
 
 export const CATEGORIES_KEY = ["categories"] as const;
 
@@ -53,7 +55,7 @@ export async function fetchCategories(): Promise<CategoriesData> {
   const res = await boardFetch("/api/categories", { cache: "no-store" });
   if (!res.ok) throw new Error(`读取货物分类失败：HTTP ${res.status}`);
   const d = (await res.json()) as CategoriesData;
-  return { categories: d.categories || [], uncategorized: d.uncategorized || 0, total: d.total || 0 };
+  return { categories: d.categories || [], uncategorized: d.uncategorized || 0, leftOut: d.leftOut || [], total: d.total || 0 };
 }
 
 export function useCategories(enabled = true) {
@@ -112,8 +114,16 @@ export function attachCategories(shipments: Shipment[], list: BoardCategory[] | 
 
 export type CategoryOption = { id: string; label: string; color: string; count: number; depth: 0 | 1 };
 
-/** 筛选选项（这批运单里的票数）：一级（含下面全部）+ 用到的二级；none = 未分类票数。 */
-export function categoryOptions(shipments: Shipment[], list: BoardCategory[] | undefined, selected = ""): { options: CategoryOption[]; none: number } {
+/** 这票的订单还等着归类吗（和服务端数「没有分类」用同一个判断） */
+export function shipmentWaits(s: Shipment, leftOut: ReadonlySet<string>): boolean {
+  return Boolean(s.serverOrderId) && waitsForCategory({ id: s.serverOrderId!, categoryId: s.categoryId, status: s.orderStatus }, leftOut);
+}
+
+/**
+ * 筛选选项（这批运单里的票数）：一级（含下面全部）+ 用到的二级；none = 未分类票数。
+ * todo = 待分类的单数（一单几个包裹算一单），选着「待分类」才算，别的时候是 null。
+ */
+export function categoryOptions(shipments: Shipment[], list: BoardCategory[] | undefined, selected = "", leftOut: ReadonlySet<string> = new Set()): { options: CategoryOption[]; none: number; todo: number | null } {
   const counts = new Map<string, number>();
   let none = 0;
   for (const s of shipments) {
@@ -134,11 +144,12 @@ export function categoryOptions(shipments: Shipment[], list: BoardCategory[] | u
       options.push({ id: k.id, label: k.name, color: node.color, count: counts.get(k.id) || 0, depth: 1 });
     }
   }
-  return { options, none };
+  return { options, none, todo: selected === CATEGORY_FILTER_TODO ? countBoardUnits(shipments.filter((s) => shipmentWaits(s, leftOut))).orderCount : null };
 }
 
-export function matchesShipmentCategory(s: Shipment, filter: string, list: BoardCategory[] | undefined): boolean {
+export function matchesShipmentCategory(s: Shipment, filter: string, list: BoardCategory[] | undefined, leftOut: ReadonlySet<string> = new Set()): boolean {
   if (!filter) return true;
   if (filter === CATEGORY_FILTER_NONE) return !s.category;
+  if (filter === CATEGORY_FILTER_TODO) return shipmentWaits(s, leftOut);
   return matchesCategoryFilter(s.category?.id, filter, list || []);
 }

@@ -2,14 +2,20 @@
  * Recover full product titles from linked / matching mail source bodies.
  * Amazon subjects often truncate with “…”, while the body still has `* Full Name`.
  */
-import { desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import {
   extractMail,
   preferFullerProductName,
 } from "../../src/domain/extract.ts";
 import { isPlausibleItemName } from "../../src/lib/displayName.ts";
+import { sameItem } from "../../shared/domain/mailItems.ts";
+import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
+import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
+import { repeatsOf } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
+import { mergedInto } from "./orders/mergedInto.ts";
+import { maybeSameNo } from "./orders/roughMatch.ts";
 
 function asText(value: unknown): string {
   return String(value || "").trim();
@@ -19,7 +25,7 @@ export async function findMailSourcesForOrder(
   db: AppDb,
   order: { id: string; orderNo?: string | null; notes?: string | null },
 ) {
-  const orderNo = asText(order.orderNo);
+  const orderNo = cleanOrderNo(order.orderNo);
   if (!orderNo) return [];
 
   // Prefer exact order-no hits in subject/body; limit scan for personal mailbox size.
@@ -28,8 +34,9 @@ export async function findMailSourcesForOrder(
     .from(sourceRecords)
     .where(
       or(
-        sql`${sourceRecords.rawText} like ${`%${orderNo}%`}`,
-        sql`${sourceRecords.subject} like ${`%${orderNo}%`}`,
+        // strpos 比 like '%…%' 快三四倍，每封信、每次开详情都要找一遍
+        sql`strpos(${sourceRecords.rawText}, ${orderNo}) > 0`,
+        sql`strpos(${sourceRecords.subject}, ${orderNo}) > 0`,
       ),
     )
     .orderBy(desc(sourceRecords.receivedAt))
@@ -37,12 +44,13 @@ export async function findMailSourcesForOrder(
   return rows;
 }
 
-export async function resolveFullProductFromMail(
+async function resolveFullProductFromMail(
   db: AppDb,
   order: { id: string; orderNo?: string | null; notes?: string | null },
-): Promise<string | null> {
+): Promise<{ best: string | null; /** 信里逐件列过的商品名 */ listed: string[] }> {
   const sources = await findMailSourcesForOrder(db, order);
   let best: string | undefined;
+  const listed: string[] = [];
   for (const src of sources) {
     const extracted = extractMail({
       subject: src.subject,
@@ -50,14 +58,14 @@ export async function resolveFullProductFromMail(
       linkHosts: src.linkHosts,
       bodyText: src.rawText,
     });
+    listed.push(...(extracted.items ?? []).map((i) => i.name));
     best =
       preferFullerProductName(best, extracted.itemName) ||
       best ||
       extracted.itemName ||
       undefined;
   }
-  if (best && isPlausibleItemName(best)) return best;
-  return null;
+  return { best: best && isPlausibleItemName(best) ? best : null, listed };
 }
 
 /**
@@ -84,20 +92,30 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
       order.notes,
     ) || asText(items[0]?.name) || asText(order.notes) || "";
 
-  const fromMail = await resolveFullProductFromMail(db, order);
+  const { best: fromMail, listed } = await resolveFullProductFromMail(db, order);
   const next = preferFullerProductName(current, fromMail) || fromMail || current;
   if (!next || next === current) {
     return { updated: false as const, product: next || null };
+  }
+  // 要改名的是哪一行：名字对得上的那行，没有就第一行
+  const row = items.find((it) => sameItem(it.name, next)) ?? items[0];
+  // 现在的名字是信里列过的一样商品，又和它不是同一样：是这一单的另一样，不能盖掉
+  if (row && !sameItem(row.name, next) && listed.some((name) => sameItem(name, row.name))) return { updated: false as const, product: current || null };
+  // 还并着别的单、同一个订单号还有别的单：信里的商品可能是另一张的，不是同一样就不改名
+  if (!sameItem(current, next)) {
+    if ((await mergedInto(db, [orderId])).has(orderId)) return { updated: false as const, product: current || null };
+    const others = await db.select({ orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(and(maybeSameNo(orders.orderNo, order.orderNo), ne(orders.id, orderId)));
+    if (others.some((o) => isSameOrder(order, o) || isSplitPair(order, o))) return { updated: false as const, product: current || null };
   }
 
   // Always ensure an order_items row carries the full title.
   const hasExact = items.some((it) => asText(it.name) === next);
   if (!hasExact) {
-    if (items[0]) {
+    if (row) {
       await db
         .update(orderItems)
         .set({ name: next })
-        .where(eq(orderItems.id, items[0].id));
+        .where(inArray(orderItems.id, repeatsOf(items, row.id)));
     } else {
       await db.insert(orderItems).values({
         orderId,

@@ -13,6 +13,7 @@ import { autoClassifyOrders } from "./categories.ts";
 import { currentActor } from "../identity.ts";
 import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
+import { backfillMailAmounts } from "./mailIngest/amounts.ts";
 import { backfillMailArrivals } from "./mailIngest/arrivals.ts";
 import { settleReviews } from "./mailIngest/reviewSweep.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
@@ -146,6 +147,10 @@ export async function runDailySync(
             ? `查件 ${first ? `补查到${track.synced - track.skipped}` : `查到${track.synced}`}/没查到${track.failed}${why ? `（${why}）` : ""}/新事件${track.inserted}`
             : `查件失败：${why || "都没查到"}`,
       );
+
+      // 邮件里写了实付、订单还空着的补上；放在取汇率前面，补出来的单当次就有下单那天的汇率
+      const prices = isWriteFrozen() ? null : await backfillMailAmounts(db).catch(() => null);
+      if (prices?.filled) parts.push(`从邮件补价格 ${prices.filled} 单`);
 
       // Best effort: rates never change the run's status.
       const fx = await refreshIfStale(db);
