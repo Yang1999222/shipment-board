@@ -2,6 +2,7 @@ import { currentActor } from "../identity.ts";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
+import { lockOrder, orderGone } from "./orders/lock.ts";
 import { auditLogs, packageLegs, packages, reviewItems, sourceRecords, tasks } from "../db/schema.ts";
 
 export type TaskType =
@@ -190,6 +191,20 @@ export async function createTask(db: AppDb, input: CreateTaskInput) {
   if (!title) {
     return { ok: false as const, message: "title 必填" };
   }
+  // 待办没有外键：对着已经合掉的单记，会挂在一张找不到的单上
+  if (input.objectType === "order" && UUID.test(input.objectId ?? "")) {
+    return db.transaction(async (raw) => {
+      const tx = raw as unknown as AppDb;
+      const gone = (await lockOrder(tx, input.objectId!)) ? null : await orderGone(tx, input.objectId!);
+      return gone?.conflict ? { ok: false as const, message: gone.message } : insertTask(tx, title, input);
+    });
+  }
+  return insertTask(db, title, input);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function insertTask(db: AppDb, title: string, input: CreateTaskInput) {
   const type = (input.type || "manual").trim() || "manual";
   const [row] = await db
     .insert(tasks)

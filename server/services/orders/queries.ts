@@ -9,6 +9,7 @@ import { events, orderItems, orderPackages, orders, packageLegs, packages } from
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { tagIdsByOrder } from "../tags.ts";
+import { orderGone } from "./lock.ts";
 import { categoryIdByOrder } from "../categories.ts";
 import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 
@@ -281,6 +282,8 @@ export async function resolveOrderRef(
     if (byId) {
       return { ok: true, orderId: byId.id, orderNo: byId.orderNo };
     }
+    const gone = await orderGone(db, target);
+    if (gone.conflict) return { ok: false, message: gone.message };
   }
 
   let byNo = await db.select({ id: orders.id, orderNo: orders.orderNo }).from(orders).where(eq(orders.orderNo, target));

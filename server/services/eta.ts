@@ -13,6 +13,7 @@ import { auditLogs, orderPackages, orders, packages } from "../db/schema.ts";
 import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { currentActor } from "../identity.ts";
+import { lockOrder, orderGone } from "./orders/lock.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { enqueueNotionMirrorJob } from "./syncJobs.ts";
 import { listPackageRoutes } from "./packageRoute.ts";
@@ -208,7 +209,15 @@ export type RestoreResult =
   | { ok: false; status: number; code: string; message: string };
 
 /** 恢复系统估算：去掉手动设定（字段锁），预计送达改回系统给的日期（没有就清空）。 */
-export async function restoreSystemEta(db: AppDb, orderId: string, expectedVersion?: number): Promise<RestoreResult> {
+export function restoreSystemEta(db: AppDb, orderId: string, expectedVersion?: number): Promise<RestoreResult> {
+  return db.transaction((tx) => restoreEta(tx as unknown as AppDb, orderId, expectedVersion));
+}
+
+async function restoreEta(db: AppDb, orderId: string, expectedVersion?: number): Promise<RestoreResult> {
+  if (!(await lockOrder(db, orderId))) {
+    const gone = await orderGone(db, orderId);
+    return { ok: false, status: gone.conflict ? 409 : 404, code: gone.conflict ?? "not_found", message: gone.message };
+  }
   const [existing] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (!existing) return { ok: false, status: 404, code: "not_found", message: "订单不存在" };
   if (expectedVersion != null && existing.rowVersion !== expectedVersion) {

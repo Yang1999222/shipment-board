@@ -5,6 +5,7 @@ import { decideMatch } from "../../../src/domain/match.ts";
 import type { MailClassification, MatchDecision } from "../../../src/domain/types.ts";
 import { isOrderConfirmation } from "../../../shared/domain/mailItems.ts";
 import { carrierName } from "../../../shared/domain/names.ts";
+import { findSameOrders } from "../../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../../db/client.ts";
 import { sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
@@ -14,6 +15,7 @@ import { fillFromMail, keptOrders } from "./amounts.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
+import { openReviewOf, pickSameOrder } from "./sameOrders.ts";
 import { isDeadEnd, NO_KEYS } from "./deadEnd.ts";
 import { isTrustedSender } from "./senders.ts";
 import { getSourceRecord, keepsMailBody } from "./sourceStore.ts";
@@ -307,16 +309,19 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const known = extracted.orderNo ? [] : ((await trackingOwners(db)).get(trackingText(extracted.trackingNo)) ?? []);
   // P2-4: match against existing orders (merge / review / create)
   const matchExisting = known.length ? [] : await listMatchCandidates(db);
-  const decision: MatchDecision = known.length ? { result: "update", reason: "tracking_fallback", targetId: known[0]!.orderId, candidateIds: [...new Set(known.map((k) => k.orderId))] } : decideMatch({
+  let decision: MatchDecision = known.length ? { result: "update", reason: "tracking_fallback", targetId: known[0]!.orderId, candidateIds: [...new Set(known.map((k) => k.orderId))] } : decideMatch({
     platform: extracted.platform,
     orderNo: extracted.orderNo,
     carrier: carrierName(extracted.carrier) || undefined,
     trackingNo: extracted.trackingNo,
     existing: matchExisting,
   });
+  // 同一个订单号有几张单（分开留着的，或还没合并的）：合并键对得上也不能直接写，先认是哪张
+  const several = known.length ? [] : [...new Set(findSameOrders({ platform: extracted.platform, orderNo: extracted.orderNo }, matchExisting).map((o) => o.id))];
+  if (several.length > 1) decision = { ...decision, candidateIds: several };
 
   if (
-    (decision.result === "update" || decision.result === "create") &&
+    (decision.result === "update" || decision.result === "create" || several.length > 1) &&
     !isTrustedSender(row.sender)
   ) {
     const review = await createReviewItem(db, {
@@ -348,6 +353,39 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       reviewItemId: review.id,
       matchReason: "untrusted_sender",
     };
+  }
+
+  if (several.length > 1) {
+    const finish = async (result: Record<string, unknown>) => {
+      await db.update(sourceRecords).set({ processStatus: "processed", processResult: { arrivalDay, ...result, extractEngine: extracted.engine, merchant: extracted.merchant }, classification: classified }).where(eq(sourceRecords.id, id));
+    };
+    // 确认信写的是整单，几张单都已经在看板里，没有要办的
+    if (isOrderConfirmation(row.subject)) {
+      await finish({ action: "order_known", orderIds: several });
+      return { ok: true as const, action: "order_known" as const };
+    }
+    const picked = await pickSameOrder(db, several, { trackingNo: extracted.trackingNo, names: (proposed.items ?? []).map((i) => i.name) });
+    if (!picked) {
+      const reviewItemId = (await openReviewOf(db, row.id)) ?? (await createReviewItem(db, { reason: "same_order_unclear", candidates: several.map((oid) => ({ id: oid })), proposed, sourceRecordId: row.id, actor: "mail_job" })).id;
+      await finish({ action: "review_enqueued", reviewItemId, reason: "same_order_unclear" });
+      return { ok: true as const, action: "review_enqueued" as const, reviewItemId, matchReason: "same_order_unclear" };
+    }
+    // 只更新物流、状态和到货日。金额、商品、件数是整单的还是这一张的，信里看不出来
+    const orderId = picked.orderId;
+    const matchReason = picked.owners ? "tracking_fallback" : "same_order_no";
+    const updated = picked.owners
+      ? await applyKnownTracking(db, picked.owners, { extracted: { eta: extracted.eta, statusHint: extracted.statusHint }, receivedAt: row.receivedAt })
+      : await applyMailExtractUpdate(db, orderId, {
+          status: extracted.statusHint,
+          latestSummary: extracted.statusHint || undefined,
+          expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
+          package: proposed.package,
+          actor: "mail_job",
+          matchReason,
+        });
+    if (!updated.ok) return { ok: false as const, message: updated.message };
+    await finish({ action: "order_updated", orderId, matchReason });
+    return { ok: true as const, action: "order_updated" as const, orderId, matchReason };
   }
 
   if (decision.result === "update" && decision.targetId) {

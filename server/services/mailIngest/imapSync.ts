@@ -509,7 +509,7 @@ export async function syncMailInbox(
             if (!result.ok) continue;
             sum.processed += 1;
             const action = "action" in result ? result.action : null;
-            if (action === "order_created" || action === "order_updated") tally.recognized += 1;
+            if (action === "order_created" || action === "order_updated" || action === "order_known") tally.recognized += 1;
             else if (action === "review_enqueued") tally.review += 1;
             else if (action === "ignored") tally.ignored += 1;
           }
