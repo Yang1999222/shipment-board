@@ -19,6 +19,18 @@ export const CATEGORY_KEYWORD_MAX = 80;
 export const CATEGORY_APPLY_MAX = 500;
 /** 筛选：「未分类」 */
 export const CATEGORY_FILTER_NONE = "__none";
+/** 筛选：「待分类」，从「去分类」点进来才有（算不算见 waitsForCategory） */
+export const CATEGORY_FILTER_TODO = "__todo";
+
+const CANCELLED = /已取消|cancel/i;
+
+/**
+ * 这一单还等着归类吗：没有分类、没取消，也不是人设成未分类的（leftOut）。
+ * 服务端数个数、清单筛「待分类」都用它，两边才对得上。
+ */
+export function waitsForCategory(order: { id: string; categoryId?: string | null; status?: string | null }, leftOut: ReadonlySet<string>): boolean {
+  return !order.categoryId && !CANCELLED.test(order.status || "") && !leftOut.has(order.id);
+}
 
 export const normalizeCategoryName = normalizeTagName;
 export const categoryNameKey = tagNameKey;
