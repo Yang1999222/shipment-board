@@ -19,6 +19,7 @@ import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
+import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
@@ -307,7 +308,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
     // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
     const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
-    const hits = matchLines(foldRepeats(currentItems), lines, unmatched === "same");
+    const hits = matchLines(foldRepeats(await withBoxes(db, currentItems)), lines, unmatched === "same");
     for (const it of lines) {
       const hit = hits.get(it);
       if (hit) {
@@ -406,7 +407,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
  * 要在锁着这一单的事务里调。
  */
 export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
-  const own = foldRepeats(await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false))));
+  const own = foldRepeats(await withBoxes(db, await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)))));
   const said = new Map([...matchLines(own, before)].map(([l, i]) => [i, l]));
   const changed = [...matchLines(own, now)].flatMap(([l, i]) => {
     if (!i) return [];
@@ -594,7 +595,7 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
     const first = own[0]; // the same row the list shows first (reads have no ORDER BY either)
     if (first) {
       // 同名重复的几行一起改名：只改一行，库存会当成两样各算一份
-      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(own, first.id)));
+      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(await withBoxes(db, own), first.id)));
     } else {
       await db.insert(orderItems).values({ orderId, name: itemName, quantity: 1 });
     }

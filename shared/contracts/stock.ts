@@ -16,7 +16,7 @@ export const PROFIT_KEYS = ["profit", "profitMonth", "byBrand", "byChannel", "mo
 export type DateSource = "manual" | "mail" | "track" | "estimate";
 export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean; /** 过了这天还没到，过了几天；没过就没有这一项 */ overdue?: number };
 
-export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货，或有费用没汇率 */ approx: boolean; feesByCount: boolean };
+export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货、有费用没汇率，或标价是借同名那件的 */ approx: boolean; feesByCount: boolean };
 
 export type StockUnitView = {
   id: string;

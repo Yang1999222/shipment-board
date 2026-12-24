@@ -24,6 +24,7 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { MAIL_KEEP as KEEP, mailAmounts, storedMails } from "../mailIngest/amounts.ts";
 import { isTrustedSender } from "../mailIngest/senders.ts";
+import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
 import { splitOrders } from "./splitOrders.ts";
@@ -126,7 +127,7 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
   const wanted = rows.filter((o) => !apart.has(o.id) && !/取消/.test(o.status ?? "") && (may.get(o.id)!.lines || may.get(o.id)!.amount));
   if (!wanted.length) return [];
   const ids = wanted.map((o) => o.id);
-  const [mails, split, items] = await Promise.all([readMails(db, ids, heads), splitOrders(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
+  const [mails, split, items] = await Promise.all([readMails(db, ids, heads), splitOrders(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id).then((l) => withBoxes(db, l))]);
   const itemsOf = groupMap(items.filter((i) => !i.cancelled), (i) => i.orderId);
   const looked = wanted.map((o) => {
     const reads = mails.get(o.id) ?? [];

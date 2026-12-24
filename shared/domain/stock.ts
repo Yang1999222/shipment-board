@@ -55,16 +55,36 @@ export function nameKey(v: string): string {
   return v.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-export type RepeatRow = { id: string; name: string; quantity: number; unitPrice: string | null; sku: string | null; cancelled?: boolean };
-/** 一样商品。repeats：并进来的那几行；priceRow：标价、SKU 记在哪一行（都没有时是它自己）。 */
-export type Folded<T> = T & { repeats: string[]; priceRow: string };
+/** 一行里有几件装在这个包裹里 */
+export type BoxShare = { packageId: string; quantity: number };
+/** boxes：这一行分到了哪些包裹（服务端用 withBoxes 补上，没分配过是空的）。 */
+export type RepeatRow = { id: string; name: string; quantity: number; unitPrice: string | null; sku: string | null; cancelled?: boolean; boxes: readonly BoxShare[] };
+/**
+ * 一样商品。repeats：并进来的那几行；priceRow：标价、SKU 记在哪一行（都没有时是它自己）。
+ * lent：分开买的几行里这行没写价，算成本时先借同名那行的标价；没有可借的是空。只借来算，不写进这一行。
+ */
+export type Folded<T> = T & { repeats: string[]; priceRow: string; lent: string | null };
+
+/**
+ * 同名的几行里，各自分到包裹的那几行是分开买的吗：是就返回它们，不是返回空的。
+ * 信里重复读出来的行没有分配。一份货拆成几个包裹、分配记在了几行上的，加起来不会比一份多，照旧是一份。
+ */
+function sentApart<T extends RepeatRow>(rows: readonly T[]): T[] {
+  const sent = rows.filter((r) => r.boxes.length);
+  if (sent.length < 2) return [];
+  const packed = sent.flatMap((r) => r.boxes).reduce((n, b) => n + b.quantity, 0);
+  if (packed <= Math.max(...rows.map((r) => r.quantity))) return [];
+  const meet = (a: T, b: T) => a.boxes.some((x) => b.boxes.some((y) => y.packageId === x.packageId));
+  return sent.some((a) => sent.some((b) => !meet(a, b))) ? sent : [];
+}
 
 /**
  * 同一单里同名的几行，最多只有一行有标价或 SKU 的，是以前同一样商品从信里读出来几遍：只算一份，按多的那行。
  * 库存对账、合并订单、收信、按邮件核对都按这一条，不能各数各的。
  *
  * - 件挂在哪一行下面就用哪一行（`stocked` 大的），不看标价写在哪行：换了行，卖过的件会变成多出来的。
- * - 有两行以上各有标价的，是分开买的几样；没标价的归到编号最小的那行。这时不看件挂在哪行：看了，上架、卖出一件，件数就会跟着变。
+ * - 有两行以上各有标价的，是分开买的几样；分到了不同包裹、装进去的比一份还多的几行（sentApart）也是。
+ *   剩下的归到编号最小的那行。这时不看件挂在哪行：看了，上架、卖出一件，件数就会跟着变。
  * - 取消了的、件数是 0 的不参加。
  */
 export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (id: string) => number = () => 0): Folded<T>[] {
@@ -74,15 +94,20 @@ export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (i
     const key = r.cancelled || r.quantity <= 0 ? r.id : nameKey(r.name);
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  const best = (list: T[], by = stocked) => list.reduce((a, b) => (by(b.id) - by(a.id) || Number(known(b)) - Number(known(a)) || (b.id < a.id ? 1 : -1)) > 0 ? b : a);
+  const best = (list: T[]) => list.reduce((a, b) => (stocked(b.id) - stocked(a.id) || Number(known(b)) - Number(known(a)) || (b.id < a.id ? 1 : -1)) > 0 ? b : a);
   return [...groups.values()].flatMap((list) => {
+    if (list.length < 2) return list.map((r) => ({ ...r, repeats: [], priceRow: r.id, lent: null }));
     const priced = list.filter(known);
-    const head = priced.length > 1 ? best(priced, () => 0) : best(list);
-    const apart = priced.length > 1 ? priced.filter((r) => r !== head) : [];
+    const sent = sentApart(list);
+    const each = priced.length > 1 ? list.filter((r) => known(r) || sent.includes(r)) : sent;
+    const head = each.length ? each.reduce((a, b) => (b.id < a.id ? b : a)) : best(list);
+    const apart = each.filter((r) => r !== head);
     const rest = list.filter((r) => r !== head && !apart.includes(r));
-    const from = known(head) ? head : (priced[0] ?? head);
-    const one = { ...head, quantity: Math.max(head.quantity, ...rest.map((r) => r.quantity)), unitPrice: from.unitPrice, sku: from.sku, repeats: rest.map((r) => r.id), priceRow: from.id };
-    return [one, ...apart.map((r) => ({ ...r, repeats: [], priceRow: r.id }))];
+    const from = known(head) ? head : (rest.find(known) ?? head);
+    const lender = each.filter((r) => r.unitPrice != null).sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+    const lent = (r: T) => (known(r) ? null : (lender?.unitPrice ?? null));
+    const one = { ...head, quantity: Math.max(head.quantity, ...rest.map((r) => r.quantity)), unitPrice: from.unitPrice, sku: from.sku, repeats: rest.map((r) => r.id), priceRow: from.id, lent: lent(from) };
+    return [one, ...apart.map((r) => ({ ...r, repeats: [], priceRow: r.id, lent: lent(r) }))];
   });
 }
 

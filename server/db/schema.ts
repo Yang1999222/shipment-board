@@ -1046,7 +1046,7 @@ export const stockUnits = pgTable(
     costApprox: boolean("cost_approx").notNull().default(false),
     /** 这一件的费用是按件数平分的（同箱有件没价格） */
     feesByCount: boolean("fees_by_count").notNull().default(false),
-    /** 订单取消或数量改少后多出来的，但已经上架 / 卖出过，等人处理 */
+    /** 订单取消或数量改少后多出来的，但已经上架 / 卖出过，或单独记过费用，等人处理 */
     surplus: boolean("surplus").notNull().default(false),
     brandId: uuid("brand_id").references(() => brands.id, { onDelete: "set null" }),
     /** auto | manual */

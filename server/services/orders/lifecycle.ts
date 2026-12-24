@@ -7,6 +7,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { eq, inArray } from "drizzle-orm";
+import { withBoxes } from "./boxes.ts";
 import { withOrder } from "./lock.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
@@ -80,7 +81,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
   // 同名重复的几行只算一份，不然只买一件的单签收了还是「部分签收」
   const status = recomputeOrderStatus(forFinal, {
     items: items.length
-      ? foldRepeats(items).map((it) => ({
+      ? foldRepeats(await withBoxes(db, items)).map((it) => ({
           quantity: it.quantity,
           cancelled: Boolean(it.cancelled),
         }))

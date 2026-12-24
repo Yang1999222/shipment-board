@@ -22,6 +22,7 @@ import { extractMail } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages, sourceRecords } from "../../db/schema.ts";
 import { detectForwarder } from "../forwarding.ts";
+import { withBoxes } from "../orders/boxes.ts";
 import { amountOwners, mergedInto, type MergedInto } from "../orders/mergedInto.ts";
 import type { MoneyMove } from "../orders/touched.ts";
 import { splitOrders } from "../orders/splitOrders.ts";
@@ -150,7 +151,7 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
   const orderOf = new Map(mails.map((m) => [m.id, m.orderId]));
   const ids = list.map((o) => o.id);
   const [items, boxes, numbers] = await Promise.all([
-    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).where(inArray(orderItems.orderId, ids)),
+    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).where(inArray(orderItems.orderId, ids)).then((l) => withBoxes(db, l)),
     db.select({ orderId: orderPackages.orderId, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)),
     db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey, paid: sql<boolean>`${orders.amount} IS NOT NULL AND ${orders.status} !~* '取消|cancel'` }).from(orders).where(isNotNull(orders.orderNo)),
   ]);
