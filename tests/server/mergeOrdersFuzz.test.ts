@@ -442,7 +442,10 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   for (const f of [...prints(before, keepId), ...prints(before, gone)]) if (!prints(after, keepId).has(f)) add("清掉一张后：保留的单少了轨迹", f);
   for (const id of backIds) {
     if (!same(goods(after, id), goods(before, id))) add("清掉一张后：恢复的那张商品不对", [goods(before, id), goods(after, id)]);
-    if (!same(nos(boxesOf(after, id)), nos(boxesOf(before, id)))) add("清掉一张后：恢复的那张包裹不对", [nos(boxesOf(before, id)), nos(boxesOf(after, id))]);
+    // 它自己就有两个同单号的、其中一个和保留的或清掉的那张共用：合并时并成了一个，清掉后就这样定下来
+    const own = boxesOf(before, id);
+    const joinedUp = own.filter((p) => p.tracking_no && [keepId, gone].some((x) => boxesOf(before, x).includes(p)) && own.some((q) => q !== p && track(q.tracking_no) === track(p.tracking_no)));
+    if (![own, own.filter((p) => !joinedUp.includes(p))].some((l) => same(nos(boxesOf(after, id)), nos(l)))) add("清掉一张后：恢复的那张包裹不对", [nos(own), nos(boxesOf(after, id))]);
     if (!same(tagsOf(after, id), tagsOf(before, id))) add("清掉一张后：恢复的那张标签不对");
     const [x, y] = [before.get("orders")!.get(id)!, after.get("orders")!.get(id)!];
     for (const c of Object.keys(x)) if (!["updated_at", "row_version", "status", "merge_key"].includes(c) && !same(x[c], y[c])) add(`清掉一张后：恢复的那张 ${c} 变了`, [x[c], y[c]]);
