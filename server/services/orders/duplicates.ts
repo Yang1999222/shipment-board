@@ -13,7 +13,7 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { seesMoney } from "../stock/redact.ts";
-import { byWorth, defaultMerges, notDuplicates, type Side } from "./mergeDefaults.ts";
+import { byWorth, isSeparate, type Side } from "./mergeDefaults.ts";
 import { trackingText } from "./queries.ts";
 import { unitsOfItems } from "./usedUnits.ts";
 
@@ -65,46 +65,24 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
   if (!ids.length) return [];
 
   const rows = new Map((await db.select().from(orders).where(inArray(orders.id, ids))).map((o) => [o.id, o]));
-  const items = await db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id);
-  const boxes = await db.select({ orderId: orderPackages.orderId, stage: packages.stage, no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids));
-  const born = new Map((await db.select({ id: auditLogs.objectId, actor: auditLogs.actor }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, "order.create"), inArray(auditLogs.objectId, ids)))).map((r) => [r.id, r.actor]));
+  const { sides, sources, items, parcels } = await sidesOf(db, [...rows.values()]);
   const { used } = await unitsOfItems(db, items.map((i) => i.id));
   const orderOfItem = new Map(items.map((i) => [i.id, i.orderId]));
 
   const out: { newest: number; group: DuplicateGroup }[] = [];
   for (const [key, list] of groups) {
-    const full = list.flatMap((h) => {
-      const o = rows.get(h.id);
-      if (!o) return [];
-      // 从核实队列建的单，件数也是从邮件里认的
-      const source: OrderSource = born.get(o.id) === "mail_job" || /^(?:review|trk)\|/.test(o.accountKey ?? "") ? "mail" : born.has(o.id) ? "manual" : "unknown";
-      return [{ ...o, source }];
-    });
+    const full = list.flatMap((h) => rows.get(h.id) ?? []).sort((a, b) => byWorth(sides.get(a.id)!, sides.get(b.id)!));
     if (full.length < 2) continue;
-    const parcels = (id: string) => boxes.filter((b) => b.orderId === id && b.stage !== "cancelled");
-    /** 老数据的商品名写在备注里 */
-    const noted = (o: { notes: string | null }) => o.notes?.split(/[；;\n]/)[0]?.trim() ?? "";
-    const productsOf = (o: { id: string; notes: string | null }) => {
-      const live = items.filter((i) => i.orderId === o.id && !i.cancelled).map((i) => i.name);
-      return live.length ? live : [noted(o)].filter(Boolean);
-    };
-    const sides = new Map(full.map((o): [string, Side] => [o.id, {
-      id: o.id, cancelled: CANCELLED.test(o.status), fromMail: o.source === "mail", createdAt: o.createdAt,
-      products: productsOf(o),
-      tracking: parcels(o.id).map((b) => trackingText(b.no)).filter(Boolean),
-      paid: o.amount == null ? null : `${Number(o.amount)} ${o.currency ?? ""}`,
-    }]));
-    if (notDuplicates([...sides.values()])) continue;
-    const into = defaultMerges([...sides.values()]);
-    full.sort((a, b) => Number(into.has(a.id)) - Number(into.has(b.id)) || byWorth(sides.get(a.id)!, sides.get(b.id)!));
+    const best = sides.get(full[0]!.id)!;
     const view = full.map((o): DuplicateOrder => {
       const own = items.filter((i) => i.orderId === o.id);
       const live = own.filter((i) => !i.cancelled);
+      const boxes = parcels(o.id);
       return {
         id: o.id, orderNo: o.orderNo, platform: o.platform, status: o.status, name: (live[0] ?? own[0])?.name ?? noted(o),
         quantity: live.reduce((n, i) => n + i.quantity, 0), amount: o.amount, currency: o.currency,
-        packages: parcels(o.id).length, trackingNos: parcels(o.id).flatMap((b) => b.no?.trim() || []), createdDay: shanghaiDay(o.createdAt), source: o.source,
-        traded: used.filter((u) => u.traded && orderOfItem.get(u.unit.orderItemId) === o.id).length, recommended: !into.has(o.id), into: into.get(o.id) ?? null,
+        packages: boxes.length, trackingNos: boxes.flatMap((b) => b.no?.trim() || []), createdDay: shanghaiDay(o.createdAt), source: sources.get(o.id)!,
+        traded: used.filter((u) => u.traded && orderOfItem.get(u.unit.orderItemId) === o.id).length, recommended: o.id === best.id, separate: isSeparate(sides.get(o.id)!, best),
       };
     });
     out.push({ newest: Math.max(...full.map((o) => o.createdAt.getTime())), group: { key, orderNo: cleanOrderNo(full[0]!.orderNo), orders: view } });
@@ -112,11 +90,38 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
   return out.sort((a, b) => b.newest - a.newest || (a.group.key < b.group.key ? -1 : 1)).map((g) => g.group);
 }
 
+/** 老数据的商品名写在备注里 */
+const noted = (o: { notes: string | null }) => o.notes?.split(/[；;\n]/)[0]?.trim() ?? "";
+
+/** 每张单拿来比的几样：来源、商品、单号、金额。 */
+export async function sidesOf(db: AppDb, rows: readonly (typeof orders.$inferSelect)[]) {
+  const ids = rows.map((o) => o.id);
+  const items = await db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id);
+  const boxes = await db.select({ orderId: orderPackages.orderId, stage: packages.stage, no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
+  const born = new Map((await db.select({ id: auditLogs.objectId, actor: auditLogs.actor }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, "order.create"), inArray(auditLogs.objectId, ids)))).map((r) => [r.id, r.actor]));
+  const parcels = (id: string) => boxes.filter((b) => b.orderId === id && b.stage !== "cancelled");
+  // 从核实队列建的单，件数也是从邮件里认的
+  const sources = new Map(rows.map((o): [string, OrderSource] => [o.id, born.get(o.id) === "mail_job" || /^(?:review|trk)\|/.test(o.accountKey ?? "") ? "mail" : born.has(o.id) ? "manual" : "unknown"]));
+  const sides = new Map(rows.map((o): [string, Side] => {
+    const live = items.filter((i) => i.orderId === o.id && !i.cancelled).map((i) => i.name);
+    return [o.id, {
+      id: o.id, cancelled: CANCELLED.test(o.status), fromMail: sources.get(o.id) === "mail", createdAt: o.createdAt, products: live.length ? live : [noted(o)].filter(Boolean),
+      tracking: parcels(o.id).map((b) => trackingText(b.no)).filter(Boolean), amount: o.amount == null ? null : Number(o.amount), currency: o.currency,
+    }];
+  }));
+  return { sides, sources, items, parcels };
+}
+
+/** 记下这几张是分开的，以后不再一起列出来。 */
+export async function markSeparate(db: AppDb, orderIds: readonly string[], orderNo: string): Promise<void> {
+  await db.insert(auditLogs).values({ actor: currentActor(), action: KEEP, objectType: "order", objectId: orderIds[0]!, summary: `看过了，订单号 ${orderNo} 的 ${orderIds.length} 张单不是重复的`, diff: { orderIds: [...orderIds].sort() } });
+}
+
 /** 「不是重复的」：这几张以后不再一起列出来。 */
 export async function keepDuplicates(db: AppDb, rawIds: unknown): Promise<Done | StockFail> {
   const ids = [...new Set(Array.isArray(rawIds) ? rawIds : [])].filter((x): x is string => typeof x === "string");
   const group = (await duplicateGroups(db)).find((g) => ids.length > 1 && g.orders.length === ids.length && g.orders.every((o) => ids.includes(o.id)));
   if (!group) return fail(409, "这一组刚变过，刷新看看。");
-  await db.insert(auditLogs).values({ actor: currentActor(), action: KEEP, objectType: "order", objectId: group.orders[0]!.id, summary: `看过了，订单号 ${group.orderNo} 的 ${ids.length} 张单不是重复的`, diff: { key: group.key, orderIds: ids.sort() } });
+  await markSeparate(db, ids, group.orderNo);
   return { ok: true, changed: ids.length };
 }

@@ -9,7 +9,10 @@ import {
 } from "../../server/db/schema.ts";
 import { LOCAL_IDENTITY, runAs, type Identity } from "../../server/identity.ts";
 import { duplicateGroups } from "../../server/services/orders/duplicates.ts";
+import { listMatchCandidates } from "../../server/services/orders/queries.ts";
+import { createOrder } from "../../server/services/orders/writes.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
+import { decideMatch } from "../../src/domain/match.ts";
 import type { DuplicateGroup, MergeOrdersResult } from "../../shared/contracts/duplicates.ts";
 import { call } from "./googleFake.ts";
 
@@ -103,32 +106,72 @@ describe("找重复的订单", () => {
     expect(g!.orders.map((o) => [o.id, o.recommended, o.traded])).toEqual([[b.id, true, 0], [c.id, false, 1], [a.id, false, 0]]);
   });
 
-  it("一个订单买了两样、手动分开录的：两张都留，邮件建的那张合进单号一样的；合完不再列", async () => {
-    const cup = await manual({ tracking: "JD9300000101", items: [{ name: "DEMO 保温杯", quantity: 1 }] });
-    const lamp = await order({ no: `\u202b${NO}`, tracking: "JD9300000102", items: [{ name: "DEMO 台灯", quantity: 1 }], set: { amount: "260" } });
-    const mail = await byMail({ tracking: "JD-9300000102", items: [{ name: "DEMO Tischlampe", quantity: 1 }], set: { amount: "360" } });
+  /** 两张手录的是一个订单买的两样东西，都签收了；第三张是邮件建的，没包裹没金额，件数记错 */
+  const bought = async () => {
+    const cup = await manual({ tracking: "JD9300000101", stage: "delivered", items: [{ name: "DEMO 保温杯", quantity: 1 }], set: { amount: "100", status: "已签收" } });
+    const lamp = await order({ no: `\u202b${NO}`, tracking: "JD9300000102", stage: "delivered", items: [{ name: "DEMO 折叠台灯", quantity: 1 }], set: { amount: "260", status: "已签收" } });
+    const mail = await byMail({ items: [{ name: "DEMO Thermobecher und Tischlampe", quantity: 7 }], set: { status: "待发货" } });
+    await ensureStock(db);
+    return { cup, lamp, mail };
+  };
+
+  it("一个订单买了两样、手动分开录的：默认两张都留，只合邮件那张；合完两张原样，不再列出来；邮件那张恢复后又列出来", async () => {
+    const { cup, lamp, mail } = await bought();
     const [g] = await groups();
-    expect(g!.orders.map((o) => [o.id, o.recommended, o.into, o.trackingNos])).toEqual([
-      [cup.id, true, null, ["JD9300000101"]], [lamp.id, true, null, ["JD9300000102"]], [mail.id, false, lamp.id, ["JD-9300000102"]],
-    ]);
-    const r = await merged({ keepId: lamp.id, dropIds: [mail.id] });
-    expect(r.differs).toContainEqual({ field: "商品", kept: "DEMO 台灯", dropped: "DEMO Tischlampe" });
-    expect(await one(cup.id)).toMatchObject({ amount: "100.0000" });
-    expect(await one(lamp.id)).toMatchObject({ amount: "260.0000" });
-    expect(await db.select().from(packages)).toHaveLength(2);
+    expect(g!.orders.map((o) => [o.id, o.recommended, o.separate, o.trackingNos])).toEqual([[cup.id, true, false, ["JD9300000101"]], [lamp.id, false, true, ["JD9300000102"]], [mail.id, false, false, []]]);
+    const before = await dump();
+    const r = await merged({ keepId: cup.id, dropIds: [mail.id], separateIds: [lamp.id] });
+    expect(r.notes).toEqual([]);
+    const after = await dump();
+    for (const t of ["order_packages", "packages", "stock_units", "order_items"]) expect(after[t], t).toEqual(before[t]!.filter((x) => !x.includes(mail.id) && !x.includes(mail.items[0]!.id)));
+    expect(await one(cup.id)).toMatchObject({ amount: "100.0000", status: "已签收" });
+    expect(await one(lamp.id)).toMatchObject({ amount: "260.0000", status: "已签收" });
     expect(await groups()).toEqual([]);
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, "order.not_duplicate"))).toMatchObject([{ diff: { orderIds: [cup.id, lamp.id].sort() } }]);
+    expect((await restore(mail.id)).json.failed).toEqual([]);
+    expect((await groups())[0]!.orders).toHaveLength(3);
+    const back = await dump();
+    for (const t of ["orders", "order_items", "order_packages", "packages"]) expect(back[t], t).toEqual(before[t]);
   });
 
-  it("邮件那张合进其中一张，包裹却是另一张的：包裹归回原主，整单金额不补给其中一张；恢复后原样", async () => {
+  it("分开留着的单刚被删了、又在合掉的里：不合，什么都不动", async () => {
+    const { cup, lamp, mail } = await bought();
+    expect((await merge({ keepId: cup.id, dropIds: [mail.id], separateIds: [mail.id] })).status).toBe(400);
+    expect((await merge({ keepId: cup.id, dropIds: [mail.id], separateIds: ["x"] })).status).toBe(400);
+    await db.delete(orders).where(eq(orders.id, lamp.id));
+    expect((await merge({ keepId: cup.id, dropIds: [mail.id], separateIds: [lamp.id] })).status).toBe(409);
+    expect(await one(mail.id)).toBeTruthy();
+  });
+
+  it("非要把像是两样东西的合掉：合，但写明合掉的是哪件商品", async () => {
+    const { cup, lamp } = await bought();
+    const r = await merged({ keepId: cup.id, dropIds: [lamp.id] });
+    expect(r.notes.join()).toContain("DEMO 折叠台灯");
+    expect(r.notes.join()).toContain("最近删除");
+  });
+
+  it("分开留着以后再来信：单号对得上两张时进核实队列，不会新建第三张", async () => {
+    const { cup, lamp, mail } = await bought();
+    await merged({ keepId: cup.id, dropIds: [mail.id], separateIds: [lamp.id] });
+    const decide = async () => decideMatch({ platform: "Amazon.co.jp", orderNo: NO, existing: await listMatchCandidates(db) });
+    // 合并后保留的那张单号写法是干净的，合并键正好对上，认到它
+    expect(await decide()).toMatchObject({ result: "update", targetId: cup.id });
+    await db.update(orders).set({ mergeKey: null }).where(eq(orders.id, cup.id));
+    expect(await decide()).toMatchObject({ result: "review", reason: "ambiguous_duplicates" });
+    expect(await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO })).toMatchObject({ conflict: expect.any(String) });
+    expect(await db.select().from(orders)).toHaveLength(2);
+  });
+
+  it("邮件那张带着另一张的包裹：包裹归回原主，整单金额不补给其中一张；恢复后原样", async () => {
     const cup = await order({ no: `\u202b${NO}`, tracking: null, items: [{ name: "DEMO 保温杯", quantity: 1 }] });
-    const lamp = await manual({ tracking: "JD9300000102", items: [{ name: "DEMO 台灯", quantity: 1 }] });
-    const mail = await byMail({ tracking: "JD9300000102", items: [{ name: "DEMO 保温杯", quantity: 1 }, { name: "DEMO 台灯", quantity: 1 }], set: { amount: "360", pointsUsed: 30 } });
+    const lamp = await manual({ tracking: "JD9300000102", items: [{ name: "DEMO 折叠台灯", quantity: 1 }] });
+    const mail = await byMail({ tracking: "JD9300000102", items: [{ name: "DEMO 保温杯", quantity: 1 }, { name: "DEMO 折叠台灯", quantity: 1 }], set: { amount: "360", pointsUsed: 30 } });
     await db.insert(events).values({ objectType: "package", objectId: mail.packageId, occurredAt: new Date("2026-12-02T00:00:00Z"), summary: "到仓", fingerprint: "s1" });
     await ensureStock(db);
     const before = await dump();
-    const r = await merged({ keepId: cup.id, dropIds: [mail.id] });
+    const r = await merged({ keepId: cup.id, dropIds: [mail.id], separateIds: [lamp.id] });
     expect(r.differs).toContainEqual({ field: "金额", kept: "没填", dropped: "360 CNY" });
-    expect(r.notes.filter((n) => n.includes("留下的单里没有"))).toEqual([]);
+    expect(r.notes).toEqual([]);
     expect(await one(cup.id)).toMatchObject({ amount: null, pointsUsed: null });
     expect((await db.select().from(orderPackages).where(eq(orderPackages.orderId, cup.id))).map((l) => l.packageId)).toEqual([cup.packageId]);
     expect(await db.select().from(events)).toMatchObject([{ objectId: lamp.packageId }]);
@@ -138,19 +181,26 @@ describe("找重复的订单", () => {
     for (const t of ["orders", "order_items", "order_packages", "events", "order_item_allocations"]) expect(after[t], t).toEqual(before[t]);
   });
 
-  it("手录的两张：商品一样才算录了两遍；各有各的单号、没写商品而金额不同的，先都留着", async () => {
-    const into = async () => (await groups()).flatMap((g) => g.orders.map((o) => o.into));
-    const a = await manual({ tracking: "JD9300000201" });
-    const b = await order({ no: `\u202b${NO}`, set: { amount: "100" } });
-    expect(await into()).toEqual([null, a.id]);
-    const [p] = await db.insert(packages).values({ carrier: "DHL", trackingNo: "JD9300000202", stage: "in_transit" }).returning();
-    await db.insert(orderPackages).values({ orderId: b.id, packageId: p!.id });
-    expect(await into()).toEqual([null, null]);
+  it("拿不准的不算分开：名字像、没写商品、一边没单号金额又一样，都默认合掉", async () => {
+    const a = await manual({ tracking: "JD9300000201", items: [{ name: "DEMO 不锈钢保温杯 480ml", quantity: 1 }] });
+    const b = await order({ no: `\u202b${NO}`, tracking: "JD9300000202", items: [{ name: "DEMO 折叠台灯", quantity: 1 }], set: { amount: "100" } });
+    const apart = async () => (await groups())[0]!.orders.map((o) => o.separate);
+    expect(await apart()).toEqual([false, true]);
     await db.delete(orderPackages).where(eq(orderPackages.orderId, b.id));
-    await db.delete(orderItems).where(eq(orderItems.orderId, b.id));
-    expect(await into()).toEqual([null, a.id]);
+    expect(await apart()).toEqual([false, false]);
     await db.update(orders).set({ amount: "180" }).where(eq(orders.id, b.id));
-    expect(await into()).toEqual([null, null]);
+    expect(await apart()).toEqual([false, true]);
+    await db.update(orderItems).set({ name: "DEMO 保温杯（黑）" }).where(eq(orderItems.orderId, b.id));
+    expect(await apart()).toEqual([false, false]);
+    await db.delete(orderItems).where(eq(orderItems.orderId, b.id));
+    expect(await apart()).toEqual([false, false]);
+    void a;
+  });
+
+  it("两张都手录、商品名和运单号都一样：默认合掉", async () => {
+    const a = await manual({ tracking: "JD9300000201" });
+    const b = await order({ no: `\u202b${NO}`, tracking: "JD-9300000201", set: { amount: "120" } });
+    expect((await groups())[0]!.orders.map((o) => [o.id, o.recommended, o.separate])).toEqual([[a.id, true, false], [b.id, false, false]]);
   });
 
   it("「不是重复的」：不再列；同一个号又多一张时再列出来", async () => {
@@ -333,6 +383,56 @@ describe("合并", () => {
     expect((await restore(c.id)).json.failed).toEqual([]);
     expect(await db.select().from(orderPackages).where(eq(orderPackages.orderId, a.id))).toMatchObject([{ packageId: b.packageId }]);
     expect(await db.select().from(orderPackages).where(eq(orderPackages.orderId, c.id))).toMatchObject([{ packageId: c.packageId }]);
+  });
+});
+
+describe("合掉的单上已取消的包裹", () => {
+  it("不带过来，留在最近删除；它上面的费用挂到留下的包裹，待办、图片跟着单子走；恢复后都回去", async () => {
+    const a = await manual({ tracking: "JD9300000301" });
+    const b = await byMail({ tracking: "JD9300000302", stage: "cancelled" });
+    await db.insert(costEntries).values({ kind: "import_tax", scopeType: "package", scopeId: b.packageId, amount: "9", currency: "CNY", paidAt: new Date("2026-12-03T00:00:00Z") });
+    await db.insert(tasks).values({ type: "follow_up", title: "查件", objectType: "package", objectId: b.packageId });
+    await db.insert(mediaImages).values({ orderId: b.id, packageId: b.packageId, kind: "package", mimeType: "image/png", byteSize: 1, data: Buffer.from("x") });
+    await ensureStock(db);
+    const before = await dump();
+    await merged({ keepId: a.id, dropIds: [b.id] });
+    expect((await one(a.id))!.status).toBe("运输中");
+    expect(await db.select().from(packages)).toMatchObject([{ id: a.packageId }]);
+    expect(await db.select().from(costEntries)).toMatchObject([{ scopeId: a.packageId }]);
+    expect(await db.select().from(tasks)).toMatchObject([{ objectType: "order", objectId: a.id }]);
+    expect(await db.select().from(mediaImages)).toMatchObject([{ orderId: a.id, packageId: null }]);
+    expect((await restore(b.id)).json.failed).toEqual([]);
+    const after = await dump();
+    for (const t of ["packages", "cost_entries", "tasks", "media_images", "order_packages"]) expect(after[t], t).toEqual(before[t]);
+  });
+
+  it("不让合：记过费用、留下的单又没有包裹可挂；还在箱子里。都说清原因，什么都没动", async () => {
+    const a = await manual();
+    const b = await byMail({ tracking: "JD9300000302", stage: "cancelled" });
+    const [cost] = await db.insert(costEntries).values({ kind: "import_tax", scopeType: "package", scopeId: b.packageId, amount: "9", currency: "CNY", paidAt: new Date("2026-12-03T00:00:00Z") }).returning();
+    await ensureStock(db);
+    let before = await dump();
+    const r = await merge({ keepId: a.id, dropIds: [b.id] });
+    expect([r.status, r.json.message]).toEqual([409, expect.stringContaining("记过费用")]);
+    expect(await dump()).toEqual(before);
+    await db.delete(costEntries).where(eq(costEntries.id, cost!.id));
+    const [box] = await db.insert(consolidations).values({ status: "packed" }).returning();
+    await db.insert(consolidationPackages).values({ consolidationId: box!.id, packageId: b.packageId, role: "inbound" });
+    await ensureStock(db);
+    before = await dump();
+    const r2 = await merge({ keepId: a.id, dropIds: [b.id] });
+    expect([r2.status, r2.json.message]).toEqual([409, expect.stringContaining("还在箱子里")]);
+    expect(await dump()).toEqual(before);
+  });
+
+  it("留下的那张是已取消的，合掉的单上有动过的件：不让合", async () => {
+    const a = await manual({ tracking: "JD9300000301", stage: "cancelled", set: { status: "已取消" } });
+    const b = await byMail({ items: [{ name: CUP, quantity: 1 }] });
+    await ensureStock(db);
+    await sell([(await unitsOf(b.id))[0]!.id]);
+    const r = await merge({ keepId: a.id, dropIds: [b.id] });
+    expect([r.status, r.text]).toEqual([409, expect.stringContaining("没有合并")]);
+    expect(await one(b.id)).toBeTruthy();
   });
 });
 

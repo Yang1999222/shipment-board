@@ -6,38 +6,47 @@ import { and, eq, getTableColumns, inArray, ne, sql, type SQL } from "drizzle-or
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../../db/client.ts";
 import {
-  costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, reviewItems, sourceRecords, stockUnits, tasks,
+  costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
 } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 
-const MOVED = { orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
+const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
 export type MovedTable = keyof typeof MOVED;
-type Plain = string | number | boolean | null;
+export type Plain = string | number | boolean | null;
+
+/** n = 先后。几张单先后改过同一处的才有：恢复时不一定倒着来，要交接 */
+export type Moved = { t: MovedTable; id: string; own: string; from: Record<string, Plain>; to: Record<string, Plain>; n?: number };
+/** 只在 JSON 里记着编号的地方，换编号前后的样子。 */
+export type TextSwap = { t: "source" | "review"; col: "processResult" | "candidates" | "resolution"; id: string; before: unknown; after: unknown; n: number };
 
 export type MergeUndo = {
   keepId: string;
   dropId: string;
   /** 换了主人的行。own = 记主人的那一列：现在还等于 to 才搬回去 */
-  moved: { t: MovedTable; id: string; own: string; from: Record<string, Plain>; to: Record<string, Plain> }[];
+  moved: Moved[];
   /** 保留的单上改过的字段；现在还等于 to 才改回去 */
   filled: { f: string; from: unknown; to: unknown }[];
   /** 合并时给保留的单新加的 */
   added: { packages: string[]; tags: string[]; category: string | null; allocations: [itemId: string, packageId: string][]; forwarding: string[]; inbound: string[] };
-  /** 编号换成了哪个：[原来的, 现在的] */
-  swap: [string, string][];
-  sources: { id: string; before: unknown; after: unknown }[];
-  reviews: { id: string; candidates: unknown; resolution: unknown }[];
+  /** 编号换成了哪个：[原来的, 现在的]；现在没有对应的是 null */
+  swap: [string, string | null][];
+  texts: TextSwap[];
+  /** 更早删掉的包裹、更早并进这一单的，在最近删除里的编号 */
   trash: string[];
+  /** 合并前每件的到手日期；多出来的件还有位置和成本（对账不再算它们） */
+  units: { id: string; set: Record<string, Plain> }[];
+  /** 被搬来的件顶掉的没动过的件 */
+  replaced: Record<string, unknown>[];
 };
 
 export const emptyUndo = (keepId: string, dropId: string): MergeUndo => ({
-  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], sources: [], reviews: [], trash: [],
+  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [],
 });
 
-/** JSON 里整个等于某个编号的文字换成另一个；换完重复的去掉。 */
-export function swapIds(v: unknown, map: ReadonlyMap<string, string>): unknown {
-  if (typeof v === "string") return map.get(v) ?? v;
+/** JSON 里整个等于某个编号的文字换成另一个（null = 没有了）；换完重复的去掉。 */
+export function swapIds(v: unknown, map: ReadonlyMap<string, string | null>): unknown {
+  if (typeof v === "string") return map.has(v) ? map.get(v)! : v;
   if (Array.isArray(v)) {
     const out = v.map((x) => swapIds(x, map));
     if (JSON.stringify(out) === JSON.stringify(v)) return v;
@@ -51,7 +60,17 @@ export function swapIds(v: unknown, map: ReadonlyMap<string, string>): unknown {
   return v;
 }
 
-const plain = (v: unknown) => JSON.stringify(v instanceof Date ? v.toISOString() : (v ?? null));
+export const plain = (v: unknown) => JSON.stringify(v instanceof Date ? v.toISOString() : (v ?? null));
+
+const asColumn = (col: PgColumn, v: unknown) => (typeof v === "string" && col.getSQLType().startsWith("timestamp") ? new Date(v) : (v ?? null));
+
+type Other = { id: string; payload: Record<string, unknown>; undo: MergeUndo; dirty: boolean };
+/** 还并在同一张单里的别的单。 */
+async function stillMerged(tx: AppDb, u: MergeUndo): Promise<Other[]> {
+  const rows = await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments)
+    .where(and(eq(deletedShipments.state, "trash"), ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
+  return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
+}
 
 /** 放回原来的行之前：保留的单补上的字段、新加的关联先退掉。 */
 export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
@@ -59,15 +78,11 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   if (!keep) return;
   const cols = getTableColumns(orders) as Record<string, PgColumn>;
   const back: Record<string, unknown> = {};
-  for (const { f, from, to } of u.filled) {
-    if (!cols[f] || plain(keep[f as keyof typeof keep]) !== plain(to)) continue;
-    back[f] = typeof from === "string" && cols[f].getSQLType().startsWith("timestamp") ? new Date(from) : from;
-  }
+  for (const { f, from, to } of u.filled) if (cols[f] && plain(keep[f as keyof typeof keep]) === plain(to)) back[f] = asColumn(cols[f], from);
   await tx.update(orders).set({ ...back, rowVersion: keep.rowVersion + 1, updatedAt: new Date() }).where(eq(orders.id, u.keepId));
   // 还合着的别的单也带来过同一个包裹、标签的，留着
-  const others = await tx.select({ merged: sql<MergeUndo[] | null>`${deletedShipments.payload}->'merged'` }).from(deletedShipments)
-    .where(and(eq(deletedShipments.state, "trash"), ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
-  const still = (k: "packages" | "tags") => new Set(others.flatMap((o) => o.merged?.[0]?.added[k] ?? []));
+  const others = await stillMerged(tx, u);
+  const still = (k: "packages" | "tags") => new Set(others.flatMap((o) => o.undo.added[k]));
   const { added } = u;
   const boxes = added.packages.filter((id) => !still("packages").has(id));
   const labels = added.tags.filter((id) => !still("tags").has(id));
@@ -81,33 +96,93 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
 
 /** 原来的行放回去之后：搬走的东西搬回来。 */
 export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
-  for (const m of u.moved) {
-    const table: PgTable = MOVED[m.t];
-    const cols = getTableColumns(table) as Record<string, PgColumn>;
-    const [row] = (await tx.select().from(table).where(eq(cols.id!, m.id))) as Record<string, unknown>[];
-    if (!row || row[m.own] !== m.to[m.own]) continue;
-    const set = Object.fromEntries(Object.keys(m.to).filter((k) => plain(row[k]) === plain(m.to[k])).map((k) => [k, m.from[k] ?? null]));
-    await tx.update(table).set(set).where(eq(cols.id!, m.id));
-  }
-  // 一封信可能同时记着两张单，换回去会认不清，所以存了原样；合并后又处理过的不动
-  for (const s of u.sources) {
-    const [r] = await tx.select({ v: sourceRecords.processResult }).from(sourceRecords).where(eq(sourceRecords.id, s.id));
-    if (r && plain(r.v) === plain(s.after)) await tx.update(sourceRecords).set({ processResult: s.before }).where(eq(sourceRecords.id, s.id));
-  }
-  for (const r of u.reviews) {
-    const set: { candidates: unknown; resolution?: unknown } = { candidates: r.candidates };
-    if (r.resolution != null) set.resolution = r.resolution;
-    await tx.update(reviewItems).set(set).where(eq(reviewItems.id, r.id));
-  }
+  const others = await stillMerged(tx, u);
+  await moveBack(tx, u, others);
+  await swapBack(tx, u, others);
+  for (const o of others) if (o.dirty) await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
+
   if (u.trash.length) {
-    const back = new Map(u.swap.map(([from, to]) => [to, from]));
+    const back = new Map(u.swap.flatMap(([from, to]) => (to ? [[to, from] as const] : [])));
     const where: SQL | undefined = and(inArray(deletedShipments.id, u.trash), eq(deletedShipments.orderId, u.keepId));
     for (const r of await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments).where(where)) {
       await tx.update(deletedShipments).set({ orderId: u.dropId, payload: swapIds(r.v, back) as Record<string, unknown[]> }).where(eq(deletedShipments.id, r.id));
     }
   }
-  for (const id of [u.keepId, u.dropId]) {
+  const touched = u.moved.filter((m) => m.t === "packages").map((m) => m.id);
+  const near = touched.length ? (await tx.select({ id: orderPackages.orderId }).from(orderPackages).where(inArray(orderPackages.packageId, touched))).map((r) => r.id) : [];
+  for (const id of new Set([u.keepId, u.dropId, ...near])) {
     await refreshOrderStatus(tx, id);
     await enqueueNotionMirrorJob(tx, id);
+  }
+}
+
+/** 每一处只在还是合并时改成的样子才退回去；后面别的单又改过的，把「原来是什么」交给它，等它恢复时再退。 */
+async function moveBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void> {
+  const seats = new Map<string, { packageId: string; seq: number }>();
+  // 同一处可能先后改过两次，倒着退
+  for (const m of [...u.moved].reverse()) {
+    const table: PgTable = MOVED[m.t];
+    const cols = getTableColumns(table) as Record<string, PgColumn>;
+    const [row] = (await tx.select().from(table).where(eq(cols.id!, m.id))) as Record<string, unknown>[];
+    if (!row || row[m.own] !== m.to[m.own]) continue;
+    if (seats.has(m.id)) row.seq = seats.get(m.id)!.seq;
+    const later = others.flatMap((o) => o.undo.moved.filter((x) => x.t === m.t && x.id === m.id && (x.n ?? 0) > (m.n ?? 0)).map((x) => ({ o, x }))).sort((a, b) => a.x.n! - b.x.n!);
+    const set: Record<string, unknown> = {};
+    // 这一行要跟着这张单走：后面别的单在它身上改的也一起退掉
+    const leaving = m.from[m.own] !== m.to[m.own];
+    if (leaving) {
+      for (const k of new Set(later.flatMap((l) => Object.keys(l.x.to)))) {
+        const edits = later.filter((l) => k in l.x.to);
+        if (k === m.own || plain(row[k]) !== plain(edits.at(-1)!.x.to[k])) continue;
+        row[k] = asColumn(cols[k]!, edits[0]!.x.from[k]);
+        set[k] = row[k];
+      }
+      for (const l of later) {
+        l.o.undo.moved = l.o.undo.moved.filter((x) => x !== l.x);
+        l.o.dirty = true;
+      }
+    }
+    for (const k of Object.keys(m.to)) {
+      const next = m.n && !leaving && k !== m.own ? later.find((l) => k in l.x.to) : undefined;
+      if (next) {
+        next.x.from[k] = m.from[k] ?? null;
+        next.o.dirty = true;
+      } else if (plain(row[k]) === plain(m.to[k])) set[k] = asColumn(cols[k]!, m.from[k]);
+    }
+    if (m.t === "packageLegs" && ("seq" in set || set.packageId !== row.packageId)) {
+      // 第几段不能撞：先都挪开，最后一起坐回去
+      seats.set(m.id, { packageId: (set.packageId ?? row.packageId) as string, seq: (set.seq ?? row.seq) as number });
+      set.seq = -1000 - [...seats.keys()].indexOf(m.id);
+      set.packageId ??= row.packageId;
+    }
+    if (Object.keys(set).length) await tx.update(table).set(set).where(eq(cols.id!, m.id));
+  }
+  for (const [id, s] of seats) {
+    const taken = new Set((await tx.select({ seq: packageLegs.seq }).from(packageLegs).where(eq(packageLegs.packageId, s.packageId))).map((l) => l.seq));
+    await tx.update(packageLegs).set({ seq: taken.has(s.seq) ? Math.max(...taken, 0) + 1 : s.seq }).where(eq(packageLegs.id, id));
+  }
+  const alive = new Set((await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, [...u.units.map((x) => x.set.packageId).filter((x): x is string => typeof x === "string"), u.keepId]))).map((r) => r.id));
+  const cols = getTableColumns(stockUnits) as Record<string, PgColumn>;
+  for (const x of u.units) {
+    const set = Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, k === "packageId" && !alive.has(String(v)) ? null : asColumn(cols[k]!, v)]));
+    await tx.update(stockUnits).set(set).where(eq(stockUnits.id, x.id));
+  }
+}
+
+/** 一封信、一条核实项可能同时记着几张单：从这张之前的样子起，把还合着的那几张重新换一遍。合并后又处理过的不动。 */
+async function swapBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void> {
+  for (const s of u.texts) {
+    const later = others.flatMap((o) => o.undo.texts.filter((x) => x.t === s.t && x.id === s.id && x.col === s.col && x.n > s.n).map((x) => ({ o, x }))).sort((a, b) => a.x.n - b.x.n);
+    const was = later.at(-1)?.x.after ?? s.after;
+    let now = s.before;
+    for (const { o, x } of later) {
+      x.before = now;
+      x.after = now = swapIds(now, new Map(o.undo.swap));
+      o.dirty = true;
+    }
+    const table = s.t === "source" ? sourceRecords : reviewItems;
+    const col = (getTableColumns(table) as Record<string, PgColumn>)[s.col]!;
+    const [row] = await tx.select({ v: col }).from(table).where(eq(table.id, s.id));
+    if (row && plain(row.v) === plain(was)) await tx.update(table).set({ [s.col]: now } as never).where(eq(table.id, s.id));
   }
 }

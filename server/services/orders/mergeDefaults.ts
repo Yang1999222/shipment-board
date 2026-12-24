@@ -1,9 +1,8 @@
 /**
- * 同一个订单号的几张单，默认哪张留、哪张合进哪张。宁可多留一张，也不能把真买了的东西合没了：
- * - 邮件自动建的，合进手动录的（先找包裹单号一样的，再找商品一样的）；
- * - 都是手动录的（或都是邮件建的），商品一样、又不是各有各的包裹，才算录了两遍；
- *   商品不一样、各有各的单号，或没写商品而金额不同，多半是一个订单买了几样，都留着。
- * 纯函数。
+ * 同一个订单号的几张单，默认留哪张、哪张可能是分开买的。纯函数。
+ *
+ * 一个订单买了两样、手动分开录成两张的，不能默认合掉：会丢一件真货和它的成本。
+ * 拿不准的不算分开，照旧默认合掉，由人看着改。
  */
 import { sameItem } from "../../../shared/domain/mailItems.ts";
 import { nameKey } from "../../../shared/domain/stock.ts";
@@ -17,42 +16,42 @@ export type Side = {
   products: readonly string[];
   /** 包裹单号，只留字母数字 */
   tracking: readonly string[];
-  /** 「3280 JPY」；没填是 null */
-  paid: string | null;
+  amount: number | null;
+  currency: string | null;
 };
 
-export const sameProduct = (a: readonly string[], b: readonly string[]) => a.some((x) => b.some((y) => nameKey(x) === nameKey(y) || sameItem(x, y)));
-const sharesParcel = (a: Side, b: Side) => a.tracking.some((x) => b.tracking.includes(x));
-const ownParcels = (a: Side, b: Side) => a.tracking.length > 0 && b.tracking.length > 0 && !sharesParcel(a, b);
-/** 商品、金额、包裹单号都填了，也都不一样 */
-const clearlyApart = (a: Side, b: Side) =>
-  a.products.length > 0 && b.products.length > 0 && !sameProduct(a.products, b.products) && ownParcels(a, b) && a.paid != null && b.paid != null && a.paid !== b.paid;
+/** 名字里的词重合到这个份上，就可能是同一件换了写法 */
+const LIKELY = 0.34;
 
-function mergeable(a: Side, b: Side): boolean {
-  if (a.fromMail !== b.fromMail) return !clearlyApart(a, b);
-  if (ownParcels(a, b)) return false;
-  if (a.products.length && b.products.length) return sameProduct(a.products, b.products);
-  // 有一张没写商品：金额也都填了、又不一样，就不敢说是同一笔
-  return a.paid == null || b.paid == null || a.paid === b.paid;
+/** 英文数字按词，中日文按相邻两个字。 */
+function words(name: string): Set<string> {
+  const out = new Set<string>();
+  for (const [part] of nameKey(name).matchAll(/[a-z0-9]+|[^\p{P}\p{S}\sa-z0-9]+/gu)) {
+    if (/^[a-z0-9]/.test(part) || part.length === 1) out.add(part);
+    else for (let i = 0; i < part.length - 1; i++) out.add(part.slice(i, i + 2));
+  }
+  return out;
+}
+
+function likely(a: string, b: string): boolean {
+  if (nameKey(a) === nameKey(b) || sameItem(a, b)) return true;
+  const [x, y] = [words(a), words(b)];
+  if (!x.size || !y.size) return true;
+  return [...x].filter((w) => y.has(w)).length / Math.min(x.size, y.size) >= LIKELY;
+}
+
+export const sameProduct = (a: readonly string[], b: readonly string[]) => a.some((x) => b.some((y) => nameKey(x) === nameKey(y) || sameItem(x, y)));
+
+/** o 和留下的那张像是分开买的两样：都不是邮件建的，商品名对不上，单号或金额也明确不一样。 */
+export function isSeparate(o: Side, keep: Side): boolean {
+  if (o.id === keep.id || o.fromMail || keep.fromMail) return false;
+  if (!o.products.length || !keep.products.length || o.products.some((x) => keep.products.some((y) => likely(x, y)))) return false;
+  const otherParcel = o.tracking.length > 0 && keep.tracking.length > 0 && !o.tracking.some((t) => keep.tracking.includes(t));
+  const otherPrice = o.amount != null && keep.amount != null && o.currency === keep.currency && o.amount !== keep.amount;
+  return otherParcel || otherPrice;
 }
 
 /** 先留没取消的，再留人录的，再留更早的。 */
 export function byWorth(a: Side, b: Side): number {
   return Number(a.cancelled) - Number(b.cancelled) || Number(a.fromMail) - Number(b.fromMail) || a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1);
 }
-
-/** 合掉的 → 合进哪张；不在里面的就是留着的。 */
-export function defaultMerges(sides: readonly Side[]): Map<string, string> {
-  const kept: Side[] = [];
-  const into = new Map<string, string>();
-  const near = (a: Side, b: Side) => (sharesParcel(a, b) ? 2 : 0) + (sameProduct(a.products, b.products) ? 1 : 0);
-  for (const o of [...sides].sort(byWorth)) {
-    const [best] = kept.filter((k) => mergeable(o, k)).map((k, i) => ({ k, i, score: near(o, k) })).sort((a, b) => b.score - a.score || a.i - b.i);
-    if (best) into.set(o.id, best.k.id);
-    else kept.push(o);
-  }
-  return into;
-}
-
-/** 都是手动录的、样样不同：本来就是分开记的，不用列出来问。 */
-export const notDuplicates = (sides: readonly Side[]) => sides.every((a, i) => !a.fromMail && sides.slice(i + 1).every((b) => clearlyApart(a, b)));

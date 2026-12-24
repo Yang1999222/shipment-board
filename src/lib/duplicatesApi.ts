@@ -18,47 +18,67 @@ export const fetchDuplicates = () => call<{ groups: DuplicateGroup[] }>("/api/or
 /** 看过了，不是重复的，以后不再列。 */
 export const keepDuplicates = (orderIds: string[]) => call<{ changed: number }>("/api/orders/duplicates/keep", { orderIds });
 
-/** into：每张单合进哪张，留着的是 null；itemsFrom：留着的那张 → 商品和件数照哪张，没写就照它自己。 */
-export type MergeChoice = { into: Readonly<Record<string, string | null>>; itemsFrom: Readonly<Record<string, string>> };
-export const defaultChoice = (g: DuplicateGroup): MergeChoice => ({ into: Object.fromEntries(g.orders.map((o) => [o.id, o.into])), itemsFrom: {} });
+/** 保留一张；别的不是合掉，就是分开留着（separateIds）。itemsFrom：商品和件数照哪张。 */
+export type MergeChoice = { keepId: string; itemsFrom: string; separateIds: readonly string[] };
+export type OrderRole = "keep" | "drop" | "separate";
+export const ROLE_LABEL: Record<OrderRole, string> = { keep: "保留这张", drop: "合掉", separate: "分开留着" };
 
-/** 改一张的去向：合进哪张，哪张就得留着；原来合进它的跟着它走。 */
-export function chooseInto(c: MergeChoice, id: string, target: string | null): MergeChoice {
-  const into: Record<string, string | null> = { ...c.into, [id]: target };
-  if (target) {
-    into[target] = null;
-    for (const [k, v] of Object.entries(into)) if (v === id) into[k] = target;
+export const defaultChoice = (g: DuplicateGroup): MergeChoice => {
+  const id = (g.orders.find((o) => o.recommended) ?? g.orders[0]!).id;
+  return { keepId: id, itemsFrom: id, separateIds: g.orders.filter((o) => o.separate && o.id !== id).map((o) => o.id) };
+};
+export const roleOf = (c: MergeChoice, id: string): OrderRole => (id === c.keepId ? "keep" : c.separateIds.includes(id) ? "separate" : "drop");
+export const dropsOf = (g: DuplicateGroup, c: MergeChoice): string[] => g.orders.map((o) => o.id).filter((id) => roleOf(c, id) === "drop");
+
+/** 改一张怎么办。总有一张是保留的：换了保留哪张，原来那张接过这一张的位置；保留的那张不要了，换下一张来保留。 */
+export function setRole(g: DuplicateGroup, c: MergeChoice, id: string, role: OrderRole): MergeChoice {
+  const was = roleOf(c, id);
+  if (was === role) return c;
+  let { keepId } = c;
+  const apart = new Set(c.separateIds);
+  const put = (x: string, r: OrderRole) => (r === "separate" ? apart.add(x) : apart.delete(x));
+  if (role === "keep") {
+    put(keepId, was);
+    keepId = id;
+  } else {
+    if (was === "keep") keepId = dropsOf(g, c)[0] ?? g.orders.find((o) => o.id !== id)!.id;
+    put(id, role);
   }
-  return { ...c, into };
+  apart.delete(keepId);
+  const itemsFrom = c.itemsFrom === c.keepId || apart.has(c.itemsFrom) ? keepId : c.itemsFrom;
+  return { keepId, itemsFrom, separateIds: [...apart] };
 }
 
-/** 照现在选的要合几次：每张留着的、有单合进来的，算一次。 */
-export function mergesOf(g: DuplicateGroup, c: MergeChoice): MergeOrdersBody[] {
-  return g.orders.flatMap((o) => {
-    if (c.into[o.id]) return [];
-    const dropIds = g.orders.filter((x) => c.into[x.id] === o.id).map((x) => x.id);
-    if (!dropIds.length) return [];
-    const from = c.itemsFrom[o.id];
-    return [{ keepId: o.id, dropIds, itemsFrom: from && dropIds.includes(from) ? from : o.id }];
-  });
-}
-export type MergeOutcome = { key: string; orderNo: string } & ({ ok: true; result: MergeOrdersResult } | { ok: false; message: string });
+export type MergeOutcome = { key: string; orderNo: string } & ({ ok: true; /** 没有 = 全部分开留着，只记成不是重复的 */ result?: MergeOrdersResult } | { ok: false; message: string });
 
-/** 一组一组合，一组不行不耽误别的组。 */
+/** 一组一组来，一组不行不耽误别的组。全部分开留着的，等于点了「不是重复的」。 */
 export async function mergeOrders(picked: { group: DuplicateGroup; choice: MergeChoice }[], onStep?: (done: number) => void): Promise<MergeOutcome[]> {
   const out: MergeOutcome[] = [];
-  for (const [i, { group: g, choice }] of picked.entries()) {
+  for (const { group: g, choice } of picked) {
     const head = { key: g.key, orderNo: g.orderNo };
-    for (const body of mergesOf(g, choice)) {
-      try {
+    const dropIds = dropsOf(g, choice);
+    try {
+      if (dropIds.length) {
+        const body: MergeOrdersBody = { keepId: choice.keepId, dropIds, itemsFrom: choice.itemsFrom, separateIds: [...choice.separateIds] };
         out.push({ ...head, ok: true, result: await call<MergeOrdersResult>("/api/orders/merge", body) });
-      } catch (e) {
-        out.push({ ...head, ok: false, message: (e as Error).message });
+      } else {
+        await keepDuplicates(g.orders.map((o) => o.id));
+        out.push({ ...head, ok: true });
       }
+    } catch (e) {
+      out.push({ ...head, ok: false, message: (e as Error).message });
     }
-    onStep?.(i + 1);
+    onStep?.(out.length);
   }
   return out;
+}
+
+/** 默认分开留着的那张，下面写一句为什么。 */
+export function separateWhy(g: DuplicateGroup, o: DuplicateOrder): string {
+  const best = g.orders.find((x) => x.recommended);
+  if (!o.separate || !best) return "";
+  const parcel = o.trackingNos.length && best.trackingNos.length && !o.trackingNos.some((n) => best.trackingNos.includes(n));
+  return `商品和${parcel ? "运单号" : "金额"}都不一样，像是一个订单买了两样东西`;
 }
 
 export type DuplicateFact = { what: string; text: string; /** 和同组别的单不一样 */ differs: boolean };
@@ -77,10 +97,10 @@ export function factsOf(g: DuplicateGroup, o: DuplicateOrder): DuplicateFact[] {
   return rows.map(([what, text]) => ({ what, text: text(o), differs: what !== "来源" && g.orders.some((x) => text(x) !== text(o)) }));
 }
 
-/** 合完说一句：几组合好了，几组没合。 */
+/** 做完说一句：几组合好了，几组分开留着，几组没成。 */
 export function mergeSummary(list: readonly MergeOutcome[]): string {
-  const failed = new Set(list.flatMap((x) => (x.ok ? [] : [x.key])));
-  const ok = new Set(list.flatMap((x) => (failed.has(x.key) ? [] : [x.key]))).size;
-  const bad = failed.size;
-  return [ok ? `已合并 ${ok} 组重复的订单` : "", bad ? `${bad} 组没合并` : ""].filter(Boolean).join("，");
+  const merged = list.filter((x) => x.ok && x.result).length;
+  const apart = list.filter((x) => x.ok && !x.result).length;
+  const bad = list.length - merged - apart;
+  return [merged ? `已合并 ${merged} 组重复的订单` : "", apart ? `${apart} 组分开留着` : "", bad ? `${bad} 组没合并` : ""].filter(Boolean).join("，");
 }

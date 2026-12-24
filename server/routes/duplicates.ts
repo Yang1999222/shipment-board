@@ -3,7 +3,7 @@
  *
  *   GET  /api/orders/duplicates        同一个订单号建了几张的，一组一组列出来
  *   POST /api/orders/duplicates/keep   {orderIds} 看过了，不是重复的，以后不再列
- *   POST /api/orders/merge             {keepId, dropIds, itemsFrom?} 合成一张（合掉的在「最近删除」里留 30 天）
+ *   POST /api/orders/merge             {keepId, dropIds, itemsFrom?, separateIds?} 合成一张（合掉的在「最近删除」里留 30 天）
  *
  * 帮手都不能用（没标 helper，一律 403）。
  */

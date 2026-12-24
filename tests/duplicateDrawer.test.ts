@@ -4,11 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DuplicateDrawer } from "../src/components/tidy/DuplicateDrawer.tsx";
-import { chooseInto, defaultChoice, DUPLICATES_KEY, factsOf, mergeOrders, mergesOf, mergeSummary } from "../src/lib/duplicatesApi.ts";
+import { defaultChoice, dropsOf, DUPLICATES_KEY, factsOf, mergeOrders, mergeSummary, separateWhy, setRole } from "../src/lib/duplicatesApi.ts";
 import type { DuplicateGroup, DuplicateOrder } from "../shared/contracts/duplicates.ts";
 
-const order = (id: string, over: Partial<DuplicateOrder> = {}): DuplicateOrder => ({ id, orderNo: "250-9400001-1000001", platform: "Amazon.co.jp", status: "运输中", name: "DEMO 保温杯", quantity: 1, amount: "3000", currency: "JPY", packages: 1, trackingNos: ["JD9400000001"], into: null, createdDay: "2026-12-01", source: "manual", traded: 0, recommended: false, ...over });
-const group = (key: string, over: Partial<DuplicateOrder> = {}): DuplicateGroup => ({ key, orderNo: "250-9400001-1000001", orders: [order(`${key}a`, { recommended: true, packages: 0, trackingNos: [] }), order(`${key}b`, { source: "mail", into: `${key}a`, quantity: 7, amount: null, currency: null, ...over })] });
+const order = (id: string, over: Partial<DuplicateOrder> = {}): DuplicateOrder => ({ id, orderNo: "250-9400001-1000001", platform: "Amazon.co.jp", status: "运输中", name: "DEMO 保温杯", quantity: 1, amount: "3000", currency: "JPY", packages: 1, trackingNos: ["JD9400000001"], separate: false, createdDay: "2026-12-01", source: "manual", traded: 0, recommended: false, ...over });
+const group = (key: string, over: Partial<DuplicateOrder> = {}): DuplicateGroup => ({ key, orderNo: "250-9400001-1000001", orders: [order(`${key}a`, { recommended: true, packages: 0, trackingNos: [] }), order(`${key}b`, { source: "mail", quantity: 7, amount: null, currency: null, ...over })] });
 const show = (groups: DuplicateGroup[]) => {
   const qc = new QueryClient();
   qc.setQueryData(DUPLICATES_KEY, groups);
@@ -19,7 +19,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("重复的订单抽屉", () => {
   it("默认留推荐的那张，件数也照它；几张单不一样的地方标出来，平台一样不写", () => {
     const g = group("g");
-    expect(mergesOf(g, defaultChoice(g))).toEqual([{ keepId: "ga", dropIds: ["gb"], itemsFrom: "ga" }]);
+    expect(defaultChoice(g)).toEqual({ keepId: "ga", itemsFrom: "ga", separateIds: [] });
+    expect(dropsOf(g, defaultChoice(g))).toEqual(["gb"]);
     expect(factsOf(g, g.orders[1]!)).toEqual([
       { what: "来源", text: "邮件自动建", differs: false },
       { what: "状态", text: "运输中", differs: false },
@@ -32,27 +33,47 @@ describe("重复的订单抽屉", () => {
 
   it("画得出来：组数、来源、件数、卖过的提示；没有时写没有", () => {
     const html = show([group("g"), group("h", { traded: 2 })]);
-    for (const text of ["合并这 2 组", "手动录入", "邮件自动建", "7 件", "3,000 JPY", "不是重复的", "留着", "合进第 1 张", "商品和件数照这张", "有 2 件上过架或卖过", "最近删除"]) expect(html).toContain(text);
+    for (const text of ["合并这 2 组", "手动录入", "邮件自动建", "7 件", "3,000 JPY", "不是重复的", "保留这张", "合掉", "分开留着", "商品和件数照这张", "有 2 件上过架或卖过", "最近删除"]) expect(html).toContain(text);
     expect(html.match(/type="radio"[^>]*checked=""/g)).toHaveLength(2);
-    expect(html).not.toContain("像是分开买的");
+    expect(html).not.toContain("像是一个订单买了两样东西");
     expect(show([])).toContain("没有重复的订单");
   });
 
-  it("一组里能留几张：改去向时，被合进的那张自动留着，原来合进来的跟着走", () => {
-    const g: DuplicateGroup = { key: "g", orderNo: "x", orders: [order("a", { recommended: true }), order("b", { recommended: true, name: "DEMO 台灯" }), order("c", { source: "mail", into: "b" })] };
-    const first = defaultChoice(g);
-    expect(mergesOf(g, first)).toEqual([{ keepId: "b", dropIds: ["c"], itemsFrom: "b" }]);
-    expect(mergesOf(g, chooseInto(first, "b", "a"))).toEqual([{ keepId: "a", dropIds: ["b", "c"], itemsFrom: "a" }]);
-    expect(mergesOf(g, chooseInto(first, "b", "c"))).toEqual([{ keepId: "c", dropIds: ["b"], itemsFrom: "c" }]);
-    expect(mergesOf(g, chooseInto(first, "c", null))).toEqual([]);
-    expect(show([g])).toContain("有 2 张像是分开买的，都留着");
+  /** 两张手录的是两样东西，邮件那张是重复的 */
+  const three: DuplicateGroup = { key: "t", orderNo: "x", orders: [order("a", { recommended: true }), order("b", { name: "DEMO 台灯", trackingNos: ["JD9400000002"], separate: true }), order("c", { source: "mail", packages: 0, trackingNos: [] })] };
+
+  it("像是分开买的默认分开留着，写明为什么；不放进合掉的里", () => {
+    const c = defaultChoice(three);
+    expect(c).toEqual({ keepId: "a", itemsFrom: "a", separateIds: ["b"] });
+    expect(dropsOf(three, c)).toEqual(["c"]);
+    expect(show([three])).toContain("商品和运单号都不一样，像是一个订单买了两样东西");
+    expect(separateWhy({ ...three, orders: [order("a", { recommended: true, trackingNos: [] }), three.orders[1]!] }, three.orders[1]!)).toContain("商品和金额都不一样");
+    // 件数只能照保留的、合掉的：分开留着的没有这个选项
+    expect(show([three]).match(/type="radio"/g)).toHaveLength(2);
   });
 
-  it("默认一张都不合的组：不勾、按钮点不了，说清为什么", () => {
-    const html = show([group("g", { into: null, source: "manual" })]);
-    expect(html).toContain("没有选要合并的");
-    expect(html).toContain("先都留着");
-    expect(html).not.toMatch(/type="checkbox"[^>]*checked=""/);
+  it("改一张怎么办：总有一张是保留的，件数跟着走", () => {
+    const c = defaultChoice(three);
+    expect(setRole(three, c, "b", "keep")).toEqual({ keepId: "b", itemsFrom: "b", separateIds: ["a"] });
+    expect(setRole(three, c, "c", "keep")).toEqual({ keepId: "c", itemsFrom: "c", separateIds: ["b"] });
+    expect(setRole(three, c, "a", "drop")).toEqual({ keepId: "c", itemsFrom: "c", separateIds: ["b"] });
+    expect(setRole(three, { ...c, itemsFrom: "c" }, "c", "separate")).toEqual({ keepId: "a", itemsFrom: "a", separateIds: ["b", "c"] });
+    const two = group("g");
+    expect(setRole(two, defaultChoice(two), "ga", "separate")).toEqual({ keepId: "gb", itemsFrom: "gb", separateIds: ["ga"] });
+  });
+
+  it("全部分开留着：不合并，等于点了「不是重复的」", async () => {
+    const g: DuplicateGroup = { ...three, orders: three.orders.slice(0, 2) };
+    expect(show([g])).toContain("分开留着，以后不再问");
+    expect(show([g, group("h")])).toContain("合并 1 组，分开留 1 组");
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      sent.push([url, JSON.parse(String(init.body))]);
+      return new Response(JSON.stringify({ ok: true, changed: 2 }));
+    });
+    const r = await mergeOrders([{ group: g, choice: defaultChoice(g) }]);
+    expect(sent).toEqual([[expect.stringContaining("/api/orders/duplicates/keep"), { orderIds: ["a", "b"] }]]);
+    expect(mergeSummary(r)).toBe("1 组分开留着");
   });
 
   it("一组一组发；有一组不行，别的照样合好", async () => {
@@ -65,8 +86,8 @@ describe("重复的订单抽屉", () => {
         : new Response(JSON.stringify({ ok: true, keepId: body.keepId, merged: 1, filled: [], differs: [], notes: [] }));
     });
     const steps: number[] = [];
-    const r = await mergeOrders([{ group: group("g"), choice: { ...defaultChoice(group("g")), itemsFrom: { ga: "gb" } } }, { group: group("h"), choice: defaultChoice(group("h")) }], (n) => steps.push(n));
-    expect(sent).toEqual([{ keepId: "ga", itemsFrom: "gb", dropIds: ["gb"] }, { keepId: "ha", itemsFrom: "ha", dropIds: ["hb"] }]);
+    const r = await mergeOrders([{ group: group("g"), choice: { ...defaultChoice(group("g")), itemsFrom: "gb" } }, { group: group("h"), choice: defaultChoice(group("h")) }], (n) => steps.push(n));
+    expect(sent).toEqual([{ keepId: "ga", itemsFrom: "gb", dropIds: ["gb"], separateIds: [] }, { keepId: "ha", itemsFrom: "ha", dropIds: ["hb"], separateIds: [] }]);
     expect(r).toMatchObject([{ key: "g", ok: false, message: "没有合并：件数不够放" }, { key: "h", ok: true }]);
     expect(steps).toEqual([1, 2]);
     expect(mergeSummary(r)).toBe("已合并 1 组重复的订单，1 组没合并");

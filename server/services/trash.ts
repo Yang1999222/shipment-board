@@ -554,7 +554,11 @@ export async function restoreTrash(
   for (const r of rows) {
     try {
       await db.transaction(async (tx) => {
-        const payload = (r.payload || {}) as Payload;
+        // 前面恢复的那几张可能改过这一条（合并过的单要交接），重新读
+        const [fresh] = await tx.select({ v: deletedShipments.payload, orderId: deletedShipments.orderId }).from(deletedShipments).where(eq(deletedShipments.id, r.id)).for("update");
+        if (!fresh) throw new Error("已经恢复过了");
+        r.orderId = fresh.orderId;
+        const payload = (fresh.v || {}) as Payload;
         let undo = payload.merged?.[0];
         const [order] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.id, r.orderId));
         if (r.orderDeleted) {
@@ -580,7 +584,10 @@ export async function restoreTrash(
           if (pkg) throw new Error("这个包裹已经在看板上了");
         }
         await insertPayload(tx, payload);
-        if (undo) await afterUnmerge(tx as unknown as AppDb, undo);
+        if (undo) {
+          await afterUnmerge(tx as unknown as AppDb, undo);
+          await insertPayload(tx, { stockUnits: undo.replaced });
+        }
         await tx.delete(deletedShipments).where(eq(deletedShipments.id, r.id));
         await tx.insert(auditLogs).values({
           actor: opts.actor,

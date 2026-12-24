@@ -23,15 +23,15 @@ export type DuplicateOrder = {
   source: OrderSource;
   /** 有几件上过架、卖过或出过库 */
   traded: number;
-  /** 默认留着。一组里可能有几张：一个订单买了几样，手动分开录的 */
+  /** 默认保留这一张，件数也默认以它为准 */
   recommended: boolean;
-  /** 默认合进哪一张；留着的是 null */
-  into: string | null;
+  /** 默认分开留着：和推荐那张都不是邮件建的，商品名对不上，单号或金额也不一样，像是一个订单买了两样 */
+  separate: boolean;
 };
 export type DuplicateGroup = { key: string; orderNo: string; orders: DuplicateOrder[] };
 
-/** itemsFrom = 商品和件数以哪张为准；不写就是保留的那张。 */
-export type MergeOrdersBody = { keepId: string; dropIds: string[]; itemsFrom?: string };
+/** itemsFrom = 商品和件数以哪张为准；不写就是保留的那张。separateIds = 分开留着的，和保留的一起记成「不是重复的」。 */
+export type MergeOrdersBody = { keepId: string; dropIds: string[]; itemsFrom?: string; separateIds?: string[] };
 export type MergeDiffers = { field: string; kept: string; dropped: string };
 export type MergeOrdersResult = {
   ok: true;

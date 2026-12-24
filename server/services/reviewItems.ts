@@ -473,7 +473,7 @@ export async function resolveReviewItem(
       sideEffect = { orderId: owner.orderId, packageId: owner.packageId };
     } else {
       const same = await sameOrdersInLedger(db, { platform: input.platform?.trim() || norm.platform, orderNo: norm.orderNo });
-      if (same.length > 1) return { ok: false as const, message: `看板里已经有 ${same.length} 张这个订单号的单。先在「重复的订单」里合并，再来处理这一条。` };
+      if (same.length > 1) return { ok: false as const, message: `看板里已经有 ${same.length} 张这个订单号的单，没有再新建。是同一单的，先在「重复的订单」里合并；本来就是分开的，选「关联已有」挑一张。` };
       linkTo = same[0]?.id;
     }
   }

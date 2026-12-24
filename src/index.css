@@ -28848,7 +28848,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   background: var(--surface);
 }
 
-.dup-card > p {
+.dup-card > p,
+.dup-orders p {
   margin: 0;
 }
 
