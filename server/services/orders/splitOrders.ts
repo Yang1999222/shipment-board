@@ -18,6 +18,8 @@ type Head = { id: string; orderNo: string | null; accountKey: string | null };
 export type SplitOrders = {
   /** 这一单还有别的部分单独记着 */
   has: (orderId: string) => boolean;
+  /** 另一张已经记了金额：信里整单的数不能再算给这一张 */
+  paid: (orderId: string) => boolean;
   /** 这个快递单号记在同一个订单的另一张单上 */
   holds: (orderId: string, trackingNo: string | null | undefined) => boolean;
   /**
@@ -39,15 +41,21 @@ export async function splitOrders(db: AppDb, orderIds: string[], heads?: readonl
   const others = new Map(groups.flatMap((list) => list.filter((o) => wanted.has(o.id)).map((o) => [o.id, list.filter((x) => x.id !== o.id && (isSplitPair(o, x) || said(o.id, x.id))).map((x) => x.id)] as const)));
   const ids = [...new Set([...others.values()].flat())];
   const alive = new Map<string, Set<string>>();
+  const priced = new Set<string>();
   if (ids.length) {
-    for (const o of await db.select({ id: orders.id, status: orders.status }).from(orders).where(inArray(orders.id, ids))) if (!/取消|cancel/i.test(o.status)) alive.set(o.id, new Set());
+    for (const o of await db.select({ id: orders.id, status: orders.status, amount: orders.amount }).from(orders).where(inArray(orders.id, ids))) {
+      if (/取消|cancel/i.test(o.status)) continue;
+      alive.set(o.id, new Set());
+      if (o.amount != null) priced.add(o.id);
+    }
     const boxes = await db.select({ orderId: orderPackages.orderId, no: packages.trackingNo, leg: packageLegs.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).leftJoin(packageLegs, eq(packageLegs.packageId, packages.id)).where(and(inArray(orderPackages.orderId, ids), ne(packages.stage, "cancelled")));
     for (const b of boxes) for (const no of [b.no, b.leg]) if (trackingText(no)) alive.get(b.orderId)?.add(trackingText(no));
   }
   const parts = (orderId: string) => (others.get(orderId) ?? []).flatMap((id) => alive.get(id) ?? []);
   const has = (orderId: string) => parts(orderId).length > 0;
   const holds = (orderId: string, trackingNo: string | null | undefined) => parts(orderId).some((nos) => nos.has(trackingText(trackingNo)));
-  return { has, holds, countable: (orderId, reads) => (!has(orderId) ? reads : reads.some((r) => r.confirmed) ? [] : reads.filter((r) => !holds(orderId, r.trackingNo))) };
+  const paid = (orderId: string) => (others.get(orderId) ?? []).some((id) => priced.has(id));
+  return { has, paid, holds, countable: (orderId, reads) => (!has(orderId) ? reads : reads.some((r) => r.confirmed) ? [] : reads.filter((r) => !holds(orderId, r.trackingNo))) };
 }
 
 async function sameNumber(db: AppDb, orderIds: string[]): Promise<Head[]> {

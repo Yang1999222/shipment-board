@@ -432,9 +432,11 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
 
   if (decision.result === "update" && decision.targetId) {
     // 发货信的合计可能只是一个包裹的；空着的金额由 fillFromMail 看过这单所有的信再补
-    const wholeOrder = isOrderConfirmation(row.subject) && !(await keptOrders(db, [decision.targetId])).has(decision.targetId);
-    const split = proposed.items?.length && !known.length ? await splitOrders(db, [decision.targetId]) : null;
-    const unmatched = split ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
+    const confirmed = isOrderConfirmation(row.subject);
+    const split = (proposed.items?.length || confirmed) && !known.length ? await splitOrders(db, [decision.targetId]) : null;
+    // 同一个订单的另一张已经记了金额的，整单的数哪张都不写，不然加起来比实付多
+    const wholeOrder = confirmed && !split?.paid(decision.targetId) && !(await keptOrders(db, [decision.targetId])).has(decision.targetId);
+    const unmatched = split && proposed.items?.length ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
     const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject

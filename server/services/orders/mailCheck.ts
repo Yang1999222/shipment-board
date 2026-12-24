@@ -26,7 +26,7 @@ import { MAIL_KEEP as KEEP, mailAmounts, storedMails } from "../mailIngest/amoun
 import { isTrustedSender } from "../mailIngest/senders.ts";
 import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
 import { splitOrders } from "./splitOrders.ts";
-import { amountTouched } from "./touched.ts";
+import { amountTouched, type MoneyMove } from "./touched.ts";
 import { asFieldLocks } from "./writes.ts";
 
 const cache = new WeakMap<object, { epoch: number; value: Promise<MailFix[]> }>();
@@ -167,7 +167,7 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
     await tx.select({ id: orders.id }).from(orders).where(inArray(orders.id, listed)).for("update");
     const fixes = await findFixes(tx, listed);
     for (const f of fixes) {
-      const [o] = await tx.select({ v: orders.rowVersion }).from(orders).where(eq(orders.id, f.orderId));
+      const [o] = await tx.select({ v: orders.rowVersion, currency: orders.currency }).from(orders).where(eq(orders.id, f.orderId));
       if (!o) continue;
       for (const l of f.lines) {
         if (l.itemId) {
@@ -180,7 +180,7 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
         else await tx.insert(orderItems).values({ orderId: f.orderId, name: l.name, quantity: l.to, unitPrice: l.unitPrice });
       }
       await tx.update(orders).set({ ...(f.amount ? { amount: f.amount.amount, currency: f.amount.currency } : {}), rowVersion: o.v + 1, updatedAt: now }).where(eq(orders.id, f.orderId));
-      await tx.insert(auditLogs).values({ actor, action: "order.mail_fix", objectType: "order", objectId: f.orderId, summary: "按邮件改了件数或金额", diff: { lines: f.lines, amount: f.amount } });
+      await tx.insert(auditLogs).values({ actor, action: "order.mail_fix", objectType: "order", objectId: f.orderId, summary: "按邮件改了件数或金额", diff: { lines: f.lines, amount: f.amount, ...(f.amount ? { money: { was: { amount: f.amount.from, currency: o.currency }, now: { amount: f.amount.amount, currency: f.amount.currency } } satisfies MoneyMove } : {}) } });
     }
     return fixes.length;
   });
