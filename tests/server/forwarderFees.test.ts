@@ -127,6 +127,46 @@ describe("建议", () => {
     expect((await db.select().from(auditLogs)).filter((l) => l.action === "forwarder_fee.skip")).toHaveLength(1);
   });
 
+  it("到仓信说一个包裹、发出信说一整箱，钱一样：是同一笔，只留能记的新那封；处理过后另一封也不冒出来", async () => {
+    const [a, b] = [await parcel(T1), await parcel(T2)];
+    const boxId = await box(a.packageId, b.packageId);
+    const first = await mail(`运单号 ${T1}\n应付金额 CNY 80`, { subject: "集运订单待付款" });
+    const whole = await mail(`入库包裹: ${T1}, ${T2}\n费用: CNY 80`);
+    expect((await list()).map((f) => f.mailId)).toEqual([whole]);
+    expect((await post({ apply: [first] })).status).toBe(409);
+    expect((await post({ skip: [whole] })).json.skipped).toBe(1);
+    expect(await list()).toEqual([]);
+    await db.update(sourceRecords).set({ processResult: {} });
+    expect((await post({ apply: [whole] })).json.added).toBe(1);
+    expect(await list()).toEqual([]);
+    expect(await db.select().from(costEntries)).toMatchObject([{ scopeType: "consolidation", scopeId: boxId, amount: "80.0000" }]);
+  });
+
+  it("钱一样、新的那封还不能记（没合箱）：留能记的那封", async () => {
+    await parcel(T1);
+    await parcel(T2);
+    const one = await mail(`运单号 ${T1}\n费用 CNY 80`);
+    await mail(`入库包裹: ${T1}, ${T2}\n费用: CNY 80`);
+    expect(await list()).toMatchObject([{ mailId: one, reason: null }]);
+  });
+
+  it("同一个包裹两封信钱不一样：都列，旧的写明有更新的一封；新的记了以后，旧的提醒已经记过", async () => {
+    await parcel(T1);
+    const old = await mail(`运单号 ${T1}\n费用 CNY 72`);
+    const later = await mail(`运单号 ${T1}\n费用 CNY 75`);
+    expect(await list()).toMatchObject([{ mailId: later, amount: "75", note: null }, { mailId: old, amount: "72", note: "同一个包裹，2026-12-02 又来了一封写 75 CNY，多半以新的为准，别记两笔" }]);
+    await post({ apply: [later] });
+    expect(await list()).toMatchObject([{ mailId: old, note: "这里已经记过一笔转运费 75 CNY，确认不是同一笔再记" }]);
+  });
+
+  it("不同的包裹钱一样：是两笔，都列", async () => {
+    await parcel(T1);
+    await parcel(T2);
+    await mail(`运单号 ${T1}\n费用 CNY 80`);
+    await mail(`运单号 ${T2}\n费用 CNY 80`);
+    expect((await list()).map((f) => f.note)).toEqual([null, null]);
+  });
+
   it("广告、没写钱的、亚马逊的、别人的信不列", async () => {
     await parcel(T1);
     await mail(`运单号 ${T1}\n应付金额 CNY 80`, { subject: "集运运费限时 8 折优惠" });

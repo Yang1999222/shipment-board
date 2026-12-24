@@ -7,7 +7,7 @@ import { fetchForwarderFees, FORWARDER_FEES_KEY, resolveForwarderFees } from "..
 import { Drawer } from "../stock/parts.tsx";
 
 const KIND: Record<ForwarderMailKind, string> = { arrived: "到仓", payable: "待付款", paid: "已付款", shipped: "已发出" };
-/** 还没付款的、这里已经记过别的运费的，默认不勾，看过再勾 */
+/** 还没付款的、带提醒的（已经记过别的运费、同一个包裹又来了新的一封、信里有不认识的包裹），默认不勾，看过再勾 */
 const sure = (f: ForwarderFee) => !f.reason && !f.note && f.kind !== "payable";
 
 export function ForwarderFeeDrawer({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {

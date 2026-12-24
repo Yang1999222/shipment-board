@@ -33,6 +33,7 @@ describe("field locks + review version (G1 / T11)", () => {
       platform: "Amazon.co.jp",
       orderNo: "250-T11-LOCK-1",
       notes: "初始备注",
+      actor: "mail_job", // 金额是信里来的；人填的金额信不能改，见 mailQuantity.test.ts
       amount: 1000,
       currency: "JPY",
       package: {

@@ -7,7 +7,7 @@ import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
-import { sameItem } from "../../../shared/domain/mailItems.ts";
+import { sameItem, type OrderLine } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
@@ -16,12 +16,14 @@ import { savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
-import { getOrder, sameOrdersInLedger } from "./queries.ts";
+import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
+import { amountTyped } from "./touched.ts";
+import { keptApart } from "./apart.ts";
 
 const LOCKABLE_ORDER_FIELDS = [
   "notes",
@@ -230,8 +232,13 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     return { ok: false as const, message: "订单不存在" };
   }
 
-  const locks = asFieldLocks(existing.fieldLocks);
   const keepAmount = Boolean(input.amountIfEmpty) && existing.amount != null;
+  // 人填过、改过的金额（没锁的旧单也算），信不能改；信里写的不一样，记在下面的操作记录里
+  const byMail = (input.actor ?? "mail_job") === "mail_job";
+  const typed = byMail && !keepAmount && existing.amount != null && (input.amount != null || Boolean(input.currency)) && (await amountTyped(db, orderId));
+  const sameAmount = typed && input.amount != null && Number(input.amount) === Number(existing.amount);
+  const locks = asFieldLocks(existing.fieldLocks);
+  const held: FieldLocks = typed ? { amount: { locked: true, lockedAt: "", lockedBy: "user" }, currency: { locked: true, lockedAt: "", lockedBy: "user" }, ...locks } : locks;
   const fullerNotes =
     preferFullerProductName(existing.notes, input.notes) ||
     input.notes ||
@@ -254,14 +261,14 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       notes: fullerNotes,
       currency: keepAmount ? undefined : input.currency,
       amount:
-        input.amount !== undefined && input.amount !== null && !keepAmount
+        input.amount !== undefined && input.amount !== null && !keepAmount && !sameAmount
           ? String(input.amount)
           : undefined,
       expectedDeliveryDate: input.expectedDeliveryDate,
       latestSummary: input.latestSummary || (input.notes ? fullerNotes : undefined),
       orderedAt: input.orderedAt,
     },
-    locks,
+    held,
   );
   const merged = mergeResult.merged;
 
@@ -358,7 +365,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     objectType: "order",
     objectId: orderId,
     summary: mergeResult.conflicts.length
-      ? `邮件匹配更新 ${input.matchReason || "update"}（${mergeResult.conflicts.length} 个锁定字段冲突）`
+      ? `邮件匹配更新 ${input.matchReason || "update"}（${mergeResult.conflicts.length} 个人改过的字段和信里不一样，没有动）`
       : `邮件匹配更新 ${input.matchReason || "update"}`,
     diff: {
       input,
@@ -378,6 +385,42 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     conflicts: mergeResult.conflicts,
     skippedLocked: mergeResult.skippedLocked,
   };
+}
+
+type ItemRow = typeof orderItems.$inferSelect;
+/** 信里的每样对上单里的哪一行；名字很像的有几行、分不清的不对。 */
+function matchLines(own: ItemRow[], lines: readonly OrderLine[]): Map<ItemRow, OrderLine> {
+  const out = new Map<ItemRow, OrderLine>();
+  for (const l of lines) {
+    const like = own.filter((i) => !out.has(i) && sameItem(i.name, l.name));
+    const named = like.filter((i) => i.name === l.name);
+    const priced = named.filter((i) => i.unitPrice != null && Number(i.unitPrice) === l.unitPrice);
+    const hit = [priced, named, like, lines.length === 1 ? own : []].find((x) => x.length === 1)?.[0];
+    if (hit) out.set(hit, l);
+  }
+  return out;
+}
+
+/**
+ * 又来了一封信，件数跟着走。`before`、`now` 是这一单所有的信合起来的（不含、含这一封），所以同一封处理几遍也不会重复加。
+ * 登记的和之前那些信说的一样才跟；不一样的是人定的，或者旧版本记错的，列在「按邮件核对」里等人点。
+ * 要在锁着这一单的事务里调。
+ */
+export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
+  const own = await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)));
+  const said = matchLines(own, before);
+  const changed = [...matchLines(own, now)].flatMap(([i, l]) => {
+    const had = said.get(i);
+    const follows = l.quantity > i.quantity ? !had || had.quantity === i.quantity : l.quantity < i.quantity && l.exact && had?.quantity === i.quantity;
+    return follows ? [{ itemId: i.id, name: i.name, from: i.quantity, to: l.quantity }] : [];
+  });
+  if (!changed.length) return;
+  for (const c of changed) await db.update(orderItems).set({ quantity: c.to }).where(eq(orderItems.id, c.itemId));
+  await db.insert(auditLogs).values({
+    actor: "mail_job", action: "order.mail_quantity", objectType: "order", objectId: orderId,
+    summary: `按来信改件数：${changed.map((c) => `「${c.name.slice(0, 40)}」${c.from} → ${c.to}`).join("，")}`, diff: { lines: changed },
+  });
+  await refreshOrderStatus(db, orderId);
 }
 
 export type PatchOrderFieldsInput = {
@@ -461,8 +504,12 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
       const clash = (await sameOrdersInLedger(db, ref)).filter((o) => o.id !== orderId);
       // 单号、平台没真的变（只是去掉前缀、换了写法）：早就重复着的另一张不拦，不然连金额都存不了；合并键撞了就先不换
       const moved = sameOrderKey(ref) !== sameOrderKey(existing) || platformKey(platform) !== platformKey(existing.platform);
-      if (!moved && clash.some((o) => o.mergeKey === mergeKey)) mergeKey = existing.mergeKey;
-      if (moved && clash.length) {
+      // 说过「不是重复的」也放行：要和同号的每一张都说过才算
+      const others = moved && clash.length ? new Set([...clash, ...(await sameNumberOrders(db, ref))].map((o) => o.id).filter((id) => id !== orderId)) : new Set<string>();
+      const apart = others.size ? await keptApart(db) : null;
+      const allowed = !moved || (apart !== null && [...others].every((id) => apart(orderId, id)));
+      if (allowed && clash.some((o) => o.mergeKey === mergeKey)) mergeKey = existing.mergeKey;
+      if (!allowed && clash.length) {
         return {
           ok: false as const,
           conflict: "duplicate_merge_key" as const,

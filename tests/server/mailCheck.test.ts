@@ -4,7 +4,8 @@ import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orderItems, orders, sourceRecords, stockUnits } from "../../server/db/schema.ts";
+import { auditLogs, orderItems, orders, reviewItems, sourceRecords, stockUnits } from "../../server/db/schema.ts";
+import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { applyMailExtractUpdate, patchOrderFields } from "../../server/services/orders.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
@@ -110,6 +111,124 @@ describe("按邮件核对", () => {
       await patchOrderFields(db, id, { amount: "4500", currency: "JPY" });
       expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).status).toBe(409);
       expect(await amountNow()).toBe(4500);
+    });
+  });
+
+  describe("只有发货信，分几个包裹发", () => {
+    const CUP = "DEMO 杯子 A";
+    const sent = (track: string | null, quantity = 1, total = 990): [string, string] => ["已发货：“DEMO 杯子”", mail([[CUP, quantity, 900]], total) + (track ? `\n运单号\n${track}\n` : "")];
+    const cup = (quantity: number, mails: [string, string][], amount?: string) => order({ amount, items: [{ name: CUP, quantity }], mails });
+
+    it("两个单号各发 1 件：记 2 件不列；只记了 1 件的，提示改成 2 件", async () => {
+      const id = await cup(2, [sent("DEMO10000001"), sent("DEMO10000002")], "1980");
+      expect(await fixes()).toEqual([]);
+      await db.update(orderItems).set({ quantity: 1 });
+      expect(await fixes()).toMatchObject([{ orderId: id, lines: [{ from: 1, to: 2 }], amount: null }]);
+      expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
+      expect((await lines(id)).map((l) => l.q)).toEqual([2]);
+      expect(await fixes()).toEqual([]);
+    });
+    it("同一个单号发了几封，记成 7 件的照样改回 1 件", async () => {
+      await cup(7, [sent("DEMO10000001"), sent("DEMO10000001")], "990");
+      expect(await fixes()).toMatchObject([{ lines: [{ from: 7, to: 1 }] }]);
+    });
+    it("退货信也列商品、也带单号：不当成又发了一件", async () => {
+      await cup(1, [sent("DEMO10000001"), ["您的退货申请已收到", sent("DEMO10000009")[1]]], "990");
+      expect(await fixes()).toEqual([]);
+      await db.update(orderItems).set({ quantity: 7 });
+      expect(await fixes()).toMatchObject([{ lines: [{ from: 7, to: 1 }] }]);
+    });
+    it("几封都没写单号：不建议改少；比信里还少的才提示", async () => {
+      await cup(2, [sent(null), sent(null)], "1980");
+      expect(await fixes()).toEqual([]);
+      await db.update(orderItems).set({ quantity: 7 });
+      expect(await fixes()).toEqual([]);
+      await db.delete(sourceRecords);
+      await db.delete(orders);
+      await cup(1, [sent(null, 2), sent(null, 2)], "1980");
+      expect(await fixes()).toMatchObject([{ lines: [{ from: 1, to: 2 }] }]);
+    });
+    it("件数和空着的金额一次改好；两个包裹一样贵时，不把一个包裹的当整单", async () => {
+      const id = await cup(7, [sent("DEMO10000001")]);
+      expect(await fixes()).toMatchObject([{ lines: [{ from: 7, to: 1 }], amount: { amount: "990", from: null } }]);
+      expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json.changed).toBe(1);
+      expect(Number((await db.select().from(orders))[0]!.amount)).toBe(990);
+      expect(await fixes()).toEqual([]);
+      await db.delete(sourceRecords);
+      await db.delete(orders);
+      await cup(2, [sent("DEMO10000001"), sent("DEMO10000002")]);
+      expect(await fixes()).toEqual([]);
+      const { orders: [o] } = (await call(db, "GET", "/api/stock/unpriced")).json as { orders: { mailed: unknown[] }[] };
+      expect(o!.mailed).toEqual([{ amount: "1980", currency: "JPY", what: "2 封发货信加起来" }]);
+    });
+  });
+
+  describe("同一个订单号有几张单", () => {
+    const CUP = "DEMO 保温杯 480ml";
+    const one = async (o: { no?: string; quantity?: number; by?: string; amount?: string } = {}) => {
+      const [row] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: o.no ?? NO, amount: o.amount, currency: o.amount ? "JPY" : null }).returning();
+      await db.insert(orderItems).values({ orderId: row!.id, name: CUP, quantity: o.quantity ?? 1 });
+      await db.insert(auditLogs).values({ actor: o.by ?? "mail_job", action: "order.create", objectType: "order", objectId: row!.id, summary: "建单", diff: { input: { amount: o.amount ?? null } } });
+      return row!.id;
+    };
+    /** 真的走一遍收信 */
+    const arrive = async (o: { from?: string; subject?: string; total?: number } = {}) => {
+      const [row] = await db.insert(sourceRecords).values({ source: "qq_mail", externalId: "in1", dedupeKey: "in1", receivedAt: new Date(Date.UTC(2026, 11, 5)), sender: o.from ?? "auto-confirm@amazon.co.jp", subject: o.subject ?? `ご注文の確認 ${NO}`, rawText: `Amazon.co.jp\n注文番号: ${NO}\n\n* ${CUP}\n数量: 1\n1000 JPY\n\n合計: JPY ${o.total ?? 1000}`, classification: "order", processStatus: "pending" }).returning();
+      return (await processSourceRecord(db, row!.id)) as { action?: string; reviewItemId?: string };
+    };
+    const merge = async (keepId: string, dropId: string) => expect((await call(db, "POST", "/api/orders/merge", { keepId, dropIds: [dropId] })).status).toBe(200);
+    const changes = async () => (await fixes()).map((f) => f.lines.map((l) => [l.from, l.to]));
+
+    it("两张都在时来的确认信：合并以后照样拿来核对，点一次就改好", async () => {
+      const [kept, dropped] = [await one({ quantity: 7 }), await one({ no: `订单编号 ${NO}`, by: "user" })];
+      expect((await arrive()).action).toBe("order_known");
+      expect(await changes(), "还没合并，不知道说的是哪张").toEqual([]);
+      await merge(kept, dropped);
+      expect(await changes()).toEqual([[[7, 1]]]);
+      expect((await call(db, "POST", "/api/stock/mail-check", { apply: [kept] })).json).toMatchObject({ ok: true, changed: 1 });
+      expect((await lines(kept)).map((l) => l.q)).toEqual([1]);
+      expect(await fixes()).toEqual([]);
+    });
+
+    it("说过不是重复的：整单的信不拿来改其中一张，信并进了哪张也一样", async () => {
+      const [a, b] = [await one({ quantity: 7 }), await one({ no: `订单编号 ${NO}`, quantity: 3 })];
+      await arrive();
+      expect((await call(db, "POST", "/api/orders/duplicates/keep", { orderIds: [a, b] })).status).toBe(200);
+      expect(await fixes()).toEqual([]);
+      await db.update(sourceRecords).set({ processResult: { action: "order_created", orderId: a } });
+      await db.insert(auditLogs).values({ actor: "user", action: "order.field_patch", objectType: "order", objectId: b, summary: "改备注", diff: {} });
+      expect(await fixes()).toEqual([]);
+      expect((await call(db, "POST", "/api/stock/mail-check", { apply: [a] })).status).toBe(409);
+      expect((await lines(a)).map((l) => l.q)).toEqual([7]);
+    });
+
+    it("发件人不在名单里的、核实队列里点过「忽略」的信，不按订单号认", async () => {
+      process.env.MAIL_TRUSTED_SENDERS = "amazon.co.jp";
+      try {
+        const id = await one({ quantity: 7 });
+        // 改一下数据，让核对重新算，不用上次记住的
+        const touch = () => db.insert(auditLogs).values({ actor: "user", action: "order.field_patch", objectType: "order", objectId: id, summary: "改备注", diff: {} });
+        expect((await arrive({ from: "someone@example.com" })).action).toBe("review_enqueued");
+        expect(await fixes()).toEqual([]);
+        process.env.MAIL_TRUSTED_SENDERS = "example.com";
+        await touch();
+        expect(await changes(), "名单里加上了就认").toEqual([[[7, 1]]]);
+        await db.update(reviewItems).set({ status: "ignored" });
+        expect(await fixes()).toEqual([]);
+      } finally {
+        delete process.env.MAIL_TRUSTED_SENDERS;
+      }
+    });
+
+    it("合并时从另一张带过来的金额：那张是人填的就不提示改，是邮件记的照常提示", async () => {
+      const [kept, dropped] = [await one(), await one({ no: `订单编号 ${NO}`, by: "user", amount: "1000" })];
+      await arrive({ total: 1100 });
+      await merge(kept, dropped);
+      expect((await db.select().from(orders).where(eq(orders.id, kept)))[0]).toMatchObject({ currency: "JPY" });
+      expect(Number((await db.select().from(orders).where(eq(orders.id, kept)))[0]!.amount)).toBe(1000);
+      expect(await fixes()).toEqual([]);
+      await db.update(auditLogs).set({ actor: "mail_job" }).where(eq(auditLogs.objectId, dropped));
+      expect(await fixes()).toMatchObject([{ orderId: kept, lines: [], amount: { from: "1000", amount: "1100" } }]);
     });
   });
 

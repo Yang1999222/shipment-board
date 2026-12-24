@@ -5,7 +5,8 @@
  * - 信里写的单号要在看板里对得上包裹。
  * - 一个包裹记在包裹上；几个包裹正好是看板里的一箱，记在那一箱上，照原来的规则分摊。
  * - 同一个包裹（箱子）已经有一样金额、币种的费用，算记过了，不再列。
- * - 处理过的信在 source_records.process_result.forwarderFee 留记号；同一笔的另一封信也跟着不列。
+ * - 处理过的信在 source_records.process_result.forwarderFee 留记号；同一笔（包裹有重叠、金额一样）的另一封信也跟着不列。
+ * - 同一个包裹两封信写的钱不一样，两封都列，旧的那封写明有更新的一封，默认不勾。
  */
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { ForwarderFee, ForwarderFeesDone } from "../../shared/contracts/forwarderFees.ts";
@@ -59,6 +60,8 @@ async function pending(db: AppDb): Promise<Fee[]> {
     for (const m of await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, body: sourceRecords.rawText }).from(sourceRecords).where(and(inArray(sourceRecords.id, part), or(looksForwarder, mentionsSite)))) memo.set(m.id, readMail(m));
     // 不相干的也记住，正文只扫一遍
     for (const id of part) if (!memo.has(id)) memo.set(id, null);
+    // 第一次要扫几千封，让一让别的请求
+    await new Promise((r) => setImmediate(r));
   }
   const useful = [...memo].flatMap(([id, read]) => (read ? [id] : []));
   if (!useful.length) return [];
@@ -83,7 +86,7 @@ async function pending(db: AppDb): Promise<Fee[]> {
   const orderIds = [...new Set(open.flatMap((m) => m.read.trackingNos.flatMap((n) => (owners.get(trackingText(n)) ?? []).map((o) => o.orderId))))];
   const goods = orderIds.length ? await db.select({ orderId: orderItems.orderId, name: orderItems.name }).from(orderItems).where(and(inArray(orderItems.orderId, orderIds), eq(orderItems.cancelled, false))).orderBy(orderItems.id) : [];
 
-  const seen = new Set(mails.flatMap((m) => (m.done ? [m.done.key] : [])));
+  const handled = mails.flatMap((m) => (m.done ? [paidFor(m.done.key)] : []));
   const today = shanghaiDay();
   const out: Fee[] = [];
   for (const { read, ...m } of open) {
@@ -101,8 +104,7 @@ async function pending(db: AppDb): Promise<Fee[]> {
         : !packageIds.length ? "信里的单号在看板里找不到包裹"
           : !scope ? `信里说到 ${packageIds.length} 个包裹，看板里不是正好一箱。先把它们合箱，再回来记` : null);
     const key = read.amount == null || !packageIds.length ? m.id : `${packageIds.join(",")}|${read.amount}|${read.currency}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (handled.some((h) => samePayment(h, paidFor(key)))) continue;
     // 记在包裹上、它在的箱子上，或箱里别的包裹上的，都算这里的费用
     const near = new Set([...packageIds, ...mine.map(([id]) => id)]);
     const booked = costs.filter((c) => near.has(c.id) && c.kind !== "deposit_refund");
@@ -124,7 +126,28 @@ async function pending(db: AppDb): Promise<Fee[]> {
       scope, key,
     });
   }
-  return out;
+  return oncePerPayment(out);
+}
+
+/** 记号里的「包裹|金额|币种」拆开；没有包裹或金额的信只认它自己。 */
+const paidFor = (key: string) => {
+  const [packages = "", amount, currency] = key.split("|");
+  return { packages: packages.split(","), money: amount && currency ? `${Number(amount)} ${currency}` : null };
+};
+const overlap = (a: readonly string[], b: readonly string[]) => a.some((x) => b.includes(x));
+/** 同一笔钱：包裹有重叠，金额和币种一样。到仓信说一个包裹、发出信说一整箱，也是这一笔。 */
+const samePayment = (a: ReturnType<typeof paidFor>, b: ReturnType<typeof paidFor>) => a.money !== null && a.money === b.money && overlap(a.packages, b.packages);
+
+/** 传进来是新信在前。同一笔只留一条：先留能记的，再留新的。同一个包裹几封信写的钱不一样，旧的加一句提醒。 */
+function oncePerPayment(list: Fee[]): Fee[] {
+  const kept = new Set<Fee>();
+  for (const f of [...list.filter((x) => !x.reason), ...list.filter((x) => x.reason)])
+    if (![...kept].some((k) => samePayment(paidFor(k.key), paidFor(f.key)))) kept.add(f);
+  const shown = list.filter((f) => kept.has(f));
+  return shown.map((f, i) => {
+    const newer = f.reason || f.amount == null ? undefined : shown.slice(0, i).find((n) => n.amount != null && overlap(n.packageIds, f.packageIds));
+    return newer ? { ...f, note: [`同一个包裹，${newer.day} 又来了一封写 ${Number(newer.amount)} ${newer.currency}，多半以新的为准，别记两笔`, f.note].filter(Boolean).join("；") } : f;
+  });
 }
 
 export async function forwarderFees(db: AppDb): Promise<ForwarderFee[]> {

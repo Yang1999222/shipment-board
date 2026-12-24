@@ -326,7 +326,11 @@ export async function healthCheck(db: AppDb) {
 export async function sameOrdersInLedger(db: AppDb, ref: OrderRef): Promise<{ id: string; mergeKey: string | null }[]> {
   const mergeKey = buildMergeKey({ platform: ref.platform ?? "", orderNo: ref.orderNo ?? "", accountKey: ref.accountKey ?? undefined });
   const exact = mergeKey ? await db.select({ id: orders.id, mergeKey: orders.mergeKey }).from(orders).where(eq(orders.mergeKey, mergeKey)) : [];
-  if (exact.length || isSplitOnPurpose(ref.accountKey)) return exact;
+  return exact.length || isSplitOnPurpose(ref.accountKey) ? exact : sameNumberOrders(db, ref);
+}
+
+/** 同一个订单号的全部几张。上面那个合并键对上就只给那一张；要替人决定放进哪张时得看这个，不止一张就不能替人选。 */
+export async function sameNumberOrders(db: AppDb, ref: OrderRef): Promise<{ id: string; mergeKey: string | null }[]> {
   if (!orderNoKey(ref.orderNo)) return [];
   const all = await db.select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(maybeSameNo(orders.orderNo, ref.orderNo));
   return findSameOrders(ref, all);

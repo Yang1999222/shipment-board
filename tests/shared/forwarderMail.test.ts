@@ -116,6 +116,12 @@ describe("哪个钱是要付的", () => {
     ["推荐好友可得 HK$50", null],
     ["预计运费 HK$90", null],
     ["合计 -HK$20", null],
+    ...["储存费用 HK$ 16", "储存费用合计 HK$ 16", "儲存費合計 HK$ 16", "仓储费用：HK$ 16", "退款合计 CNY 20", "退款金额合计：CNY 20", "積分兌換費用 CNY 5", "积分抵扣总额 CNY 5", "优惠券总额 CNY 60", "关税合计 HK$ 88", "關稅合計 HK$ 88", "Storage fee total: HK$ 16", "Refund total: USD 20", "Customs duty total: USD 20"].map((l): [string, null] => [l, null]),
+    ["储存费用 HK$ 16\n运费 HK$ 72", "72 HKD"],
+    ["储存费用 HK$ 16\n运费 HK$ 72\n应付总额 HK$ 88", "88 HKD"],
+    ["优惠后合计 CNY 60", "60 CNY"],
+    ["含税合计 HK$ 120", "120 HKD"],
+    ["退款说明见官网\n运费合计 HK$ 72", "72 HKD"],
     ["Subtotal HK$20", null],
   ])("%s → %s", (line, want) => expect(fee(line)).toBe(want));
 

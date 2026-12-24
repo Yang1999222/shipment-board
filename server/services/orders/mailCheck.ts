@@ -6,25 +6,25 @@
  * - 金额空着的：拿得准的平时已经自动补了（mailIngest/amounts.ts），这里是剩下的。
  * - 金额少记的：邮件自动建的单，以前只记了商品价、漏了税和运费。没人碰过金额、登记的正好等于
  *   确认信里单价乘件数的合计、而信里写的实付更高，才列。人填的和信里不一样，不提示。
- * - 点过「不用改」的单不再列。
+ * - 点过「不用改」的单不再列。同一个订单号分开留着几张单的也不列：信里写的是整单，不知道哪件是哪张的。
  */
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { MailFix, MailFixLine } from "../../../shared/contracts/stock.ts";
-import { isOrderConfirmation, sameItem, type MailLine } from "../../../shared/domain/mailItems.ts";
-import { extractMail, preferFullerProductName } from "../../../src/domain/extract.ts";
+import { groupMap } from "../../../shared/domain/groupMap.ts";
+import { orderLinesFromMails, sameItem, type MailRead, type OrderLine } from "../../../shared/domain/mailItems.ts";
+import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { isSplitOnPurpose, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
+import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, orderItems, orders, sourceRecords } from "../../db/schema.ts";
+import { auditLogs, orderItems, orders, reviewItems, sourceRecords } from "../../db/schema.ts";
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
-import { MAIL_KEEP as KEEP, mailAmounts } from "../mailIngest/amounts.ts";
+import { MAIL_KEEP as KEEP, mailAmounts, storedMails } from "../mailIngest/amounts.ts";
+import { isTrustedSender } from "../mailIngest/senders.ts";
+import { amountTouched, amountTyped } from "./touched.ts";
 import { asFieldLocks } from "./writes.ts";
 
-/** 人在页面上填过、改过金额的单（改完又解锁的也算） */
-const amountTouched = sql<boolean>`${auditLogs.action} = 'order.fill_cost' OR (${auditLogs.action} = 'order.field_patch' AND ${auditLogs.diff}->'patch'->'amount' IS NOT NULL)`;
-type Read = { confirmed: boolean; items: MailLine[] };
-/** 邮件正文存下后不变，读过一次就记住。 */
-const readOf = new WeakMap<object, Map<string, Read>>();
 const cache = new WeakMap<object, { epoch: number; value: Promise<MailFix[]> }>();
 
 export function mailFixes(db: AppDb): Promise<MailFix[]> {
@@ -39,88 +39,103 @@ export function mailFixes(db: AppDb): Promise<MailFix[]> {
   return value;
 }
 
-async function readMails(db: AppDb, orderIds: string[]): Promise<Map<string, Read[]>> {
-  const linked = sql<string>`${sourceRecords.processResult}->>'orderId'`;
-  const links = await db.select({ id: sourceRecords.id, orderId: linked }).from(sourceRecords).where(and(inArray(linked, orderIds), isNotNull(sourceRecords.rawText)));
-  let known = readOf.get(db);
-  if (!known) readOf.set(db, (known = new Map()));
-  const fresh = links.filter((l) => !known.has(l.id)).map((l) => l.id);
-  for (let i = 0; i < fresh.length; i += 100) {
-    const rows = await db
-      .select({ id: sourceRecords.id, subject: sourceRecords.subject, from: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, bodyText: sourceRecords.rawText })
-      .from(sourceRecords)
-      .where(inArray(sourceRecords.id, fresh.slice(i, i + 100)));
-    for (const r of rows) {
-      const e = extractMail(r);
-      known.set(r.id, { confirmed: isOrderConfirmation(r.subject), items: e.items ?? [] });
-    }
-  }
-  const out = new Map<string, Read[]>();
-  for (const l of links) out.set(l.orderId, [...(out.get(l.orderId) ?? []), known.get(l.id)!]);
-  return out;
+type Head = { id: string; orderNo: string | null; platform: string; accountKey: string | null };
+/** 「不是重复的」记在这里（orders/duplicates.ts） */
+const SEPARATE = "order.not_duplicate";
+
+/** 同一个订单号、说过要分开留着的几张单。确认信列的是整单，拿来改其中一张会改错，这些都不核对。 */
+async function keptApart(db: AppDb, heads: readonly Head[]): Promise<Set<string>> {
+  const groups = [...groupMap(heads, sameOrderKey)].flatMap(([key, list]) => (key && list.length > 1 ? [list] : []));
+  if (!groups.length) return new Set();
+  const said = (await db.select({ diff: auditLogs.diff }).from(auditLogs).where(eq(auditLogs.action, SEPARATE))).map((r) => new Set((r.diff as { orderIds?: string[] } | null)?.orderIds ?? []));
+  const apart = groups.filter((list) => list.some((o) => isSplitOnPurpose(o.accountKey)) || said.some((ids) => list.every((o) => ids.has(o.id))));
+  return new Set(apart.flat().map((o) => o.id));
 }
 
-/** 下单邮件列的是整单，以它为准；只有发货邮件时把各包裹的合起来。 */
-function wholeOrder(reads: Read[]): MailLine[] {
-  const useful = reads.filter((r) => r.items.length);
-  const confirmed = useful.filter((r) => r.confirmed);
-  const from = confirmed.length ? confirmed : useful;
-  const items: MailLine[] = [];
-  for (const l of from.flatMap((r) => r.items)) {
-    const had = items.find((x) => sameItem(x.name, l.name));
-    if (!had) items.push({ ...l });
-    else {
-      had.name = preferFullerProductName(had.name, l.name) || had.name;
-      had.quantity = Math.max(had.quantity, l.quantity);
-      had.unitPrice ??= l.unitPrice;
-    }
-  }
-  return items;
+/**
+ * 每单收到过的信：处理时并进这一单的；还有没并进哪一单、但写的订单号正好是这一单的（来的时候同号有两张单，后来合并了）。
+ * 按订单号认的，发件人要可信，看板里也只能有一张单是这个号。核实队列里点过「忽略」的不算。
+ */
+async function readMails(db: AppDb, orderIds: string[], heads: readonly Head[]): Promise<Map<string, MailRead[]>> {
+  const linked = sql<string | null>`${sourceRecords.processResult}->>'orderId'`;
+  const loose = and(sql`${linked} IS NULL`, eq(sourceRecords.processStatus, "processed"), sql`${sourceRecords.processResult}->>'action' IN ('order_known', 'review_enqueued')`);
+  const [links, ignored] = await Promise.all([
+    db.select({ id: sourceRecords.id, orderId: linked }).from(sourceRecords).where(and(isNotNull(sourceRecords.rawText), or(inArray(linked, orderIds), loose))).orderBy(sourceRecords.receivedAt, sourceRecords.id),
+    db.select({ id: reviewItems.sourceRecordId }).from(reviewItems).where(eq(reviewItems.status, "ignored")),
+  ]);
+  const skip = new Set(ignored.map((r) => r.id));
+  const mails = await storedMails(db, links.map((l) => l.id));
+  const byNo = groupMap(heads, (h) => orderNoKey(h.orderNo));
+  const ownerOf = (id: string) => {
+    const m = mails.get(id);
+    const own = m?.orderKey && !skip.has(id) && isTrustedSender(m.from) ? byNo.get(m.orderKey) : undefined;
+    return own?.length === 1 ? own[0]!.id : null;
+  };
+  const out = groupMap(links, (l) => l.orderId ?? ownerOf(l.id));
+  return new Map(orderIds.map((id) => [id, (out.get(id) ?? []).flatMap((l) => mails.get(l.id) ?? [])]));
 }
+
+const wholeOrder = (reads: MailRead[]) => orderLinesFromMails(reads, preferFullerProductName);
 
 const cents = (n: number) => Math.round(n * 100);
 /** 确认信里单价乘件数的合计；有一件没写单价就不知道。 */
-function goodsTotal(reads: Read[]): number | null {
+function goodsTotal(reads: MailRead[]): number | null {
   const lines = reads.some((r) => r.confirmed) ? wholeOrder(reads) : [];
   return lines.length && lines.every((l) => l.unitPrice != null) ? cents(lines.reduce((n, l) => n + l.unitPrice! * l.quantity, 0)) : null;
 }
 
+type Item = typeof orderItems.$inferSelect;
+/** 和信里对不上的商品行。locked：商品名锁定了，不加新的。 */
+function linesOff(listed: OrderLine[], own: Item[], locked: boolean): MailFixLine[] {
+  const lines: MailFixLine[] = [];
+  const used = new Set<string>();
+  for (const l of listed) {
+    const hit = own.find((i) => !used.has(i.id) && sameItem(i.name, l.name)) ?? (own.length === 1 && listed.length === 1 ? own[0] : undefined);
+    if (hit) used.add(hit.id);
+    // 信里看不全的（没写单号，不知道是不是另一个包裹），记得比信里多不算错
+    if (hit ? hit.quantity === l.quantity || (!l.exact && hit.quantity > l.quantity) : locked) continue;
+    lines.push({ itemId: hit?.id ?? null, name: hit?.name ?? l.name, from: hit?.quantity ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice) });
+  }
+  return lines;
+}
+
 /** 给了 `only` 就只看这几单。 */
 async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
-  const [rows, logs] = await Promise.all([
+  const [heads, rows, logs] = await Promise.all([
+    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders),
     db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, currency: orders.currency, locks: orders.fieldLocks, status: orders.status }).from(orders).where(only && inArray(orders.id, only)),
     db.select({ id: auditLogs.objectId, action: auditLogs.action, actor: auditLogs.actor, touched: amountTouched }).from(auditLogs)
-      .where(and(eq(auditLogs.objectType, "order"), or(inArray(auditLogs.action, ["order.create", KEEP]), amountTouched), only && inArray(auditLogs.objectId, only))),
+      .where(and(eq(auditLogs.objectType, "order"), or(inArray(auditLogs.action, ["order.create", "order.merge", KEEP]), amountTouched), only && inArray(auditLogs.objectId, only))),
   ]);
   const kept = new Set(logs.filter((l) => l.action === KEEP).map((l) => l.id));
   const byMail = new Set(logs.filter((l) => l.action === "order.create" && l.actor === "mail_job").map((l) => l.id));
   const touched = new Set(logs.filter((l) => l.touched).map((l) => l.id));
-  const wanted = rows.filter((o) => !kept.has(o.id) && !/取消/.test(o.status ?? "") && (byMail.has(o.id) || o.amount == null));
+  const merged = new Set(logs.filter((l) => l.action === "order.merge").map((l) => l.id));
+  const apart = await keptApart(db, heads);
+  const wanted = rows.filter((o) => !kept.has(o.id) && !apart.has(o.id) && !/取消/.test(o.status ?? "") && (byMail.has(o.id) || o.amount == null));
   if (!wanted.length) return [];
   const ids = wanted.map((o) => o.id);
-  const [mails, items] = await Promise.all([readMails(db, ids), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
-  const goodsOnly = new Set(wanted.filter((o) => o.amount != null && byMail.has(o.id) && !touched.has(o.id) && cents(Number(o.amount)) === goodsTotal(mails.get(o.id) ?? [])).map((o) => o.id));
-  const paid = await mailAmounts(db, wanted.filter((o) => (o.amount == null || goodsOnly.has(o.id)) && !asFieldLocks(o.locks).amount?.locked));
-  return wanted.flatMap((o): MailFix[] => {
-    const listed = wholeOrder(mails.get(o.id) ?? []);
-    const own = items.filter((i) => i.orderId === o.id && !i.cancelled);
-    const locks = asFieldLocks(o.locks);
-    const lines: MailFixLine[] = [];
-    if (byMail.has(o.id)) {
-      const used = new Set<string>();
-      for (const l of listed) {
-        const hit = own.find((i) => !used.has(i.id) && sameItem(i.name, l.name)) ?? (own.length === 1 && listed.length === 1 ? own[0] : undefined);
-        if (hit) used.add(hit.id);
-        if (hit ? hit.quantity === l.quantity : locks.itemName?.locked) continue;
-        lines.push({ itemId: hit?.id ?? null, name: hit?.name ?? l.name, from: hit?.quantity ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice) });
-      }
-    }
-    const sure = paid.get(o.id)?.paid;
-    // 比登记的少，多半是用了优惠或积分，不是漏记
-    const short = o.amount != null && sure?.confirmed && sure.currency === o.currency && sure.amount > Number(o.amount);
-    const amount = sure && (o.amount == null || short) ? { amount: String(sure.amount), currency: sure.currency, from: o.amount == null ? null : String(Number(o.amount)) } : null;
-    return lines.length || amount ? [{ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: own[0]?.name ?? listed[0]?.name ?? "", lines, amount }] : [];
+  const [mails, items] = await Promise.all([readMails(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
+  const itemsOf = groupMap(items.filter((i) => !i.cancelled), (i) => i.orderId);
+  const looked = wanted.map((o) => {
+    const reads = mails.get(o.id) ?? [];
+    const listed = wholeOrder(reads);
+    const own = itemsOf.get(o.id) ?? [];
+    const goodsOnly = o.amount != null && byMail.has(o.id) && !touched.has(o.id) && cents(Number(o.amount)) === goodsTotal(reads);
+    return { o, listed, own, goodsOnly, lines: byMail.has(o.id) ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [] };
   });
+  // 金额按件数改好以后的样子看：只有发货信时，信里的件数够整单才当整单实付。不然改完件数，同一单又冒出来要再点一次
+  const pieces = new Map(looked.filter((x) => x.lines.length).map(({ o, own, lines }) => [o.id, own.reduce((n, i) => n + i.quantity, 0) + lines.reduce((n, l) => n + l.to - (l.from ?? 0), 0)]));
+  const paid = await mailAmounts(db, looked.filter(({ o, goodsOnly }) => (o.amount == null || goodsOnly) && !asFieldLocks(o.locks).amount?.locked).map((x) => x.o), pieces);
+  const out: MailFix[] = [];
+  for (const { o, listed, own, lines } of looked) {
+    const sure = paid.get(o.id)?.paid;
+    // 比登记的少，多半是用了优惠或积分，不是漏记。合并时从另一张带过来的金额，要看那一张是不是人填的
+    const short = o.amount != null && sure?.confirmed && sure.currency === o.currency && sure.amount > Number(o.amount) && !(merged.has(o.id) && (await amountTyped(db, o.id)));
+    const amount = sure && (o.amount == null || short) ? { amount: String(sure.amount), currency: sure.currency, from: o.amount == null ? null : String(Number(o.amount)) } : null;
+    if (lines.length || amount) out.push({ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: own[0]?.name ?? listed[0]?.name ?? "", lines, amount });
+  }
+  return out;
 }
 
 const idList = (raw: unknown) => [...new Set(Array.isArray(raw) ? raw : [])].filter((x): x is string => typeof x === "string");

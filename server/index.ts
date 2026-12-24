@@ -56,6 +56,7 @@ import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
 import { backfillMailAmounts } from "./services/mailIngest/amounts.ts";
 import { backfillMailArrivals } from "./services/mailIngest/arrivals.ts";
+import { tidySummary } from "./services/tidy.ts";
 import { settleReviews } from "./services/mailIngest/reviewSweep.ts";
 import { startBackupScheduler } from "./services/autoBackup.ts";
 import { startOffsiteSync } from "./services/offsiteBackup.ts";
@@ -329,6 +330,8 @@ async function main() {
           .then((r) => void (r.filled && console.log(`[邮件] 从邮件补了 ${r.filled} 单的采购金额`)))
           .catch((err) => console.warn("[邮件] 补采购金额没做成，下次同步再试：", err instanceof Error ? err.message : err));
     void Promise.all([refreshIfStale(db), pricesFilled]).then(() => backfillOrderRates(db));
+    // 数据整理的个数先在后台数一遍：第一次要读几千封旧信，别让人打开主界面时等。
+    void pricesFilled.then(() => (isWriteFrozen() ? undefined : tidySummary(db))).catch(() => undefined);
     // 升级后第一次打开：旧邮件里写的到货日补给还空着的订单（每封只读一次，不联网）。
     if (!isWriteFrozen()) {
       void backfillMailArrivals(db)

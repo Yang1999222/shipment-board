@@ -3,15 +3,16 @@ import { isActionableMailClassification } from "../../../src/domain/classify.ts"
 import { extractHasKeys, extractMail, preferFullerProductName, type MailExtract } from "../../../src/domain/extract.ts";
 import { decideMatch } from "../../../src/domain/match.ts";
 import type { MailClassification, MatchDecision } from "../../../src/domain/types.ts";
-import { isOrderConfirmation } from "../../../shared/domain/mailItems.ts";
+import { isOrderConfirmation, orderLinesFromMails } from "../../../shared/domain/mailItems.ts";
 import { carrierName } from "../../../shared/domain/names.ts";
 import { findSameOrders } from "../../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../../db/client.ts";
-import { sourceRecords } from "../../db/schema.ts";
+import { auditLogs, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
-import { and, eq, inArray } from "drizzle-orm";
-import { fillFromMail, keptOrders } from "./amounts.ts";
+import { followMailQuantities } from "../orders/writes.ts";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { fillFromMail, keptOrders, MAIL_KEEP, storedMails } from "./amounts.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
@@ -165,6 +166,29 @@ export async function processSourceRecord(db: AppDb, id: string) {
       .where(eq(sourceRecords.id, id));
     return { ok: false as const, message };
   }
+}
+
+/**
+ * 件数能不能跟着信走：邮件自动建的单才行，手动录入的以人填的为准。
+ * 改过商品、合并过、点过「不用改」的，件数是人定的，也不动。
+ */
+async function countsFollowMail(db: AppDb, orderId: string): Promise<boolean> {
+  const logs = await db
+    .select({ action: auditLogs.action, actor: auditLogs.actor, renamed: sql<boolean>`${auditLogs.diff}->'patch'->'itemName' IS NOT NULL` })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, ["order.create", "order.field_patch", "order.merge", MAIL_KEEP])));
+  const byMail = logs.some((l) => l.action === "order.create" && l.actor === "mail_job");
+  return byMail && !logs.some((l) => l.action === "order.merge" || l.action === MAIL_KEEP || l.renamed);
+}
+
+/** 同一件货分几个包裹发，每封发货信只写自己那几件：把这一单收到过的信合起来数。 */
+async function countFromMails(db: AppDb, orderId: string, mailId: string): Promise<void> {
+  if (!(await countsFollowMail(db, orderId))) return;
+  const mine = await db.select({ id: sourceRecords.id }).from(sourceRecords).where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id);
+  const mails = await storedMails(db, mine.map((m) => m.id));
+  const reads = [...mails].map(([id, m]) => ({ id, ...m }));
+  const [before, now] = [reads.filter((r) => r.id !== mailId), reads].map((list) => orderLinesFromMails(list, preferFullerProductName));
+  await followMailQuantities(db, orderId, before!, now!);
 }
 
 type SourceRow = NonNullable<Awaited<ReturnType<typeof getSourceRecord>>>;
@@ -430,6 +454,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         classification: classified,
       })
       .where(eq(sourceRecords.id, id));
+    // 一箱挂着几单的，信里的件数分不清是哪单的
+    if (proposed.items?.length && (decision.candidateIds?.length ?? 1) === 1) await countFromMails(db, decision.targetId, id);
     return {
       ok: true as const,
       action: "order_updated" as const,

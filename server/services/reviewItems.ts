@@ -23,6 +23,7 @@ import {
   linkPackage,
   resolveOrderRef,
   applyMailExtractUpdate,
+  sameNumberOrders,
   sameOrdersInLedger,
   trackingOwners,
   trackingText,
@@ -472,7 +473,10 @@ export async function resolveReviewItem(
       merged = true;
       sideEffect = { orderId: owner.orderId, packageId: owner.packageId };
     } else {
-      const same = await sameOrdersInLedger(db, { platform: input.platform?.trim() || norm.platform, orderNo: norm.orderNo });
+      const ref = { platform: input.platform?.trim() || norm.platform, orderNo: norm.orderNo };
+      const all = await sameNumberOrders(db, ref);
+      // 单号太短、认不出同号的，合并键一样的那张还是要认
+      const same = all.length ? all : await sameOrdersInLedger(db, ref);
       if (same.length > 1) return { ok: false as const, message: `看板里已经有 ${same.length} 张这个订单号的单，没有再新建。是同一单的，先在「重复的订单」里合并；本来就是分开的，选「关联已有」挑一张。` };
       linkTo = same[0]?.id;
     }

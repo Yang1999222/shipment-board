@@ -8,6 +8,7 @@
  */
 import { parseMoneyNumber } from "./money.ts";
 import { subjectFrame } from "./mailSubject.ts";
+import { calmSubject } from "./mailText.ts";
 
 /** arrived 到仓；payable 等你付款；paid 已经付了；shipped 已发出 */
 export type ForwarderMailKind = "arrived" | "payable" | "paid" | "shipped";
@@ -27,8 +28,8 @@ export type ForwarderMail = {
 };
 
 /** 只收这类信里用得到的字，一个换一个，位置不变 */
-const TRADITIONAL = "貨準備單編號實費應總轉運蹤數儲點幣額務發達倉庫簽優還預約價險員續兩計處遞據訂請繳個於內關會動時領獎滿減華歐鎊訊認帳賬戶後併裝";
-const SIMPLIFIED = "货准备单编号实费应总转运踪数储点币额务发达仓库签优还预约价险员续两计处递据订请缴个于内关会动时领奖满减华欧镑讯认账账户后并装";
+const TRADITIONAL = "貨準備單編號實費應總轉運蹤數儲點幣額務發達倉庫簽優還預約價險員續兩計處遞據訂請繳個於內關會動時領獎滿減華歐鎊訊認帳賬戶後併裝稅積兌換";
+const SIMPLIFIED = "货准备单编号实费应总转运踪数储点币额务发达仓库签优还预约价险员续两计处递据订请缴个于内关会动时领奖满减华欧镑讯认账账户后并装税积兑换";
 const FOLD = new Map([...TRADITIONAL].map((c, i) => [c, SIMPLIFIED[i]!]));
 const fold = (s: string) => s.replace(/[\u4e00-\u9fff]/g, (c) => FOLD.get(c) ?? c);
 
@@ -59,6 +60,8 @@ const FEE_LABELS = [
   "(?:国际|集运|转运|派送|配送)?(?:运费|费用)|(?:集运|转运|派送|配送|处理|服务)费|Shipping (?:fee|cost|charge)s?|Forwarding fee",
 ];
 const FEE = FEE_LABELS.map((words) => new RegExp(`(?<![A-Za-z])(?:${words})[ \\t]*(?:\\([^()\\n]{0,20}\\))?[\\s:]{0,20}(-)?(?:(${BEFORE})\\s*(${NUM})|(${NUM})\\s*(${AFTER}))(?![\\d.,]*\\d)`, "giu"));
+/** 储存费、退款、积分、优惠券、关税：后面跟着「费用」「合计」「总额」也不是运费。「退款金额合计」「Storage fee total」这种隔一层的也算 */
+const NOT_FEE_ITEM = /(?:储存|存储|仓储|保管|滞纳金?|退款|退费|退税|积分|点数|兑换|[优惠礼金]券|代金|红包|余额|关税|进口税|增值税|消费税|(?<!含)税[费金款]?|storage|refund(?:ed)?|points?|coupons?|vouchers?|credits?|dut(?:y|ies)|customs|tax(?:es)?)[ \t]*(?:费用?|金额|款|数|券|抵扣|兑换|fees?|charges?|amount)?[ \t]*$/i;
 /** 名目前面紧挨着这些字，说的不是要付的运费 */
 const NOT_FEE_BEFORE = /(?:优惠|折扣|减免?|节省|省下?|抵扣|返还?|退还?|满|免|首单|新用户|申报|声明|保险|保价|货值|价值|商品|首重|续重|首磅|续磅|每\S{0,3}|超期|超时|逾期|仓租|预计|预估|约|estimated|sub|declared|insurance|save|saved|discount)[ \t]*$/i;
 /** 金额后面跟着这些字，是单价、门槛或优惠，不是一笔费用 */
@@ -97,7 +100,7 @@ function numbersIn(text: string): Pick<ForwarderMail, "trackingNos" | "parcels">
 }
 
 export function readForwarderMail(mail: { subject?: string | null; body?: string | null }): ForwarderMail | null {
-  const subject = fold(subjectFrame(mail.subject));
+  const subject = fold(subjectFrame(calmSubject(mail.subject)));
   if (AD_SUBJECT.test(subject) || VOID_SUBJECT.test(subject)) return null;
   const text = fold(`${mail.subject ?? ""}\n${mail.body ?? ""}`).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").slice(0, 20_000);
   const kind = (KINDS.find(([, re]) => re.test(subject)) ?? KINDS.find(([, re]) => re.test(text)))?.[0];
@@ -139,7 +142,7 @@ function feeIn(text: string): Money {
   for (const re of FEE) {
     const found = new Map<string, { amount: number; mark: string }>();
     for (const m of text.matchAll(re)) {
-      if (m[1] || NOT_FEE_BEFORE.test(text.slice(Math.max(0, m.index - 12), m.index)) || NOT_FEE_AFTER.test(text.slice(m.index + m[0].length))) continue;
+      if (m[1] || [NOT_FEE_BEFORE, NOT_FEE_ITEM].some((not) => not.test(text.slice(Math.max(0, m.index - 24), m.index))) || NOT_FEE_AFTER.test(text.slice(m.index + m[0].length))) continue;
       const amount = parseMoneyNumber((m[3] ?? m[4])!);
       const mark = (m[2] ?? m[5])!.toUpperCase();
       if (amount) found.set(`${amount} ${CODE[mark] ?? mark}`, { amount, mark });

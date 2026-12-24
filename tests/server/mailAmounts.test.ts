@@ -6,6 +6,7 @@ import type { BoardToday, StockPage, UnpricedOrders } from "../../shared/contrac
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, fxRates, orderItems, orderPackages, orders, packages, sourceRecords } from "../../server/db/schema.ts";
+import { orderNoKey } from "../../shared/domain/orderNo.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { invalidateFxIndex } from "../../server/services/fxRates.ts";
 import { backfillMailAmounts } from "../../server/services/mailIngest/amounts.ts";
@@ -60,6 +61,25 @@ const hints = async () => ((await call(db, "GET", "/api/stock/unpriced")).json a
 const filledLogs = () => db.select().from(auditLogs).where(eq(auditLogs.action, "order.mail_amount"));
 
 describe("补旧单", () => {
+  it("信的正文在事务外就读好了：写的时候不再读，别的查询不用等", async () => {
+    const id = await order();
+    // 这封有记号，不在补读的名单里，但补金额时要用到
+    const mail = await old({ body: ship(A, 1200) });
+    await db.update(sourceRecords).set({ processResult: { action: "order_updated", amountFor: [orderNoKey(A)] } }).where(eq(sourceRecords.id, mail));
+    const inside: string[] = [];
+    const real = client.transaction.bind(client);
+    client.transaction = ((run: Parameters<typeof real>[0]) =>
+      real((tx) => {
+        const query = tx.query.bind(tx);
+        tx.query = ((text: string, ...rest: []) => (inside.push(text), query(text, ...rest))) as typeof tx.query;
+        return run(tx);
+      })) as typeof client.transaction;
+    expect(await backfillMailAmounts(db)).toEqual({ read: 0, filled: 1 });
+    expect(await amountOf(id)).toBe("1200 JPY");
+    expect(inside.length).toBeGreaterThan(0);
+    expect(inside.filter((q) => /^select /i.test(q) && q.split(" from ")[0]!.includes("raw_text"))).toEqual([]);
+  });
+
   it("发货信里的总价补上；写操作记录；第二次不再读；用户清空后不再补", async () => {
     const id = await order();
     const mailId = await old({ body: ship(A, 1234), orderId: id });

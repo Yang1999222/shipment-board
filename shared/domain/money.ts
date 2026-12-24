@@ -1,6 +1,7 @@
 /** 从邮件 / 粘贴文本里读实付的合计，认欧洲写法（1.299,00 €）和英美写法（$1,299.00）。 */
 
 import { subjectFrame } from "./mailSubject.ts";
+import { calmSubject } from "./mailText.ts";
 
 export type ParsedMoney = { amount: number; currency: string };
 
@@ -40,7 +41,7 @@ const MONEY = `(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))`;
  * grand / order / total 三档都是合计，越靠前越可信。
  */
 const LABELS = [
-  ["refund", "(?:Total |Estimated )*refund(?:ed)?(?: (?:sub)?total| amount)?|(?:Voraussichtliche |Geschätzte )?(?:Gesamt|Rück)?erstattung(?:sbetrag|ssumme)?|返金(?:合計|総額|予定額|金額|額)?|(?:预计)?退款(?:总额|金额|合计|总计)?"],
+  ["refund", "(?:Total |Estimated ){0,3}refund(?:ed)?(?: (?:sub)?total| amount)?|(?:Voraussichtliche |Geschätzte )?(?:Gesamt|Rück)?erstattung(?:sbetrag|ssumme)?|返金(?:合計|総額|予定額|金額|額)?|(?:预计)?退款(?:总额|金额|合计|总计)?"],
   ["subtotal", "(?:Grand |Order |Items? |Item\\(s\\) )?Sub-?total|Items? total|Zwischensumme|(?:商品)?小[計计]|商品(?:合[計计]|总价|总额|金额)"],
   ["deposit", "Import fees? deposit|(?:Anzahlung|Vorauszahlung)(?: für| der)? (?:Import|Einfuhr)gebühren|(?:Import|Einfuhr)gebühren(?:[- ]?(?:Vorauszahlung|Anzahlung|vorauszahlung|anzahlung))?|輸入税等前払金|进口(?:费用?|税费)(?:押金|预付款?)?"],
   ["gift", "Gift cards?(?: amount| balance)?|(?:Amazon )?Geschenkgutscheine?|(?:Amazon)?ギフト(?:券|カード)(?:の利用|利用額)?|礼品卡(?:金额|余额|抵扣)?"],
@@ -50,7 +51,8 @@ const LABELS = [
   ["total", "Total|Summe|(?<!节省|节省的|运费|送料|优惠|ポイント|积分|税金|预计)(?:合計|合计|総額|总额|总计|总价)|(?<!优惠|申报|保险|运费|税费|押金|退货|单品)金额"],
 ] as const;
 type Kind = (typeof LABELS)[number][0];
-const MARKS = new RegExp(`(?<![A-Za-z0-9-])(?:${LABELS.map(([k, words]) => `(?<${k}>${words})`).join("|")})[ \\t]*(?:\\([^()\\n]{0,30}\\))?[\\s:]{0,40}([-−])?[ \\t]*${MONEY}`, "giu");
+/** 名目后面的空格一次吃完，不回头重试（(?![ \t])），长文字也不慢 */
+const MARKS = new RegExp(`(?<![A-Za-z0-9-])(?:${LABELS.map(([k, words]) => `(?<${k}>${words})`).join("|")})[ \\t]*(?![ \\t])(?:\\([^()\\n]{0,30}\\))?[\\s:]{0,40}([-−])?[ \\t]*${MONEY}`, "giu");
 const NEXT_MONEY = new RegExp(`^[ \\t]*\\n\\s*${MONEY}[ \\t]*(?:\\n|$)`, "i");
 /** 合计前面不远处有这些词，说的是退款、预授权，或只是一部分。 */
 const NOT_PAID = /refund|pre-?authori[sz]|erstattung|gutschrift|返金|返品|仮売上|退款|退货|预授权/i;
@@ -169,12 +171,13 @@ function split(marks: Mark[], numbers: { no: string; at: number }[]): Map<string
 
 /** 一封信里每个订单实付多少，键是亚马逊订单号；信里没有亚马逊订单号时只有一个空键。 */
 export function readMailMoney(mail: { subject?: string | null; body?: string | null }): Map<string, MoneyReading> {
+  const subject = calmSubject(mail.subject);
   // 标题里只取单号：标题常带商品名，字面上的「退款」「合计」会认错
-  const text = clean(`${(String(mail.subject ?? "").match(ORDER_NO) ?? []).join(" ")}\n${mail.body ?? ""}`);
+  const text = clean(`${(subject.match(ORDER_NO) ?? []).join(" ")}\n${mail.body ?? ""}`);
   const numbers = [...text.matchAll(ORDER_NO)].map((m) => ({ no: m[0], at: m.index }));
   const all = [...new Set(numbers.map((n) => n.no))];
   const keys = all.length ? all : [""];
-  const marks = NOT_PAID_MAIL.test(subjectFrame(mail.subject)) ? [] : marksOf(text);
+  const marks = NOT_PAID_MAIL.test(subjectFrame(subject)) ? [] : marksOf(text);
   if (marks.some((m) => m.kind === "refund")) return new Map(keys.map((k) => [k, NONE]));
   if (keys.length === 1) return new Map([[keys[0]!, settle(marks)]]);
   const own = split(marks, numbers);
