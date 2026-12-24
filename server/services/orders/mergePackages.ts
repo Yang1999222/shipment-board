@@ -21,7 +21,7 @@ import { plain, type Plain } from "./unmerge.ts";
 type Link = typeof orderPackages.$inferSelect;
 type Pkg = typeof packages.$inferSelect;
 type LegRow = typeof packageLegs.$inferSelect;
-const TRACKING_MIN = 8;
+export const TRACKING_MIN = 8;
 const cancelled = (p: Pkg) => p.stage === "cancelled";
 
 type Input = {
@@ -41,7 +41,7 @@ type Input = {
 export type PackagePlan = {
   /** 被并掉的包裹 → 留下的包裹 */
   gone: Map<string, string>;
-  /** 已取消的包裹：不留在保留的单上（不然整单会变成已取消） */
+  /** 已取消的包裹：不留在保留的单上（不然整单会变成已取消，或者同一个单号有两个） */
   behind: Set<string>;
   /** 里面跟着单子进最近删除的（还挂着别的单的不算） */
   trashed: Set<string>;
@@ -80,6 +80,8 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
       for (const x of ours) if (!fixed(x)) pairs.push([x, theirs]);
       continue;
     }
+    // 保留的单上那个已取消、又挂着别的单的：并不进来，只从保留的单上摘下来，不然同一个单号有两个
+    if (ours.some((x) => !cancelled(x))) for (const x of list) if (!usable.includes(x) && owners(x.id).length) out.behind.add(x.id);
     if (ours.length < 2 || ours.every(dead)) continue;
     // 都一样时留保留那张单上的
     const [stay, ...rest] = ours.sort((a, b) => Number(fixed(b)) - Number(fixed(a)) || Number(cancelled(a)) - Number(cancelled(b)) || (legCounts.get(b.id) ?? 0) - (legCounts.get(a.id) ?? 0) || (eventCount.get(b.id) ?? 0) - (eventCount.get(a.id) ?? 0) || Number(kept(b)) - Number(kept(a)) || (a.id < b.id ? -1 : 1));
@@ -150,7 +152,7 @@ const PKG_COLS = ["carrier", "route", "expectedDeliveryDate", "latestSummary", "
 const LEG_COLS = ["packageId", "seq", "carrier", "stage", "latestSummary", "closedAt"] as const;
 
 /** away 并进 stay：说的是同一个包裹。 */
-async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[], now: Date, tick: () => number): Promise<void> {
+export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[], now: Date, tick: () => number): Promise<void> {
   const log = logs[0]!;
   const save = saver(logs);
   save("packages", [away]);
@@ -196,16 +198,16 @@ async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[]
   }).where(eq(packages.id, stay.id)).returning();
   if (further && order.length) await mirrorPackageOntoOpenLeg(tx, stay.id, { stage: away.stage, latestSummary: away.latestSummary ?? undefined });
   Object.assign(stay, is);
-  record(log, "packages", "id", PKG_COLS, was, is!, tick);
-  for (const l of await legsOf(stay.id)) record(log, "packageLegs", "packageId", LEG_COLS, [...awayLegs, ...stayLegs].find((x) => x.id === l.id)!, l, tick);
+  record(log, away.id, "packages", "id", PKG_COLS, was, is!, tick);
+  for (const l of await legsOf(stay.id)) record(log, away.id, "packageLegs", "packageId", LEG_COLS, [...awayLegs, ...stayLegs].find((x) => x.id === l.id)!, l, tick);
 }
 
 /** 改过的列记进恢复资料，一样的不记。 */
-function record<T extends { id: string }>(log: MergeLog, t: "packages" | "packageLegs", own: keyof T & string, cols: readonly (keyof T & string)[], was: T, is: T, tick: () => number) {
+function record<T extends { id: string }>(log: MergeLog, by: string, t: "packages" | "packageLegs", own: keyof T & string, cols: readonly (keyof T & string)[], was: T, is: T, tick: () => number) {
   const changed = cols.filter((c) => plain(was[c]) !== plain(is[c]));
   if (!changed.length) return;
   const pick = (r: T) => Object.fromEntries([own, ...changed].map((c) => [c, r[c as keyof T] instanceof Date ? (r[c as keyof T] as Date).toISOString() : r[c as keyof T]])) as Record<string, Plain>;
-  log.undo.moved.push({ t, id: was.id, own, from: pick(was), to: pick(is), n: tick() });
+  log.undo.moved.push({ t, id: was.id, own, from: pick(was), to: pick(is), n: tick(), by });
 }
 
 /** 按 order 重排成 1、2、3…；夹在中间的段都走完了。先挪开再坐下，序号不会撞。 */
