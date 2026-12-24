@@ -2,13 +2,14 @@
  * 从「最近删除」恢复一张被合掉的单时，把合并搬走的东西搬回去（trash.ts 的恢复调它）。
  * 只搬还在保留那张单上的；合并之后又被人改过、挪走的不动。
  */
-import { and, eq, getTableColumns, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../../db/client.ts";
 import {
   auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
 } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
+import { inTrash } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 
 const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
@@ -33,7 +34,7 @@ export type MergeUndo = {
   swap: [string, string | null][];
   texts: TextSwap[];
   /** 更早删掉的包裹，在最近删除里的编号 */
-  trash: string[];
+  trash: { id: string; own: boolean; swap: [string, string][] }[];
   /** 合并前每件在哪个包裹、到手日期；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
   units: { id: string; o: string; set: Record<string, Plain> }[];
   /** 被搬来的件顶掉的没动过的件 */
@@ -75,7 +76,7 @@ type Other = { id: string; payload: Record<string, unknown>; undo: MergeUndo; di
 /** 还并在同一张单里的别的单。 */
 export async function stillMerged(tx: AppDb, u: Pick<MergeUndo, "keepId" | "dropId">): Promise<Other[]> {
   const rows = await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments)
-    .where(and(eq(deletedShipments.state, "trash"), ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
+    .where(and(inTrash, ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
   return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
 }
 
@@ -109,10 +110,11 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   for (const o of others) if (o.dirty) await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
 
   if (u.trash.length) {
-    const back = new Map(u.swap.flatMap(([from, to]) => (to ? [[to, from] as const] : [])));
-    const where: SQL | undefined = and(inArray(deletedShipments.id, u.trash), eq(deletedShipments.orderId, u.keepId));
-    for (const r of await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments).where(where)) {
-      await tx.update(deletedShipments).set({ orderId: u.dropId, payload: swapAll(r.v as Record<string, unknown[]>, back) }).where(eq(deletedShipments.id, r.id));
+    const was = new Map(u.trash.map((t) => [t.id, t]));
+    for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(inArray(deletedShipments.id, [...was.keys()]))) {
+      const { own, swap } = was.get(r.id)!;
+      const orderId = own && r.orderId === u.keepId ? u.dropId : r.orderId;
+      await tx.update(deletedShipments).set({ orderId, payload: swapAll(r.v as Record<string, unknown[]>, new Map(swap.map(([from, to]) => [to, from]))) }).where(eq(deletedShipments.id, r.id));
     }
   }
   const touched = u.moved.filter((m) => m.t === "packages").map((m) => m.id);

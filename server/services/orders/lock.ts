@@ -2,6 +2,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { deletedShipments, orders } from "../../db/schema.ts";
+import { inTrash } from "../trashState.ts";
 
 export type OrderGone = { ok: false; conflict?: "merged"; message: string };
 
@@ -10,7 +11,7 @@ export async function orderGone(db: AppDb, orderId: string): Promise<OrderGone> 
   const [into] = await db
     .select({ id: deletedShipments.id })
     .from(deletedShipments)
-    .where(and(eq(deletedShipments.orderId, orderId), eq(deletedShipments.state, "trash"), sql`${deletedShipments.payload}->'merged' IS NOT NULL`))
+    .where(and(eq(deletedShipments.orderId, orderId), inTrash, sql`${deletedShipments.payload}->'merged' IS NOT NULL`))
     .limit(1);
   return into ? { ok: false, conflict: "merged", message: "这一单刚被合并到另一张，刷新看看" } : { ok: false, message: "订单不存在" };
 }

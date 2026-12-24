@@ -60,6 +60,7 @@ function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
   undo.lastEvents.push(...(rest.events ?? []).filter((e) => own.has(String(e.objectId))).map((e) => ({ ...e, objectId: own.get(String(e.objectId)), packageLegId: null })));
   rest.events = drop(rest.events, "objectId");
   for (const u of undo.units) if (own.has(String(u.set.packageId))) u.set.packageId = own.get(String(u.set.packageId))!;
+  for (const t of undo.trash) t.swap = t.swap.filter(([from]) => !own.has(from));
   // 从那个包裹搬过来的、因为并它改过的，就这样定下来
   const stays = new Set(own.values());
   undo.moved = undo.moved.filter((m) => {

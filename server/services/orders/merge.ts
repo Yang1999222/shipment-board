@@ -24,6 +24,7 @@ import { fail, type StockFail } from "../actionResult.ts";
 import { ensureStock, withStockPaused } from "../stock/reconcile.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
+import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
@@ -285,7 +286,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     log.payload.merged = [log.undo];
     const [row] = await tx.insert(deletedShipments).values({
       orderId: d.id, packageId: null, title: titles.get(d.id)!, trackingNo: d.orderNo, platform: d.platform, stageBefore: "重复的，已合并",
-      orderDeleted: true, keepBill: false, bill: null, payload: log.payload as Record<string, unknown[]>, deletedBy: actor, deletedAt: now, purgeAt: new Date(now.getTime() + TRASH_MS),
+      orderDeleted: true, keepBill: false, bill: null, payload: log.payload as Record<string, unknown[]>, state: MERGED, deletedBy: actor, deletedAt: now, purgeAt: new Date(now.getTime() + TRASH_MS),
     }).returning({ id: deletedShipments.id });
     trashIds.push(row!.id);
   }
@@ -325,7 +326,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
 
 /** 点了两次：第二次时这几张已经并进同一张了。 */
 async function mergedBefore(tx: AppDb, keepId: string, dropIds: string[]): Promise<boolean> {
-  const found = await tx.select({ id: deletedShipments.orderId, payload: deletedShipments.payload }).from(deletedShipments).where(and(inArray(deletedShipments.orderId, dropIds), eq(deletedShipments.state, "trash")));
+  const found = await tx.select({ id: deletedShipments.orderId, payload: deletedShipments.payload }).from(deletedShipments).where(and(inArray(deletedShipments.orderId, dropIds), inTrash));
   return dropIds.every((d) => found.some((r) => r.id === d && (r.payload as Payload | null)?.merged?.[0]?.keepId === keepId));
 }
 
@@ -440,9 +441,13 @@ async function repoint(tx: AppDb, swap: ReadonlyMap<string, string | null>, drop
   }
   const alive = new Map([...swap].flatMap(([from, to]) => (to ? [[from, to] as const] : [])));
   // 这一单更早删掉的包裹，以后恢复时要找得到主人。更早并进这一单的不用换：要先恢复这一单（或 later 里的），才轮到它
-  for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(and(eq(deletedShipments.state, "trash"), sql`coalesce(${deletedShipments.payload}->'merged'->0->>'keepId', '') not in (${dropId}, ${keepId})`, sql`${deletedShipments.payload}::text ~ ${any}`))) {
+  for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(and(inTrash, sql`coalesce(${deletedShipments.payload}->'merged'->0->>'keepId', '') not in (${dropId}, ${keepId})`, sql`${deletedShipments.payload}::text ~ ${any}`))) {
     const own = r.orderId === dropId;
-    await tx.update(deletedShipments).set({ orderId: own ? keepId : r.orderId, payload: swapAll(r.v as Record<string, unknown[]>, alive) }).where(eq(deletedShipments.id, r.id));
-    if (own) undo.trash.push(r.id);
+    const text = JSON.stringify(r.v);
+    // 换完会分不清哪个是哪个的不换（两个编号本来都有、两个换成同一个），不然换不回来
+    const swapped = [...alive].filter(([from, to]) => text.includes(from) && !text.includes(to)).filter(([, to], i, l) => l.findIndex((x) => x[1] === to) === i);
+    if (!own && !swapped.length) continue;
+    await tx.update(deletedShipments).set({ orderId: own ? keepId : r.orderId, payload: swapAll(r.v as Record<string, unknown[]>, new Map(swapped)) }).where(eq(deletedShipments.id, r.id));
+    undo.trash.push({ id: r.id, own, swap: swapped });
   }
 }

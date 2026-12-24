@@ -4,11 +4,13 @@
  * 已取消的包裹不带过来，跟着合掉的单进最近删除。
  */
 import { and, count, eq, inArray, notInArray } from "drizzle-orm";
+import { COST_KIND_LABEL, isCostKind } from "../../../shared/domain/costs.ts";
 import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
   aiExplanations, consolidationPackages, costEntries, events, mediaImages, orderPackages, packageForwarding, packageInbound, packageLegs, packages, stockUnits, tasks,
 } from "../../db/schema.ts";
+import { shanghaiDay } from "../fxRates.ts";
 import { mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { packRows, type TableKey } from "../trash.ts";
 import type { MergeLog } from "./merge.ts";
@@ -98,6 +100,7 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
     pairs.push([x, twin]);
   }
 
+  const fees = await tx.select().from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, pkgs.map((x) => x.id)))).orderBy(costEntries.createdAt, costEntries.id);
   let n = p.now.getTime() * 1000;
   for (const [away, stay] of pairs) {
     // 几张单共用这个包裹的，各存一份：先恢复哪张都找得回来（放回时已经有了就跳过）
@@ -118,7 +121,25 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
     await leaveBehind(tx, x, logs, p.keepId, host, () => p.refuse(`没有合并：已取消的包裹 ${name} 记过费用，留下的单还没有包裹可以挂这笔费用。先给留下的单加上包裹，或把费用改到别处，再合并。`));
     out.trashed.add(x.id);
   }
+  notes.push(...sameFees(fees, pkgs, (id) => (out.trashed.has(id) ? host?.id : out.gone.get(id)) ?? id));
   return out;
+}
+
+/** 两张单各记过同一笔费用，搬到一个包裹上就成了两笔，成本会算两遍。也可能真付了两次，只提醒，不删。 */
+function sameFees(fees: readonly (typeof costEntries.$inferSelect)[], pkgs: readonly Pkg[], now: (packageId: string) => string): string[] {
+  const seen = new Map<string, { at: string; from: Set<string>; fee: (typeof fees)[number] }>();
+  for (const fee of fees) {
+    const at = now(fee.scopeId);
+    const key = [at, fee.kind, Number(fee.amount), fee.currency, shanghaiDay(fee.paidAt)].join("|");
+    const same = seen.get(key) ?? { at, from: new Set(), fee };
+    same.from.add(fee.scopeId);
+    seen.set(key, same);
+  }
+  return [...seen.values()].filter((s) => s.from.size > 1).map(({ at, fee }) => {
+    const no = pkgs.find((x) => x.id === at)?.trackingNo?.trim();
+    const kind = isCostKind(fee.kind) ? COST_KIND_LABEL[fee.kind] : "费用";
+    return `包裹${no ? ` ${no} ` : ""}有两笔一样的费用（${kind} ${Number(fee.amount)} ${fee.currency}，${shanghaiDay(fee.paidAt)} 付），可能记重了，成本会算两遍。真是重的，到运单详情的「税费和转运费」里删掉一笔。`;
+  });
 }
 
 const saver = (logs: readonly MergeLog[]) => (key: TableKey, rows: Record<string, unknown>[], to = logs) => {
