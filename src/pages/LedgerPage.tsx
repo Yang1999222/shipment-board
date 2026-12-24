@@ -10,7 +10,7 @@ import { TagFilter } from "../components/TagFilter.tsx";
 import { CategoryStarter } from "../components/CategoryStarter.tsx";
 import { CategoryFilter } from "../components/CategoryFilter.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CATEGORIES_KEY, CATEGORY_FILTER_NONE, applyCategory, categoryTree } from "../lib/categoriesApi.ts";
+import { CATEGORIES_KEY, CATEGORY_FILTER_TODO, applyCategory, categoryTree } from "../lib/categoriesApi.ts";
 import { LedgerTable } from "../components/LedgerTable.tsx";
 import { copyText } from "../lib/aboutApi.ts";
 import {
@@ -252,7 +252,7 @@ export function LedgerPage({
           view.setPlatform("");
           view.setTag("");
           view.setQuery("");
-          view.setCategory(CATEGORY_FILTER_NONE);
+          view.setCategory(CATEGORY_FILTER_TODO);
         }}
       />
 
@@ -269,7 +269,7 @@ export function LedgerPage({
         />
         <TagFilter options={view.tagChoices.options} none={view.tagChoices.none} value={view.tag} onChange={view.setTag} />
         {view.categories?.length ? (
-          <CategoryFilter options={view.categoryChoices.options} none={view.categoryChoices.none} value={view.category} onChange={view.setCategory} />
+          <CategoryFilter options={view.categoryChoices.options} none={view.categoryChoices.none} todo={view.categoryChoices.todo} value={view.category} onChange={view.setCategory} />
         ) : null}
       </details>
 

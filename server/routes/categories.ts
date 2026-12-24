@@ -1,7 +1,7 @@
 /**
  * v2.47.0 货物分类两级树。
  *
- * GET    /api/categories                 → { ok, categories: [{ id, parentId, name, color, sortOrder, keywords, auto, count }], uncategorized, total }
+ * GET    /api/categories                 → { ok, categories: [{ id, parentId, name, color, sortOrder, keywords, auto, count }], uncategorized, leftOut, total }
  * POST   /api/categories                 { name, parentId?, color?, keywords?, auto? } → 201 { ok, category, classified }
  * PUT    /api/categories/:id             { name?, color?, keywords?, auto?, unsoldDays? } → { ok, category, classified }
  * DELETE /api/categories/:id             { moveTo?: 二级 id | null } → { ok, moved }；还有单没给 moveTo → 409 has_orders

@@ -18,18 +18,18 @@ import {
 } from "../lib/platformFilter.ts";
 import { TAG_FILTER_ALL, TAG_FILTER_NONE, matchesTagFilter, tagOptions } from "../lib/shipmentTags.ts";
 import type { BoardTag } from "../lib/tagsApi.ts";
-import { CATEGORY_FILTER_NONE, categoryOptions, matchesShipmentCategory, type BoardCategory } from "../lib/categoriesApi.ts";
+import { CATEGORY_FILTER_NONE, CATEGORY_FILTER_TODO, categoryOptions, matchesShipmentCategory, type BoardCategory } from "../lib/categoriesApi.ts";
 import type { FilterKey, Shipment } from "../types.ts";
 
 export const LEDGER_PAGE_SIZE = 8;
 
-export function useLedgerView(shipments: Shipment[], tags?: BoardTag[], categories?: BoardCategory[]) {
+export function useLedgerView(shipments: Shipment[], tags?: BoardTag[], categories?: BoardCategory[], leftOutIds?: string[]) {
   const [filter, setFilterRaw] = useState<FilterKey>("all");
   const [platformRaw, setPlatformRaw] = useState(PLATFORM_ALL);
   const [query, setQueryRaw] = useState("");
   // v2.37.0 标签筛选（"" 全部 / "__none" 未打标签 / 标签 id）
   const [tagRaw, setTagRaw] = useState(TAG_FILTER_ALL);
-  // v2.47.0 货物分类筛选（"" 全部 / "__none" 未分类 / 一级或二级 id）
+  // v2.47.0 货物分类筛选（"" 全部 / "__none" 未分类 / "__todo" 待分类 / 一级或二级 id）
   const [categoryRaw, setCategoryRaw] = useState("");
   const [page, setPage] = useState(1);
 
@@ -74,13 +74,15 @@ export function useLedgerView(shipments: Shipment[], tags?: BoardTag[], categori
     () => (tag === TAG_FILTER_ALL ? byPlatform : byPlatform.filter((s) => matchesTagFilter(s, tag))),
     [byPlatform, tag],
   );
-  const categoryChoices = useMemo(() => categoryOptions(byTag, categories, categoryRaw), [byTag, categories, categoryRaw]);
+  // 人设成未分类的单，「待分类」里不算
+  const leftOut = useMemo(() => new Set(leftOutIds), [leftOutIds]);
+  const categoryChoices = useMemo(() => categoryOptions(byTag, categories, categoryRaw, leftOut), [byTag, categories, categoryRaw, leftOut]);
   // 分类被删掉了（选项里没有）就当没选；「未分类」一直可选（设置里「批量分类」会跳过来）
   const category =
-    !categoryRaw || categoryRaw === CATEGORY_FILTER_NONE || categoryChoices.options.some((c) => c.id === categoryRaw) ? categoryRaw : "";
+    !categoryRaw || categoryRaw === CATEGORY_FILTER_NONE || categoryRaw === CATEGORY_FILTER_TODO || categoryChoices.options.some((c) => c.id === categoryRaw) ? categoryRaw : "";
   const filtered = useMemo(
-    () => (category ? byTag.filter((s) => matchesShipmentCategory(s, category, categories)) : byTag),
-    [byTag, category, categories],
+    () => (category ? byTag.filter((s) => matchesShipmentCategory(s, category, categories, leftOut)) : byTag),
+    [byTag, category, categories, leftOut],
   );
 
   // The input shows every keystroke at once; filtering 2000+ rows runs in a

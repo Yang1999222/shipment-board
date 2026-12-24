@@ -19,6 +19,7 @@ import {
   categoryPicker,
   categoryTree,
   planPresets,
+  waitsForCategory,
   type CategoryLike,
 } from "../../src/domain/categories.ts";
 import { parseUnsoldDays, UNSOLD_DAYS_MAX } from "../../shared/domain/brand.ts";
@@ -40,8 +41,8 @@ export type CategoryView = {
   unsoldDays: number | null;
 };
 
-/** uncategorized：还等着归类的单数，已取消的、人设成未分类的不算 */
-export type CategoriesView = { ok: true; categories: CategoryView[]; uncategorized: number; total: number };
+/** uncategorized：还等着归类的单数，已取消的、人设成未分类的不算；leftOut：人设成未分类的订单 id，清单筛「待分类」时要扣掉 */
+export type CategoriesView = { ok: true; categories: CategoryView[]; uncategorized: number; leftOut: string[]; total: number };
 
 export type CategoryFail = { ok: false; status: number; code: string; message: string; field?: string; count?: number };
 
@@ -84,17 +85,19 @@ export async function listCategories(db: AppDb): Promise<CategoriesView> {
     top.count = list.filter((c) => c.parentId === top.id).reduce((n, c) => n + c.count, 0) + (byId.get(top.id) || 0);
   }
   const [{ n: total } = { n: 0 }] = await db.select({ n: count() }).from(orders);
-  return { ok: true, categories: list, uncategorized: (await waitingOrders(db)).size, total: Number(total) };
+  const { waiting, leftOut } = await withoutCategory(db);
+  return { ok: true, categories: list, uncategorized: waiting.size, leftOut: [...leftOut], total: Number(total) };
 }
 
-/** 还等着归类的单：没归过类，也没取消。人设成未分类的有一行空的，不在里面。 */
-async function waitingOrders(db: AppDb): Promise<Set<string>> {
+/** 没有分类的单分两种：waiting 还等着归类；leftOut 人设成未分类的（归类表里有一行空的）。 */
+async function withoutCategory(db: AppDb): Promise<{ waiting: Set<string>; leftOut: Set<string> }> {
   const rows = await db
-    .select({ id: orders.id })
+    .select({ id: orders.id, status: orders.status, row: orderCategories.orderId })
     .from(orders)
     .leftJoin(orderCategories, eq(orderCategories.orderId, orders.id))
-    .where(and(isNull(orderCategories.orderId), sql`${orders.status} !~* '已取消|cancel'`));
-  return new Set(rows.map((r) => r.id));
+    .where(isNull(orderCategories.categoryId));
+  const leftOut = new Set(rows.filter((r) => r.row).map((r) => r.id));
+  return { waiting: new Set(rows.filter((r) => waitsForCategory(r, leftOut)).map((r) => r.id)), leftOut };
 }
 
 /** 订单 → 分类 id（没归类的不在里面）。给订单列表 / 订单详情用。 */
@@ -388,7 +391,7 @@ export async function previewCategoryPresets(db: AppDb, withKeywords = false): P
   const plan = planPresets(await categoryRules(db), withKeywords);
   const pick = categoryPicker(plan.list);
   const hits = new Map<string, number>();
-  const waiting = await waitingOrders(db);
+  const { waiting } = await withoutCategory(db);
   let classified = 0;
   for (const [orderId, texts] of await namesToClassify(db, "all")) {
     const hit = pick(texts);
