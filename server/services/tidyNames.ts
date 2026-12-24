@@ -3,7 +3,8 @@
  *
  * - 平台、承运商：认得出的改成统一写法；认不出、只差大小写空格的，改成用得最多的那种。
  * - 「本地录入」「邮件导入」不是平台：订单号看得出站点的给建议，选了才改。
- * - 改完会和另一单撞成同一个键的不改，列出来让人先合并。
+ * - 改完会和另一单撞成同一个键的不改，列出来让人先合并。说过「不是重复的」，和「重复的订单」里
+ *   现在看不到、没法先合并的，照改，合并键先不换（后一种改完就会列到「重复的订单」里）。
  * - 手动锁定的字段也改写法（意思没变），锁还在。
  */
 import { asc, eq } from "drizzle-orm";
@@ -11,11 +12,13 @@ import type { NameConflict, TidyNames, TidyNamesResult } from "../../shared/cont
 import { AMAZON_SITES, siteFromOrderNo } from "../../shared/domain/amazonSite.ts";
 import { isPlaceholderPlatform, nameLabels } from "../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
+import { sameOrderKey } from "../../shared/domain/sameOrder.ts";
 import { lockFields } from "../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, consolidations, orderItems, orders, packageLegs, packages, productPresets } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
+import { backfillMailAmounts } from "./mailIngest/amounts.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { savedPlatform } from "./savedNames.ts";
 import { enqueueNotionMirrorJob } from "./syncJobs.ts";
@@ -29,6 +32,12 @@ const readOrders = (db: AppDb) =>
     .from(orders)
     .orderBy(asc(orders.createdAt), asc(orders.id));
 
+/** 点过「不是重复的」、合并时「分开留着」的（orders/duplicates.ts 记的）。 */
+async function keptApart(db: AppDb): Promise<(a: string, b: string) => boolean> {
+  const sets = (await db.select({ diff: auditLogs.diff }).from(auditLogs).where(eq(auditLogs.action, "order.not_duplicate"))).map((r) => new Set((r.diff as { orderIds?: string[] } | null)?.orderIds ?? []));
+  return (a, b) => sets.some((ids) => ids.has(a) && ids.has(b));
+}
+
 /** 算出要改什么，不写库。picks：用户给占位单选的平台。 */
 async function plan(db: AppDb, picks: Map<string, string>) {
   const rows = await readOrders(db);
@@ -37,6 +46,7 @@ async function plan(db: AppDb, picks: Map<string, string>) {
   for (const i of items) if (!itemOf.has(i.orderId)) itemOf.set(i.orderId, i.name);
   const titleOf = (o: OrderRow) => (itemOf.get(o.id) || o.notes || "没有商品名").slice(0, 120);
 
+  const apart = await keptApart(db);
   const platformOf = nameLabels("platform", rows.map((o) => o.platform));
   const holders = new Map<string, Set<string>>();
   const hold = (key: string | null, id: string) => {
@@ -57,8 +67,11 @@ async function plan(db: AppDb, picks: Map<string, string>) {
       unknown.push({ orderId: row.id, orderNo: row.orderNo, name: titleOf(row), platform: row.platform, suggest: site ? AMAZON_SITES[site].platform : null });
     }
     if (platform === row.platform && orderNo === row.orderNo) continue;
-    const mergeKey = buildMergeKey({ platform, orderNo, accountKey: row.accountKey });
-    if (mergeKey && [...(holders.get(mergeKey) ?? [])].some((id) => id !== row.id)) {
+    let mergeKey = buildMergeKey({ platform, orderNo, accountKey: row.accountKey });
+    const others = mergeKey ? [...(holders.get(mergeKey) ?? [])].filter((id) => id !== row.id) : [];
+    const listed = sameOrderKey(row) !== "" && sameOrderKey(row) === sameOrderKey({ platform, orderNo, accountKey: row.accountKey });
+    if (others.length && (!listed || others.every((id) => apart(row.id, id)))) mergeKey = row.mergeKey;
+    else if (others.length) {
       conflicts.push({ orderId: row.id, orderNo: row.orderNo, name: titleOf(row), platform: row.platform, to: platform });
       continue;
     }
@@ -117,7 +130,7 @@ export async function applyTidyNames(db: AppDb, raw: unknown): Promise<TidyNames
     if (isPlaceholderPlatform(name)) return fail(`「${name.trim()}」不是平台，换一个`);
   }
 
-  return db.transaction(async (t) => {
+  const done = await db.transaction(async (t) => {
     const tx = t as unknown as AppDb;
     const picks = new Map<string, string>();
     for (const [id, name] of wanted) picks.set(id, await savedPlatform(tx, name as string));
@@ -142,29 +155,42 @@ export async function applyTidyNames(db: AppDb, raw: unknown): Promise<TidyNames
     for (const r of p.pkgs) await tx.update(packages).set({ carrier: r.to, carrierTrackingKey: buildTrackingKey(r.to, r.no) }).where(eq(packages.id, r.id));
     for (const r of p.legs) await tx.update(packageLegs).set({ carrier: r.to, carrierTrackingKey: buildTrackingKey(r.to, r.no) }).where(eq(packageLegs.id, r.id));
     for (const r of p.boxes) await tx.update(consolidations).set({ carrier: r.to }).where(eq(consolidations.id, r.id));
-    // 常用商品记的平台跟着改，不单独报数
+    // 常用商品记的平台跟着改
+    const presets: { id: string; from: string; to: string }[] = [];
     for (const preset of await tx.select({ id: productPresets.id, platform: productPresets.platform }).from(productPresets)) {
       if (!preset.platform || isPlaceholderPlatform(preset.platform)) continue;
       const to = p.platformOf(preset.platform);
-      if (to !== preset.platform) await tx.update(productPresets).set({ platform: to }).where(eq(productPresets.id, preset.id));
+      if (to === preset.platform) continue;
+      await tx.update(productPresets).set({ platform: to }).where(eq(productPresets.id, preset.id));
+      presets.push({ id: preset.id, from: preset.platform, to });
     }
 
     const changedPackages = new Set([...p.pkgs.map((r) => r.id), ...p.legs.map((r) => r.packageId)]).size;
-    if (p.edits.length || changedPackages || p.boxes.length) {
+    if (p.edits.length || changedPackages || p.boxes.length || presets.length) {
       await tx.insert(auditLogs).values({
         actor,
         action: "names.tidy",
         objectType: "system",
-        summary: `统一写法：${p.edits.length} 单、${changedPackages} 个包裹`,
+        summary: `统一写法：${p.edits.length} 单、${changedPackages} 个包裹${presets.length ? `、${presets.length} 个常用商品` : ""}`,
         diff: {
           orders: p.edits.map((e) => ({ id: e.row.id, from: { platform: e.row.platform, orderNo: e.row.orderNo }, to: { platform: e.platform, orderNo: e.orderNo }, picked: e.picked })),
           packages: p.pkgs.map((r) => ({ id: r.id, from: r.from, to: r.to })),
           legs: p.legs.map((r) => ({ id: r.id, from: r.from, to: r.to })),
           boxes: p.boxes.map((r) => ({ id: r.id, from: r.from, to: r.to })),
+          presets,
           skipped: p.conflicts.map((c) => c.orderId),
         },
       });
     }
-    return { ok: true as const, orders: p.edits.length, packages: changedPackages, skipped: p.conflicts };
+    return { orders: p.edits.length, packages: changedPackages, skipped: p.conflicts, moved: p.edits.some((e) => e.platform !== e.row.platform) };
   });
+  const { moved, ...result } = done;
+  // 平台对了，信里的价格才认得准：马上补，不用等明天。没补上也不算改写法失败，每日同步还会再补
+  const priced = moved
+    ? await backfillMailAmounts(db).then((r) => r.filled, (err) => {
+        console.error(`[统一写法] 价格没补上：${(err as Error).message}`);
+        return 0;
+      })
+    : 0;
+  return { ok: true, ...result, priced };
 }

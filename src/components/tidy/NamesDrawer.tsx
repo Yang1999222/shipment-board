@@ -46,7 +46,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
     try {
       const r = await applyTidyNames(Object.fromEntries(picked.map((u) => [u.orderId, nameOf(u)])));
       const done = [r.orders ? `${r.orders} 单` : "", r.packages ? `${r.packages} 个包裹` : ""].filter(Boolean).join("、");
-      onDone([done ? `已统一 ${done}的写法` : "已经是统一的写法，没有要改的", r.skipped.length ? `${r.skipped.length} 单和别的单重复，没动，先合并` : ""].filter(Boolean).join("；"));
+      onDone([done ? `已统一 ${done}的写法` : "已经是统一的写法，没有要改的", r.priced ? `从邮件里补上 ${r.priced} 单的价格` : "", r.skipped.length ? `${r.skipped.length} 单和别的单重复，没动，先合并` : ""].filter(Boolean).join("；"));
     } catch (e) {
       setError(`${(e as Error).message}。什么都没改，可以再试一次。`.replace("。。", "。"));
       setBusy(false);
@@ -98,7 +98,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
         {conflicts.length ? (
           <section className="tidy-part" aria-label="重复的订单">
             <h3>和别的单重复，{conflicts.length} 单</h3>
-            <p className="od-muted">改完平台名会和另一单的订单号一样，这几单这次不改。先把两单合并，再回来改。</p>
+            <p className="od-muted">改完平台名会和另一单的订单号一样，这几单这次不改。先去「重复的订单」看一眼：是同一单就合并，不是就点「不是重复的」，再回来改。</p>
             <ul className="trade-picked">{conflicts.map((c) => <ConflictRow key={c.orderId} order={c} />)}</ul>
           </section>
         ) : null}
