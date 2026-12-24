@@ -34,3 +34,22 @@ it("什么都没有时是空的；件数多记几件、没价格、没分类、�
   await call(db, "POST", "/api/stock/mail-check", { apply: [o!.id] });
   expect((await tidy()).map((i) => i.kind)).toEqual(["category", "review"]);
 });
+
+it("重复的单：数多出来几张，分开买的不算多；合完就少一项", async () => {
+  const no = "250-0000002-0000002";
+  const add = async (name: string, amount: string | null, actor: string, tag: string) => {
+    const [o] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: `${tag}${no}`, amount, currency: amount && "JPY" }).returning();
+    await db.insert(orderItems).values({ orderId: o!.id, name, quantity: 1 });
+    await db.insert(auditLogs).values({ actor, action: "order.create", objectType: "order", objectId: o!.id, summary: "建单" });
+    return o!.id;
+  };
+  const cup = await add("DEMO 保温杯 480ml", "3000", "user", "");
+  const lamp = await add("DEMO 台灯 白色", "5200", "user", "订单编号 ");
+  const dup = async () => (await tidy()).find((i) => i.kind === "dup");
+  expect(await dup()).toEqual({ kind: "dup", total: 1 });
+  const mail = await add("DEMO 保温杯 480ml", null, "mail_job", "Order ");
+  expect(await dup()).toEqual({ kind: "dup", total: 1, extra: 1 });
+  const r = await call(db, "POST", "/api/orders/merge", { keepId: cup, dropIds: [mail], separateIds: [lamp] });
+  expect(r.json).toMatchObject({ ok: true, merged: 1 });
+  expect(await dup()).toBeUndefined();
+});

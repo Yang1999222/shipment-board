@@ -4,7 +4,7 @@
  */
 export const TIDY_KINDS = ["mail", "dup", "names", "price", "fee", "category", "review"] as const;
 export type TidyKind = (typeof TIDY_KINDS)[number];
-/** extra：mail = 多记（正）或少记（负）了几件；dup = 多出来几张单 */
+/** extra：mail = 多记（正）或少记（负）了几件；dup = 多出来几张单（分开买的不算） */
 export type TidyItem = { kind: TidyKind; total: number; extra?: number };
 
 export type TidyText = { title: string; why: string; action: string };
@@ -18,7 +18,7 @@ export function tidyText({ kind, total, extra = 0 }: TidyItem): TidyText {
         action: "去核对",
       };
     case "dup":
-      return { title: `${total} 个订单号记了好几张单`, why: extra ? `多出来 ${extra} 张，件数和资金被重复算` : "件数和资金被重复算", action: "去合并" };
+      return { title: `${total} 个订单号记了好几张单`, why: extra ? `多出来 ${extra} 张，件数和资金被重复算` : "像是一个订单买了几样、分开录的，看一眼就行", action: "去合并" };
     case "names":
       return { title: `${total} 处平台、承运商或订单号写法不统一`, why: "同一个平台被拆成几份，筛选和利润统计不准", action: "去统一" };
     case "price":
@@ -33,7 +33,7 @@ export function tidyText({ kind, total, extra = 0 }: TidyItem): TidyText {
 }
 
 /** 件数和资金现在准不准：前两项没清完就提醒一句。 */
-export const numbersOff = (items: readonly TidyItem[]) => items.some((i) => (i.kind === "mail" || i.kind === "dup") && i.total > 0);
+export const numbersOff = (items: readonly TidyItem[]) => items.some((i) => i.total > 0 && (i.kind === "mail" || (i.kind === "dup" && Boolean(i.extra))));
 
 /** 点了「先不管」的：记当时的个数，以后变多了再出来。 */
 export type TidyHidden = Partial<Record<TidyKind, number>>;

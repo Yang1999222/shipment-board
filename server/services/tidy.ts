@@ -8,6 +8,7 @@ import { writeEpoch } from "../db/writeEpoch.ts";
 import { listCategories } from "./categories.ts";
 import { forwarderFees } from "./forwarderFees.ts";
 import { unpricedOrders } from "./orders/fillAmounts.ts";
+import { duplicateGroups } from "./orders/duplicates.ts";
 import { mailFixes } from "./orders/mailCheck.ts";
 import { loadStock } from "./stock/view.ts";
 import { previewTidyNames } from "./tidyNames.ts";
@@ -19,6 +20,11 @@ const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
   ["mail", async (db) => {
     const fixes = await mailFixes(db);
     return { total: fixes.length, extra: fixes.reduce((n, f) => n + f.lines.reduce((m, l) => m + (l.from ?? 0) - l.to, 0), 0) };
+  }],
+  ["dup", async (db) => {
+    const groups = await duplicateGroups(db);
+    // 分开买的不算多出来的
+    return { total: groups.length, extra: groups.reduce((n, g) => n + g.orders.filter((o) => !o.recommended && !o.separate).length, 0) };
   }],
   ["names", async (db) => {
     const p = await previewTidyNames(db);
