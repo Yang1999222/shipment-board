@@ -72,7 +72,7 @@ const ok = async (method: string, path: string, body?: object) => {
   return r.json;
 };
 const merge = (keepId: string, dropIds: string[], more: object = {}) => ok("POST", "/api/orders/merge", { keepId, dropIds, ...more });
-const trashOf = async (orderId: string) => (await db.select().from(deletedShipments).where(eq(deletedShipments.orderId, orderId))).filter((r) => r.state === "trash");
+const trashOf = async (orderId: string) => (await db.select().from(deletedShipments).where(eq(deletedShipments.orderId, orderId))).filter((r) => r.state !== "purged");
 const restore = async (...orderIds: string[]) => {
   const ids = (await db.select({ id: deletedShipments.id, orderId: deletedShipments.orderId }).from(deletedShipments)).filter((r) => orderIds.includes(r.orderId)).map((r) => r.id);
   return (await ok("POST", "/api/trash/restore", { ids })) as { restored: { orderId: string }[]; failed: { reason: string }[] };
@@ -358,7 +358,7 @@ describe("4 合掉的过了 30 天自动清掉、或被人永久删除：搬到�
     expect(await trashOf(m.id)).toHaveLength(1);
   });
 
-  it.fails("三张合一张，其中一张先永久删除，再恢复另一张：来信记录、包裹、状态都对，不指着没了的单", async () => {
+  it("三张合一张，其中一张先永久删除，再恢复另一张：来信记录、包裹、状态都对，不指着没了的单", async () => {
     for (const gone of [0, 1]) {
       await client.exec(clear);
       const a = await manual({ pkgs: [{ no: T1 }] });
@@ -377,7 +377,7 @@ describe("4 合掉的过了 30 天自动清掉、或被人永久删除：搬到�
     }
   });
 
-  it.fails("三张合一张，两张都带来同一个包裹：清掉一张、恢复另一张，清掉那张带来的包裹和费用还在保留的单上", async () => {
+  it("三张合一张，两张都带来同一个包裹：清掉一张、恢复另一张，清掉那张带来的包裹和费用还在保留的单上", async () => {
     const a = await manual();
     const b = await byMail({ pkgs: [{ no: T1, legs: 2 }] });
     const c = await byMail({ no: `\u202b${NO}`, pkgs: [{ no: T1 }] });
@@ -389,6 +389,89 @@ describe("4 合掉的过了 30 天自动清掉、或被人永久删除：搬到�
     expect((await db.select().from(packages)).filter((p) => !linked.has(p.id)), "没有哪张单要的包裹").toEqual([]);
     expect(linked.has((await db.select().from(costEntries))[0]!.scopeId)).toBe(true);
     expect((await boxes(a.id)).map((x) => x.split(" ")[0])).toEqual([T1]);
+  });
+
+  it("先合乙、后合丙，丙动过乙带来的东西：先恢复乙会说清要先恢复丙；单独永久删除丙会拒绝；一起勾上就都恢复，和合并前一样", async () => {
+    const a = await manual({ items: [{ name: CUP, quantity: 2 }] });
+    const b = await byMail({ items: [{ name: CUP, quantity: 3 }], pkgs: [{ no: T1 }] });
+    await db.insert(costEntries).values({ kind: "import_tax", scopeType: "package", scopeId: b.pkgs[0]!, amount: "20", currency: "CNY", paidAt: AT(22) });
+    const costs = async () => (await dump()).cost_entries;
+    const wasCosts = await costs();
+    await merge(a.id, [b.id], { itemsFrom: b.id });
+    const c = await byMail({ no: `\u202b${NO}`, items: [{ name: CUP, quantity: 4 }], pkgs: [{ no: T1, stage: "delivered", legs: 2 }] });
+    await ensureStock(db);
+    const cRows = async () => ({ goods: await goods(c.id), boxes: await boxes(c.id), status: (await one(c.id))!.status });
+    const was = await cRows();
+    await merge(a.id, [c.id], { itemsFrom: c.id });
+    expect((await restore(b.id)).failed.map((f) => f.reason)).toEqual([expect.stringMatching(/先恢复那一张，或者一起勾上恢复/)]);
+    const r = await call(db, "POST", "/api/trash/purge", { ids: (await trashOf(c.id)).map((t) => t.id) });
+    expect([r.status, r.json.message]).toEqual([409, expect.stringContaining("才恢复得了")]);
+    await back(b.id, c.id);
+    expect(await cRows()).toEqual(was);
+    expect([await goods(a.id), await goods(b.id)]).toEqual([[`${CUP}×2`], [`${CUP}×3`]]);
+    expect([await boxes(a.id), await boxes(b.id)]).toEqual([[], [`${T1} in_transit`]]);
+    expect(await costs()).toEqual(wasCosts);
+  });
+
+  it("先合乙、后合丙，三张的包裹有同一条轨迹：永久删除乙以后，丙还能恢复，轨迹两边都在", async () => {
+    const seen = (id: string) => db.insert(events).values({ objectType: "package", objectId: id, occurredAt: AT(20), summary: "揽收", fingerprint: "same" });
+    const a = await manual({ pkgs: [{ no: T1 }] });
+    const b = await byMail({ pkgs: [{ no: T1 }] });
+    await seen(a.pkgs[0]!);
+    await seen(b.pkgs[0]!);
+    await merge(a.id, [b.id]);
+    const c = await byMail({ no: `\u202b${NO}`, pkgs: [{ no: T1, legs: 2 }] });
+    await merge(a.id, [c.id]);
+    await ok("POST", "/api/trash/purge", { ids: (await trashOf(b.id)).map((t) => t.id) });
+    await back(c.id);
+    expect([(await boxes(a.id)).length, (await boxes(c.id)).length]).toEqual([1, 1]);
+    const at = new Set((await db.select().from(orderPackages).where(eq(orderPackages.orderId, a.id))).map((l) => l.packageId));
+    expect((await db.select().from(events).where(eq(events.fingerprint, "same"))).filter((e) => at.has(e.objectId))).toHaveLength(1);
+  });
+
+  it("乙合进甲、甲又合进丙：乙要等甲恢复了才轮到；一起勾上就都恢复；甲不能单独永久删除", async () => {
+    const c = await byMail({ no: `\u202b${NO}`, pkgs: [{ no: T1 }] });
+    const a = await manual({ items: [{ name: CUP, quantity: 2 }] });
+    const b = await byMail({ items: [{ name: CUP, quantity: 3 }], pkgs: [{ no: T1, legs: 2 }, { no: T2 }] });
+    const look = async () => Promise.all([a, b, c].map(async (o) => ({ goods: await goods(o.id), boxes: await boxes(o.id), status: (await one(o.id))?.status })));
+    const was = await look();
+    await merge(a.id, [b.id], { itemsFrom: b.id });
+    await merge(c.id, [a.id], { itemsFrom: a.id });
+    expect((await restore(b.id)).failed.map((f) => f.reason)).toEqual([expect.stringMatching(/先恢复那一单/)]);
+    expect((await call(db, "POST", "/api/trash/purge", { ids: (await trashOf(a.id)).map((t) => t.id) })).status).toBe(409);
+    await back(b.id, a.id);
+    expect(await look()).toEqual(was);
+  });
+
+  it("乙合进甲、甲又合进丙，先恢复甲再恢复乙：乙的图片、动态、待办都回到乙上", async () => {
+    const a = await manual();
+    const b = await byMail();
+    await db.insert(mediaImages).values({ orderId: b.id, kind: "product", mimeType: "image/png", byteSize: 4, data: Buffer.from("demo") });
+    await db.insert(events).values({ objectType: "order", objectId: b.id, occurredAt: AT(20), summary: "乙的动态", fingerprint: "b" });
+    await db.insert(tasks).values({ type: "follow_up", title: "催乙", objectType: "order", objectId: b.id });
+    await merge(a.id, [b.id]);
+    const c = await order({ no: `\u202b${NO}` });
+    await merge(c.id, [a.id]);
+    await back(a.id);
+    await back(b.id);
+    const at = [(await db.select().from(mediaImages))[0]!.orderId, (await db.select().from(events).where(eq(events.fingerprint, "b")))[0]!.objectId, (await db.select().from(tasks))[0]!.objectId];
+    expect(at).toEqual([b.id, b.id, b.id]);
+  });
+
+  it.each([["合着时恢复它：挂在并进去的那个包裹上", false], ["合掉的先恢复：它记的还是原来那个包裹", true]])("别的单早先删掉、和合掉的单共用一个包裹。%s", async (_, unmergeFirst) => {
+    const a = await manual({ pkgs: [{ no: T1, legs: 2 }] });
+    const b = await byMail({ pkgs: [{ no: T1 }] });
+    const x = await order({ no: "250-9300009-1000009" });
+    await db.insert(orderPackages).values({ orderId: x.id, packageId: b.pkgs[0]! });
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: x.id, packageId: b.pkgs[0] }] });
+    const was = (await trashOf(x.id))[0]!.payload;
+    await merge(a.id, [b.id]);
+    if (unmergeFirst) {
+      await back(b.id);
+      expect((await trashOf(x.id))[0]!.payload).toEqual(was);
+    }
+    await back(x.id);
+    expect((await db.select().from(orderPackages).where(eq(orderPackages.orderId, x.id))).map((l) => l.packageId)).toEqual(unmergeFirst ? b.pkgs : a.pkgs);
   });
 
   it("合掉的单更早删过一个包裹：合掉的清掉后，那个包裹还能恢复到保留的单上", async () => {
@@ -440,7 +523,7 @@ describe("5 保留的那张后来自己也删了", () => {
     expect(after.stock_units).toHaveLength(before.stock_units!.length);
   });
 
-  it.fails("两张一起勾上恢复，也能成", async () => {
+  it("两张一起勾上恢复，也能成", async () => {
     const { h, m, before } = await plainPair("m");
     await del(h.id);
     expect((await restore(h.id, m.id)).failed).toEqual([]);
@@ -448,16 +531,44 @@ describe("5 保留的那张后来自己也删了", () => {
     for (const t of SAME) expect(after[t], t).toEqual(before[t]);
   });
 
-  const alone = async (from: "h" | "m") => {
-    const { h, m } = await plainPair(from);
+  it.each(["h", "m"] as const)("件数以 %s 为准：里面还合着别的单，永久删除保留的会拒绝，说清是哪张；什么都没动，两张还能恢复", async (from) => {
+    const { h, m, before } = await plainPair(from);
     await del(h.id);
-    await ok("POST", "/api/trash/purge", { ids: (await trashOf(h.id)).map((r) => r.id) });
-    await back(m.id);
-    expect(await goods(m.id)).toEqual([`${CUP}×3`]);
-    expect(await unitsOf(m.id)).toHaveLength(3);
-  };
-  it("件数以保留的为准：保留的被永久删除后，合掉的还能单独恢复，商品和件数都在", () => alone("h"));
-  it.fails("件数以合掉的为准：保留的被永久删除后，合掉的还能单独恢复，商品和件数都在", () => alone("m"));
+    const was = await dump();
+    const r = await call(db, "POST", "/api/trash/purge", { ids: (await trashOf(h.id)).map((t) => t.id) });
+    expect([r.status, r.json.code, r.json.message]).toEqual([409, "merged_inside", expect.stringMatching(new RegExp(`「${CUP}」要靠「${CUP}」才恢复得了.*一起勾上恢复.*一起勾上永久删除`))]);
+    expect(await dump()).toEqual(was);
+    await back(h.id, m.id);
+    const after = await dump();
+    for (const t of SAME) expect(after[t], t).toEqual(before[t]);
+  });
+
+  it("保留的和合掉的一起勾上永久删除、清空全部：都清掉", async () => {
+    for (const all of [false, true]) {
+      await client.exec(clear);
+      const { h, m } = await plainPair("m");
+      await del(h.id);
+      await ok("POST", "/api/trash/purge", all ? { all: true } : { ids: [...(await trashOf(h.id)), ...(await trashOf(m.id))].map((r) => r.id) });
+      expect(await db.select().from(deletedShipments)).toEqual([]);
+    }
+  });
+
+  it("到期自动清：合掉的那张晚到期，保留的那张连同包裹都等它；一起到期才清", async () => {
+    const { h, m, before } = await plainPair("m");
+    await del(h.id);
+    const day = (n: number) => new Date(Date.now() + n * DAY);
+    await db.update(deletedShipments).set({ purgeAt: day(40) }).where(eq(deletedShipments.orderId, m.id));
+    const was = await dump();
+    await purgeExpiredTrash(db, day(31));
+    expect(await dump()).toEqual(was);
+    await back(h.id, m.id);
+    const after = await dump();
+    for (const t of SAME) expect(after[t], t).toEqual(before[t]);
+    await merge(h.id, [m.id]);
+    await del(h.id);
+    await purgeExpiredTrash(db, day(31));
+    expect(await db.select().from(deletedShipments)).toEqual([]);
+  });
 
   it("只删了保留那张上搬过来的一个包裹，再恢复合掉的，再恢复那个包裹：包裹和费用都在", async () => {
     const { h, m } = await plainPair("h");
@@ -620,5 +731,67 @@ describe("7 导出台账、备份再恢复后，合掉的单还能恢复", () =>
       db = mine;
       await other.client.close();
     }
+  });
+});
+
+describe("合并以后退回 v3.6.0，又升回来", () => {
+  // 旧版的最近删除：列表、恢复、清空、到期清理，都只查 state = 'trash'
+  const old = async (q: string) => ((await db.execute(sql.raw(q))) as unknown as { rows: AnyRow[] }).rows;
+
+  it("合掉的单旧版看不到，清空也清不掉；人删的照旧；升回来能完整恢复", async () => {
+    const { h, m } = await rich();
+    const x = await order({ no: "250-9300009-1000009" });
+    const was = await dump(["notion_mirrors", "stock_units", "stock_moves"]);
+    await merge(h.id, [m.id]);
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: x.id }] });
+    expect((await old("select order_id from deleted_shipments where state = 'trash'")).map((r) => r.order_id)).toEqual([x.id]);
+    expect((await ok("GET", "/api/trash")).items.map((i: { orderId: string }) => i.orderId).sort()).toEqual([m.id, x.id].sort());
+    await back(x.id);
+    await old("delete from deleted_shipments where state = 'trash'");
+    await back(m.id);
+    expect(await dump(["notion_mirrors", "stock_units", "stock_moves"])).toEqual(was);
+  });
+
+  it("合掉的单照样能永久删除、清空全部、到期自动清", async () => {
+    for (const how of ["purge", "all", "expired"]) {
+      await client.exec(clear);
+      const a = await manual();
+      const b = await byMail();
+      await merge(a.id, [b.id]);
+      const [t] = await trashOf(b.id);
+      if (how === "expired") {
+        await db.update(deletedShipments).set({ purgeAt: AT(1) });
+        await purgeExpiredTrash(db, AT(2));
+      } else await ok("POST", "/api/trash/purge", how === "all" ? { all: true } : { ids: [t!.id] });
+      expect(await db.select().from(deletedShipments), how).toEqual([]);
+    }
+  });
+});
+
+describe("两张单各记过同一笔包裹费", () => {
+  const fee = (packageId: string, more: Partial<typeof costEntries.$inferInsert> = {}) => db.insert(costEntries).values({ kind: "forwarding_fee", scopeType: "package", scopeId: packageId, amount: "30", currency: "CNY", paidAt: AT(50), ...more });
+  const pair = async (more: Partial<typeof costEntries.$inferInsert> = {}) => {
+    const a = await manual({ pkgs: [{ no: T1 }] });
+    const b = await byMail({ pkgs: [{ no: T1 }] });
+    await fee(a.pkgs[0]!);
+    await fee(b.pkgs[0]!, more);
+    return ((await merge(a.id, [b.id])).notes as string[]).filter((x) => /一样的费用/.test(x));
+  };
+
+  it("种类、金额、币种、日期都一样：合并后说一声可能记重了，两笔都还在", async () => {
+    expect(await pair({ paidAt: AT(52) })).toEqual([expect.stringMatching(new RegExp(`包裹 ${T1} 有两笔一样的费用（转运费 30 CNY，2026-12-03 付），可能记重了`))]);
+    expect(await db.select().from(costEntries)).toHaveLength(2);
+  });
+
+  it.each([["种类", { kind: "import_tax" }], ["金额", { amount: "31" }], ["币种", { currency: "JPY" }], ["日期", { paidAt: AT(80) }]])("%s不一样的不提醒", async (_, more) => {
+    expect(await pair(more)).toEqual([]);
+  });
+
+  it("本来就在一个包裹上的两笔不提醒：不是合并弄出来的", async () => {
+    const a = await manual({ pkgs: [{ no: T1 }] });
+    const b = await byMail({ pkgs: [{ no: T1 }] });
+    await fee(b.pkgs[0]!);
+    await fee(b.pkgs[0]!);
+    expect(((await merge(a.id, [b.id])).notes as string[]).filter((x) => /一样的费用/.test(x))).toEqual([]);
   });
 });

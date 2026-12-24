@@ -24,13 +24,14 @@ import { fail, type StockFail } from "../actionResult.ts";
 import { ensureStock, withStockPaused } from "../stock/reconcile.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
+import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
 import { mergeFields } from "./mergeFields.ts";
 import { mergePackages } from "./mergePackages.ts";
 import { matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
-import { emptyUndo, plain, swapIds, type MergeUndo, type Plain } from "./unmerge.ts";
+import { emptyUndo, type MergeUndo, plain, type Plain, stillMerged, swapAll, swapIds } from "./unmerge.ts";
 import { unitsOfItems } from "./usedUnits.ts";
 import { asFieldLocks } from "./writes.ts";
 
@@ -125,11 +126,11 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const anchor = logs.get(base !== keepId ? base : dropIds[0]!)!;
   const logOf = (orderIds: string[]) => logs.get(orderIds.find((id) => logs.has(id)) ?? "") ?? anchor;
 
-  // 件的到手日期、多出来的件的成本，合并后对账会改掉；恢复时要用，每张都记一份
-  const units = [...used.map((u) => u.unit), ...idle.filter((u) => orderOf.get(u.orderItemId) === base)].flatMap((u) => {
-    const set: Record<string, Plain> = u.receivedAt ? { receivedAt: u.receivedAt.toISOString() } : {};
-    if (u.surplus) Object.assign(set, { surplus: true, packageId: u.packageId, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
-    return Object.keys(set).length ? [{ id: u.id, set }] : [];
+  // 件在哪个包裹、到手日期、多出来的件的成本，合并后对账会改掉；恢复时要用，每张都记一份
+  const units = [...used.map((u) => u.unit), ...idle.filter((u) => orderOf.get(u.orderItemId) === base)].map((u) => {
+    const set: Record<string, Plain> = { packageId: u.packageId, ...(u.receivedAt ? { receivedAt: u.receivedAt.toISOString() } : {}) };
+    if (u.surplus) Object.assign(set, { surplus: true, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
+    return { id: u.id, o: orderOf.get(u.orderItemId)!, set };
   });
   for (const log of logs.values()) log.undo.units = units;
 
@@ -266,6 +267,18 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   }
   await tx.update(orders).set({ ...f.patch, rowVersion: keep.rowVersion + 1, updatedAt: now }).where(eq(orders.id, keepId));
 
+  // 更早合进这一单的：这次又动了它带来的东西，要先恢复这次的，才轮得到它
+  const undos = [...logs.values()].map((l) => l.undo);
+  const touched = [...[...gone].flat(), ...trashed, ...losers.map((i) => i.id), ...undos.flatMap((u) => u.moved.map((m) => m.id))];
+  const changed = new Set(undos.flatMap((u) => u.filled.filter((x) => plain(x.from) !== plain(x.to)).map((x) => x.f)));
+  const theirTags = new Set([...logs.values()].flatMap((l) => (l.payload.orderTags ?? []).map((t) => t.tagId)));
+  for (const e of await stillMerged(tx, { keepId, dropId: keepId })) {
+    const text = JSON.stringify(e.payload);
+    if (!touched.some((id) => text.includes(id)) && !e.undo.filled.some((x) => changed.has(x.f)) && !e.undo.added.tags.some((id) => theirTags.has(id))) continue;
+    e.undo.later = [...e.undo.later, ...dropIds];
+    await tx.update(deletedShipments).set({ payload: e.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, e.id));
+  }
+
   const actor = currentActor();
   const trashIds: string[] = [];
   for (const d of drops) {
@@ -273,7 +286,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     log.payload.merged = [log.undo];
     const [row] = await tx.insert(deletedShipments).values({
       orderId: d.id, packageId: null, title: titles.get(d.id)!, trackingNo: d.orderNo, platform: d.platform, stageBefore: "重复的，已合并",
-      orderDeleted: true, keepBill: false, bill: null, payload: log.payload as Record<string, unknown[]>, deletedBy: actor, deletedAt: now, purgeAt: new Date(now.getTime() + TRASH_MS),
+      orderDeleted: true, keepBill: false, bill: null, payload: log.payload as Record<string, unknown[]>, state: MERGED, deletedBy: actor, deletedAt: now, purgeAt: new Date(now.getTime() + TRASH_MS),
     }).returning({ id: deletedShipments.id });
     trashIds.push(row!.id);
   }
@@ -313,7 +326,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
 
 /** 点了两次：第二次时这几张已经并进同一张了。 */
 async function mergedBefore(tx: AppDb, keepId: string, dropIds: string[]): Promise<boolean> {
-  const found = await tx.select({ id: deletedShipments.orderId, payload: deletedShipments.payload }).from(deletedShipments).where(and(inArray(deletedShipments.orderId, dropIds), eq(deletedShipments.state, "trash")));
+  const found = await tx.select({ id: deletedShipments.orderId, payload: deletedShipments.payload }).from(deletedShipments).where(and(inArray(deletedShipments.orderId, dropIds), inTrash));
   return dropIds.every((d) => found.some((r) => r.id === d && (r.payload as Payload | null)?.merged?.[0]?.keepId === keepId));
 }
 
@@ -427,10 +440,14 @@ async function repoint(tx: AppDb, swap: ReadonlyMap<string, string | null>, drop
     }
   }
   const alive = new Map([...swap].flatMap(([from, to]) => (to ? [[from, to] as const] : [])));
-  // 这一单更早删掉的包裹、更早并进这一单的，以后恢复时要找得到主人
-  for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(and(eq(deletedShipments.state, "trash"), sql`${deletedShipments.payload}::text ~ ${any}`))) {
+  // 这一单更早删掉的包裹，以后恢复时要找得到主人。更早并进这一单的不用换：要先恢复这一单（或 later 里的），才轮到它
+  for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(and(inTrash, sql`coalesce(${deletedShipments.payload}->'merged'->0->>'keepId', '') not in (${dropId}, ${keepId})`, sql`${deletedShipments.payload}::text ~ ${any}`))) {
     const own = r.orderId === dropId;
-    await tx.update(deletedShipments).set({ orderId: own ? keepId : r.orderId, payload: swapIds(r.v, alive) as Record<string, unknown[]> }).where(eq(deletedShipments.id, r.id));
-    if (own) undo.trash.push(r.id);
+    const text = JSON.stringify(r.v);
+    // 换完会分不清哪个是哪个的不换（两个编号本来都有、两个换成同一个），不然换不回来
+    const swapped = [...alive].filter(([from, to]) => text.includes(from) && !text.includes(to)).filter(([, to], i, l) => l.findIndex((x) => x[1] === to) === i);
+    if (!own && !swapped.length) continue;
+    await tx.update(deletedShipments).set({ orderId: own ? keepId : r.orderId, payload: swapAll(r.v as Record<string, unknown[]>, new Map(swapped)) }).where(eq(deletedShipments.id, r.id));
+    undo.trash.push({ id: r.id, own, swap: swapped });
   }
 }

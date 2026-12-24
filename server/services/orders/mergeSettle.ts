@@ -1,0 +1,99 @@
+/**
+ * 合掉的单被永久删除（人点的、到期的）：它回不来了，带来的东西从此算保留的单自己的。
+ *
+ * 还合着的别的单，恢复资料是按「它也还在」记的，恢复时会把两张都带来过的包裹、标签一起拿走。这里改成按「已经归了保留的单」来记：
+ * - 它碰过的包裹定在保留的单上。本来是别的单自己的，那张恢复后两张单共用这个包裹，物流、费用两边都看得到。
+ * - 保留的单原来那个并掉的包裹不再放回来，不然同一个单号会有两个。
+ * - 来信记录、核实项里它的编号换成保留的单。
+ * 先合的那张要靠后合的恢复时（later），后合的不能单独永久删除，见 trash.ts 的 purgeTrash。
+ */
+import { eq } from "drizzle-orm";
+import type { AppDb } from "../../db/client.ts";
+import { deletedShipments } from "../../db/schema.ts";
+import type { Payload } from "../trash.ts";
+import { stillMerged, swapIds, type MergeUndo, type Moved } from "./unmerge.ts";
+
+type Rows = Record<string, unknown>[];
+const OF_PACKAGE = ["packageLegs", "packageForwarding", "packageInbound"] as const;
+
+/** purging：这次一起永久删除的，不用管。 */
+export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, purging: ReadonlySet<string>): Promise<void> {
+  for (const o of await stillMerged(tx, gone)) {
+    if (purging.has(o.id)) continue;
+    const rest = o.payload as Payload;
+    const { undo } = o;
+    settlePackages(gone, undo, rest);
+    undo.added.tags = undo.added.tags.filter((id) => !payload.orderTags?.some((t) => t.tagId === id));
+    settleTexts(gone, undo);
+    settleFields(undo, payload.orders?.[0] ?? {});
+    undo.moved = undo.moved.map((m) => withLaterEdits(m, gone.moved));
+    // 和别的单一样、当时没留的轨迹：那张单恢复后把自己的拿走，保留的单还要有一条
+    const swap = new Map(gone.swap);
+    const at = (e: Record<string, unknown>, other: string | null) => (e.objectType === "order" ? gone.keepId : (swap.get(String(e.objectId)) ?? other));
+    const left = [...(payload.events ?? []).map((e) => ({ ...e, objectId: at(e, null) })), ...gone.lastEvents.map((e) => ({ ...e, objectId: at(e, String(e.objectId)) }))];
+    undo.lastEvents.push(...left.filter((e) => e.objectId).map((e) => ({ ...e, packageLegId: null })));
+    await tx.update(deletedShipments).set({ payload: rest as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
+  }
+}
+
+function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
+  const { keepId } = gone;
+  const settled = new Set(gone.added.packages);
+  const { added } = undo;
+  for (const k of ["packages", "forwarding", "inbound"] as const) added[k] = added[k].filter((id) => !settled.has(id));
+
+  // 保留的单原来那个包裹 → 并进了哪个
+  const into = new Map(undo.swap);
+  const own = new Map((rest.orderPackages ?? []).flatMap((l) => {
+    const to = l.orderId === keepId ? into.get(String(l.packageId)) : null;
+    return to && settled.has(to) ? [[String(l.packageId), to] as const] : [];
+  }));
+  if (!own.size) return;
+  const swap = (rows: Rows | undefined, col: string) => rows?.map((r) => (own.has(String(r[col])) ? { ...r, [col]: own.get(String(r[col])) } : r));
+  const drop = (rows: Rows | undefined, col: string) => rows?.filter((r) => !own.has(String(r[col])));
+  rest.packages = drop(rest.packages, "id");
+  for (const k of OF_PACKAGE) rest[k] = drop(rest[k], "packageId");
+  // 两张单本来就共用那个包裹的，恢复的那张跟着挂到并进去的那个上
+  rest.orderPackages = swap(rest.orderPackages?.filter((l) => l.orderId !== keepId || !own.has(String(l.packageId))), "packageId");
+  rest.orderItemAllocations = swap(rest.orderItemAllocations, "packageId");
+  rest.stockUnits = swap(rest.stockUnits, "packageId");
+  undo.lastEvents.push(...(rest.events ?? []).filter((e) => own.has(String(e.objectId))).map((e) => ({ ...e, objectId: own.get(String(e.objectId)), packageLegId: null })));
+  rest.events = drop(rest.events, "objectId");
+  for (const u of undo.units) if (own.has(String(u.set.packageId))) u.set.packageId = own.get(String(u.set.packageId))!;
+  for (const t of undo.trash) t.swap = t.swap.filter(([from]) => !own.has(from));
+  // 从那个包裹搬过来的、因为并它改过的，就这样定下来
+  const stays = new Set(own.values());
+  undo.moved = undo.moved.filter((m) => {
+    if ([m.from[m.own], m.from.packageId].some((v) => own.has(String(v)))) return false;
+    if (m.t === "packages") return !stays.has(m.id);
+    return !(m.t === "packageLegs" && m.from.packageId === m.to.packageId && stays.has(String(m.to.packageId)));
+  });
+}
+
+function settleTexts(gone: MergeUndo, undo: MergeUndo): void {
+  const swap = new Map(gone.swap);
+  for (const x of undo.texts) {
+    if (gone.texts.some((y) => y.t === x.t && y.id === x.id && y.col === x.col && y.n > x.n)) Object.assign(x, { before: swapIds(x.before, swap), after: swapIds(x.after, swap) });
+  }
+}
+
+/** 接在一起的备注、锁：里面有它的一份，退的时候那一份要留下。 */
+function settleFields(undo: MergeUndo, theirs: Record<string, unknown>): void {
+  undo.filled = undo.filled.filter((x) => {
+    const text = (x.f === "notes" || x.f === "remark") && String(theirs[x.f] ?? "").trim();
+    return !text || !String(x.to ?? "").includes(text) || String(x.from ?? "").includes(text);
+  });
+  const locks = (theirs.fieldLocks ?? {}) as Record<string, unknown>;
+  for (const x of undo.filled) {
+    if (x.f !== "fieldLocks") continue;
+    const to = (x.to ?? {}) as Record<string, unknown>;
+    x.from = { ...((x.from ?? {}) as Record<string, unknown>), ...Object.fromEntries(Object.keys(locks).filter((k) => k in to).map((k) => [k, to[k]])) };
+  }
+}
+
+/** 要跟着那张单回去的行，后来又被它改过：并成一次改动，回去时一起退掉。 */
+function withLaterEdits(m: Moved, edits: readonly Moved[]): Moved {
+  if (!m.n || m.from[m.own] === m.to[m.own]) return m;
+  const later = edits.filter((x) => x.t === m.t && x.id === m.id && (x.n ?? 0) > m.n!).sort((a, b) => a.n! - b.n!);
+  return later.reduce((a, b) => ({ ...a, from: { ...b.from, ...a.from }, to: { ...a.to, ...b.to } }), m);
+}

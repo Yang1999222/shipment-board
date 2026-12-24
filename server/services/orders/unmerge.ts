@@ -2,13 +2,14 @@
  * 从「最近删除」恢复一张被合掉的单时，把合并搬走的东西搬回去（trash.ts 的恢复调它）。
  * 只搬还在保留那张单上的；合并之后又被人改过、挪走的不动。
  */
-import { and, eq, getTableColumns, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../../db/client.ts";
 import {
   auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
 } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
+import { inTrash } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 
 const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
@@ -32,16 +33,20 @@ export type MergeUndo = {
   /** 编号换成了哪个：[原来的, 现在的]；现在没有对应的是 null */
   swap: [string, string | null][];
   texts: TextSwap[];
-  /** 更早删掉的包裹、更早并进这一单的，在最近删除里的编号 */
-  trash: string[];
-  /** 合并前每件的到手日期；多出来的件还有位置和成本（对账不再算它们） */
-  units: { id: string; set: Record<string, Plain> }[];
+  /** 更早删掉的包裹，在最近删除里的编号 */
+  trash: { id: string; own: boolean; swap: [string, string][] }[];
+  /** 合并前每件在哪个包裹、到手日期；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
+  units: { id: string; o: string; set: Record<string, Plain> }[];
   /** 被搬来的件顶掉的没动过的件 */
   replaced: Record<string, unknown>[];
+  /** 永久删除了的那几张留给保留的单的轨迹：和这张的重复，等这张把自己的拿走了才补 */
+  lastEvents: Record<string, unknown>[];
+  /** 后来又合进同一张、动过它带来的东西的单：它们恢复了才轮到这一张 */
+  later: string[];
 };
 
 export const emptyUndo = (keepId: string, dropId: string): MergeUndo => ({
-  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [],
+  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [], lastEvents: [], later: [],
 });
 
 /** JSON 里整个等于某个编号的文字换成另一个（null = 没有了）；换完重复的去掉。 */
@@ -60,15 +65,18 @@ export function swapIds(v: unknown, map: ReadonlyMap<string, string | null>): un
   return v;
 }
 
+/** 恢复资料里的编号换成另一个：只换，不去重（同一行会记好几笔）。 */
+export const swapAll = <T>(v: T, map: ReadonlyMap<string, string>): T => (map.size ? (JSON.parse(JSON.stringify(v), (_, x: unknown) => (typeof x === "string" ? (map.get(x) ?? x) : x)) as T) : v);
+
 export const plain = (v: unknown) => JSON.stringify(v instanceof Date ? v.toISOString() : (v ?? null));
 
 const asColumn = (col: PgColumn, v: unknown) => (typeof v === "string" && col.getSQLType().startsWith("timestamp") ? new Date(v) : (v ?? null));
 
 type Other = { id: string; payload: Record<string, unknown>; undo: MergeUndo; dirty: boolean };
 /** 还并在同一张单里的别的单。 */
-async function stillMerged(tx: AppDb, u: MergeUndo): Promise<Other[]> {
+export async function stillMerged(tx: AppDb, u: Pick<MergeUndo, "keepId" | "dropId">): Promise<Other[]> {
   const rows = await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments)
-    .where(and(eq(deletedShipments.state, "trash"), ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
+    .where(and(inTrash, ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
   return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
 }
 
@@ -102,10 +110,11 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   for (const o of others) if (o.dirty) await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
 
   if (u.trash.length) {
-    const back = new Map(u.swap.flatMap(([from, to]) => (to ? [[to, from] as const] : [])));
-    const where: SQL | undefined = and(inArray(deletedShipments.id, u.trash), eq(deletedShipments.orderId, u.keepId));
-    for (const r of await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments).where(where)) {
-      await tx.update(deletedShipments).set({ orderId: u.dropId, payload: swapIds(r.v, back) as Record<string, unknown[]> }).where(eq(deletedShipments.id, r.id));
+    const was = new Map(u.trash.map((t) => [t.id, t]));
+    for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(inArray(deletedShipments.id, [...was.keys()]))) {
+      const { own, swap } = was.get(r.id)!;
+      const orderId = own && r.orderId === u.keepId ? u.dropId : r.orderId;
+      await tx.update(deletedShipments).set({ orderId, payload: swapAll(r.v as Record<string, unknown[]>, new Map(swap.map(([from, to]) => [to, from]))) }).where(eq(deletedShipments.id, r.id));
     }
   }
   const touched = u.moved.filter((m) => m.t === "packages").map((m) => m.id);
@@ -167,7 +176,13 @@ async function moveBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void>
   const alive = new Set((await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, [...u.units.map((x) => x.set.packageId).filter((x): x is string => typeof x === "string"), u.keepId]))).map((r) => r.id));
   const cols = getTableColumns(stockUnits) as Record<string, PgColumn>;
   for (const x of u.units) {
-    const set = Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, k === "packageId" && !alive.has(String(v)) ? null : asColumn(cols[k]!, v)]));
+    const { packageId: box, ...rest } = x.set;
+    const set = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, asColumn(cols[k]!, v)]));
+    // 合着时件可能换过包裹：坐回原来那个，对账才不会把别的件算成到手。原来的包裹还没回来就先不动
+    const back = box == null || alive.has(String(box));
+    if (x.set.surplus) set.packageId = back ? box : null;
+    else if (back && (x.o === u.dropId || x.o === u.keepId)) set.packageId = box;
+    if (!Object.keys(set).length) continue;
     await tx.update(stockUnits).set(set).where(eq(stockUnits.id, x.id));
   }
 }

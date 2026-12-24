@@ -932,7 +932,7 @@ export const deletedShipments = pgTable(
     keepBill: boolean("keep_bill").notNull().default(true),
     bill: jsonb("bill").$type<Record<string, unknown> | null>(),
     payload: jsonb("payload").$type<Record<string, unknown[]> | null>(),
-    /** trash | purged */
+    /** trash（人删的）| merged（合并掉的，旧版看不到）| purged（只剩账单）。见 services/trashState.ts */
     state: text("state").notNull().default("trash"),
     deletedBy: text("deleted_by"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }).notNull().defaultNow(),
