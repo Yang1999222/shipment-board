@@ -4,7 +4,7 @@
  * 改订单、包裹、分配、费用的地方有四十多处，逐处发通知容易漏；所以不通知，读库存前先对一遍：
  * 数据没变过（写入计数和北京日期都一样）就直接返回，变过就整体核对，只写有变化的件。
  *
- * - 一行商品买几件就是几件；邮件重复识别出的同名行（没有标价和 SKU）不重复算。
+ * - 一行商品买几件就是几件；邮件重复识别出的同名行不重复算（shared/domain/stock.ts 的 foldRepeats）。
  * - 数量改少、订单取消：没动过的件去掉；已经上架、卖出、出库或卖过的留着，标 surplus 等人处理。
  * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。
  * - 卖出的件成本变了，写一条 stock_moves，利润读的时候现算，跟着变。
@@ -13,7 +13,7 @@
 import { and, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
-import { nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
+import { foldRepeats, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
   consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packages, saleLines, sales, stockMoves, stockSettings, stockUnits,
@@ -65,6 +65,13 @@ export function withStockPaused<T>(db: AppDb, run: () => Promise<T>): Promise<T>
   return p;
 }
 
+/** 件挂在这一行下面吗，同名的几行挑大的那行（foldRepeats）：有上架、卖出、卖过的件 3，有没动过的 2，只有多出来的 1，没有 0。 */
+export function stockedAs(units: readonly { id: string; surplus: boolean; saleState: string }[] | undefined, soldBefore?: ReadonlySet<string>): number {
+  const mine = units?.filter((u) => !u.surplus) ?? [];
+  if (!mine.length) return units?.length ? 1 : 0;
+  return mine.some((u) => u.saleState !== "unlisted" || soldBefore?.has(u.id)) ? 3 : 2;
+}
+
 /** 整体核对一遍；写过库返回 true。 */
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;
@@ -110,22 +117,12 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     if (!items.length) continue;
     const orderCancelled = /已取消|cancel/i.test(o.status);
     const day = orderDay(o);
-    // 同名又没有标价、SKU 的后来行，是邮件重复识别出来的：按数量大的那行算
-    const wanted = new Map<string, number>();
-    const firstByName = new Map<string, string>();
-    for (const it of items) {
-      const qty = orderCancelled || it.cancelled ? 0 : Math.min(999, Math.max(0, it.quantity));
-      const key = nameKey(it.name);
-      const first = firstByName.get(key);
-      if (qty && first && it.unitPrice == null && !it.sku) {
-        wanted.set(first, Math.max(wanted.get(first)!, qty));
-        wanted.set(it.id, 0);
-        continue;
-      }
-      if (qty && !first) firstByName.set(key, it.id);
-      wanted.set(it.id, qty);
-    }
-    const lines = items.filter((it) => wanted.get(it.id)).map((it) => ({ id: it.id, quantity: wanted.get(it.id)!, unitPrice: it.unitPrice == null ? null : Number(it.unitPrice) }));
+    const folded = new Map(orderCancelled ? [] : foldRepeats(items, (id) => stockedAs(unitsOf.get(id), soldBefore)).map((l) => [l.id, l]));
+    const wanted = new Map(items.map((it) => {
+      const l = folded.get(it.id);
+      return [it.id, l && !l.cancelled ? Math.min(999, Math.max(0, l.quantity)) : 0];
+    }));
+    const lines = items.filter((it) => wanted.get(it.id)).map((it) => ({ id: it.id, quantity: wanted.get(it.id)!, unitPrice: folded.get(it.id)!.unitPrice == null ? null : Number(folded.get(it.id)!.unitPrice) }));
     const cnyOf = (amount: string | number | null) => toCents(amountToCny(fx, amount, o.currency, day, o.fxRate)?.cny);
     const paid = o.amount == null || o.amount === "" ? null : cnyOf(o.amount);
     // 有金额但没有汇率：不知道，不能退回去用标价凑
@@ -150,8 +147,8 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       const used = new Set(have.map((u) => u.seq));
       const slots: (Unit | null)[] = kept.sort((a, b) => a.seq - b.seq);
       while (slots.length < want) slots.push(null);
-      // 分配表说每个包裹里有几件，按顺序装；没分配的看订单只有一个包裹没有
-      const boxes = (allocOf.get(it.id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
+      // 分配表说每个包裹里有几件，按顺序装；没分配的看订单只有一个包裹没有。同名的几行，分配记在哪行都算
+      const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
       // 已经定在某个包裹里的件尽量不换包裹
       const seats: (string | null)[] = slots.map((u) => {
         const i = u?.packageId ? boxes.indexOf(u.packageId) : -1;

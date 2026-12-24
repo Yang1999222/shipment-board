@@ -3,20 +3,29 @@
  * 纯函数：只排怎么搬，不碰数据库。
  */
 import { sameItem } from "../../../shared/domain/mailItems.ts";
-import { nameKey } from "../../../shared/domain/stock.ts";
+import { foldRepeats, nameKey, type RepeatRow } from "../../../shared/domain/stock.ts";
 import type { UnitRow, UnitUse } from "./usedUnits.ts";
 
-export type Item = { id: string; orderId: string; name: string; quantity: number; cancelled: boolean };
+/** repeatOf：和哪一行是同一样商品（记重复了的行）；有件的、件数算数的是那一行 */
+export type Item = { id: string; orderId: string; name: string; quantity: number; cancelled: boolean; repeatOf: string | null };
 export type UnitPlan = {
   moves: { unit: UnitRow; itemId: string; seq: number; /** 让出位置的没动过的件 */ replaces: string | null }[];
   /** 没地方放的 */
   stuck: (UnitUse & { why: "no_item" | "no_room" })[];
 };
 
+/** 一张单里同一样商品记成几行的，只认有件的那行，件数按多的算，和库存对账一样。 */
+export function asCounted<T extends RepeatRow & { orderId: string; cancelled: boolean }>(items: readonly T[], stocked: (id: string) => number): (T & { repeatOf: string | null })[] {
+  const lines = [...new Set(items.map((i) => i.orderId))].flatMap((id) => foldRepeats(items.filter((i) => i.orderId === id), stocked));
+  const head = new Map(lines.map((l) => [l.id, l]));
+  const into = new Map(lines.flatMap((l) => l.repeats.map((id) => [id, l.id] as const)));
+  return items.map((i) => ({ ...i, quantity: head.get(i.id)?.quantity ?? 0, repeatOf: into.get(i.id) ?? null }));
+}
+
 /** 别的单上的商品对应 base 里的哪一件；对不上的没有这一项。 */
 export function matchItems(items: readonly Item[], baseId: string): Map<string, string> {
-  const live = (id: string) => items.filter((i) => i.orderId === id && !i.cancelled);
-  const base = items.filter((i) => i.orderId === baseId).sort((a, b) => Number(a.cancelled) - Number(b.cancelled));
+  const live = (id: string) => items.filter((i) => i.orderId === id && !i.cancelled && !i.repeatOf);
+  const base = items.filter((i) => i.orderId === baseId && !i.repeatOf).sort((a, b) => Number(a.cancelled) - Number(b.cancelled));
   const only = live(baseId).length === 1 ? live(baseId)[0] : undefined;
   const out = new Map<string, string>();
   for (const it of items) {

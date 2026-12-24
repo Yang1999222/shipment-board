@@ -11,6 +11,7 @@ import { matchLines, type OrderLine } from "../../../shared/domain/mailItems.ts"
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
+import { foldRepeats, repeatsOf } from "../../../shared/domain/stock.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -306,15 +307,16 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
     // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
     const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
-    const hits = matchLines(currentItems, lines, unmatched === "same");
+    const hits = matchLines(foldRepeats(currentItems), lines, unmatched === "same");
     for (const it of lines) {
       const hit = hits.get(it);
       if (hit) {
         // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
         const fuller = locks.itemName?.locked ? hit.name : preferFullerProductName(hit.name, it.name) || hit.name;
         // 标价只补空的。数量对不上不在这里改，也不多插一行（多一行就多算一份货），由「按邮件核对」列出来让人定
-        const unitPrice = hit.unitPrice == null && it.unitPrice != null ? String(it.unitPrice) : hit.unitPrice;
-        if (fuller !== hit.name || unitPrice !== hit.unitPrice) await db.update(orderItems).set({ name: fuller, unitPrice }).where(eq(orderItems.id, hit.id));
+        if (hit.unitPrice == null && it.unitPrice != null) await db.update(orderItems).set({ unitPrice: String(it.unitPrice) }).where(eq(orderItems.id, hit.priceRow));
+        // 同名的几行一起改名：只改一行，库存会当成两样各算一份
+        if (fuller !== hit.name) await db.update(orderItems).set({ name: fuller }).where(inArray(orderItems.id, [hit.id, ...hit.repeats]));
         continue;
       }
       // 有几行都像、分不清的，和不是这一张的，不加
@@ -404,16 +406,16 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
  * 要在锁着这一单的事务里调。
  */
 export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
-  const own = await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)));
+  const own = foldRepeats(await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false))));
   const said = new Map([...matchLines(own, before)].map(([l, i]) => [i, l]));
   const changed = [...matchLines(own, now)].flatMap(([l, i]) => {
     if (!i) return [];
     const had = said.get(i);
     const follows = l.quantity > i.quantity ? !had || had.quantity === i.quantity : l.quantity < i.quantity && l.exact && had?.quantity === i.quantity;
-    return follows ? [{ itemId: i.id, name: i.name, from: i.quantity, to: l.quantity }] : [];
+    return follows ? [{ itemId: i.id, name: i.name, from: i.quantity, to: l.quantity, ...(i.repeats.length ? { repeats: i.repeats } : {}) }] : [];
   });
   if (!changed.length) return;
-  for (const c of changed) await db.update(orderItems).set({ quantity: c.to }).where(eq(orderItems.id, c.itemId));
+  for (const c of changed) await db.update(orderItems).set({ quantity: c.to }).where(inArray(orderItems.id, [c.itemId, ...(c.repeats ?? [])]));
   await db.insert(auditLogs).values({
     actor: "mail_job", action: "order.mail_quantity", objectType: "order", objectId: orderId,
     summary: `按来信改件数：${changed.map((c) => `「${c.name.slice(0, 40)}」${c.from} → ${c.to}`).join("，")}`, diff: { lines: changed },
@@ -588,13 +590,11 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
     .where(eq(orders.id, orderId));
 
   if (itemName) {
-    const [first] = await db
-      .select({ id: orderItems.id, name: orderItems.name })
-      .from(orderItems)
-      .where(eq(orderItems.orderId, orderId))
-      .limit(1); // the same row the list shows first (reads have no ORDER BY either)
+    const own = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+    const first = own[0]; // the same row the list shows first (reads have no ORDER BY either)
     if (first) {
-      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(eq(orderItems.id, first.id));
+      // 同名重复的几行一起改名：只改一行，库存会当成两样各算一份
+      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(own, first.id)));
     } else {
       await db.insert(orderItems).values({ orderId, name: itemName, quantity: 1 });
     }

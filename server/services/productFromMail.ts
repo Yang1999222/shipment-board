@@ -2,7 +2,7 @@
  * Recover full product titles from linked / matching mail source bodies.
  * Amazon subjects often truncate with “…”, while the body still has `* Full Name`.
  */
-import { and, desc, eq, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import {
   extractMail,
   preferFullerProductName,
@@ -11,6 +11,7 @@ import { isPlausibleItemName } from "../../src/lib/displayName.ts";
 import { sameItem } from "../../shared/domain/mailItems.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
+import { repeatsOf } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
 import { mergedInto } from "./orders/mergedInto.ts";
@@ -114,7 +115,7 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
       await db
         .update(orderItems)
         .set({ name: next })
-        .where(eq(orderItems.id, row.id));
+        .where(inArray(orderItems.id, repeatsOf(items, row.id)));
     } else {
       await db.insert(orderItems).values({
         orderId,

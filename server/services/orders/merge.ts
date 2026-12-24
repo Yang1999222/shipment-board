@@ -12,6 +12,7 @@
  */
 import { and, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
 import type { MergeOrdersResult } from "../../../shared/contracts/duplicates.ts";
+import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSameOrder, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { buildMergeKey } from "../../../src/domain/mergeKey.ts";
@@ -21,7 +22,7 @@ import {
 } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type StockFail } from "../actionResult.ts";
-import { ensureStock, withStockPaused } from "../stock/reconcile.ts";
+import { ensureStock, stockedAs, withStockPaused } from "../stock/reconcile.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
 import { inTrash, MERGED } from "../trashState.ts";
@@ -32,7 +33,7 @@ import type { MergeDiff } from "./mergedInto.ts";
 import { mergeFields } from "./mergeFields.ts";
 import { settlePaid } from "./mergeMoney.ts";
 import { mergePackages } from "./mergePackages.ts";
-import { matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
+import { asCounted, matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
 import { emptyUndo, type MergeUndo, plain, type Plain, stillMerged, swapAll, swapIds } from "./unmerge.ts";
 import { unitsOfItems } from "./usedUnits.ts";
 import { asFieldLocks } from "./writes.ts";
@@ -105,6 +106,9 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const items = await tx.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id);
   const { used, idle } = await unitsOfItems(tx, items.map((i) => i.id));
   const orderOf = new Map(items.map((i) => [i.id, i.orderId]));
+  const unitsAt = groupMap([...used.map((u) => u.unit), ...idle], (u) => u.orderItemId);
+  // 刚对过账：没标多出来的件都在同一行下面，不用再看卖没卖过
+  const counted = asCounted(items, (id) => stockedAs(unitsAt.get(id)));
   let base = itemsFrom;
   if (!items.some((i) => i.orderId === base)) base = [keepId, ...dropIds].find((id) => items.some((i) => i.orderId === id)) ?? keepId;
   const isDead = (id: string) => CANCELLED.test(rows.get(id)!.status);
@@ -113,15 +117,15 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     base = inUse;
     notes.push("商品和件数改成以没取消的那张为准：它有上过架、卖过或另外记过东西的件，照已取消的那张算，这些件就没了。");
   }
-  let match = matchItems(items, base);
-  let plan: UnitPlan = planUnits(items, base, used, idle, match);
+  let match = matchItems(counted, base);
+  let plan: UnitPlan = planUnits(counted, base, used, idle, match);
   if (plan.stuck.length) {
     const holders = [...new Set(used.map((u) => orderOf.get(u.unit.orderItemId)!))];
     if (holders.length > 1) refuse(409, stuckMessage(plan, items));
     if (isDead(holders[0]!) && !isDead(base)) refuse(409, "没有合并：已取消的那张上有上过架、卖过或记过东西的件，另一张单放不下。先把件数或商品名改对，再合并。");
     base = holders[0]!;
-    match = matchItems(items, base);
-    plan = planUnits(items, base, used, idle, match);
+    match = matchItems(counted, base);
+    plan = planUnits(counted, base, used, idle, match);
     notes.push(`有 ${used.length} 件上过架、卖过或另外记过东西，只在其中一张单上，商品和件数改成以那张为准。`);
   }
   /** 保留的那张自己换掉的东西，记在这一张的恢复资料里 */
@@ -170,7 +174,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     undo.moved.push({ t: "stockUnits", id: m.unit.id, own: "orderItemId", from: { orderItemId: m.unit.orderItemId, seq: m.unit.seq }, to });
   }
   await moveImages(tx, keepId, ids, (id) => (orderOf.get(id) === base ? id : (match.get(id) ?? null)), logOf);
-  await moveAllocations(tx, items, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId), logOf, orderOf, save);
+  await moveAllocations(tx, items, counted, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId), logOf, orderOf, save);
 
   const losers = items.filter((i) => i.orderId !== base);
   const swapped = new Set(plan.moves.map((m) => m.replaces));
@@ -185,7 +189,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   }
   // 保留的单在旧版里被永久删除时，商品跟着没了：合掉的这张自己留一份
   if (base !== keepId) save(logs.get(base)!, "orderItems", items.filter((i) => i.orderId === base));
-  await fixItems(tx, { items, base, keep, rows, match, logs });
+  await fixItems(tx, { items: counted, base, keep, rows, match, logs });
   if (losers.length) await tx.delete(orderItems).where(inArray(orderItems.id, losers.map((i) => i.id)));
 
   // —— 只挂在订单上的 ——
@@ -295,17 +299,17 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     }).returning({ id: deletedShipments.id });
     trashIds.push(row!.id);
   }
-  const live = (id: string) => items.filter((i) => i.orderId === id && !i.cancelled).reduce((n, i) => n + i.quantity, 0);
+  const live = (id: string) => counted.filter((i) => i.orderId === id && !i.cancelled).reduce((n, i) => n + i.quantity, 0);
   for (const id of ids) if (id !== base && live(id) !== live(base) && !f.differs.some((x) => x.field === "件数" && x.dropped === `${live(id)} 件`)) f.differs.push({ field: "件数", kept: `${live(base)} 件`, dropped: `${live(id)} 件` });
   // 名字对不上、但两边都只有一样商品，当成同一样的：写明
-  for (const i of items) {
-    const to = i.orderId === base || i.cancelled ? undefined : items.find((b) => b.id === match.get(i.id));
+  for (const i of counted) {
+    const to = i.orderId === base || i.cancelled || i.repeatOf ? undefined : items.find((b) => b.id === match.get(i.id));
     if (to && !sameProduct([i.name], [to.name])) f.differs.push({ field: "商品", kept: to.name, dropped: i.name });
   }
   // 为准那张单里对不上的商品：可能真是漏记的，得说一声
   const apart = dropIds.filter((d) => isSeparate(sides.get(d)!, sides.get(keepId)!));
   for (const d of apart) notes.push(`合掉的那张是「${sides.get(d)!.products.join("、").slice(0, 60)}」，和留下的「${sides.get(keepId)!.products.join("、").slice(0, 60)}」像是两样东西。真是分开买的，到「最近删除」恢复它。`);
-  const lost = items.filter((i) => i.orderId !== base && !i.cancelled && !match.has(i.id) && !apart.includes(i.orderId) && !(apart.length && i.orderId === keepId) && items.some((b) => b.orderId === base));
+  const lost = counted.filter((i) => i.orderId !== base && !i.cancelled && !i.repeatOf && !match.has(i.id) && !apart.includes(i.orderId) && !(apart.length && i.orderId === keepId) && items.some((b) => b.orderId === base));
   if (lost.length) {
     const others = siblings.length ? (await tx.select({ name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, siblings))).map((r) => r.name) : [];
     for (const i of lost) if (!sameProduct([i.name], others)) notes.push(`合掉的那张里有「${i.name.slice(0, 40)}」${i.quantity} 件，留下的单里没有。真买了的话，在订单里补上，或到「最近删除」恢复。`);
@@ -342,6 +346,8 @@ function stuckMessage(plan: UnitPlan, items: readonly { id: string; name: string
   return `没有合并：几张单上都有上过架、卖过或记过东西的件，这几件搬不过去：${list.join("、")}${plan.stuck.length > 3 ? ` 等 ${plan.stuck.length} 件` : ""}。先把件数或商品名改对，再合并。`;
 }
 
+/** asCounted 算过的商品行 */
+type Counted = typeof orderItems.$inferSelect & { repeatOf: string | null };
 type LogOf = (orderIds: string[]) => MergeLog;
 
 /** 图片改挂到保留的单；商品没了的挂在订单上。一处只留一张主图，保留那张单的优先。 */
@@ -362,9 +368,9 @@ async function moveImages(tx: AppDb, keepId: string, ids: string[], itemFor: (id
   }
 }
 
-/** 哪个包裹里有几件：为准那张单的照旧，别的单的对到同一件商品上，不超过它的件数。 */
+/** 哪个包裹里有几件：为准那张单的照旧，别的单的对到同一件商品上，不超过它的件数。为准那张把这样商品记成几行的，几行合起来算分完没有。 */
 async function moveAllocations(
-  tx: AppDb, items: readonly (typeof orderItems.$inferSelect)[], base: string, match: ReadonlyMap<string, string>, stays: (id: string) => string, /** 包裹还在留下的单上 */ stay: (a: { orderItemId: string; packageId: string }) => boolean,
+  tx: AppDb, items: readonly (typeof orderItems.$inferSelect)[], counted: readonly Counted[], base: string, match: ReadonlyMap<string, string>, stays: (id: string) => string, /** 包裹还在留下的单上 */ stay: (a: { orderItemId: string; packageId: string }) => boolean,
   logOf: LogOf, orderOf: ReadonlyMap<string, string>, save: (log: MergeLog, table: TableKey, list: Record<string, unknown>[]) => void,
 ) {
   if (!items.length) return;
@@ -372,14 +378,19 @@ async function moveAllocations(
   const isBase = (a: { orderItemId: string }) => orderOf.get(a.orderItemId) === base;
   const spot = (itemId: string, packageId: string) => `${itemId}|${packageId}`;
   const after = new Map<string, { orderItemId: string; packageId: string; quantity: number; from: string }>();
+  const headOf = new Map(counted.map((i) => [i.id, i.repeatOf ?? i.id]));
+  const placed = (on: (id: string) => boolean) => [...after.values()].filter((x) => on(x.orderItemId)).reduce((n, x) => n + x.quantity, 0);
+  const room = (itemId: string) => Math.min(
+    items.find((i) => i.id === itemId)!.quantity - placed((id) => id === itemId),
+    counted.find((i) => i.id === itemId)!.quantity - placed((id) => headOf.get(id) === itemId),
+  );
   for (const a of [...before].sort((x, y) => Number(isBase(y)) - Number(isBase(x)))) {
     const itemId = isBase(a) ? a.orderItemId : match.get(a.orderItemId);
     if (!itemId) continue;
     const packageId = stays(a.packageId);
     if (!stay(a)) continue;
-    const placed = [...after.values()].filter((x) => x.orderItemId === itemId).reduce((n, x) => n + x.quantity, 0);
     const had = after.get(spot(itemId, packageId));
-    const quantity = isBase(a) ? a.quantity : Math.min(a.quantity, items.find((i) => i.id === itemId)!.quantity - placed);
+    const quantity = isBase(a) ? a.quantity : Math.min(a.quantity, room(itemId));
     if (quantity <= 0 || (had && !isBase(a))) continue;
     after.set(spot(itemId, packageId), { orderItemId: itemId, packageId, quantity: quantity + (had?.quantity ?? 0), from: orderOf.get(a.orderItemId)! });
   }
@@ -398,18 +409,20 @@ async function moveAllocations(
 /** 为准那张单的商品行：挂到保留的单上；缺的标价、SKU 从别的单补；人改过并锁住的商品名留着。 */
 async function fixItems(
   tx: AppDb,
-  p: { items: readonly (typeof orderItems.$inferSelect)[]; base: string; keep: Order; rows: ReadonlyMap<string, Order>; match: ReadonlyMap<string, string>; logs: ReadonlyMap<string, MergeLog> },
+  p: { items: readonly Counted[]; base: string; keep: Order; rows: ReadonlyMap<string, Order>; match: ReadonlyMap<string, string>; logs: ReadonlyMap<string, MergeLog> },
 ) {
   const { items, base, keep } = p;
   const lockedName = base !== keep.id && asFieldLocks(keep.fieldLocks).itemName?.locked ? items.find((i) => i.orderId === keep.id) : undefined;
   const currency = p.rows.get(base)?.currency;
   for (const it of items.filter((i) => i.orderId === base)) {
-    const twins = items.filter((i) => p.match.get(i.id) === it.id);
+    const same = items.filter((i) => (i.repeatOf ?? i.id) === (it.repeatOf ?? it.id));
+    // 同名的几行里已经有一行记着标价、SKU：别的行再补，就成了分开买的两样
+    const twins = !it.repeatOf && !same.some((i) => i !== it && (i.unitPrice != null || i.sku)) ? items.filter((i) => p.match.get(i.id) === it.id) : [];
     const priced = twins.find((t) => t.unitPrice != null && currency && p.rows.get(t.orderId)?.currency === currency);
     const coded = twins.find((t) => t.sku);
     const set = {
       orderId: keep.id,
-      name: lockedName && p.match.get(lockedName.id) === it.id ? lockedName.name : it.name,
+      name: lockedName && p.match.get(lockedName.id) === (it.repeatOf ?? it.id) ? lockedName.name : it.name,
       unitPrice: it.unitPrice ?? priced?.unitPrice ?? null,
       sku: it.sku ?? coded?.sku ?? null,
     };
