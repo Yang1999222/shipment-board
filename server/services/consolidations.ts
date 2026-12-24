@@ -8,6 +8,7 @@ import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { PackageStage } from "../../src/domain/types.ts";
 import type { BoxPackage, BoxView } from "../../shared/domain/boxes.ts";
 import { carrierName } from "../../shared/domain/names.ts";
+import { savedCarrier } from "./savedNames.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import type { AppDb } from "../db/client.ts";
 import {
@@ -173,6 +174,7 @@ export async function createBox(
       .where(and(inArray(consolidationPackages.packageId, ids), eq(consolidations.status, "packed")));
     if (waiting.length) return fail(409, `有 ${waiting.length} 个包裹已经在另一箱里（等填单号）`);
 
+    if (next) next.carrier = await savedCarrier(tx, next.carrier);
     const first = forwarding.get(ids[0]!);
     const [box] = await tx
       .insert(consolidations)
@@ -205,6 +207,7 @@ export async function updateBox(db: AppDb, id: string, body: Record<string, unkn
     if (!box || !BOX_STATUSES.includes(box.status ?? "")) return fail(404, "这一箱不存在了");
     const members = await boxMembers(tx, id);
     if (next) {
+      next.carrier = await savedCarrier(tx, next.carrier);
       if (box.status === "packed") {
         const err = await shipBox(tx, box, members, next);
         if (err) return err;
@@ -399,10 +402,11 @@ export async function createSplit(
   const actor = input.actor || currentActor();
   const outboundIds: string[] = [];
   for (const part of partSpecs) {
+    const carrier = (await savedCarrier(db, part.carrier || parent.carrier || input.forwarder)) || null;
     const [child] = await db
       .insert(packages)
       .values({
-        carrier: carrierName(part.carrier || parent.carrier || input.forwarder) || null,
+        carrier,
         trackingNo: part.trackingNo || null,
         stage: asStage(part.stage),
         latestSummary: "拆箱出库",
@@ -415,7 +419,7 @@ export async function createSplit(
     await ensurePackageLeg(db, child!.id);
     await mirrorPackageOntoOpenLeg(db, child!.id, {
       stage: asStage(part.stage),
-      carrier: carrierName(part.carrier || parent.carrier || input.forwarder) || null,
+      carrier,
       trackingNo: part.trackingNo || null,
       latestSummary: "拆箱出库",
     });

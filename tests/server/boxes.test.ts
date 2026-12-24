@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, consolidationPackages, consolidations, costEntries, events, packageForwarding, packageLegs, packages } from "../../server/db/schema.ts";
-import { createBox, listBoxes, undoBox, updateBox } from "../../server/services/consolidations.ts";
+import { createBox, createSplit, listBoxes, undoBox, updateBox } from "../../server/services/consolidations.ts";
 import { addCost, packageCosts, removeCost, yearFees } from "../../server/services/costs.ts";
 import { listPackageForwarding } from "../../server/services/forwarding.ts";
 import { exportLedgerBackup, importLedgerBackup } from "../../server/services/ledgerBackup.ts";
@@ -57,6 +57,23 @@ describe("合箱", () => {
     expect(r).toMatchObject({ ok: true });
     return r as Extract<T, { ok: true }>;
   };
+
+  it("承运商认不出、但库里已经有同一个名字的，箱子、包裹、运输段都跟着用那种写法；改单号、拆箱也一样", async () => {
+    await db.insert(packages).values([1, 2, 3].map((i) => ({ carrier: "Acme Express", trackingNo: `DEMOCARRIER${i}`, stage: "in_transit" })));
+    const [a, b] = [await parcel(), await parcel()];
+    const carriers = async (boxId: string) => {
+      const [box] = await db.select().from(consolidations).where(eq(consolidations.id, boxId));
+      return [box!.carrier, (await pkg(a.id)).carrier, (await listPackageLegs(db, a.id)).at(-1)!.carrier];
+    };
+    const made = ok(await createBox(db, { packageIds: [a.id, b.id], trackingNo: "DEMOOUTCARRIER1", carrier: "ACME  express" }));
+    expect(await carriers(made.id)).toEqual(Array(3).fill("Acme Express"));
+    ok(await updateBox(db, made.id, { trackingNo: "DEMOOUTCARRIER2", carrier: "acme express" }));
+    expect(await carriers(made.id)).toEqual(Array(3).fill("Acme Express"));
+
+    const c = await parcel();
+    const split = ok(await createSplit(db, { parentPackageId: c.id, parts: [{ carrier: "acme  EXPRESS", trackingNo: "DEMOPART1" }, { carrier: "ACME express", trackingNo: "DEMOPART2" }] }));
+    for (const id of split.outboundPackageIds) expect([(await pkg(id)).carrier, (await listPackageLegs(db, id)).at(-1)!.carrier]).toEqual(["Acme Express", "Acme Express"]);
+  });
 
   it("合箱当场填单号和运费：每个包裹开新段、单号换新、不多出包裹；箱子列表里能看到", async () => {
     const a = await parcel();
