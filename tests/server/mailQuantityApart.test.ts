@@ -8,6 +8,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { orderItems, orders } from "../../server/db/schema.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
+import { splitOrders } from "../../server/services/orders/splitOrders.ts";
 import { createOrder, patchOrderFields } from "../../server/services/orders.ts";
 import { call } from "./googleFake.ts";
 
@@ -67,6 +68,22 @@ describe("第二个包裹已经单独记成一张单", () => {
     await manual(split, BOX, T2);
     await ship(T2, [BOX, 1]);
     expect(await board()).toEqual([`${NO} ${CUP}×1`, `${shown} ${BOX}×1`].sort());
+    expect(await fixes()).toEqual([]);
+  });
+
+  it.each([[CUP, "一样的商品"], [BOX, "另一样商品"]])("同号的两张说过「不是重复的」，第二个包裹在另一张上（%s，%s）：来信不加到原来那张", async (name) => {
+    await ship(T1, [CUP, 1]);
+    const other = await manual({ orderNo: `${NO}-9` }, name, T2);
+    await db.update(orders).set({ orderNo: NO, mergeKey: `demo｜${NO}` }).where(eq(orders.id, other));
+    const all = (await db.select({ id: orders.id }).from(orders)).map((o) => o.id);
+    expect((await call(db, "POST", "/api/orders/duplicates/keep", { orderIds: all })).status).toBe(200);
+    const mine = all.find((id) => id !== other)!;
+    // 单独看「哪些信能数」：另一张上的包裹不数，自己的照数
+    const split = await splitOrders(db, [mine]);
+    expect([split.holds(mine, T2), split.holds(mine, T1)]).toEqual([true, false]);
+    await ship(T2, [name, 1]);
+    const items = await db.select().from(orderItems).where(eq(orderItems.orderId, mine));
+    expect(items.map((i) => `${i.name}×${i.quantity}`)).toEqual([`${CUP}×1`]);
     expect(await fixes()).toEqual([]);
   });
 
