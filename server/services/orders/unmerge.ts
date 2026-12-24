@@ -4,6 +4,7 @@
  */
 import { and, eq, getTableColumns, inArray, ne, or, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { orderNoKey } from "../../../shared/domain/orderNo.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
   auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
@@ -13,7 +14,7 @@ import { storedMails } from "../mailIngest/amounts.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { inTrash } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
-import { trackingOwners, trackingText } from "./queries.ts";
+import { sameNumberOrders, trackingOwners, trackingText } from "./queries.ts";
 
 const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
 export type MovedTable = keyof typeof MOVED;
@@ -247,6 +248,7 @@ async function trashedTracking(tx: AppDb, orderIds: readonly string[]): Promise<
 
 /**
  * 合着时来的信记在保留的单上。信里的单号是搬回去的包裹的，跟着包裹走，不然「按邮件核对」会让保留的单多记一件。
+ * 确认信写的是整单：同号的又有几张了，就和没合过时收到的一样，不算在哪一张上；只有一张能收的归那一张。
  * 包裹还在最近删除里的也算。没写单号的、两张单都有这个单号的，不动。
  */
 async function mailsBack(tx: AppDb, u: MergeUndo, others: readonly Other[]): Promise<void> {
@@ -255,8 +257,18 @@ async function mailsBack(tx: AppDb, u: MergeUndo, others: readonly Other[]): Pro
   const fresh = (await tx.select({ id: sourceRecords.id, v: sourceRecords.processResult }).from(sourceRecords).where(or(at("orderId"), at("arrivalOrderId")))).filter((r) => !known.has(r.id));
   if (!fresh.length) return;
   const [mails, owners, trashed] = [await storedMails(tx, fresh.map((r) => r.id)), await trackingOwners(tx), await trashedTracking(tx, [u.keepId, u.dropId])];
+  const [keep] = await tx.select({ platform: orders.platform, orderNo: orders.orderNo }).from(orders).where(eq(orders.id, u.keepId));
+  const sameNo = keep ? (await sameNumberOrders(tx, keep)).map((o) => o.id) : [];
   for (const r of fresh) {
-    const no = trackingText(mails.get(r.id)?.trackingNo);
+    const mail = mails.get(r.id);
+    if (mail?.confirmed && sameNo.length && mail.orderKey === orderNoKey(keep!.orderNo)) {
+      const { orderId, matchReason: _, ...rest } = r.v as Record<string, unknown>;
+      if (orderId !== u.keepId) continue;
+      const next = sameNo.length > 1 ? { ...rest, action: "order_known", orderIds: sameNo } : { ...(r.v as object), orderId: sameNo[0] };
+      await tx.update(sourceRecords).set({ processResult: next }).where(eq(sourceRecords.id, r.id));
+      continue;
+    }
+    const no = trackingText(mail?.trackingNo);
     const has = new Set([...(owners.get(no) ?? []).map((o) => o.orderId), ...(trashed.get(no) ?? [])]);
     if (!has.has(u.dropId) || has.has(u.keepId)) continue;
     await tx.update(sourceRecords).set({ processResult: swapIds(r.v, new Map([[u.keepId, u.dropId]])) }).where(eq(sourceRecords.id, r.id));

@@ -14,6 +14,7 @@ import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
 import { repeatsOf } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
+import { mergedInto } from "./orders/mergedInto.ts";
 import { maybeSameNo } from "./orders/roughMatch.ts";
 
 function asText(value: unknown): string {
@@ -100,8 +101,9 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
   const row = items.find((it) => sameItem(it.name, next)) ?? items[0];
   // 现在的名字是信里列过的一样商品，又和它不是同一样：是这一单的另一样，不能盖掉
   if (row && !sameItem(row.name, next) && listed.some((name) => sameItem(name, row.name))) return { updated: false as const, product: current || null };
-  // 同一个订单号还有别的单：信里的商品可能是另一张的，不是同一样就不改名
+  // 还并着别的单、同一个订单号还有别的单：信里的商品可能是另一张的，不是同一样就不改名
   if (!sameItem(current, next)) {
+    if ((await mergedInto(db, [orderId])).has(orderId)) return { updated: false as const, product: current || null };
     const others = await db.select({ orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(and(maybeSameNo(orders.orderNo, order.orderNo), ne(orders.id, orderId)));
     if (others.some((o) => isSameOrder(order, o) || isSplitPair(order, o))) return { updated: false as const, product: current || null };
   }

@@ -25,6 +25,7 @@ import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
 import { amountTyped } from "./touched.ts";
 import { keptApart } from "./apart.ts";
+import { mergedInto } from "./mergedInto.ts";
 
 const LOCKABLE_ORDER_FIELDS = [
   "notes",
@@ -303,7 +304,9 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       .from(orderItems)
       .where(eq(orderItems.orderId, orderId));
     const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
-    const hits = matchLines(foldRepeats(currentItems), lines, (input.unmatched ?? "same") === "same");
+    // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
+    const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
+    const hits = matchLines(foldRepeats(currentItems), lines, unmatched === "same");
     for (const it of lines) {
       const hit = hits.get(it);
       if (hit) {
@@ -316,7 +319,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
         continue;
       }
       // 有几行都像、分不清的，和不是这一张的，不加
-      if (hit === null || input.unmatched === "skip") continue;
+      if (hit === null || unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
       await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });

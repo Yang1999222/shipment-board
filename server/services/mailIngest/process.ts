@@ -7,13 +7,13 @@ import { isOrderConfirmation, isReturnMail, orderLinesFromMails } from "../../..
 import { carrierName } from "../../../shared/domain/names.ts";
 import { findSameOrders } from "../../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, sourceRecords } from "../../db/schema.ts";
+import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
 import { splitOrders, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { fillFromMail, keptOrders, MAIL_KEEP, storedMails } from "./amounts.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
@@ -184,6 +184,11 @@ async function countsFollowMail(db: AppDb, orderId: string): Promise<boolean> {
   return !logs.some((l) => l.action === "order.merge") || !(await mergedInto(db, [orderId])).has(orderId);
 }
 
+const linkedTo = (orderId: string) => sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`;
+/** 来的时候同一个订单号有几张单、没算给哪张的确认信；别的都不在了，就是这一张的（「按邮件核对」也这样算）。 */
+const leftTo = (orderId: string) => sql`(${sourceRecords.processResult}->>'action' = 'order_known' AND ${sourceRecords.processResult}->'orderIds' @> to_jsonb(${orderId}::text)
+  AND NOT EXISTS (SELECT 1 FROM ${orders} WHERE ${orders.id}::text <> ${orderId} AND ${sourceRecords.processResult}->'orderIds' @> to_jsonb(${orders.id}::text)))`;
+
 /**
  * 信里的商品和这一单的对不上名字时怎么办（见 MailExtractUpdateInput.unmatched）。
  * 一单几样分开发、又没有确认信的，每封发货信只写自己那样：对不上就是另一样。
@@ -193,17 +198,19 @@ async function unmatchedItems(db: AppDb, orderId: string, split: SplitOrders, ma
   const confirmed = isOrderConfirmation(mail.subject);
   if (isReturnMail(mail.subject) || (split.has(orderId) && (confirmed || split.holds(orderId, mail.trackingNo)))) return "skip";
   if (confirmed || !(await countsFollowMail(db, orderId))) return "same";
-  const earlier = await db.select({ subject: sourceRecords.subject }).from(sourceRecords).where(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`);
+  const earlier = await db.select({ subject: sourceRecords.subject }).from(sourceRecords).where(or(linkedTo(orderId), leftTo(orderId)));
   return earlier.some((m) => isOrderConfirmation(m.subject)) ? "same" : "other";
 }
 
 /** 同一件货分几个包裹发，每封发货信只写自己那几件：把这一单收到过的信合起来数。 */
 async function countFromMails(db: AppDb, orderId: string, mailId: string, split: SplitOrders): Promise<void> {
   if (!(await countsFollowMail(db, orderId))) return;
-  const mine = await db.select({ id: sourceRecords.id }).from(sourceRecords).where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id);
+  const mine = await db.select({ id: sourceRecords.id, linked: sql<boolean>`coalesce(${linkedTo(orderId)}, false)` }).from(sourceRecords).where(and(or(linkedTo(orderId), leftTo(orderId)), isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id);
   const mails = await storedMails(db, mine.map((m) => m.id));
   const reads = split.countable(orderId, [...mails].map(([id, m]) => ({ id, ...m })));
-  const [before, now] = [reads.filter((r) => r.id !== mailId), reads].map((list) => orderLinesFromMails(list, preferFullerProductName));
+  // 登记的件数是照算给它的那些信来的
+  const counted = new Set(mine.flatMap((m) => (m.linked && m.id !== mailId ? [m.id] : [])));
+  const [before, now] = [reads.filter((r) => counted.has(r.id)), reads].map((list) => orderLinesFromMails(list, preferFullerProductName));
   await followMailQuantities(db, orderId, before!, now!);
 }
 
