@@ -548,6 +548,23 @@ describe("4 恢复以后再来信", () => {
     expect((await fixes()).flatMap((f) => f.lines)).toEqual([]);
   });
 
+  it.each(["保留的", "合掉的"])("合着时来的信，说的包裹后来删了，件数照%s：先恢复合掉的那张、再恢复包裹，信跟着回去，「按邮件核对」不让保留的单多记一件", async (from) => {
+    const { a, b } = await pair();
+    await merge(a, b, from === "保留的" ? a : b);
+    await mail("签收", [[CUP, 1]], { track: T2 });
+    const [box] = await db.select().from(packages).where(eq(packages.trackingNo, T2));
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: a, packageId: box!.id }] });
+    const [t] = await db.select().from(deletedShipments).where(eq(deletedShipments.packageId, box!.id));
+    await back(b);
+    expect(await ownerOf()).toEqual([a, b, b]);
+    expect(await fixes()).toEqual([]);
+    expect(await ok("POST", "/api/trash/restore", { ids: [t!.id] })).toMatchObject({ failed: [] });
+    expect([await look(a), await look(b)].map((x) => [x.goods, x.boxes])).toEqual([[{ [CUP]: 1 }, [T1]], [{ [CUP]: 1 }, [T2]]]);
+    await mail("签收", [[CUP, 1]], { track: T1 });
+    expect(await fixes()).toEqual([]);
+    await healthy({ 件: 2, 占用: 100 });
+  });
+
   it("合着时来的信：写着保留那张的包裹的、没写单号的、确认信，恢复后都不动", async () => {
     const { a, b } = await pair();
     await merge(a, b);

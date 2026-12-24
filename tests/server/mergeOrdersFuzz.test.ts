@@ -794,4 +794,21 @@ describe("合并重复订单 · 抓到的问题", () => {
     await ensureStock(db);
     expect(new Date(String((await row("stock_units", u!.id)).received_at)).getTime()).toBe(AT(60).getTime());
   });
+
+  it("9 丙合进乙、乙合进甲、丁也合进甲：先恢复乙、丙，再恢复丁，核实项里的几张候选单一张不少", async () => {
+    await fresh();
+    const [a, b, c, d] = [await seedOf(A), await seedOf(B), await seedOf(C), await seedOf(`${NO} `)];
+    const candidates = [d, c, b, a].map((x) => ({ id: x.id, orderNo: NO }));
+    const [item] = await db.insert(reviewItems).values({ reason: "ambiguous_duplicates", candidates } as never).returning();
+    const now = async () => ((await row("review_items", item!.id)).candidates as { id: string }[]).map((x) => x.id);
+    await merge(b.id, [c.id]);
+    await merge(a.id, [b.id]);
+    await merge(a.id, [d.id]);
+    expect(await now()).toEqual([a.id]);
+    await restore(b.id);
+    await restore(c.id);
+    expect(await now(), "丁还合着").toEqual([a.id, c.id, b.id]);
+    await restore(d.id);
+    expect(await now()).toEqual([d.id, c.id, b.id, a.id]);
+  });
 });
