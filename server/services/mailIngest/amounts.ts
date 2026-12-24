@@ -15,6 +15,7 @@ import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { isOrderConfirmation, isReturnMail, type MailRead } from "../../../shared/domain/mailItems.ts";
 import { readMailMoney, type MoneyHint, type MoneyReading, type ParsedMoney } from "../../../shared/domain/money.ts";
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { foldRepeats } from "../../../shared/domain/stock.ts";
 import { extractMail } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages, sourceRecords } from "../../db/schema.ts";
@@ -144,7 +145,7 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
   const orderOf = new Map(mails.map((m) => [m.id, m.orderId]));
   const ids = list.map((o) => o.id);
   const [items, boxes, numbers] = await Promise.all([
-    db.select({ orderId: orderItems.orderId, quantity: orderItems.quantity, cancelled: orderItems.cancelled }).from(orderItems).where(inArray(orderItems.orderId, ids)),
+    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).where(inArray(orderItems.orderId, ids)),
     db.select({ orderId: orderPackages.orderId, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)),
     db.select({ no: orders.orderNo }).from(orders).where(isNotNull(orders.orderNo)),
   ]);
@@ -160,7 +161,7 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
     const own = key ? [...(byKey.get(key) ?? []), ...linked.filter((r) => !r.key)] : linked;
     if (!own.length) continue;
     const size = {
-      pieces: pieces.get(o.id) ?? (itemsOf.get(o.id) ?? []).filter((i) => !i.cancelled).reduce((n, i) => n + i.quantity, 0),
+      pieces: pieces.get(o.id) ?? foldRepeats((itemsOf.get(o.id) ?? []).filter((i) => !i.cancelled)).reduce((n, i) => n + i.quantity, 0),
       packages: (boxesOf.get(o.id) ?? []).filter((b) => b.stage !== "cancelled").length,
     };
     const v = judge(o, size, own);

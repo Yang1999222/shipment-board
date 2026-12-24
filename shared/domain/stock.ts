@@ -55,6 +55,29 @@ export function nameKey(v: string): string {
   return v.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/**
+ * 同一单里同名、都没有标价和 SKU 的几行，是以前同一样商品从信里读出来几遍：只算一份，按多的那行（库存对账 reconcile.ts 也这么数）。
+ * 合成一行返回，repeats 是并进来的那几行。
+ */
+export function foldRepeats<T extends { id: string; name: string; quantity: number; unitPrice: string | null; sku: string | null }>(rows: readonly T[]): (T & { repeats: string[] })[] {
+  const out: (T & { repeats: string[] })[] = [];
+  const first = new Map<string, T & { repeats: string[] }>();
+  const priced = new Set(rows.filter((r) => r.unitPrice != null || r.sku).map((r) => nameKey(r.name)));
+  for (const r of rows) {
+    const key = nameKey(r.name);
+    const head = first.get(key);
+    if (head) {
+      head.quantity = Math.max(head.quantity, r.quantity);
+      head.repeats.push(r.id);
+      continue;
+    }
+    const row = { ...r, repeats: [] };
+    out.push(row);
+    if (key && !priced.has(key)) first.set(key, row);
+  }
+  return out;
+}
+
 export type TodoKind = "stale" | "arriving" | "check" | "unlisted" | "unsold" | "toship";
 export const TODO_LABEL: Record<TodoKind, string> = {
   stale: "轨迹停更",

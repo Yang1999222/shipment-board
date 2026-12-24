@@ -50,6 +50,31 @@ describe("按邮件核对", () => {
     expect((await db.select().from(auditLogs).where(eq(auditLogs.action, "order.mail_fix")))).toHaveLength(1);
   });
 
+  it("同一样商品以前记成了两行：当一行列出来，点了两行一起改，库存只剩信里那几件，也不再提示", async () => {
+    const name = "DEMO 保温杯 480ml";
+    const id = await order({ amount: "3000", items: [{ name, quantity: 4 }, { name, quantity: 7 }], mails: [["已订购：“DEMO 保温杯”", mail([[name, 1, 3000]], 3000)], ["已发货", mail([[name, 1, 3000]], 3000)]] });
+    await ensureStock(db);
+    expect(await db.select().from(stockUnits)).toHaveLength(7);
+    expect(await fixes()).toMatchObject([{ orderId: id, lines: [{ from: 7, to: 1 }], amount: null }]);
+    expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
+    expect((await lines(id)).map((l) => [l.q, Number(l.p)]).sort()).toEqual([[1, 0], [1, 3000]]);
+    expect(await db.select().from(stockUnits)).toHaveLength(1);
+    expect(await fixes()).toEqual([]);
+  });
+
+  it("标价写在已经有库存的那一行上，不管它排第几", async () => {
+    const name = "DEMO 保温杯 480ml";
+    const id = await order({ amount: "3000", items: [{ name, quantity: 2 }], mails: [["已订购：“DEMO 保温杯”", mail([[name, 1, 3000]], 3000)]] });
+    await ensureStock(db);
+    const [own] = await db.select().from(orderItems);
+    // 编号比它小的一行，排在它前面
+    await db.insert(orderItems).values({ id: "00000000-0000-4000-8000-000000000001", orderId: id, name, quantity: 5 });
+    expect(await fixes()).toMatchObject([{ lines: [{ from: 5, to: 1 }] }]);
+    await call(db, "POST", "/api/stock/mail-check", { apply: [id] });
+    expect((await db.select().from(stockUnits)).map((u) => u.orderItemId)).toEqual([own!.id]);
+    expect(await fixes()).toEqual([]);
+  });
+
   it("手动录入的件数以人填的为准，只补空金额；填过的金额不动", async () => {
     const id = await order({ by: "user", items: [{ name: "DEMO 杯子 A", quantity: 2 }], mails: [["已订购", mail([["DEMO 杯子 A", 1, 900]], 990)]] });
     expect(await fixes()).toMatchObject([{ orderId: id, lines: [], amount: { amount: "990" } }]);

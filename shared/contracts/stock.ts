@@ -109,7 +109,7 @@ export type CostLine = { label: string; /** 原币写法和汇率，如 "¥12,80
 export type StockMove = { at: string; from: string | null; to: string; reason: string; note: string | null; actor: string };
 
 /** 件数、商品、金额和邮件里写的对不上的一单。 */
-export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null };
+export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null; /** 同名重复的行，改的时候一起改 */ repeats?: string[] };
 export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string; /** 原来登记的；null = 空着 */ from: string | null } | null };
 
 /** 没登记金额、算不出成本的一单（补价格窗口的一行）。只有能看成本的角色拿得到。 */
