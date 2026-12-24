@@ -87,7 +87,7 @@ export const EXPLAIN_SCHEMA: Record<string, unknown> = (() => {
 
 /** 从回复里取出 JSON（容忍 ```json 包裹、前后多余的话）。 */
 export function extractJson(text: string): unknown {
-  const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/(?:(?<!\s)\s+)?```$/, "");
   try {
     return JSON.parse(t);
   } catch {
@@ -145,5 +145,5 @@ export function parseExplain(text: string, eventCount: number): ExplainContent |
 
 /** 文字里写着的「[事件 7]」之类的也去掉（引用另外显示成标签）。 */
 export function stripInlineRefs(text: string): string {
-  return text.replace(/\s*[[【](?:事件\s*\d+|预计送达|渠道统计)[\]】]/g, "").trim();
+  return text.replace(/(?:(?<!\s)\s+)?[[【](?:事件\s*\d+|预计送达|渠道统计)[\]】]/g, "").trim();
 }

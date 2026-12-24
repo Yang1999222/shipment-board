@@ -269,7 +269,7 @@ export function parseSnapshotCarrier(
     return left || null;
   }
   if (trackingNo && raw.endsWith(trackingNo)) {
-    return raw.slice(0, -trackingNo.length).replace(/[·\s]+$/g, "") || null;
+    return raw.slice(0, -trackingNo.length).replace(/(?<![·\s])[·\s]+$/g, "") || null;
   }
   return raw;
 }

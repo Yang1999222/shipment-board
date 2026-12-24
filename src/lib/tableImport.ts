@@ -43,23 +43,25 @@ const norm = (s: string) =>
     .toLowerCase()
     .replace(/[\s　_\-/\\|:：·.,，。()（）[\]【】#＃*]/g, "");
 
+const NAMES = (Object.entries(ALIASES) as [ImportField, string[]][]).map(([field, names]) => [field, names.map(norm)] as const);
+
 /** 每一列是什么；认不出的是 null。一个字段只认第一列。 */
 export function detectColumns(headers: string[]): (ImportField | null)[] {
   const taken = new Set<ImportField>();
   return headers.map((h) => {
     const n = norm(h || "");
     if (!n) return null;
-    for (const [field, names] of Object.entries(ALIASES) as [ImportField, string[]][]) {
+    for (const [field, names] of NAMES) {
       if (taken.has(field)) continue;
-      if (names.some((a) => n === norm(a))) {
+      if (names.includes(n)) {
         taken.add(field);
         return field;
       }
     }
     // 「商品名（英文）」「国际段单号 / 转运单号」这种：前缀对上也算。
-    for (const [field, names] of Object.entries(ALIASES) as [ImportField, string[]][]) {
+    for (const [field, names] of NAMES) {
       if (taken.has(field)) continue;
-      if (names.some((a) => norm(a).length >= 2 && n.startsWith(norm(a)))) {
+      if (names.some((a) => a.length >= 2 && n.startsWith(a))) {
         taken.add(field);
         return field;
       }

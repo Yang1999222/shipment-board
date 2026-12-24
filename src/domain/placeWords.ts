@@ -43,7 +43,8 @@ function keep(word: string): string | null {
 
 /** 一段物流文字里像地名的词（去重，按出现顺序）。 */
 export function candidateWords(text: string | null | undefined): string[] {
-  const t = String(text || "");
+  // 一条物流没有这么长的，再长只看前面
+  const t = String(text || "").slice(0, 2000);
   if (!t) return [];
   const out: string[] = [];
   const add = (w: string | null) => {

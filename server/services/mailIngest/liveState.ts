@@ -79,7 +79,7 @@ export type MailErrorKind = "auth" | "network" | "config" | "stopped" | "other";
 export const MAIL_STOPPED_MESSAGE = "已手动停止，剩下的邮件下次拉取";
 
 /** 好几个邮箱时，每条错误前面带着是哪个邮箱：「ab***yz@qq.com：登录失败…」 */
-const LABEL_PREFIX = /^[^\s：]*@[^\s：]+：/;
+const LABEL_PREFIX = /^(?=[^\s：]*?@[^\s：])[^\s：]+：/;
 
 /** Kind of a stored run error (texts come from explainMailError / syncMailInbox). */
 export function mailErrorKind(message: string | null | undefined): MailErrorKind | null {

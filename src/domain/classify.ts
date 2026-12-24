@@ -27,7 +27,7 @@ export function isActionableMailClassification(
 /** Subject-only marketing veto — body logistics keywords must not revive these. */
 const MARKETING_SUBJECT = [
   /% off/i,
-  /\d+\s*%\s*off/i,
+  /\d\s*%\s*off/i,
   /save\s+\d+\s*%/i,
   /days?\s+left\s+to\s+save/i,
   /black\s*friday/i,
@@ -59,7 +59,7 @@ const NON_LOGISTICS = [
   /marketing/i,
   /限时优惠/,
   /% off/i,
-  /\d+\s*%\s*off/i,
+  /\d\s*%\s*off/i,
   /save\s+\d+\s*%/i,
   /days?\s+left\s+to\s+save/i,
   /black\s*friday/i,
@@ -124,7 +124,7 @@ const SHIPMENT = [
   /合单发货/,
   /has shipped/i,
   /配送开始/,
-  /Your .+ has (been )?shipped/i,
+  /(?<!Your .*?)Your .+ has (been )?shipped/i,
 ];
 
 const TRACKING = [

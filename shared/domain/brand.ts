@@ -24,7 +24,7 @@ function fold(v: string): string {
 function tokens(folded: string): Token[] {
   const out: Token[] = [];
   for (const m of folded.matchAll(TOKEN)) {
-    const raw = m[0].replace(/[.'+&-]+$/, "");
+    const raw = m[0].replace(/(?<![.'+&-])[.'+&-]+$/, "");
     const key = raw.toLowerCase().normalize("NFD").replace(/\p{Script=Latin}\p{M}+/gu, (c) => c[0]!).normalize("NFC").replace(/・/g, "");
     if (key) out.push({ key, raw, at: m.index, end: m.index + raw.length });
   }

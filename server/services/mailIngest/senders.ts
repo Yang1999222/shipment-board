@@ -8,7 +8,7 @@ function trustedSenders(): string[] {
 
 function extractSenderAddress(from?: string | null): string {
   if (!from) return "";
-  const angle = /<([^>]+)>/.exec(from);
+  const angle = /(?<!<[^>]*?)<([^>]+)>/.exec(from);
   return (angle ? angle[1]! : from).trim().toLowerCase();
 }
 

@@ -49,11 +49,11 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** 称呼：Hello X, / Hallo X, / Guten Tag X, / X 様 / 尊敬的 X / X，您好 */
 const GREETINGS: RegExp[] = [
-  /(?:^|\n)[ \t]*(?:hello|hi|dear|hallo|hey|guten tag|guten morgen|liebe[rs]?|sehr geehrte[rs]?(?: herr| frau)?)[ \t]+([^\n,，!！:：]{1,40}?)[ \t]*[,，!！:：\n]/gi,
+  /(?:^|\n)[ \t]*(?:hello|hi|dear|hallo|hey|guten tag|guten morgen|liebe[rs]?|sehr geehrte[rs]?(?: herr| frau)?)[ \t]+(?![ \t])([^\n,，!！:：]{1,40}?)[ \t]*[,，!！:：\n]/gi,
   /(?:^|[\s　>])([^\s　,，。、:：\n]{1,20}(?:[ 　][^\s　,，。、:：\n]{1,20})?)[ 　]*(?:様|さま)(?![々\p{L}])/gu,
-  /(?:尊敬的|亲爱的|親愛的)[ \t]*(?:用户|客户|会员|顾客)?[ \t:：]*([^\s,，!！:：\n]{1,20})/g,
-  /(?:^|\n)[ \t]*([^\s,，!！:：\n]{1,20}(?:[ ][^\s,，!！:：\n]{1,20}){0,3})[ \t]*[,，]?[ \t]*(?:您好|你好)/g,
-  /(?:您好|你好)[ \t]*[,，]?[ \t]*([^\s,，。!！:：\n]{1,20}(?:[ ][^\s,，。!！:：\n]{1,20}){0,3})[ \t]*[:：]/g,
+  /(?:尊敬的|亲爱的|親愛的)[ \t]*(?:(?:用户|客户|会员|顾客|[:：])[ \t:：]*)?([^\s,，!！:：\n]{1,20})/g,
+  /(?:^|\n)[ \t]*([^\s,，!！:：\n]{1,20}(?:[ ][^\s,，!！:：\n]{1,20}){0,3})[ \t]*(?:[,，][ \t]*)?(?:您好|你好)/g,
+  /(?:您好|你好)[ \t]*(?:[,，][ \t]*)?([^\s,，。!！:：\n]{1,20}(?:[ ][^\s,，。!！:：\n]{1,20}){0,3})[ \t]*[:：]/g,
   // 句子中间、HTML 标签后面的称呼：名字要大写开头
   /\b(?:Dear|Hello|Hi|Hallo|Hey)[ \t]+(\p{Lu}[\p{L}'’.-]*(?:[ ]\p{Lu}[\p{L}'’.-]*){0,3})[ \t]*[,，!！:：<]/gu,
 ];
@@ -74,8 +74,9 @@ const BLOCK_END = /[:：]\s*\S|[¥￥$€£]|\b(?:JPY|EUR|GBP|USD|total|summe|qu
 const ADDRESS_LINE: RegExp[] = [
   /〒[ \t]*\d{3}-?\d{4}/,
   /(?:北海道|東京都|京都府|大阪府|[\u4e00-\u9fff]{2,3}県)[^\s\n]{0,12}(?:市|区|郡|町|村)/,
-  /(?:\d+|[一二三四五六七八九十]+)(?:丁目|番地|番\d+号|号室)/,
-  /[\u4e00-\u9fff]{2,}(?:省|自治区|市)[\u4e00-\u9fff]{1,}(?:区|县|市|镇)[^\n]{0,40}(?:路|街|道|巷|弄|号|栋|室)/,
+  /[\d一二三四五六七八九十](?:丁目|番地|番\d+号|号室)/,
+  // 连着的一串汉字里，只从第一个「省 / 市」找起
+  /[\u4e00-\u9fff]{2}(?<![\u4e00-\u9fff]{2}(?:省|自治区|市)[\u4e00-\u9fff]*?)(?:省|自治区|市)[\u4e00-\u9fff]+(?:区|县|市|镇)[^\n]{0,40}(?:路|街|道|巷|弄|号|栋|室)/,
   /(?:^|[\s,])[\p{L}.\- ]{2,40}(?:stra(?:ß|ss)e|str\.|weg|allee|platz|gasse)[ \t]+\d+[a-z]?\b/iu,
   /\b\d{1,6}[ \t]+[\p{L}0-9.\- ]{2,40}[ \t](?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|close|court|ct|way|terrace|place|pl|crescent)\b\.?/iu,
   /\b[A-Z]{1,2}\d[A-Z\d]?[ \t]\d[A-Z]{2}\b/,
@@ -83,7 +84,8 @@ const ADDRESS_LINE: RegExp[] = [
   /^[ \t]*(?:D-)?\d{5}[ \t]+\p{Lu}[\p{L}.\- ]{2,30}[ \t]*$/mu,
 ];
 
-const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
+/** 一串字整个吃掉，后面没有域名的（host 是空的）不是邮箱 */
+const EMAIL = /[A-Za-z0-9._%+-]+(?:@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+))?/g;
 /** 商家的系统发件地址，留着：靠它判断来源。 */
 const SYSTEM_MAILBOX = /^(?:no-?reply|do-?not-?reply|auto-confirm|ship-confirm|shipment-tracking|order-update|order|orders|digital-no-reply|versandbestaetigung|bestellbestaetigung|service|support|info|notice|notification|notifications|system|admin|mail|news|cs)$/i;
 const PRIVATE_MAIL_HOST = /^(?:qq|foxmail|163|126|yeah|sina|vip\.sina|139|189|aliyun|sohu|gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|ymail|rocketmail|gmx|web|zohomail|t-online|proton|protonmail)\./i;
@@ -128,7 +130,7 @@ export function buildMailSample(input: MailSampleInput, known: KnownPrivate = {}
   };
 
   // 自己转发的邮件：发件人就是本人，显示名也换掉
-  const own = String(input.sender || "").match(/^\s*"?([^"<]*?)"?\s*<[^@>]+@([^>]+)>/);
+  const own = String(input.sender || "").replace(/\s+/g, " ").match(/^\s*"?([^"<]*?)"?\s*<[^@>]+@([^>]+)>/);
   const ownName = own && PRIVATE_MAIL_HOST.test(own[2]!) ? own[1]!.trim() : "";
   const head = [
     input.sender ? `发件人: ${input.sender}` : "",
@@ -164,7 +166,8 @@ export function buildMailSample(input: MailSampleInput, known: KnownPrivate = {}
     hit("link");
     return `https://${safeHost(host)}/…`;
   });
-  text = text.replace(EMAIL, (m, host: string) => {
+  text = text.replace(EMAIL, (m, host: string | undefined) => {
+    if (!host) return m;
     const box = m.slice(0, m.indexOf("@"));
     if (SYSTEM_MAILBOX.test(box) && !PRIVATE_MAIL_HOST.test(host)) return m;
     hit("email");

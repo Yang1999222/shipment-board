@@ -38,8 +38,27 @@ const BEFORE_MARK = /対応|適用|适用|兼容|互換|専用|专用|付属|付
 /** 「家用、通用」说的是用法，不是适用机型，前面的词不能跟着去掉（保温杯家用） */
 const USAGE = /(?:家庭|業務|业务|[家商通多实常])用(?![品具途])/g;
 const STORE_ONLY = /amazon(?:\.co\.jp|\.co\.uk|\.com|\.de)?\s*(?:限定|専用|exclusive)/g;
-const BRACKETS = /【([^】]*)】|\[([^\]]*)\]|\(([^)]*)\)|「([^」]*)」|『([^』]*)』|《([^》]*)》/g;
+const BRACKETS: Record<string, string> = { "【": "】", "[": "]", "(": ")", "「": "」", "『": "』", "《": "》" };
 const SPLIT = /[|,，、。;:!?/()[\]【】「」『』<>《》・]| [-–—] /;
+
+/** 括号里的单独拿出来，原处换成分隔符；没有另一半的括号不算。 */
+function takeBrackets(s: string, inside: string[]): string {
+  let out = "";
+  let at = 0;
+  const open = new Set<string>();
+  for (const m of s.matchAll(/[【[(「『《]/g)) {
+    if (m.index < at || open.has(m[0])) continue;
+    const end = s.indexOf(BRACKETS[m[0]]!, m.index + 1);
+    if (end < 0) {
+      open.add(m[0]);
+      continue;
+    }
+    out += s.slice(at, m.index) + SEP;
+    if (end > m.index + 1) inside.push(s.slice(m.index + 1, end));
+    at = end + 1;
+  }
+  return out + s.slice(at);
+}
 
 /** 去掉「XX 対応 / XX 用 / XX 付き」里的 XX：往前退一个词；是英文机型时多退几个（iPhone 15 Pro 対応）。 */
 function dropBefore(s: string): string {
@@ -48,7 +67,7 @@ function dropBefore(s: string): string {
   for (const m of s.matchAll(BEFORE_MARK)) {
     if (m.index < last) continue;
     let head = s.slice(last, m.index).trimEnd();
-    const word = /[^\s|,，、()[\]【】「」]+$/.exec(head)?.[0] ?? "";
+    const word = /(?<![^\s|,，、()[\]【】「」])[^\s|,，、()[\]【】「」]+$/.exec(head)?.[0] ?? "";
     head = head.slice(0, head.length - word.length);
     if (/^[a-z0-9]/.test(word)) {
       for (let i = 0; i < 4; i++) {
@@ -67,11 +86,7 @@ function dropBefore(s: string): string {
 export function categoryChunks(name: string): string[] {
   let s = matchText(name).replace(STORE_ONLY, SEP);
   const inside: string[] = [];
-  s = s.replace(BRACKETS, (_m, ...g: unknown[]) => {
-    const t = g.slice(0, 6).find((x) => typeof x === "string");
-    if (t) inside.push(t as string);
-    return SEP;
-  });
+  s = takeBrackets(s, inside);
   s = [s, ...inside].join(SEP);
   s = s.replace(USAGE, " ").replace(ZH_FIT, SEP).replace(ZH_WITH, SEP).replace(AFTER_WORD, SEP);
   return dropBefore(s)
@@ -136,10 +151,17 @@ function touches(chunk: string, a: number, b: number): boolean {
 function pickInChunk<T>(chunk: string, words: readonly Word<T>[]): { owner: T | null } | null {
   const hits = hitsIn(chunk, words);
   if (!hits.length) return null;
-  const longer = (a: Hit<T>, b: Hit<T>) => a.start - b.start || b.end - a.end;
-  let cur = [...hits].sort(longer)[0]!;
+  hits.sort((a, b) => a.start - b.start || b.end - a.end);
+  let cur = hits[0]!;
+  let from = 0;
   for (;;) {
-    const next = hits.filter((h) => h.end > cur.end && h.start > cur.start && touches(chunk, cur.end, h.start)).sort((a, b) => b.end - a.end || a.start - b.start)[0];
+    // 按开头排好了，挨得着的只会在紧跟着的一小段里（中间最多隔一个字）；取最靠后的
+    let next: Hit<T> | null = null;
+    while (from < hits.length && hits[from]!.start <= cur.start) from++;
+    for (let k = from; k < hits.length && hits[k]!.start <= cur.end + 1; k++) {
+      const h = hits[k]!;
+      if (h.end > (next ?? cur).end && touches(chunk, cur.end, h.start)) next = h;
+    }
     if (!next) break;
     cur = next;
   }
