@@ -430,7 +430,9 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   for (const p of [...boxesOf(before, keepId), ...boxesOf(before, gone)]) if (p.tracking_no && (p.stage !== "cancelled" || dead) && !theirs.includes(track(p.tracking_no)) && !now.includes(track(p.tracking_no))) add("清掉一张后：保留的单少了包裹", { p, now });
   // 各自在箱里的，合并时就两个都留着；保留的单原来就有两个的也算
   const twice = (l: string[]) => l.filter((x, i) => l.indexOf(x) !== i);
-  const were = [merged, before].flatMap((d) => twice(nos(boxesOf(d, keepId))));
+  // 保留的单自己已取消的包裹，和分开留着的单共用：没并掉，只是合并时摘下来，恢复后挂回去
+  const hungBack = boxesOf(before, keepId).filter((p) => p.stage === "cancelled" && apart.some((id) => boxesOf(before, id).includes(p)));
+  const were = [...[merged, before].flatMap((d) => twice(nos(boxesOf(d, keepId)))), ...nos(hungBack)];
   if (twice(now).some((x) => !were.includes(x))) add("清掉一张后：保留的单有两个同单号的包裹", now);
   const goods = (d: Dump, id: string) => list(d, "order_items").filter((i) => i.order_id === id).map((i) => `${i.id}×${i.quantity}${i.cancelled}`).sort();
   if (base && !same(goods(after, keepId), goods(before, backIds.includes(base) ? keepId : base))) add("清掉一张后：保留的单商品不对", [goods(after, keepId), goods(before, keepId)]);
