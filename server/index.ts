@@ -319,7 +319,7 @@ async function main() {
     // 库存账也顺手对好：几千单对一次要大半秒，别让人打开主界面时等。
     startOrderListWarmer(db, async (d) => {
       await orderListBody(d, "board");
-      await ensureStock(d);
+      if (!isWriteFrozen()) await ensureStock(d);
     });
     // Exchange rates: today's quote and order-date history, in the background.
     // 邮件里写了实付、订单还空着的先补上，再取汇率，这样补出来的单也有下单那天的汇率。
