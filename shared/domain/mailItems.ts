@@ -72,6 +72,47 @@ function sameKey(x: string, y: string): boolean {
   return x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(y) || y.startsWith(x)));
 }
 
+type Row = { name: string; quantity: number; unitPrice: string | number | null };
+
+/**
+ * 信里的每样对上单里的哪一行。自动改件数、补标价和「按邮件核对」都按这一条。
+ *
+ * - 名字一样的先对，再对一个是另一个开头的（标题里的名字常被截断）；不然「保温杯」会占掉「保温杯 蓝色」那一行。
+ * - 结果里没有的，是单里没有这一样；null 是有几行都像、分不清，不能当成没有。
+ * - pair：两边都只有一样时，名字对不上也当同一样。
+ */
+export function matchLines<T extends Row, L extends Pick<MailLine, "name" | "quantity" | "unitPrice">>(own: readonly T[], lines: readonly L[], pair = true): Map<L, T | null> {
+  const out = new Map<L, T | null>();
+  const free = new Set(own);
+  const give = (l: L, row: T | undefined) => {
+    if (row) out.set(l, row);
+    if (row) free.delete(row);
+    return Boolean(row);
+  };
+  const like = (l: L) => [...free].filter((i) => sameItem(i.name, l.name));
+  let rest = lines.filter((l) => {
+    const key = itemKey(l.name);
+    const named = key ? [...free].filter((i) => itemKey(i.name) === key) : [];
+    const priced = named.filter((i) => i.unitPrice != null && Number(i.unitPrice) === l.unitPrice);
+    const as = (list: T[]) => list.find((i) => i.quantity === l.quantity);
+    // 名字、标价都一样的几行没有分别，对哪一行都行
+    return !give(l, as(priced) ?? priced[0] ?? as(named) ?? (named.length === 1 ? named[0] : undefined));
+  });
+  // 对上一样，剩下的就可能只有一行像了：对到没有新的为止
+  for (let size = -1; size !== rest.length; ) {
+    size = rest.length;
+    rest = rest.filter((l) => {
+      const hits = like(l);
+      return !give(l, hits.length === 1 ? hits[0] : undefined);
+    });
+  }
+  for (const l of rest) {
+    if (like(l).length) out.set(l, null);
+    else if (pair && own.length === 1 && lines.length === 1) give(l, own[0]);
+  }
+  return out;
+}
+
 /** 一封信里列的商品。confirmed：是下单确认信（列的是整单）；trackingNo：这封信说的包裹；returned：退货、退款、取消、换货的信。 */
 export type MailRead = { confirmed: boolean; returned?: boolean; trackingNo?: string | null; items: MailLine[] };
 /** quantity 是能确定的最少件数；exact 是 false 时可能不止这些，只能往上加，不能据此改少。 */

@@ -7,7 +7,7 @@ import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
-import { sameItem, type OrderLine } from "../../../shared/domain/mailItems.ts";
+import { matchLines, type OrderLine } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
@@ -203,6 +203,11 @@ export type MailExtractUpdateInput = {
   expectedDeliveryDate?: string;
   latestSummary?: string;
   items?: { name: string; quantity?: number; unitPrice?: number }[];
+  /**
+   * 信里的商品和单里的名字对不上时：same = 两边都只有一样就当同一样（不写就是它）；
+   * other = 是另一样，列了价格就加一行；skip = 不是这一张的，不加
+   */
+  unmatched?: "same" | "other" | "skip";
   /** 发货、签收邮件里的合计可能只是这一个包裹的：只在订单还没金额时用 */
   amountIfEmpty?: boolean;
   package?: {
@@ -296,12 +301,11 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       .select()
       .from(orderItems)
       .where(eq(orderItems.orderId, orderId));
-    const used = new Set<string>();
-    for (const it of input.items) {
-      const only = currentItems.length === 1 && input.items.length === 1 ? currentItems[0] : undefined;
-      const hit = currentItems.find((c) => !used.has(c.id) && sameItem(c.name, it.name)) ?? only;
+    const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
+    const hits = matchLines(currentItems, lines, (input.unmatched ?? "same") === "same");
+    for (const it of lines) {
+      const hit = hits.get(it);
       if (hit) {
-        used.add(hit.id);
         // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
         const fuller = locks.itemName?.locked ? hit.name : preferFullerProductName(hit.name, it.name) || hit.name;
         // 标价只补空的。数量对不上不在这里改，也不多插一行（多一行就多算一份货），由「按邮件核对」列出来让人定
@@ -309,9 +313,11 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
         if (fuller !== hit.name || unitPrice !== hit.unitPrice) await db.update(orderItems).set({ name: fuller, unitPrice }).where(eq(orderItems.id, hit.id));
         continue;
       }
+      // 有几行都像、分不清的，和不是这一张的，不加
+      if (hit === null || input.unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
-      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity ?? 1, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
+      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
     }
   }
 
@@ -387,20 +393,6 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
   };
 }
 
-type ItemRow = typeof orderItems.$inferSelect;
-/** 信里的每样对上单里的哪一行；名字很像的有几行、分不清的不对。 */
-function matchLines(own: ItemRow[], lines: readonly OrderLine[]): Map<ItemRow, OrderLine> {
-  const out = new Map<ItemRow, OrderLine>();
-  for (const l of lines) {
-    const like = own.filter((i) => !out.has(i) && sameItem(i.name, l.name));
-    const named = like.filter((i) => i.name === l.name);
-    const priced = named.filter((i) => i.unitPrice != null && Number(i.unitPrice) === l.unitPrice);
-    const hit = [priced, named, like, lines.length === 1 ? own : []].find((x) => x.length === 1)?.[0];
-    if (hit) out.set(hit, l);
-  }
-  return out;
-}
-
 /**
  * 又来了一封信，件数跟着走。`before`、`now` 是这一单所有的信合起来的（不含、含这一封），所以同一封处理几遍也不会重复加。
  * 登记的和之前那些信说的一样才跟；不一样的是人定的，或者旧版本记错的，列在「按邮件核对」里等人点。
@@ -408,8 +400,9 @@ function matchLines(own: ItemRow[], lines: readonly OrderLine[]): Map<ItemRow, O
  */
 export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
   const own = await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)));
-  const said = matchLines(own, before);
-  const changed = [...matchLines(own, now)].flatMap(([i, l]) => {
+  const said = new Map([...matchLines(own, before)].map(([l, i]) => [i, l]));
+  const changed = [...matchLines(own, now)].flatMap(([l, i]) => {
+    if (!i) return [];
     const had = said.get(i);
     const follows = l.quantity > i.quantity ? !had || had.quantity === i.quantity : l.quantity < i.quantity && l.exact && had?.quantity === i.quantity;
     return follows ? [{ itemId: i.id, name: i.name, from: i.quantity, to: l.quantity }] : [];
