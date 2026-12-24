@@ -247,10 +247,10 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
         <div className="catset-tree">
           <div className="catset-none" data-tone={q.data?.uncategorized ? "amber" : undefined}>
             <span>
-              未分类 · <strong>{q.data?.uncategorized ?? 0}</strong> 票
+              待分类 · <strong>{q.data?.uncategorized ?? 0}</strong> 单
             </span>
             {onOpenUncategorized && q.data?.uncategorized ? (
-              <button type="button" className="tm-link" onClick={onOpenUncategorized} title="到清单里筛出未分类的，勾选后「归类到…」">
+              <button type="button" className="tm-link" onClick={onOpenUncategorized} title="到清单里筛出待分类的，勾选后「归类到…」">
                 批量分类 ›
               </button>
             ) : null}
