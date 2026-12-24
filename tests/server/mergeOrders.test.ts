@@ -11,6 +11,7 @@ import { LOCAL_IDENTITY, runAs, type Identity } from "../../server/identity.ts";
 import { duplicateGroups } from "../../server/services/orders/duplicates.ts";
 import { listMatchCandidates } from "../../server/services/orders/queries.ts";
 import { createOrder } from "../../server/services/orders/writes.ts";
+import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { decideMatch } from "../../src/domain/match.ts";
 import type { DuplicateGroup, MergeOrdersResult } from "../../shared/contracts/duplicates.ts";
@@ -425,14 +426,60 @@ describe("合掉的单上已取消的包裹", () => {
     expect(await dump()).toEqual(before);
   });
 
-  it("留下的那张是已取消的，合掉的单上有动过的件：不让合", async () => {
-    const a = await manual({ tracking: "JD9300000301", stage: "cancelled", set: { status: "已取消" } });
-    const b = await byMail({ items: [{ name: CUP, quantity: 1 }] });
+  it("留下的那张是已取消的、件数照正常的那张：合完按没取消算，件都在；它自己已取消的包裹留在最近删除；恢复后原样", async () => {
+    const a = await manual({ tracking: "JD9300000301", stage: "cancelled" });
+    const b = await byMail();
+    for (const o of [a, b]) await refreshOrderStatus(db, o.id);
     await ensureStock(db);
-    await sell([(await unitsOf(b.id))[0]!.id]);
-    const r = await merge({ keepId: a.id, dropIds: [b.id] });
-    expect([r.status, r.text]).toEqual([409, expect.stringContaining("没有合并")]);
-    expect(await one(b.id)).toBeTruthy();
+    expect((await one(a.id))!.status).toBe("已取消");
+    const before = await dump();
+    await merged({ keepId: a.id, dropIds: [b.id], itemsFrom: b.id });
+    expect((await one(a.id))!.status).toBe("待发货");
+    expect(await unitsOf(a.id)).toHaveLength(7);
+    expect(await db.select().from(orderPackages)).toEqual([]);
+    expect((await restore(b.id)).json.failed).toEqual([]);
+    const after = await dump();
+    for (const t of ["orders", "order_items", "packages", "order_packages"]) expect(after[t], t).toEqual(before[t]);
+    expect([await unitsOf(a.id), await unitsOf(b.id)].map((l) => l.length)).toEqual([0, 7]);
+  });
+
+  it("留下的那张是已取消的、件数也照它，正常的那张却卖过：改成照正常的那张，卖出还在", async () => {
+    const a = await manual({ tracking: "JD9300000301", stage: "cancelled" });
+    const b = await byMail({ items: [{ name: CUP, quantity: 2 }], tracking: "JD9300000302" });
+    for (const o of [a, b]) await refreshOrderStatus(db, o.id);
+    await ensureStock(db);
+    const unitId = (await unitsOf(b.id))[0]!.id;
+    await sell([unitId]);
+    const r = await merged({ keepId: a.id, dropIds: [b.id] });
+    expect(r.notes).toContainEqual(expect.stringContaining("改成以没取消的那张为准"));
+    expect((await one(a.id))!.status).toBe("运输中");
+    expect(await unitsOf(a.id)).toMatchObject([{ id: unitId, state: "sold" }, { state: "unlisted" }]);
+  });
+
+  it("件数照已取消的那张、别的单也没动过：合完是已取消，写明", async () => {
+    const a = await manual({ tracking: "JD9300000301", stage: "cancelled" });
+    const b = await byMail();
+    for (const o of [a, b]) await refreshOrderStatus(db, o.id);
+    const r = await merged({ keepId: a.id, dropIds: [b.id] });
+    expect([(await one(a.id))!.status, r.notes]).toEqual(["已取消", [expect.stringContaining("合完这一单是已取消")]]);
+  });
+
+  it("三张合一张、一次全部恢复：每张的状态都和合并前一样", async () => {
+    const a = await manual({ tracking: "JD9300000301", stage: "at_warehouse" });
+    const b = await byMail({ tracking: "JD9300000301", stage: "delivered" });
+    const c = await order({ no: `\u202b${NO}` });
+    await db.insert(orderPackages).values({ orderId: c.id, packageId: b.packageId });
+    for (const o of [a, b, c]) await refreshOrderStatus(db, o.id);
+    await ensureStock(db);
+    const states = async () => Promise.all([a, b, c].map(async (o) => (await one(o.id))!.status));
+    const before = await states();
+    for (const flip of [false, true]) {
+      await merged({ keepId: a.id, dropIds: [b.id, c.id], itemsFrom: b.id });
+      const items = (await call(db, "GET", "/api/trash")).json.items as { id: string }[];
+      const ids = items.map((i) => i.id);
+      expect((await call(db, "POST", "/api/trash/restore", { ids: flip ? ids.reverse() : ids })).json.failed).toEqual([]);
+      expect(await states()).toEqual(before);
+    }
   });
 });
 

@@ -6,7 +6,7 @@ import { and, eq, getTableColumns, inArray, ne, sql, type SQL } from "drizzle-or
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../../db/client.ts";
 import {
-  costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
+  auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
 } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
@@ -110,7 +110,10 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   }
   const touched = u.moved.filter((m) => m.t === "packages").map((m) => m.id);
   const near = touched.length ? (await tx.select({ id: orderPackages.orderId }).from(orderPackages).where(inArray(orderPackages.packageId, touched))).map((r) => r.id) : [];
-  for (const id of new Set([u.keepId, u.dropId, ...near])) {
+  // 几张一起恢复时，后一张会改到前一张的包裹：合进过这一单的都重算
+  const once = (await tx.select({ diff: auditLogs.diff }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, "order.merge"), eq(auditLogs.objectId, u.keepId)))).flatMap((r) => (r.diff as { dropIds?: string[] } | null)?.dropIds ?? []);
+  const alive = (await tx.select({ id: orders.id }).from(orders).where(inArray(orders.id, [u.keepId, u.dropId, ...near, ...once])).orderBy(orders.id)).map((r) => r.id);
+  for (const id of alive) {
     await refreshOrderStatus(tx, id);
     await enqueueNotionMirrorJob(tx, id);
   }

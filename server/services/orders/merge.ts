@@ -5,7 +5,8 @@
  *   放不下时：只有一张单有动过的件，就改成以那张为准；几张都有，就不合并，说清是哪几件。
  * - 订单字段：保留的缺什么补什么，两边都有的以保留的为准，手动锁定的不动（mergeFields.ts）。
  * - 包裹、待办、轨迹、图片、标签、分类、费用、来信记录、核实项都改挂到保留的单（mergePackages.ts 管同单号的包裹）。
- * - 合掉的单上已取消的包裹不带过来，不然整单会变成已取消、库存件跟着没了；它的费用挂到留下的包裹，没有包裹可挂就不合并。
+ * - 取消没取消，跟着商品为准的那张：以没取消的为准时，已取消的包裹都不带（保留的那张自己的也不带），不然整单会变成已取消、库存件跟着没了；
+ *   它们的费用挂到留下的包裹，没有包裹可挂就不合并。以已取消的为准、没取消的单上却有动过的件时，改成以那张为准。
  * - separateIds：同一个订单买了几样、分开录的，留着不动，和保留的一起记成「不是重复的」。
  * - 被合掉的存进「最近删除」，30 天内恢复时搬走的东西会搬回去（unmerge.ts）。
  */
@@ -103,11 +104,18 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const orderOf = new Map(items.map((i) => [i.id, i.orderId]));
   let base = itemsFrom;
   if (!items.some((i) => i.orderId === base)) base = [keepId, ...dropIds].find((id) => items.some((i) => i.orderId === id)) ?? keepId;
+  const isDead = (id: string) => CANCELLED.test(rows.get(id)!.status);
+  const inUse = used.map((u) => orderOf.get(u.unit.orderItemId)!).find((id) => !isDead(id));
+  if (isDead(base) && inUse) {
+    base = inUse;
+    notes.push("商品和件数改成以没取消的那张为准：它有上过架、卖过或另外记过东西的件，照已取消的那张算，这些件就没了。");
+  }
   let match = matchItems(items, base);
   let plan: UnitPlan = planUnits(items, base, used, idle, match);
   if (plan.stuck.length) {
     const holders = [...new Set(used.map((u) => orderOf.get(u.unit.orderItemId)!))];
     if (holders.length > 1) refuse(409, stuckMessage(plan, items));
+    if (isDead(holders[0]!) && !isDead(base)) refuse(409, "没有合并：已取消的那张上有上过架、卖过或记过东西的件，另一张单放不下。先把件数或商品名改对，再合并。");
     base = holders[0]!;
     match = matchItems(items, base);
     plan = planUnits(items, base, used, idle, match);
@@ -127,17 +135,21 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
-  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, keepCancelled: CANCELLED.test(keep.status), logOf, notes, refuse: (m) => refuse(409, m), now });
+  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, dead: isDead(base) ? (isDead(keepId) ? "none" : "dropped") : "all", logOf, notes, refuse: (m) => refuse(409, m), now });
   const stays = (id: string) => gone.get(id) ?? id;
-  const kept = new Set(links.filter((l) => l.orderId === keepId && !gone.has(l.packageId)).map((l) => l.packageId));
+  const stayPut = (l: { orderId: string; packageId: string }) => l.orderId === keepId && !gone.has(l.packageId) && !behind.has(l.packageId);
+  const kept = new Set(links.filter(stayPut).map((l) => l.packageId));
   const mine = new Set(kept);
   /** 保留的单自己的包裹，并进了别的包裹的算并进去的那个 */
   const wanted = new Set(links.filter((l) => l.orderId === keepId).map((l) => stays(l.packageId)));
   for (const l of links) {
-    if (l.orderId === keepId && !gone.has(l.packageId)) continue;
+    if (stayPut(l)) continue;
     const log = logOf([l.orderId]);
     save(log, "orderPackages", [l]);
-    if (behind.has(l.packageId)) continue;
+    if (behind.has(l.packageId)) {
+      if (l.orderId === keepId) await tx.delete(orderPackages).where(and(eq(orderPackages.orderId, keepId), eq(orderPackages.packageId, l.packageId)));
+      continue;
+    }
     const packageId = stays(l.packageId);
     if (siblingBoxes.has(packageId) && !wanted.has(packageId)) continue; // 是留着的另一张单的包裹
     if (!kept.has(packageId)) log.undo.added.packages.push(packageId);
@@ -292,9 +304,10 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     await refreshOrderStatus(tx, id);
     await enqueueNotionMirrorJob(tx, id);
   }
-  // 已取消的单不算库存：没取消的单上动过的件并进来就会没了
+  // 已取消的单不算库存，动过的件会没了：上面都绕开了，这里再守一道
   const [final] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, keepId));
-  if (CANCELLED.test(final!.status) && used.some((u) => !CANCELLED.test(rows.get(orderOf.get(u.unit.orderItemId)!)!.status))) refuse(409, "没有合并：留下的那张是已取消的，合掉的单上有上过架、卖过或记过东西的件，合过来就不算库存了。改成留没取消的那张。");
+  if (CANCELLED.test(final!.status) && used.some((u) => !CANCELLED.test(rows.get(orderOf.get(u.unit.orderItemId)!)!.status))) refuse(409, "没有合并：合完整单会变成已取消，上过架、卖过或记过东西的件就不算库存了。先把单子的状态改对，再合并。");
+  if (CANCELLED.test(final!.status) && ids.some((id) => !isDead(id))) notes.push("商品和件数照的是已取消的那张，合完这一单是已取消。");
   return { ok: true, keepId, merged: dropIds.length, filled: f.filled, differs: f.differs, notes: [...new Set([...notes, ...f.notes])] };
 }
 

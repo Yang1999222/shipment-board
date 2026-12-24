@@ -46,7 +46,10 @@ export function setRole(g: DuplicateGroup, c: MergeChoice, id: string, role: Ord
   }
   apart.delete(keepId);
   const itemsFrom = c.itemsFrom === c.keepId || apart.has(c.itemsFrom) ? keepId : c.itemsFrom;
-  return { keepId, itemsFrom, separateIds: [...apart] };
+  // 换成保留已取消的那张：商品和件数还照没取消的，不然合完整单就取消了
+  const alive = (x: string) => !apart.has(x) && !/取消/.test(g.orders.find((o) => o.id === x)!.status);
+  const from = role === "keep" && !alive(itemsFrom) ? ([c.itemsFrom, ...g.orders.map((o) => o.id)].find(alive) ?? itemsFrom) : itemsFrom;
+  return { keepId, itemsFrom: from, separateIds: [...apart] };
 }
 
 export type MergeOutcome = { key: string; orderNo: string } & ({ ok: true; /** 没有 = 全部分开留着，只记成不是重复的 */ result?: MergeOrdersResult } | { ok: false; message: string });

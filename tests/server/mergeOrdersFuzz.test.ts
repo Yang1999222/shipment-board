@@ -253,7 +253,7 @@ async function build(r: Rng): Promise<Made> {
   if (units.length && r.chance(0.12)) {
     const it = r.pick(itemIds);
     await db.execute(sql`update order_items set quantity = greatest(1, quantity - 3) where id = ${it} and not exists (select 1 from order_item_allocations a where a.order_item_id = ${it})`);
-    await refreshOrderStatus(db, owner.get(it)!);
+    for (const id of ids) await refreshOrderStatus(db, id);
     say(`  商品 ${it.slice(0, 4)} 数量改少 3 件`);
   }
   await ensureStock(db);
@@ -274,7 +274,7 @@ const ACTED = (d: Dump) => {
 /** 合并成功后要成立的 */
 function checkMerged(before: Dump, after: Dump, keepId: string, ids: string[], apart: string[], add: (sig: string, detail?: unknown) => void) {
   const audit = list(after, "audit_logs").find((a) => a.action === "order.merge")!.diff as { itemsFrom: string; packages: Record<string, string>; leftPackages: string[] };
-  // 合掉的单上已取消的包裹：整个存在最近删除里，不带到保留的单上
+  // 已取消的包裹：整个存在最近删除里，不留在保留的单上
   const left = new Set(audit.leftPackages);
   const trashed = (key: string) => list(after, "deleted_shipments").flatMap((t) => ((t.payload as Record<string, Row[]>)[key] ?? []));
   const inTrash = (key: string, col: string, v: unknown) => trashed(key).some((x) => x[col] === v);
@@ -291,7 +291,7 @@ function checkMerged(before: Dump, after: Dump, keepId: string, ids: string[], a
   }
   for (const m of missing("stock_moves")) if (m.actor !== "system") add("人做的库存记录没了", m);
   const cancelled = (d: Dump, id: string) => /已取消/.test(String(d.get("orders")!.get(id)?.status));
-  if (!cancelled(before, keepId) && !cancelled(before, base) && cancelled(after, keepId)) add("没取消的单，合完变成已取消", { 原来: before.get("orders")!.get(keepId)!.status, 件: [list(before, "stock_units").length, list(after, "stock_units").length] });
+  if (!cancelled(before, base) && cancelled(after, keepId)) add("没取消的单，合完变成已取消", { 原来: before.get("orders")!.get(keepId)!.status, 件: [list(before, "stock_units").length, list(after, "stock_units").length] });
   // 1b 费用
   for (const c of list(before, "cost_entries")) {
     const now = after.get("cost_entries")!.get(String(c.id));

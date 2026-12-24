@@ -1,7 +1,7 @@
 /**
  * 合并订单时的包裹：几张单各建了一个同单号的包裹，其实是同一个，并成一个；轨迹、费用、待办、图片搬过去。
  * 同单号但各自在不同的箱里、或都还挂着别的单的，分不清哪个该留，两个都留着。
- * 合掉的单上已取消的包裹不带过来，跟着那张单进最近删除。
+ * 已取消的包裹不带过来，跟着合掉的单进最近删除。
  */
 import { and, count, eq, inArray, notInArray } from "drizzle-orm";
 import { stageGoesBack } from "../../../src/domain/status.ts";
@@ -29,8 +29,8 @@ type Input = {
   links: readonly Link[];
   /** 同一个订单号、这次留着不动的单上的包裹：合掉的单上有同单号的，并进那一个，不带到保留的单上 */
   siblings: ReadonlySet<string>;
-  /** 保留的单本来就是已取消：已取消的包裹照样带过来 */
-  keepCancelled: boolean;
+  /** 哪些单上已取消的包裹不带：都不带、只是合掉的单上的不带、都带（合完本来就是已取消） */
+  dead: "all" | "dropped" | "none";
   logOf: (orderIds: string[]) => MergeLog;
   notes: string[];
   refuse: (message: string) => never;
@@ -39,7 +39,7 @@ type Input = {
 export type PackagePlan = {
   /** 被并掉的包裹 → 留下的包裹 */
   gone: Map<string, string>;
-  /** 合掉的单上已取消的包裹：不带到保留的单上（不然整单会变成已取消） */
+  /** 已取消的包裹：不留在保留的单上（不然整单会变成已取消） */
   behind: Set<string>;
   /** 里面跟着单子进最近删除的（还挂着别的单的不算） */
   trashed: Set<string>;
@@ -59,8 +59,7 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   const eventCount = new Map((await tx.select({ id: events.objectId, n: count() }).from(events).where(and(eq(events.objectType, "package"), inArray(events.objectId, ids))).groupBy(events.objectId)).map((r) => [r.id, Number(r.n)]));
   const fixed = (x: Pkg) => outside.has(x.id) || boxed.has(x.id);
   const kept = (x: Pkg) => owners(x.id).includes(p.keepId);
-  /** 只在合掉的单上、又已取消的 */
-  const dead = (x: Pkg) => cancelled(x) && !p.keepCancelled && !kept(x);
+  const dead = (x: Pkg) => cancelled(x) && (p.dead === "all" || (p.dead === "dropped" && !kept(x)));
 
   const pairs: [away: Pkg, stay: Pkg][] = [];
   const byNo = new Map<string, Pkg[]>();
@@ -114,9 +113,9 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   for (const x of pkgs) {
     if (!out.behind.has(x.id) || outside.has(x.id)) continue;
     const name = x.trackingNo?.trim() || "没单号的包裹";
-    if (boxed.has(x.id)) p.refuse(`没有合并：合掉的单上，已取消的包裹 ${name} 还在箱子里。先把它从箱子里移出来，再合并。`);
+    if (boxed.has(x.id)) p.refuse(`没有合并：已取消的包裹 ${name} 还在箱子里。先把它从箱子里移出来，再合并。`);
     const logs = [...new Set(owners(x.id).map((id) => logOf([id])))];
-    await leaveBehind(tx, x, logs, p.keepId, host, () => p.refuse(`没有合并：合掉的单上，已取消的包裹 ${name} 记过费用，留下的单还没有包裹可以挂这笔费用。先给留下的单加上包裹，或把费用改到别处，再合并。`));
+    await leaveBehind(tx, x, logs, p.keepId, host, () => p.refuse(`没有合并：已取消的包裹 ${name} 记过费用，留下的单还没有包裹可以挂这笔费用。先给留下的单加上包裹，或把费用改到别处，再合并。`));
     out.trashed.add(x.id);
   }
   return out;

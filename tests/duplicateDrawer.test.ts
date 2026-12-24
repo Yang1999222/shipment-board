@@ -60,6 +60,9 @@ describe("重复的订单抽屉", () => {
     expect(setRole(three, { ...c, itemsFrom: "c" }, "c", "separate")).toEqual({ keepId: "a", itemsFrom: "a", separateIds: ["b", "c"] });
     const two = group("g");
     expect(setRole(two, defaultChoice(two), "ga", "separate")).toEqual({ keepId: "gb", itemsFrom: "gb", separateIds: ["ga"] });
+    // 换成保留已取消的那张：商品和件数还照没取消的，不然合完整单就取消了
+    const dead: DuplicateGroup = { ...two, orders: [two.orders[0]!, { ...two.orders[1]!, status: "已取消" }] };
+    expect(setRole(dead, defaultChoice(dead), "gb", "keep")).toEqual({ keepId: "gb", itemsFrom: "ga", separateIds: [] });
   });
 
   it("全部分开留着：不合并，等于点了「不是重复的」", async () => {
