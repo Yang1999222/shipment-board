@@ -18,6 +18,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameOrdersInLedger } from "./queries.ts";
 
@@ -215,11 +216,11 @@ export type MailExtractUpdateInput = {
  * Empty incoming fields do not overwrite; locked human fields are preserved
  * and conflicting candidates are audited (T11).
  */
-export async function applyMailExtractUpdate(
-  db: AppDb,
-  orderId: string,
-  input: MailExtractUpdateInput,
-) {
+export function applyMailExtractUpdate(db: AppDb, orderId: string, input: MailExtractUpdateInput) {
+  return withOrder(db, orderId, (tx) => applyMail(tx, orderId, input));
+}
+
+async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInput) {
   const [existing] = await db
     .select()
     .from(orders)
@@ -402,11 +403,11 @@ export type PatchOrderFieldsInput = {
 /**
  * Human patch: write values and lock changed fields so auto re-parse cannot overwrite (T11).
  */
-export async function patchOrderFields(
-  db: AppDb,
-  orderId: string,
-  input: PatchOrderFieldsInput,
-) {
+export function patchOrderFields(db: AppDb, orderId: string, input: PatchOrderFieldsInput) {
+  return withOrder(db, orderId, (tx) => patchFields(tx, orderId, input));
+}
+
+async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsInput) {
   const [existing] = await db
     .select()
     .from(orders)
@@ -592,12 +593,11 @@ export function normalizeRemark(raw: unknown): string | null {
  * no field lock or row version is needed because nothing but the user ever
  * writes this column, and editing a note must not conflict with other edits.
  */
-export async function setOrderRemark(
-  db: AppDb,
-  orderId: string,
-  rawRemark: unknown,
-  opts?: { actor?: string },
-) {
+export function setOrderRemark(db: AppDb, orderId: string, rawRemark: unknown, opts?: { actor?: string }) {
+  return withOrder(db, orderId, (tx) => writeRemark(tx, orderId, rawRemark, opts));
+}
+
+async function writeRemark(db: AppDb, orderId: string, rawRemark: unknown, opts?: { actor?: string }) {
   const [existing] = await db
     .select({ id: orders.id, remark: orders.remark })
     .from(orders)
@@ -629,12 +629,11 @@ export async function setOrderRemark(
  * rate = 1 单位订单币种折合多少人民币；null 清除，恢复按订单日期自动查汇率。
  * 人民币订单和没有金额 / 币种的订单不接受。
  */
-export async function setOrderFxRate(
-  db: AppDb,
-  orderId: string,
-  rawRate: unknown,
-  opts?: { actor?: string },
-) {
+export function setOrderFxRate(db: AppDb, orderId: string, rawRate: unknown, opts?: { actor?: string }) {
+  return withOrder(db, orderId, (tx) => writeFxRate(tx, orderId, rawRate, opts));
+}
+
+async function writeFxRate(db: AppDb, orderId: string, rawRate: unknown, opts?: { actor?: string }) {
   const [existing] = await db
     .select({ id: orders.id, fxRate: orders.fxRate, currency: orders.currency, amount: orders.amount })
     .from(orders)

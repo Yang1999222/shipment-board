@@ -49,6 +49,7 @@ export type ResolveAction =
 export const REVIEW_REASON_LABEL: Record<string, string> = {
   duplicate_merge_key: "和已有的单重复",
   ambiguous_merge_key: "对上好几单",
+  same_order_unclear: "这个订单号有几张单，认不出是哪张",
   ambiguous_tracking: "单号对上好几单",
   missing_keys: "没有订单号",
   untrusted_sender: "发件人不在白名单",
