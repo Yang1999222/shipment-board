@@ -24,6 +24,7 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { MAIL_KEEP as KEEP, mailAmounts, storedMails } from "../mailIngest/amounts.ts";
 import { isTrustedSender } from "../mailIngest/senders.ts";
+import { refreshOrderStatus } from "./lifecycle.ts";
 import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
 import { splitOrders } from "./splitOrders.ts";
 import { amountTouched, type MoneyMove } from "./touched.ts";
@@ -178,6 +179,8 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
       }
       await tx.update(orders).set({ ...(f.amount ? { amount: f.amount.amount, currency: f.amount.currency } : {}), rowVersion: o.v + 1, updatedAt: now }).where(eq(orders.id, f.orderId));
       await tx.insert(auditLogs).values({ actor, action: "order.mail_fix", objectType: "order", objectId: f.orderId, summary: "按邮件改了件数或金额", diff: { lines: f.lines, amount: f.amount, ...(f.amount ? { money: { was: { amount: f.amount.from, currency: o.currency }, now: { amount: f.amount.amount, currency: f.amount.currency } } satisfies MoneyMove } : {}) } });
+      // 件数变了，到齐没有也跟着变
+      if (f.lines.length) await refreshOrderStatus(tx, f.orderId);
     }
     return fixes.length;
   });

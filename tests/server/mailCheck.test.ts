@@ -4,9 +4,10 @@ import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orderItems, orders, reviewItems, sourceRecords, stockUnits } from "../../server/db/schema.ts";
+import { auditLogs, orderItems, orderPackages, orders, packages, reviewItems, sourceRecords, stockUnits } from "../../server/db/schema.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { applyMailExtractUpdate, patchOrderFields } from "../../server/services/orders.ts";
+import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
 
@@ -60,6 +61,19 @@ describe("按邮件核对", () => {
     expect((await lines(id)).map((l) => [l.q, Number(l.p)]).sort()).toEqual([[1, 0], [1, 3000]]);
     expect(await db.select().from(stockUnits)).toHaveLength(1);
     expect(await fixes()).toEqual([]);
+  });
+
+  it("包裹已经签收、件数以前多记了：改完件数，状态从「部分签收」变成「已签收」；记成两行的也一样", async () => {
+    const name = "DEMO 保温杯 480ml";
+    for (const items of [[{ name, quantity: 7 }], [{ name, quantity: 4 }, { name, quantity: 7 }]]) {
+      await client.exec("truncate orders, packages, source_records, audit_logs cascade");
+      const id = await order({ amount: "3000", items, mails: [["已订购：“DEMO 保温杯”", mail([[name, 1, 3000]], 3000)]] });
+      const [box] = await db.insert(packages).values({ carrier: "DEMO", trackingNo: "DEMO0000001", stage: "delivered" }).returning();
+      await db.insert(orderPackages).values({ orderId: id, packageId: box!.id });
+      expect(await refreshOrderStatus(db, id)).toBe("部分签收");
+      expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
+      expect((await db.select().from(orders))[0]!.status).toBe("已签收");
+    }
   });
 
   it("标价写在已经有库存的那一行上，不管它排第几", async () => {
