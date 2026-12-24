@@ -6,6 +6,7 @@ import type { AppDb } from "../db/client.ts";
 import { reviewItems } from "../db/schema.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { listCategories } from "./categories.ts";
+import { forwarderFees } from "./forwarderFees.ts";
 import { unpricedOrders } from "./orders/fillAmounts.ts";
 import { mailFixes } from "./orders/mailCheck.ts";
 import { loadStock } from "./stock/view.ts";
@@ -24,6 +25,7 @@ const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
     return { total: p.changes.reduce((n, c) => n + c.count, 0) + p.unknown.length };
   }],
   ["price", async (db) => ({ total: (await unpricedOrders(db, await loadStock(db))).orders.length })],
+  ["fee", async (db) => ({ total: (await forwarderFees(db)).length })],
   ["category", async (db) => ({ total: (await listCategories(db)).uncategorized })],
   ["review", async (db) => {
     const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(reviewItems).where(eq(reviewItems.status, "open"));
