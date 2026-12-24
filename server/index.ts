@@ -49,6 +49,7 @@ import { resolveIdentity, runAs } from "./identity.ts";
 import { refreshMemberCache } from "./services/members.ts";
 import { startOrderListWarmer } from "./http/orderListWarmer.ts";
 import { orderListBody } from "./routes/orders.ts";
+import { ensureStock } from "./services/stock/reconcile.ts";
 import { lanUrls, listensBeyondThisComputer } from "../scripts/lib/lanUrls.mjs";
 import { ROUTES } from "./routes/index.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
@@ -315,7 +316,11 @@ async function main() {
     }
     startTrackPoller(db);
     // 订单列表预热：打开看板时直接命中缓存（server/http/orderListWarmer.ts）。
-    startOrderListWarmer(db, (d) => orderListBody(d, "board"));
+    // 库存账也顺手对好：几千单对一次要大半秒，别让人打开主界面时等。
+    startOrderListWarmer(db, async (d) => {
+      await orderListBody(d, "board");
+      await ensureStock(d);
+    });
     // Exchange rates: today's quote and order-date history, in the background.
     // 邮件里写了实付、订单还空着的先补上，再取汇率，这样补出来的单也有下单那天的汇率。
     const pricesFilled = isWriteFrozen()

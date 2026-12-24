@@ -2,6 +2,7 @@
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
 import { findSameOrders, isSplitOnPurpose, type OrderRef } from "../../../shared/domain/sameOrder.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
+import type { MatchInput } from "../../../src/domain/match.ts";
 import type { MatchCandidate, PackageStage } from "../../../src/domain/types.ts";
 import { carrierName, platformKey } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -10,8 +11,9 @@ import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { tagIdsByOrder } from "../tags.ts";
 import { orderGone } from "./lock.ts";
+import { maybeSameNo, maybeSameTracking, sameTracking, trackingText } from "./roughMatch.ts";
 import { categoryIdByOrder } from "../categories.ts";
-import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 
 export function stageToPackageView(stage: string): PackageStage {
   const allowed: PackageStage[] = [
@@ -326,15 +328,21 @@ export async function sameOrdersInLedger(db: AppDb, ref: OrderRef): Promise<{ id
   const exact = mergeKey ? await db.select({ id: orders.id, mergeKey: orders.mergeKey }).from(orders).where(eq(orders.mergeKey, mergeKey)) : [];
   if (exact.length || isSplitOnPurpose(ref.accountKey)) return exact;
   if (!orderNoKey(ref.orderNo)) return [];
-  const all = await db.select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(isNotNull(orders.orderNo));
+  const all = await db.select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(maybeSameNo(orders.orderNo, ref.orderNo));
   return findSameOrders(ref, all);
 }
 
-/** Candidates for decideMatch: order merge keys + linked package tracking keys. */
-export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> {
+/**
+ * Candidates for decideMatch: order merge keys + linked package tracking keys.
+ * 给了 `mail`（和传给 decideMatch 的一样）就只拿可能对得上它的；认很多封时不给，拿一次用到底。
+ */
+export async function listMatchCandidates(db: AppDb, mail?: Omit<MatchInput, "existing">): Promise<MatchCandidate[]> {
+  const mergeKey = mail && buildMergeKey(mail);
+  const none = sql`false`;
   const orderRows = await db
     .select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey })
-    .from(orders);
+    .from(orders)
+    .where(mail && (or(mergeKey ? eq(orders.mergeKey, mergeKey) : undefined, maybeSameNo(orders.orderNo, mail.orderNo)) ?? none));
   const candidates: MatchCandidate[] = orderRows.map((o) => ({
     id: o.id,
     mergeKey: o.mergeKey,
@@ -343,6 +351,9 @@ export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> 
     accountKey: o.accountKey,
   }));
 
+  // 有订单号的不按快递单号认（见 decideMatch）
+  const trackingKey = mail && buildTrackingKey(mail.carrier, mail.trackingNo);
+  if (mail && (mergeKey || !trackingKey)) return candidates;
   const linked = await db
     .select({
       orderId: orderPackages.orderId,
@@ -351,7 +362,8 @@ export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> 
       carrierTrackingKey: packages.carrierTrackingKey,
     })
     .from(orderPackages)
-    .innerJoin(packages, eq(orderPackages.packageId, packages.id));
+    .innerJoin(packages, eq(orderPackages.packageId, packages.id))
+    .where(trackingKey ? or(eq(packages.carrierTrackingKey, trackingKey), maybeSameTracking(packages.trackingNo, mail!.trackingNo!)) : undefined);
 
   for (const row of linked) {
     const trackingKey =
@@ -364,17 +376,17 @@ export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> 
   return candidates;
 }
 
-/** 单号只留字母数字，大写。 */
-export const trackingText = (v: unknown): string => String(v ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+export { trackingText };
 /** 太短的不拿来认包裹，容易撞上别的编号 */
 const TRACKING_MIN = 8;
 
 export type TrackingOwner = { orderId: string; packageId: string; /** 看板里记的写法 */ no: string; /** 还是包裹现在的单号；false = 前一段用过的 */ current: boolean };
 
-/** 单号 → 看板里的哪些包裹。合过箱的一个单号会有几单；转运前一段的旧单号也认。不看承运商：同一个快递两边的叫法常不一样。 */
-export async function trackingOwners(db: AppDb): Promise<Map<string, TrackingOwner[]>> {
-  const now = await db.select({ orderId: orderPackages.orderId, packageId: packages.id, no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(orderPackages.packageId, packages.id));
-  const legs = await db.select({ orderId: orderPackages.orderId, packageId: packageLegs.packageId, no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId));
+/** 单号 → 看板里的哪些包裹。合过箱的一个单号会有几单；转运前一段的旧单号也认。不看承运商：同一个快递两边的叫法常不一样。给了 `no` 就只找这一个单号。 */
+export async function trackingOwners(db: AppDb, no?: string | null): Promise<Map<string, TrackingOwner[]>> {
+  if (no !== undefined && trackingText(no).length < TRACKING_MIN) return new Map();
+  const now = await db.select({ orderId: orderPackages.orderId, packageId: packages.id, no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(orderPackages.packageId, packages.id)).where(no ? sameTracking(packages.trackingNo, no) : undefined);
+  const legs = await db.select({ orderId: orderPackages.orderId, packageId: packageLegs.packageId, no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId)).where(no ? sameTracking(packageLegs.trackingNo, no) : undefined);
   const out = new Map<string, TrackingOwner[]>();
   const add = (r: { orderId: string; packageId: string; no: string | null }, current: boolean) => {
     const key = trackingText(r.no);

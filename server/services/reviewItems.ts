@@ -467,7 +467,7 @@ export async function resolveReviewItem(
 
   if (input.action === "confirm_create") {
     const norm = normalizeReviewProposed(proposed);
-    const owner = norm.orderNo ? undefined : (await trackingOwners(db)).get(trackingText(norm.trackingNo))?.[0];
+    const owner = norm.orderNo ? undefined : (await trackingOwners(db, norm.trackingNo ?? null)).get(trackingText(norm.trackingNo))?.[0];
     if (owner) {
       merged = true;
       sideEffect = { orderId: owner.orderId, packageId: owner.packageId };

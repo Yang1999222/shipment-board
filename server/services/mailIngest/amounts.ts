@@ -19,6 +19,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages, sourceRecords } from "../../db/schema.ts";
 import { detectForwarder } from "../forwarding.ts";
 import { asFieldLocks } from "../orders/writes.ts";
+import { markMails, restAfter } from "./marks.ts";
 import { isTrustedSender } from "./senders.ts";
 
 /** 「按邮件核对」里点过「不用改」 */
@@ -49,10 +50,12 @@ async function readMails(db: AppDb, ids: string[]): Promise<Read[]> {
   let memo = known.get(db);
   if (!memo) known.set(db, (memo = new Map()));
   const fresh = ids.filter((id) => !memo.has(id));
+  let n = 0;
   for (let i = 0; i < fresh.length; i += 200) {
-    for (const m of await db.select(columns).from(sourceRecords).where(inArray(sourceRecords.id, fresh.slice(i, i + 200)))) memo.set(m.id, readMail(m));
-    // 让一让：启动时别的请求也在等
-    await new Promise((r) => setImmediate(r));
+    for (const m of await db.select(columns).from(sourceRecords).where(inArray(sourceRecords.id, fresh.slice(i, i + 200)))) {
+      memo.set(m.id, readMail(m));
+      await restAfter(++n);
+    }
   }
   return ids.flatMap((id) => memo.get(id) ?? []);
 }
@@ -174,10 +177,9 @@ async function fill(db: AppDb, mails?: Read[], now = new Date()): Promise<number
 }
 
 async function mark(db: AppDb, ids: string[], reads: Read[]) {
-  for (const id of ids) {
-    const keys = [...new Set(reads.filter((r) => r.mailId === id).map((r) => r.key))];
-    await db.update(sourceRecords).set({ processResult: sql`coalesce(${sourceRecords.processResult}, '{}'::jsonb) || ${JSON.stringify({ amountFor: keys })}::jsonb` }).where(eq(sourceRecords.id, id));
-  }
+  const keys = new Map(ids.map((id) => [id, new Set<string>()]));
+  for (const r of reads) keys.get(r.mailId)?.add(r.key);
+  await markMails(db, new Map([...keys].map(([id, k]) => [id, { amountFor: [...k] }])));
 }
 
 /** 刚处理完的一封信：读金额、留记号，空着的补上。和处理这封信在同一个事务里。 */

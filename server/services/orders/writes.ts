@@ -11,6 +11,7 @@ import { sameItem } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
+import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
@@ -369,10 +370,10 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
   });
 
   await refreshOrderStatus(db, orderId);
-  const full = await getOrder(db, orderId);
+  // 别的信里有更全的商品名就补上
+  await enrichOrderProductFromMail(db, orderId);
   return {
     ok: true as const,
-    order: full,
     packageId: linkedPackageId,
     conflicts: mergeResult.conflicts,
     skippedLocked: mergeResult.skippedLocked,
