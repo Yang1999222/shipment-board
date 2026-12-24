@@ -281,13 +281,7 @@ export function useOrderActions({
       }
       if (result.conflict) {
         await data.refreshAll();
-        const hint = result.reviewItemId
-          ? `已入核实队列（${result.reviewItemId.slice(0, 8)}…）。`
-          : "";
-        return {
-          ok: false,
-          message: (result.message || "可能重复，未自动合并") + (hint ? ` ${hint}` : ""),
-        };
+        return { ok: false, message: result.message || "可能重复，没有自动合并" };
       }
       return {
         ok: false,

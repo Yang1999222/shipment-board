@@ -53,7 +53,7 @@ export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDo
   return (
     <Drawer
       title="重复的订单"
-      sub={groups.length ? <span>同一个订单号记了几张单，件数和资金被重复算。合掉多出来的，在「最近删除」里留 30 天，能找回来。</span> : undefined}
+      sub={groups.length ? <span>同一个订单号记了几张单。合掉多出来的，在「最近删除」里留 30 天，能找回来。</span> : undefined}
       onClose={leave}
       busy={Boolean(busy)}
       foot={groups.length ? <>

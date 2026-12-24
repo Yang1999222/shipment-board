@@ -45,7 +45,8 @@ export function tidySummary(db: AppDb): Promise<TidySummary> {
   const epoch = writeEpoch(db);
   const hit = cache.get(db);
   if (hit && epoch !== null && hit.epoch === epoch) return hit.value;
-  const value = count(db);
+  // 有一项没数出来的不记住，下次再数
+  const value = count(db, () => cache.delete(db));
   if (epoch !== null) {
     cache.set(db, { epoch, value });
     value.catch(() => cache.delete(db));
@@ -53,12 +54,13 @@ export function tidySummary(db: AppDb): Promise<TidySummary> {
   return value;
 }
 
-async function count(db: AppDb): Promise<TidySummary> {
+async function count(db: AppDb, missed: () => void): Promise<TidySummary> {
   const items: TidyItem[] = [];
   for (const [kind, run] of PARTS) {
     // 一项数不出来，不能让别的也看不到
     const c = await run(db).catch((err): Count => {
       console.error(`[数据整理] ${kind} 没数出来：${(err as Error).message}`);
+      missed();
       return { total: 0 };
     });
     if (c.total) items.push({ kind, total: c.total, ...(c.extra ? { extra: c.extra } : {}) });

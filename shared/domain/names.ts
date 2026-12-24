@@ -11,7 +11,7 @@ export function platformName(raw: string | null | undefined): string {
   return site ? AMAZON_SITES[site].platform : tidy(raw);
 }
 
-/** 分组、筛选、比较用：「HumeHealth」和「Hume Health」是同一个。 */
+/** 分组、筛选、比较用：「DemoShop」和「Demo Shop」是同一个。 */
 export const platformKey = (raw: string | null | undefined): string => platformName(raw).replace(/\s/g, "").toLowerCase();
 
 /** 没认出平台时代填的字，不是真的平台。 */

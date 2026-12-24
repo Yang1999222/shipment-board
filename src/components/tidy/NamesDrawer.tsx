@@ -56,7 +56,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
   return (
     <Drawer
       title="统一写法"
-      sub={q.data && !nothing ? <span>同一个平台、承运商存成了几种写法，看过再一起改。只改写法，金额和物流不动。</span> : undefined}
+      sub={q.data && !nothing ? <span>同一个平台、承运商存成了几种写法，看过再一起改。只改写法，已有的金额和物流不动；平台改对后，空着的价格会从邮件里补。</span> : undefined}
       onClose={onClose}
       busy={busy}
       foot={nothing ? undefined : <>
@@ -98,7 +98,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
         {conflicts.length ? (
           <section className="tidy-part" aria-label="重复的订单">
             <h3>和别的单重复，{conflicts.length} 单</h3>
-            <p className="od-muted">改完平台名会和另一单的订单号一样，这几单这次不改。先去「重复的订单」看一眼：是同一单就合并，不是就点「不是重复的」，再回来改。</p>
+            <p className="od-muted">改完会和另一单变成同一个订单号，这几单这次不改。先到主界面「数据整理 → 去合并」看一眼：是同一单就合并，不是就点「不是重复的」，再回来改。</p>
             <ul className="trade-picked">{conflicts.map((c) => <ConflictRow key={c.orderId} order={c} />)}</ul>
           </section>
         ) : null}
@@ -142,7 +142,7 @@ function ConflictRow({ order: c }: { order: NameConflict }) {
     <li className="tidy-row">
       <span>
         <strong>{c.name}</strong>
-        <small><bdi>{cleanOrderNo(c.orderNo)}</bdi> · 「{c.platform}」和「{c.to}」各有一单</small>
+        <small><bdi>{cleanOrderNo(c.orderNo)}</bdi> · {c.platform === c.to ? `「${c.to}」里已经有这个订单号` : `「${c.platform}」和「${c.to}」各有一单`}</small>
       </span>
     </li>
   );

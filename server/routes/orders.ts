@@ -137,7 +137,7 @@ export const ordersRoutes: Route[] = [
         send(res, 409, {
           ok: false,
           conflict: result.conflict,
-          message: "合并键已存在，已入核实队列，请选择关联或拆分",
+          message: "看板里已经有这个订单号，没有新建。到核实队列里选是不是同一单",
           existing: result.existing,
           reviewItemId: review.id,
         });
@@ -153,7 +153,7 @@ export const ordersRoutes: Route[] = [
         send(res, 409, {
           ok: false,
           conflict: result.conflict,
-          message: "发现多条相同合并键，已入核实队列",
+          message: "这个订单号在看板里有好几张单，没有新建。到核实队列里选是哪一张",
           existingIds: result.existingIds,
           reviewItemId: review.id,
         });
