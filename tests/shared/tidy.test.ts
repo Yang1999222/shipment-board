@@ -15,7 +15,9 @@ describe("数据整理的说法", () => {
     expect(tidyText({ kind: "mail", total: 2 }).why).not.toMatch(/\d/);
   });
   it("前两项没清完，才说件数和资金不准", () => {
-    expect(numbersOff([{ kind: "dup", total: 1 }])).toBe(true);
+    expect(numbersOff([{ kind: "dup", total: 1, extra: 1 }])).toBe(true);
+    expect(numbersOff([{ kind: "dup", total: 1 }]), "都是分开买的，没有多算").toBe(false);
+    expect(tidyText({ kind: "dup", total: 1 }).why).not.toContain("重复算");
     expect(numbersOff([{ kind: "price", total: 1 }])).toBe(false);
   });
   it("先不管的不再列，变多了再出来", () => {
