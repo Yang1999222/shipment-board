@@ -12,6 +12,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { listMatchCandidates } from "../orders.ts";
 import { asFieldLocks } from "../orders/writes.ts";
+import { markMails, restAfter } from "./marks.ts";
 
 const arrivalDay = sql<string | null>`${sourceRecords.processResult}->>'arrivalDay'`;
 const linkedOrder = sql<string | null>`${sourceRecords.processResult}->>'orderId'`;
@@ -73,9 +74,8 @@ async function backfill(db: AppDb) {
       }
       seen.push({ id: r.id, day: got.eta ?? "", orderId });
       if (got.eta && orderId) latest.set(orderId, { day: got.eta, mailId: r.id });
+      await restAfter(seen.length);
     }
-    // 让一让：启动时别的请求也在等
-    await new Promise((r) => setImmediate(r));
   }
 
   return db.transaction(async (raw) => {
@@ -93,10 +93,7 @@ async function backfill(db: AppDb) {
       filled++;
       await tx.insert(auditLogs).values({ actor: "mail_job", action: "order.mail_arrival", objectType: "order", objectId: orderId, summary: `从以前的邮件补上预计日期 ${day}`, diff: { to: day, sourceRecordId: mailId } });
     }
-    for (const s of seen) {
-      const mark = JSON.stringify({ arrivalDay: s.day, ...(s.orderId ? { arrivalOrderId: s.orderId } : {}) });
-      await tx.update(sourceRecords).set({ processResult: sql`coalesce(${sourceRecords.processResult}, '{}'::jsonb) || ${mark}::jsonb` }).where(eq(sourceRecords.id, s.id));
-    }
+    await markMails(tx, new Map(seen.map((s) => [s.id, { arrivalDay: s.day, ...(s.orderId ? { arrivalOrderId: s.orderId } : {}) }])));
     return { read: seen.length, filled };
   });
 }
