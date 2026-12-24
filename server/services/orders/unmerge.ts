@@ -85,6 +85,14 @@ export async function stillMerged(tx: AppDb, u: Pick<MergeUndo, "keepId" | "drop
   return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
 }
 
+/** 合进了别的单、也改过同几封信、同几条核实项的（几层合并时才有）。 */
+async function sameTexts(tx: AppDb, u: MergeUndo): Promise<Other[]> {
+  if (!u.texts.length) return [];
+  const rows = await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments)
+    .where(and(inTrash, ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' <> ${u.keepId}`, sql`(${deletedShipments.payload}->'merged'->0->'texts')::text ~ ${[...new Set(u.texts.map((t) => t.id))].join("|")}`));
+  return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
+}
+
 /** 放回原来的行之前：保留的单补上的字段、新加的关联先退掉。 */
 export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   const [keep] = await tx.select().from(orders).where(eq(orders.id, u.keepId)).for("update");
@@ -110,10 +118,11 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
 /** 原来的行放回去之后：搬走的东西搬回来。 */
 export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   const others = await stillMerged(tx, u);
+  const all = [...others, ...(await sameTexts(tx, u))];
   await moveBack(tx, u, others);
-  await swapBack(tx, u, others);
+  await swapBack(tx, u, all);
   await mailsBack(tx, u, others);
-  for (const o of others) if (o.dirty) await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
+  for (const o of all) if (o.dirty) await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
 
   if (u.trash.length) {
     const was = new Map(u.trash.map((t) => [t.id, t]));
