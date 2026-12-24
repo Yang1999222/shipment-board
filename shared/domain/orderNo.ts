@@ -15,6 +15,11 @@ export function cleanOrderNo(raw: string | null | undefined): string {
   return bare && /\d/.test(bare) ? bare : s;
 }
 
+/** 末尾的「-1」「-2」是一个订单分几个包裹、人自己加的：去掉它。没有这种后缀的返回空。 */
+export function wholeOrderNo(raw: string | null | undefined): string {
+  return /^(.*\d)\s*[-–—‐‑]\s*\d{1,2}$/.exec(cleanOrderNo(raw))?.[1] ?? "";
+}
+
 /** 比较用：大小写、空格、横线写法不同也算同一个。太短的（容易撞）返回空，不参与比较。 */
 export function orderNoKey(raw: string | null | undefined): string {
   const k = cleanOrderNo(raw).replace(/[\s\-–—‐‑_.]/g, "").toUpperCase();
