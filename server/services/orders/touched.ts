@@ -10,12 +10,15 @@ export const amountTouched = sql<boolean>`${auditLogs.action} = 'order.fill_cost
 /** 手动建单、导表时就填了金额的。从核实队列建的不算：那是信里的数，点了确认而已。 */
 const typedAtBirth = sql<boolean>`${auditLogs.action} = 'order.create' AND ${auditLogs.actor} <> 'mail_job' AND ${auditLogs.diff}->'input'->>'amount' IS NOT NULL AND coalesce(${auditLogs.diff}->'input'->>'accountKey', '') !~ '^(review|trk)[|]'`;
 
+/** 这条操作记录说明金额是人填的 */
+export const amountByHand = sql<boolean>`(${amountTouched}) OR (${typedAtBirth})`;
+
 /** 这几单里，登记着的金额是人填的。合并时从另一张补过来的，看那一张。 */
 export async function typedAmounts(db: AppDb, orderIds: readonly string[]): Promise<Set<string>> {
   if (!orderIds.length) return new Set();
   const read = async (ids: string[]) => {
     const logs = await db
-      .select({ id: auditLogs.objectId, typed: sql<boolean>`(${amountTouched}) OR (${typedAtBirth})` })
+      .select({ id: auditLogs.objectId, typed: amountByHand })
       .from(auditLogs)
       .where(and(eq(auditLogs.objectType, "order"), inArray(auditLogs.objectId, ids), or(amountTouched, typedAtBirth, eq(auditLogs.action, "order.merge"))));
     return { typed: new Set(logs.flatMap((l) => (l.typed ? [l.id!] : []))), merged: logs.flatMap((l) => (l.typed ? [] : [l.id!])) };

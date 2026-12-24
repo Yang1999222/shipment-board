@@ -5,7 +5,8 @@
  * - 只有发货信时，信里的件数要够整单、订单也只有一个包裹，才当整单；几封各写一部分的不补。
  * - 币种要和站点对得上；转运商、快递公司的信不看（里面是运费、税费）。
  * - 只填空的：手动锁定的、取消的、点过「不用改」的、同一个单号有两单的都不动。
- * - 同一个订单的另一张已经记了金额的，整单的数不填给这一张，也不当线索。
+ * - 同一个订单的另一张已经记了金额的，整单的数不填给这一张；知道整单多少时，减去另外几张的，当线索列出来。
+ * - 拆开记的，信里的包裹记在另一张上的，不算这一张的。
  *
  * 读过的信在 source_records.process_result.amountFor 留记号：这封信给哪些订单号写了钱（没有就是空数组）。
  * 记的是单号不是订单，订单后来才建也对得上。
@@ -15,7 +16,7 @@ import { AMAZON_SITES, siteFromPlatform } from "../../../shared/domain/amazonSit
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { isOrderConfirmation, isReturnMail, type MailRead } from "../../../shared/domain/mailItems.ts";
 import { readMailMoney, type MoneyHint, type MoneyReading, type ParsedMoney } from "../../../shared/domain/money.ts";
-import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { amazonOrderNos, orderNoKey, wholeOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSameOrder } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import { extractMail } from "../../../src/domain/extract.ts";
@@ -41,7 +42,7 @@ const columns = { id: sourceRecords.id, subject: sourceRecords.subject, from: so
 type Mail = { id: string; subject: string | null; from: string | null; linkHosts: string | null; bodyText: string | null };
 
 /** 一封存下的信读出来的东西：商品（按邮件核对用）和实付（补价格用），一次读好。 */
-export type StoredMail = MailRead & { from: string | null; /** 订单号（统一写法）；没写是空的 */ orderKey: string; money: Read[] };
+export type StoredMail = MailRead & { from: string | null; /** 订单号（统一写法）；没写是空的 */ orderKey: string; /** 确认信里写到的所有订单号（统一写法）；别的信是空的 */ orderKeys: string[]; money: Read[] };
 
 function readMail(m: Mail): StoredMail {
   const e = extractMail(m, true);
@@ -52,7 +53,7 @@ function readMail(m: Mail): StoredMail {
   const paidMail = !detectForwarder(`${m.from ?? ""}\n${m.subject ?? ""}`) && e.merchant !== "buyship" && (amazon || Boolean(e.orderNo));
   const pieces = items.reduce((n, l) => n + l.quantity, 0);
   const money = paidMail ? [...readMailMoney({ subject: m.subject, body: String(m.bodyText ?? "").slice(0, 20_000) })] : [];
-  return { ...about, returned: isReturnMail(m.subject), from: m.from, orderKey: orderNoKey(e.orderNo), items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
+  return { ...about, returned: isReturnMail(m.subject), from: m.from, orderKey: orderNoKey(e.orderNo), orderKeys: about.confirmed ? amazonOrderNos(String(m.bodyText ?? "").slice(0, 20_000)).map(orderNoKey) : [], items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
 }
 
 /** 邮件正文存下后不变，读过一次就记住。按信的 id 记，事务里也不用重读。 */
@@ -81,6 +82,8 @@ export type AmountVerdict = {
   paid: (ParsedMoney & { mailId: string; confirmed: boolean }) | null;
   /** 拿不准的，给人看着点 */
   maybe: MoneyHint[];
+  /** 没有确认信、分几箱发的：每箱多少。加起来的数在 maybe 里 */
+  parcels?: number[];
 };
 type OrderRow = { id: string; orderNo: string | null; platform: string; currency: string | null };
 
@@ -113,7 +116,7 @@ function judge(o: OrderRow, size: { pieces: number; packages: number }, reads: R
   if (parcels.length > 1) {
     if (parcels.some((p) => p.currency !== parcels[0]!.currency)) return { paid: null, maybe: [] };
     const sum = Math.round(parcels.reduce((n, p) => n + p.amount, 0) * 100) / 100;
-    return { paid: null, maybe: [{ amount: sum, currency: parcels[0]!.currency, what: `${parcels.length} 封发货信加起来` }] };
+    return { paid: null, maybe: [{ amount: sum, currency: parcels[0]!.currency, what: `${parcels.length} 封发货信加起来` }], parcels: parcels.map((p) => p.amount) };
   }
   const totals = distinct(paid);
   const [first] = totals;
@@ -131,6 +134,17 @@ function judge(o: OrderRow, size: { pieces: number; packages: number }, reads: R
   return { paid: null, maybe: distinct(from.flatMap((r) => r.maybe.map((m) => ({ ...m, ...money(r, m) })))).slice(0, 3) };
 }
 
+type Part = { amount: string | null; currency: string | null };
+/** 一张空着、同一个订单另外几张都记了金额：确认信写的整单减去它们。还有别的也空着、币种不一样的，算不出来。 */
+function remainder(o: OrderRow, whole: Read[], others: readonly Part[]): MoneyHint[] {
+  const { paid } = judge(o, { pieces: 0, packages: 0 }, whole.filter((r) => r.confirmed), false);
+  if (!paid || others.some((x) => x.amount == null || x.currency !== paid.currency)) return [];
+  const cents = (v: number | string) => Math.round(Number(v) * 100);
+  const rest = others.reduce((n, x) => n + cents(x.amount!), 0);
+  const left = cents(paid.amount) - rest;
+  return left > 0 ? [{ amount: left / 100, currency: paid.currency, what: `整单 ${paid.amount} 减去另${others.length > 1 ? "外几" : "一"}张的 ${rest / 100}` }] : [];
+}
+
 /**
  * 这几单在邮件里写的实付。同一个单号有几单时不知道是哪单的，只给线索。
  * `pieces`：有的单件数记错了、正要改，按改好以后的件数看。
@@ -139,7 +153,9 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
   const out = new Map<string, AmountVerdict>();
   if (!list.length) return out;
   const keyOf = new Map(list.map((o) => [o.id, orderNoKey(o.orderNo)]));
-  const keys = [...new Set(keyOf.values())].filter(Boolean);
+  // 「号-2」这样的，确认信写的是整号
+  const wholeOf = new Map(list.map((o) => [o.id, orderNoKey(wholeOrderNo(o.orderNo)) || keyOf.get(o.id)!]));
+  const keys = [...new Set([...keyOf.values(), ...wholeOf.values()])].filter(Boolean);
   const mails = await db
     .select({ id: sourceRecords.id, orderId: linkedOrder })
     .from(sourceRecords)
@@ -153,7 +169,7 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
   const [items, boxes, numbers] = await Promise.all([
     db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).where(inArray(orderItems.orderId, ids)).then((l) => withBoxes(db, l)),
     db.select({ orderId: orderPackages.orderId, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)),
-    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey, paid: sql<boolean>`${orders.amount} IS NOT NULL AND ${orders.status} !~* '取消|cancel'` }).from(orders).where(isNotNull(orders.orderNo)),
+    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey, amount: orders.amount, currency: orders.currency, gone: sql<boolean>`${orders.status} ~* '取消|cancel'` }).from(orders).where(isNotNull(orders.orderNo)),
   ]);
   // 先按订单分好：几千单时逐单去整张表里找很慢
   const [byKey, byOrder] = [groupMap(reads, (r) => r.key), groupMap(reads, (r) => orderOf.get(r.mailId))];
@@ -164,14 +180,20 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
     const key = keyOf.get(o.id)!;
     // 信里或订单上没有单号的，才按当时并进哪一单来认
     const linked = byOrder.get(o.id) ?? [];
-    const own = key ? [...(byKey.get(key) ?? []), ...linked.filter((r) => !r.key)] : linked;
-    if (!own.length) continue;
+    const all = key ? [...(byKey.get(key) ?? []), ...linked.filter((r) => !r.key)] : linked;
+    const own = all.some((r) => r.confirmed) ? all : all.filter((r) => !split.holds(o.id, r.trackingNo));
+    const shared = sameNo.get(key) ?? [];
+    const parts = split.parts(o.id);
+    const others: Part[] = [...parts, ...(key ? shared.filter((x) => x.id !== o.id && !x.gone && !parts.some((p) => p.id === x.id) && isSameOrder(o, x)) : [])];
+    const paidElsewhere = others.some((x) => x.amount != null);
+    const left = paidElsewhere ? remainder(o, byKey.get(wholeOf.get(o.id)!) ?? [], others) : [];
+    if (left.length) out.set(o.id, { paid: null, maybe: left });
+    if (left.length || !own.length) continue;
     const size = {
       pieces: pieces.get(o.id) ?? foldRepeats((itemsOf.get(o.id) ?? []).filter((i) => !i.cancelled)).reduce((n, i) => n + i.quantity, 0),
       packages: (boxesOf.get(o.id) ?? []).filter((b) => b.stage !== "cancelled").length,
     };
-    const shared = sameNo.get(key) ?? [];
-    const v = judge(o, size, own, split.paid(o.id) || (key !== "" && shared.some((x) => x.id !== o.id && x.paid && isSameOrder(o, x))));
+    const v = judge(o, size, own, paidElsewhere);
     out.set(o.id, v.paid && shared.length > 1 ? { paid: null, maybe: [{ amount: v.paid.amount, currency: v.paid.currency, what: "合计；看板里有两单是这个单号" }] } : v);
   }
   return out;

@@ -55,6 +55,7 @@ import { ROUTES } from "./routes/index.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
 import { backfillMailAmounts } from "./services/mailIngest/amounts.ts";
+import { fillOrderDays } from "./services/mailIngest/orderDays.ts";
 import { backfillMailArrivals } from "./services/mailIngest/arrivals.ts";
 import { tidySummary } from "./services/tidy.ts";
 import { settleReviews } from "./services/mailIngest/reviewSweep.ts";
@@ -328,7 +329,10 @@ async function main() {
       ? Promise.resolve()
       : backfillMailAmounts(db)
           .then((r) => void (r.filled && console.log(`[邮件] 从邮件补了 ${r.filled} 单的采购金额`)))
-          .catch((err) => console.warn("[邮件] 补采购金额没做成，下次同步再试：", err instanceof Error ? err.message : err));
+          .catch((err) => console.warn("[邮件] 补采购金额没做成，下次同步再试：", err instanceof Error ? err.message : err))
+          .then(() => fillOrderDays(db))
+          .then((days) => void (days && console.log(`[邮件] 从确认信记上了 ${days} 单的下单日期`)))
+          .catch((err) => console.warn("[邮件] 补下单日期没做成，下次同步再试：", err instanceof Error ? err.message : err));
     void Promise.all([refreshIfStale(db), pricesFilled]).then(() => backfillOrderRates(db));
     // 数据整理的个数先在后台数一遍：第一次要读几千封旧信，别让人打开主界面时等。
     void pricesFilled.then(() => (isWriteFrozen() ? undefined : tidySummary(db))).catch(() => undefined);
