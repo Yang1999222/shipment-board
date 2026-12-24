@@ -166,6 +166,31 @@ const RETURNED = /退货|退貨|退款|换货|換貨|取消|返品|返金|交換
 /** 退货、退款、取消、换货的信。只看标题，商品名里的字不算。 */
 export const isReturnMail = (subject: string | null | undefined): boolean => RETURNED.test(subjectFrame(calmSubject(subject)));
 
+const CANCEL = /取消|キャンセル|cancell?ed|cancell?ation|storniert|Stornierung/i;
+/** 在申请、办不成、以后才取消的；退货、换货、配送、订阅被取消的，单子还在。 */
+const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|\bnot cancel|request|will be|may be|konnte|nicht|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
+/** 「已取消：商品名」 */
+const CANCELLED_NAME = /(已取消|キャンセル済み|cancell?ed|storniert)\s*[:：]\s*(.*)$/i;
+const MORE = /(?:另外|其他|ほか|他)\s*\d+\s*[件点個]|\d+\s+(?:more|other|weitere)/i;
+const PART = /部分|一部|partial|teilweise|商品|\bitems?\b|artikel/i;
+
+/**
+ * 取消信：订单，或者其中的商品，真的取消了。只看标题，商品名里的字不算：
+ * 正文里「发货前可以取消」「已取消的订单不扣款」这类话，确认信、发货信也有。
+ */
+export function isCancelMail(subject: string | null | undefined): boolean {
+  const frame = subjectFrame(calmSubject(subject)).replace(CANCELLED_NAME, "$1");
+  return CANCEL.test(frame) && !NOT_CANCELLED.test(frame);
+}
+
+/** 取消信的标题：写了哪样商品；partly = 说的是一部分，不是（或不止是）写出来的那样。 */
+export function cancelSubject(subject: string | null | undefined): { name?: string; partly: boolean } {
+  const s = calmSubject(subject);
+  const quoted = /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
+  const name = (quoted ?? CANCELLED_NAME.exec(s)?.[2])?.trim();
+  return { ...(name ? { name } : {}), partly: MORE.test(s) || (!name && PART.test(s)) };
+}
+
 const LABELLED = new RegExp(`(?<![A-Za-z])${QTY_WORD}\\s*(?:[:：]\\s*)?(\\d{1,3})(?![\\d.,]*\\d)`, "i");
 /** 「×2」「x2」要独立成词：网址里的「x7」、网页编码「&#x27;」、尺寸「30×40cm」、型号「X100」都不是数量。 */
 const TIMES = /(?:^|[\s)）\]】」』\p{sc=Han}\p{sc=Hira}\p{sc=Kana}])[×✕x][ \t]?(\d{1,3})(?![\p{L}\p{N}.×✕-])/mu;

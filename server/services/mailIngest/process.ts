@@ -419,6 +419,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       ? await applyKnownTracking(db, picked.owners, { extracted: { eta: extracted.eta, statusHint: extracted.statusHint }, receivedAt: row.receivedAt })
       : await applyMailExtractUpdate(db, orderId, {
           status: extracted.statusHint,
+          // 取消信要看是哪一样
+          items: extracted.statusHint === "已取消" ? proposed.items : undefined,
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
           package: proposed.package,

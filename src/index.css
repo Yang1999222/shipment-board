@@ -13190,7 +13190,7 @@ button.od-no:hover {
   background: var(--surface);
 }
 
-.od-item[data-cancelled] {
+.od-item[data-cancelled] :is(.od-thumb, .od-item-name > :not(.od-link), .od-item-meta) {
   opacity: 0.55;
 }
 
@@ -28776,6 +28776,9 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 .tidy-text small {
   color: var(--muted);
+}
+.tidy-text small.form-msg-warn {
+  color: var(--warning);
 }
 .tidy-act {
   display: flex;

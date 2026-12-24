@@ -15,6 +15,7 @@ import {
 } from "../services/allocations.ts";
 import {
   cancelOrder,
+  undoCancel,
   confirmOrderFulfillment,
   createOrder,
   getOrder,
@@ -28,6 +29,7 @@ import {
   unlinkPackageFromOrder,
   type OrderListView,
 } from "../services/orders.ts";
+import { isUuid } from "../services/trash.ts";
 import type { AppDb } from "../db/client.ts";
 import { noteBoardListRead } from "../http/orderListWarmer.ts";
 import {
@@ -262,6 +264,20 @@ export const ordersRoutes: Route[] = [
       });
       send(res, result.ok ? 200 : 404, result);
       return;
+    },
+  },
+  {
+    // v3.7.1：没有取消，恢复。body { itemIds?: string[] }，不给就是全部
+    method: "POST",
+    pattern: /^\/api\/orders\/([^/]+)\/cancel\/undo$/,
+    handle: async ({ req, res, db, match }) => {
+      const { itemIds } = (await readBody(req)) as Record<string, unknown>;
+      if (itemIds !== undefined && !(Array.isArray(itemIds) && itemIds.length && itemIds.every((id) => typeof id === "string" && isUuid(id)))) {
+        send(res, 400, { ok: false, message: "商品编号不对" });
+        return;
+      }
+      const result = await undoCancel(db, match[1]!, itemIds as string[] | undefined);
+      send(res, result.ok ? 200 : 409, result);
     },
   },
   {

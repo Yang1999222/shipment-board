@@ -11,7 +11,7 @@ import {
   siteFromHosts,
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
-import { findQuantity, isOrderConfirmation, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
+import { cancelSubject, findQuantity, isCancelMail, isOrderConfirmation, isReturnMail, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
 import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
 import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
 
@@ -319,6 +319,31 @@ function prefer<T>(a: T | undefined, b: T | undefined): T | undefined {
   return b;
 }
 
+/**
+ * 状态不能只看正文：取消信里有「发货前」「未发货」，退款信里有「已发货」，确认信里有「発送予定」，别的信里也常有「可以取消」。
+ * 取消信的商品只认列出来的和标题里写的，正文里的半句话不算；只说取消了一部分、没说哪样的，不当取消。
+ */
+function settle(e: MailExtract, { subject, body }: MailParts): MailExtract {
+  if (!subject.trim()) return e;
+  if (!isCancelMail(subject)) {
+    const moving = e.statusHint === "运输中" || e.statusHint === "已签收";
+    if (isReturnMail(subject) || e.statusHint === "已取消") return { ...e, statusHint: undefined };
+    return moving && isOrderConfirmation(subject) ? { ...e, statusHint: "待发货" } : e;
+  }
+  const said = cancelSubject(subject);
+  const title = cleanCandidate(said.name);
+  const bullets = amazonBodyBulletProducts(body);
+  const items = e.items ?? (bullets.length ? bullets.map((name) => ({ name, quantity: 1 })) : undefined);
+  return {
+    ...e,
+    items,
+    itemName: items?.length === 1 ? preferFullerProductName(items[0]!.name, title) : title,
+    quantity: items?.length === 1 ? items[0]!.quantity : undefined,
+    eta: undefined,
+    statusHint: items || !said.partly ? "已取消" : undefined,
+  };
+}
+
 /** 几百上千处像日期的字，不是到货通知；逐个比对又很慢，不读了。 */
 const DATE_LIKE = /\d ?[-/.月]|[日周曜]|星期|day|tag|tomorrow|morgen|heute|mittwoch|明天|今天/gi;
 const DATES_MAX = 800;
@@ -357,13 +382,13 @@ export function extractMail(input: MailExtractInput, linesOnly = false): MailExt
       heuristic.platform = "Buy&Ship";
       heuristic.carrier = heuristic.carrier || "Buy&Ship";
     }
-    return {
+    return settle({
       ...heuristic,
       eta,
       itemName: preferFullerProductName(heuristic.itemName, bodyBullet),
       engine: "heuristic",
       warnings,
-    };
+    }, parts);
   }
 
   const isAmazon = merchant.merchant?.startsWith("amazon");
@@ -396,7 +421,7 @@ export function extractMail(input: MailExtractInput, linesOnly = false): MailExt
   if (!merged.orderNo && !merged.trackingNo) {
     warnings.push("商家模板未抽出订单号/运单号，已保留商品名等线索");
   }
-  return merged;
+  return settle(merged, parts);
 }
 
 export function extractHasKeys(extract: MailExtract): boolean {
