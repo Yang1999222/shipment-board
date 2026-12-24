@@ -242,6 +242,14 @@ describe("一张有金额、一张空着，确认信写了整单 2000", () => {
     expect([await amount(a), await amount(b), await hints()]).toEqual([1500, null, { [b]: ["500 JPY 整单 2000 减去另一张的 1500"] }]);
   });
 
+  it("没有确认信：「号-2」的包裹不算，整号那张按自己那一箱的合计补上", async () => {
+    const { a, b } = await pair({ no: `${NO}-2` }, [null, 800]);
+    await mail("发货", [[CUP, 1]], { track: T2, total: 800 });
+    expect([await amount(a), await hints()]).toEqual([null, {}]);
+    await mail("发货", [[CUP, 1]], { track: T1, total: 1200 });
+    expect([await amount(a), await amount(b), await hints(), await fixes()]).toEqual([1200, 800, {}, []]);
+  });
+
   it("三张里有两张空着：分不出各是多少，不列；填好一张就列剩下的", async () => {
     const { a, b } = await pair({ no: `${NO}-2` }, [null, 800]);
     const c = await manual({ no: `${NO}-3`, track: T3 });
