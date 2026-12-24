@@ -64,7 +64,7 @@ export type Folded<T> = T & { repeats: string[]; priceRow: string };
  * 库存对账、合并订单、收信、按邮件核对都按这一条，不能各数各的。
  *
  * - 件挂在哪一行下面就用哪一行（`stocked` 大的），不看标价写在哪行：换了行，卖过的件会变成多出来的。
- * - 有两行以上各有标价的，是分开买的几样；没标价的归到其中一行。
+ * - 有两行以上各有标价的，是分开买的几样；没标价的归到编号最小的那行。这时不看件挂在哪行：看了，上架、卖出一件，件数就会跟着变。
  * - 取消了的、件数是 0 的不参加。
  */
 export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (id: string) => number = () => 0): Folded<T>[] {
@@ -74,10 +74,10 @@ export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (i
     const key = r.cancelled || r.quantity <= 0 ? r.id : nameKey(r.name);
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  const best = (list: T[]) => list.reduce((a, b) => (stocked(b.id) - stocked(a.id) || Number(known(b)) - Number(known(a)) || (b.id < a.id ? 1 : -1)) > 0 ? b : a);
+  const best = (list: T[], by = stocked) => list.reduce((a, b) => (by(b.id) - by(a.id) || Number(known(b)) - Number(known(a)) || (b.id < a.id ? 1 : -1)) > 0 ? b : a);
   return [...groups.values()].flatMap((list) => {
     const priced = list.filter(known);
-    const head = best(priced.length > 1 ? priced : list);
+    const head = priced.length > 1 ? best(priced, () => 0) : best(list);
     const apart = priced.length > 1 ? priced.filter((r) => r !== head) : [];
     const rest = list.filter((r) => r !== head && !apart.includes(r));
     const from = known(head) ? head : (priced[0] ?? head);

@@ -65,8 +65,12 @@ export function withStockPaused<T>(db: AppDb, run: () => Promise<T>): Promise<T>
   return p;
 }
 
-/** 件挂在这一行下面吗：有订单认的件 2，只有多出来的 1，没有 0。同名的几行挑大的那行（foldRepeats）。 */
-export const stockedAs = (units: readonly { surplus: boolean }[] | undefined): number => (!units?.length ? 0 : units.some((u) => !u.surplus) ? 2 : 1);
+/** 件挂在这一行下面吗，同名的几行挑大的那行（foldRepeats）：有上架、卖出、卖过的件 3，有没动过的 2，只有多出来的 1，没有 0。 */
+export function stockedAs(units: readonly { id: string; surplus: boolean; saleState: string }[] | undefined, soldBefore?: ReadonlySet<string>): number {
+  const mine = units?.filter((u) => !u.surplus) ?? [];
+  if (!mine.length) return units?.length ? 1 : 0;
+  return mine.some((u) => u.saleState !== "unlisted" || soldBefore?.has(u.id)) ? 3 : 2;
+}
 
 /** 整体核对一遍；写过库返回 true。 */
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
@@ -113,7 +117,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     if (!items.length) continue;
     const orderCancelled = /已取消|cancel/i.test(o.status);
     const day = orderDay(o);
-    const folded = new Map(orderCancelled ? [] : foldRepeats(items, (id) => stockedAs(unitsOf.get(id))).map((l) => [l.id, l]));
+    const folded = new Map(orderCancelled ? [] : foldRepeats(items, (id) => stockedAs(unitsOf.get(id), soldBefore)).map((l) => [l.id, l]));
     const wanted = new Map(items.map((it) => {
       const l = folded.get(it.id);
       return [it.id, l && !l.cancelled ? Math.min(999, Math.max(0, l.quantity)) : 0];
@@ -143,8 +147,8 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       const used = new Set(have.map((u) => u.seq));
       const slots: (Unit | null)[] = kept.sort((a, b) => a.seq - b.seq);
       while (slots.length < want) slots.push(null);
-      // 分配表说每个包裹里有几件，按顺序装；没分配的看订单只有一个包裹没有
-      const boxes = (allocOf.get(it.id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
+      // 分配表说每个包裹里有几件，按顺序装；没分配的看订单只有一个包裹没有。同名的几行，分配记在哪行都算
+      const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
       // 已经定在某个包裹里的件尽量不换包裹
       const seats: (string | null)[] = slots.map((u) => {
         const i = u?.packageId ? boxes.indexOf(u.packageId) : -1;

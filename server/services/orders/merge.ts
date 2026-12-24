@@ -107,6 +107,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const { used, idle } = await unitsOfItems(tx, items.map((i) => i.id));
   const orderOf = new Map(items.map((i) => [i.id, i.orderId]));
   const unitsAt = groupMap([...used.map((u) => u.unit), ...idle], (u) => u.orderItemId);
+  // 刚对过账：没标多出来的件都在同一行下面，不用再看卖没卖过
   const counted = asCounted(items, (id) => stockedAs(unitsAt.get(id)));
   let base = itemsFrom;
   if (!items.some((i) => i.orderId === base)) base = [keepId, ...dropIds].find((id) => items.some((i) => i.orderId === id)) ?? keepId;
@@ -173,7 +174,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     undo.moved.push({ t: "stockUnits", id: m.unit.id, own: "orderItemId", from: { orderItemId: m.unit.orderItemId, seq: m.unit.seq }, to });
   }
   await moveImages(tx, keepId, ids, (id) => (orderOf.get(id) === base ? id : (match.get(id) ?? null)), logOf);
-  await moveAllocations(tx, items, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId), logOf, orderOf, save);
+  await moveAllocations(tx, items, counted, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId), logOf, orderOf, save);
 
   const losers = items.filter((i) => i.orderId !== base);
   const swapped = new Set(plan.moves.map((m) => m.replaces));
@@ -345,6 +346,8 @@ function stuckMessage(plan: UnitPlan, items: readonly { id: string; name: string
   return `没有合并：几张单上都有上过架、卖过或记过东西的件，这几件搬不过去：${list.join("、")}${plan.stuck.length > 3 ? ` 等 ${plan.stuck.length} 件` : ""}。先把件数或商品名改对，再合并。`;
 }
 
+/** asCounted 算过的商品行 */
+type Counted = typeof orderItems.$inferSelect & { repeatOf: string | null };
 type LogOf = (orderIds: string[]) => MergeLog;
 
 /** 图片改挂到保留的单；商品没了的挂在订单上。一处只留一张主图，保留那张单的优先。 */
@@ -365,9 +368,9 @@ async function moveImages(tx: AppDb, keepId: string, ids: string[], itemFor: (id
   }
 }
 
-/** 哪个包裹里有几件：为准那张单的照旧，别的单的对到同一件商品上，不超过它的件数。 */
+/** 哪个包裹里有几件：为准那张单的照旧，别的单的对到同一件商品上，不超过它的件数。为准那张把这样商品记成几行的，几行合起来算分完没有。 */
 async function moveAllocations(
-  tx: AppDb, items: readonly (typeof orderItems.$inferSelect)[], base: string, match: ReadonlyMap<string, string>, stays: (id: string) => string, /** 包裹还在留下的单上 */ stay: (a: { orderItemId: string; packageId: string }) => boolean,
+  tx: AppDb, items: readonly (typeof orderItems.$inferSelect)[], counted: readonly Counted[], base: string, match: ReadonlyMap<string, string>, stays: (id: string) => string, /** 包裹还在留下的单上 */ stay: (a: { orderItemId: string; packageId: string }) => boolean,
   logOf: LogOf, orderOf: ReadonlyMap<string, string>, save: (log: MergeLog, table: TableKey, list: Record<string, unknown>[]) => void,
 ) {
   if (!items.length) return;
@@ -375,14 +378,19 @@ async function moveAllocations(
   const isBase = (a: { orderItemId: string }) => orderOf.get(a.orderItemId) === base;
   const spot = (itemId: string, packageId: string) => `${itemId}|${packageId}`;
   const after = new Map<string, { orderItemId: string; packageId: string; quantity: number; from: string }>();
+  const headOf = new Map(counted.map((i) => [i.id, i.repeatOf ?? i.id]));
+  const placed = (on: (id: string) => boolean) => [...after.values()].filter((x) => on(x.orderItemId)).reduce((n, x) => n + x.quantity, 0);
+  const room = (itemId: string) => Math.min(
+    items.find((i) => i.id === itemId)!.quantity - placed((id) => id === itemId),
+    counted.find((i) => i.id === itemId)!.quantity - placed((id) => headOf.get(id) === itemId),
+  );
   for (const a of [...before].sort((x, y) => Number(isBase(y)) - Number(isBase(x)))) {
     const itemId = isBase(a) ? a.orderItemId : match.get(a.orderItemId);
     if (!itemId) continue;
     const packageId = stays(a.packageId);
     if (!stay(a)) continue;
-    const placed = [...after.values()].filter((x) => x.orderItemId === itemId).reduce((n, x) => n + x.quantity, 0);
     const had = after.get(spot(itemId, packageId));
-    const quantity = isBase(a) ? a.quantity : Math.min(a.quantity, items.find((i) => i.id === itemId)!.quantity - placed);
+    const quantity = isBase(a) ? a.quantity : Math.min(a.quantity, room(itemId));
     if (quantity <= 0 || (had && !isBase(a))) continue;
     after.set(spot(itemId, packageId), { orderItemId: itemId, packageId, quantity: quantity + (had?.quantity ?? 0), from: orderOf.get(a.orderItemId)! });
   }
@@ -401,7 +409,7 @@ async function moveAllocations(
 /** 为准那张单的商品行：挂到保留的单上；缺的标价、SKU 从别的单补；人改过并锁住的商品名留着。 */
 async function fixItems(
   tx: AppDb,
-  p: { items: readonly (typeof orderItems.$inferSelect & { repeatOf: string | null })[]; base: string; keep: Order; rows: ReadonlyMap<string, Order>; match: ReadonlyMap<string, string>; logs: ReadonlyMap<string, MergeLog> },
+  p: { items: readonly Counted[]; base: string; keep: Order; rows: ReadonlyMap<string, Order>; match: ReadonlyMap<string, string>; logs: ReadonlyMap<string, MergeLog> },
 ) {
   const { items, base, keep } = p;
   const lockedName = base !== keep.id && asFieldLocks(keep.fieldLocks).itemName?.locked ? items.find((i) => i.orderId === keep.id) : undefined;
