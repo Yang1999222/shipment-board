@@ -183,6 +183,8 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     save(log, "stockUnits", own);
     save(log, "stockMoves", leftMoves.filter((m) => own.some((u) => u.id === m.stockUnitId)));
   }
+  // 保留的单在旧版里被永久删除时，商品跟着没了：合掉的这张自己留一份
+  if (base !== keepId) save(logs.get(base)!, "orderItems", items.filter((i) => i.orderId === base));
   await fixItems(tx, { items, base, keep, rows, match, logs });
   if (losers.length) await tx.delete(orderItems).where(inArray(orderItems.id, losers.map((i) => i.id)));
 

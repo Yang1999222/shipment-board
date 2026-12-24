@@ -179,7 +179,7 @@ describe("合并过的", () => {
 });
 
 describe("保留的单已经没了（退回旧版，在那边永久删除的）", () => {
-  it.each(["乙"])("甲合进乙，件数照%s的；恢复甲：成功，自己的商品、件数都在，没有找不到主人的行；包裹没了会说", async (from) => {
+  it.each(["乙", "甲"])("甲合进乙，件数照%s的；恢复甲：成功，自己的商品、件数都在，没有找不到主人的行；包裹没了会说", async (from) => {
     const [a, b] = [await order(NO, T1), await order(RAW, T1)];
     await db.update(orderItems).set({ quantity: 3 }).where(eq(orderItems.orderId, a));
     await db.insert(orderItems).values({ orderId: a, name: "DEMO 折叠台灯 暖光", quantity: 2 });
