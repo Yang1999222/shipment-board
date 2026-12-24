@@ -6,7 +6,7 @@
 
 /** 按顺序匹配：前面的更具体（「UPS（USPS 派送）」要先于 UPS、USPS 判断）。 */
 const RULES = [
-  [/usps\s*派送|ups.*usps/i, "ups"],
+  [/usps\s*派送|(?<!ups.*?)ups.*usps/i, "ups"],
   [/fedex|联邦快递|フェデックス/i, "fedex"],
   [/^ups\b|^ups$|\bups\b|联合包裹/i, "ups"],
   [/usps|美国邮政/i, "usps"],

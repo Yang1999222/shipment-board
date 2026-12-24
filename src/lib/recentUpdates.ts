@@ -133,7 +133,7 @@ export function recentEventTitle(
   const latest = String(s.latest || "").trim();
   const status = String(s.status || "").trim();
   const blob = `${latest} ${status}`;
-  if (/国内.*核实|单号已核实|已采用|回传/.test(blob)) {
+  if (/(?<!国内.*?)国内.*核实|单号已核实|已采用|回传/.test(blob)) {
     return "国内段单号已核实";
   }
   if (/停更|未更新|小时/.test(latest) && /清关|海关|进口/.test(blob)) {

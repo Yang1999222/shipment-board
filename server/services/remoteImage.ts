@@ -316,7 +316,8 @@ async function get(raw: string, limit: number, opts: FetchOptions, deadline: num
 
 /** 商品页里的主图：og:image → twitter:image → link rel=image_src。 */
 export function findPageImage(html: string, base: string): string | null {
-  const head = html.slice(0, 400_000);
+  // 最后一个「>」后面不会再有完整的标签
+  const head = html.slice(0, html.lastIndexOf(">", 400_000 - 1) + 1);
   const metas = head.match(/<meta\b[^>]*>/gi) || [];
   const attr = (tag: string, name: string) => {
     const m = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);

@@ -30,6 +30,7 @@ import {
   type MailErrorKind,
 } from "./liveState.ts";
 import { linkHostsOf } from "./linkHosts.ts";
+import { stripTags } from "../../../shared/domain/stripTags.ts";
 
 export type MailPullRange = "since_last" | "7d" | "30d" | "window";
 
@@ -222,7 +223,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           const text = String(
             parsed.text ||
               (typeof parsed.html === "string"
-                ? parsed.html.replace(/<[^>]+>/g, " ")
+                ? stripTags(parsed.html)
                 : "") ||
               "",
           );

@@ -48,7 +48,7 @@ const CUR = "JP¥|CN¥|US\\$|JPY|EUR|GBP|USD|CNY|RMB|[¥€£$]";
 const NUM = "\\d[\\d.,]*\\d|\\d";
 const TOTALS = LABELS.map(([rank, words]) => ({
   rank,
-  re: new RegExp(`(?<![\\p{L}\\p{N}-])(?:${words})[ \\t]*(?:\\([^()\\n]{0,30}\\))?[ \\t]*:?\\s{0,20}(?:(${CUR})\\s?(${NUM})|(${NUM})\\s?(${CUR}|円|元))`, "giu"),
+  re: new RegExp(`(?<![\\p{L}\\p{N}-])(?:${words})[ \\t]*(?:\\([^()\\n]{0,30}\\)[ \\t]*)?:?\\s{0,20}(?:(${CUR})\\s?(${NUM})|(${NUM})\\s?(${CUR}|円|元))`, "giu"),
 }));
 const CURRENCY: Record<string, string> = { "JP¥": "JPY", "¥": "JPY", 円: "JPY", "CN¥": "CNY", RMB: "CNY", 元: "CNY", US$: "USD", $: "USD", "€": "EUR", "£": "GBP" };
 /** 合计前面紧挨着这些词，就不是整单合计。 */

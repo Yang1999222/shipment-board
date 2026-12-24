@@ -1,7 +1,7 @@
 import { buildMergeKey } from "../domain/mergeKey.ts";
 import { guessCarrier, normalizeTrackingNo } from "./tracking.ts";
 import { findUspsImpb } from "../domain/uspsImpb.ts";
-import { detectAmazonSite, isAmazonOrderNo } from "../../shared/domain/amazonSite.ts";
+import { detectAmazonSite, isAmazonOrderNo, siteFromOrderNo } from "../../shared/domain/amazonSite.ts";
 import { findQuantity } from "../../shared/domain/mailItems.ts";
 
 export type PasteFieldStatus = "ok" | "pending_confirm" | "empty";
@@ -52,9 +52,9 @@ const PLATFORM_PATTERNS: { name: string; re: RegExp }[] = [
 
 const ORDER_NO_PATTERNS: RegExp[] = [
   /注文番号[:：\s]*([0-9]{3}-[0-9]{7}-[0-9]{7})/i,
-  /Order\s*#?\s*([0-9]{3}-[0-9]{7}-[0-9]{7})/i,
+  /Order\s*(?:#\s*)?([0-9]{3}-[0-9]{7}-[0-9]{7})/i,
   /订单号[:：\s]*([0-9]{10,20})/i,
-  /订单\s*#?\s*([0-9A-Z.#-]{6,32})/i,
+  /订单\s*(?:#\s*)?([0-9A-Z.#-]{6,32})/i,
   /\b([0-9]{3}-[0-9]{7}-[0-9]{7})\b/,
   /\b(GS\.[0-9]{4}-[0-9]{4}-[0-9]{4})\b/i,
   /\b(SH-[0-9]{5,})\b/i,
@@ -73,7 +73,7 @@ const TRACKING_PATTERNS: RegExp[] = [
   /运单号[:：\s]*([A-Z0-9-]{8,32})/i,
   /运单[:：\s]*([A-Z0-9-]{8,32})/i,
   /追跡番号[:：\s]*([A-Z0-9-]{8,32})/i,
-  /Tracking\s*(?:number|no\.?|#)?[:：\s#]*([A-Z0-9-]{8,32})/i,
+  /Tracking\s*(?:(?:number|no\.?|[:：#])[:：\s#]*)?([A-Z0-9-]{8,32})/i,
   // Bare long digits only when labeled — avoids QQ 号 / 手机号误识别
   /(?:运单号|运单|追跡番号|Tracking|快递单号)[:：\s#]*([0-9]{10,15})\b/i,
 ];
@@ -193,6 +193,7 @@ export function collectOrderNos(text: string): string[] {
 export function collectTrackingNos(text: string): string[] {
   // v2.34.1 USPS barcode numbers (UPS Ground Saver): only with a valid check digit.
   const found: string[] = [...findUspsImpb(text)];
+  const seen = new Set(found);
   for (const re of TRACKING_PATTERNS) {
     const flags = re.flags.includes("g") ? re.flags : `${re.flags}g`;
     const global = new RegExp(re.source, flags);
@@ -203,11 +204,13 @@ export function collectTrackingNos(text: string): string[] {
       if (/^\d{3}-\d{7}-\d{7}$/.test(raw)) continue;
       if (/^20\d{2}/.test(raw) && raw.length === 8) continue;
       // A labeled number that is part of a USPS barcode number already taken.
-      if (found.some((f) => f !== raw && f.startsWith(normalizeTrackingNo(raw)))) continue;
-      found.push(normalizeTrackingNo(raw));
+      const no = normalizeTrackingNo(raw);
+      if (seen.has(no) || found.some((f) => f !== raw && f.startsWith(no))) continue;
+      seen.add(no);
+      found.push(no);
     }
   }
-  return unique(found);
+  return found;
 }
 
 function splitBlocks(text: string): string[] {
@@ -218,27 +221,39 @@ function splitBlocks(text: string): string[] {
   return parts.length ? parts : [text.trim()].filter(Boolean);
 }
 
+/** 一段文字里和单号无关的几项：里面有几百个单号也只读一遍。 */
+function readBlock(block: string) {
+  const sites = new Map<string | null, string | undefined>();
+  return {
+    platform: detectPlatform(block),
+    /** 亚马逊格式的订单号，文字里没写站点时按四站规则判断；订单号只看是哪个站的 */
+    siteOf(orderNo: string | undefined): string | undefined {
+      const key = siteFromOrderNo(orderNo);
+      if (!sites.has(key)) sites.set(key, detectAmazonSite({ text: block, orderNo })?.platform);
+      return sites.get(key);
+    },
+    currency: detectCurrency(block),
+    amount: detectAmount(block),
+    ordered: detectOrderedAt(block),
+    item: detectItem(block),
+    statusHint: detectStatus(block),
+    eta: detectEta(block),
+    carrier: block.match(/(?:承运商|物流公司|配送業者|Carrier)[:：\s]*([^\n，。]{2,20})/i)?.[1]?.trim(),
+  };
+}
+
 function buildCandidate(
   block: string,
+  read: ReturnType<typeof readBlock>,
   orderNo?: string,
   trackingNo?: string,
   index = 0,
 ): PasteCandidate {
-  // 亚马逊格式的订单号：文字里没写站点时按四站规则判断，判断不了留空。
-  const platform =
-    detectPlatform(block) ??
-    (isAmazonOrderNo(orderNo) ? detectAmazonSite({ text: block, orderNo })?.platform : undefined);
-  const currency = detectCurrency(block);
-  const { amount, pending: amountPending } = detectAmount(block);
-  const ordered = detectOrderedAt(block);
-  const item = detectItem(block);
-  const statusHint = detectStatus(block);
-  const eta = detectEta(block);
+  const platform = read.platform ?? (isAmazonOrderNo(orderNo) ? read.siteOf(orderNo) : undefined);
+  const { currency, ordered, item, statusHint, eta } = read;
+  const { amount, pending: amountPending } = read.amount;
   const carrierGuess = trackingNo ? guessCarrier(trackingNo) : null;
-  const carrierFromText = block.match(
-    /(?:承运商|物流公司|配送業者|Carrier)[:：\s]*([^\n，。]{2,20})/i,
-  )?.[1]?.trim();
-  const carrier = carrierFromText || carrierGuess?.name;
+  const carrier = read.carrier || carrierGuess?.name;
 
   const mergeKey = buildMergeKey({ platform, orderNo });
   const fieldStatusMap: Record<string, PasteFieldStatus> = {
@@ -291,13 +306,15 @@ export function parsePasteHeuristic(raw: string): PasteParseResult {
   let idx = 0;
 
   for (const block of blocks) {
+    let facts: ReturnType<typeof readBlock> | undefined;
+    const read = () => (facts ??= readBlock(block));
     const orderNos = collectOrderNos(block);
     const trackingNos = collectTrackingNos(block);
 
     if (orderNos.length === 0 && trackingNos.length === 0) {
       // Still offer one sparse candidate if platform/status keywords exist
       if (detectPlatform(block) || detectStatus(block)) {
-        candidates.push(buildCandidate(block, undefined, undefined, idx++));
+        candidates.push(buildCandidate(block, read(), undefined, undefined, idx++));
         warnings.push("有一段文本未识别到订单号或运单号，已标待确认");
       }
       continue;
@@ -307,11 +324,11 @@ export function parsePasteHeuristic(raw: string): PasteParseResult {
       // Pair: if one order + many trackings → one candidate per tracking
       if (orderNos.length === 1) {
         for (const t of trackingNos) {
-          candidates.push(buildCandidate(block, orderNos[0], t, idx++));
+          candidates.push(buildCandidate(block, read(), orderNos[0], t, idx++));
         }
       } else {
         for (const o of orderNos) {
-          candidates.push(buildCandidate(block, o, trackingNos[0], idx++));
+          candidates.push(buildCandidate(block, read(), o, trackingNos[0], idx++));
         }
         if (trackingNos.length > 1) {
           warnings.push("多订单且多运单时未自动配对全部运单，请人工核对");
@@ -321,10 +338,10 @@ export function parsePasteHeuristic(raw: string): PasteParseResult {
     }
 
     for (const o of orderNos) {
-      candidates.push(buildCandidate(block, o, undefined, idx++));
+      candidates.push(buildCandidate(block, read(), o, undefined, idx++));
     }
     for (const t of trackingNos) {
-      candidates.push(buildCandidate(block, undefined, t, idx++));
+      candidates.push(buildCandidate(block, read(), undefined, t, idx++));
     }
   }
 
@@ -343,7 +360,8 @@ export function redactForModel(text: string): string {
       "[ADDRESS]",
     )
     .replace(
-      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
-      "[EMAIL]",
+      // 一串字整个吃掉，后面不是域名的原样留下
+      /\b[A-Z0-9._%+-]+(?:@[A-Z0-9.-]+\.[A-Z]{2,}\b)?/gi,
+      (m) => (m.includes("@") ? "[EMAIL]" : m),
     );
 }

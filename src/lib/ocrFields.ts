@@ -55,7 +55,7 @@ export function cleanOcrText(raw: string): string {
   s = s.replace(/(?<=\d)\s*,\s*(?=\d{3}\b)/g, ",");
   s = s.replace(/(?<=[\d-])[OoQD](?=[\d-])/g, "0").replace(/(?<=[\d-])[Il|](?=[\d-])/g, "1");
   // 标签后的冒号前后空格
-  s = s.replace(/\s*:\s*/g, ": ");
+  s = s.replace(/(?:(?<!\s)\s+)?:\s*/g, ": ");
   return s;
 }
 

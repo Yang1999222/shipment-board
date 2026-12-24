@@ -3,7 +3,7 @@
  * 全部基于从随身汇率复制来的核心层（src/fx/core，big.js 十进制字符串）。
  */
 import currencyData from "../fx/assets/currencies.json";
-import { evaluateExpression } from "../fx/core/calc/index.ts";
+import { evaluateExpression, type EvalResult } from "../fx/core/calc/index.ts";
 import { convert, type RateSnapshot } from "../fx/core/fx/index.ts";
 import { formatMoney, isValidDecimal, mul, add, roundTo } from "../fx/core/money/index.ts";
 import { applyChain, describeAdjustment, type Adjustment } from "../fx/core/pricing/index.ts";
@@ -52,9 +52,15 @@ export function normalizeExpression(raw: string): string {
     .replace(/[％]/g, "%");
 }
 
+/** 末尾一串悬空的符号只留一个（核心层会去掉）；中间连着上千个符号的不是算式。核心层是从随身汇率同步来的，长文字在这里挡住。 */
+function evaluate(expr: string): EvalResult {
+  const t = expr.trim().replace(/(?<![+\-*/.])([+\-*/.])[+\-*/.]+$/, "$1");
+  return /[+\-*/.]{1000}/.test(t) ? { ok: false, error: "invalid characters" } : evaluateExpression(t);
+}
+
 /** 金额或算式 → 十进制字符串（「5,205」「1980×3」都行）；算不出或是负数返回 null。 */
 export function evaluateAmount(raw: string): string | null {
-  const ev = evaluateExpression(normalizeExpression(raw).trim());
+  const ev = evaluate(normalizeExpression(raw));
   if (!ev.ok || !ev.value || !isValidDecimal(ev.value) || Number(ev.value) < 0) return null;
   return ev.value;
 }
@@ -236,7 +242,7 @@ export type FxResult =
 export function feeRate(percent: string): string | null {
   const t = percent.trim();
   if (!t) return "0";
-  return percentToRate(t);
+  return t.length > 100 ? null : percentToRate(t);
 }
 
 export function computeFx(input: {
@@ -249,7 +255,7 @@ export function computeFx(input: {
 }): FxResult {
   const raw = normalizeExpression(input.expr).trim();
   if (!raw) return { ok: false, reason: "empty" };
-  const ev = evaluateExpression(raw);
+  const ev = evaluate(raw);
   if (!ev.ok || !ev.value || !isValidDecimal(ev.value)) return { ok: false, reason: "invalid" };
   if (Number(ev.value) < 0) return { ok: false, reason: "negative" };
   if (!input.snapshot.rates[input.from]) return { ok: false, reason: "no_rate" };

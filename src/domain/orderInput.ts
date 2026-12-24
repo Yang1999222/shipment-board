@@ -89,7 +89,7 @@ export function parseAmountText(raw: string | number | null | undefined): Parsed
     return Number.isFinite(raw) && raw >= 0 ? { amount: trimDecimal(String(raw)), currency: null } : null;
   }
   const s = halfWidth(String(raw ?? "").trim());
-  if (!s || /^[-−]|[-−]\s*[$¥￥€£₩]?\s*\d/.test(s)) return null; // negative
+  if (!s || /^[-−]|[-−]\s*(?:[$¥￥€£₩]\s*)?\d/.test(s)) return null; // negative
   const nums = s.match(/\d[\d,\s]*(?:\.\d+)?|\.\d+/g);
   if (!nums || nums.length !== 1) return null;
   const digits = nums[0]!.trim();
@@ -114,7 +114,7 @@ export function parseAmountText(raw: string | number | null | undefined): Parsed
 
 function trimDecimal(n: string) {
   if (!n.includes(".")) return n.replace(/^0+(?=\d)/, "");
-  return n.replace(/^0+(?=\d)/, "").replace(/\.?0+$/, "") || "0";
+  return n.replace(/^0+(?=\d)/, "").replace(/(?:\.|(?<![0.]))0+$/, "") || "0";
 }
 
 /** The currencies offered next to 金额, most used first. */
