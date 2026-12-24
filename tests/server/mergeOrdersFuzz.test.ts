@@ -285,6 +285,14 @@ function repeated(items: Row[]): Row[][] {
   for (const i of items) if (!i.cancelled) by.set(`${i.order_id}|${i.name}`, [...(by.get(`${i.order_id}|${i.name}`) ?? []), i]);
   return [...by.values()].filter((l) => l.length > 1);
 }
+/** 同名几行里，分到了不同包裹、装进去的比最多的那行还多的：是分开买的，各算各的 */
+function sentApart(d: Dump, rows: Row[]): Row[] {
+  const boxes = rows.map((i) => list(d, "order_item_allocations").filter((a) => a.order_item_id === i.id));
+  const sent = boxes.filter((b) => b.length);
+  const packed = sent.flat().reduce((n, a) => n + Number(a.quantity), 0);
+  const split = sent.some((a, i) => sent.slice(i + 1).some((b) => !b.some((y) => a.some((x) => x.package_id === y.package_id))));
+  return split && packed > Math.max(...rows.map((i) => Number(i.quantity))) ? rows.filter((_, i) => boxes[i]!.length) : [];
+}
 const track = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const ACTED = (d: Dump) => {
   const sold = new Set(list(d, "sale_lines").map((l) => l.stock_unit_id));
@@ -393,8 +401,12 @@ async function checkStock(d: Dump, orderIds: string[], add: (sig: string, detail
     // 记重复了的几行只算一份，按多的那行，件都在一行下面
     const all = twins.get(i.id) ?? [i];
     const cancelled = i.cancelled || /已取消/.test(String(d.get("orders")!.get(String(i.order_id))!.status));
-    const want = cancelled ? 0 : Math.max(...all.map((x) => Number(x.quantity)));
-    if (all.reduce((n, x) => n + at(x), 0) !== want || all.filter((x) => at(x)).length > 1) add(`${when}：件数不对`, { 商品: all, 件: all.map(at), 应有: want });
+    const sent = sentApart(d, all);
+    const most = (l: Row[]) => Math.max(0, ...l.map((x) => Number(x.quantity)));
+    // 分开买的：各有各的件，没分配的那几行并在编号最小的那行里
+    const first = [...sent].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))[0];
+    const want = cancelled ? 0 : first ? sent.reduce((n, x) => n + (x === first ? most([x, ...all.filter((y) => !sent.includes(y))]) : Number(x.quantity)), 0) : most(all);
+    if (all.reduce((n, x) => n + at(x), 0) !== want || all.filter((x) => at(x)).length > (cancelled ? 0 : sent.length || 1)) add(`${when}：件数不对`, { 商品: all, 件: all.map(at), 应有: want });
   }
   if (await reconcileStock(db)) add(`${when}：对完账再对还有变化`);
 }

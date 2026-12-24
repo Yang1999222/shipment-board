@@ -14,7 +14,6 @@ import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
 import { repeatsOf } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
-import { withBoxes } from "./orders/boxes.ts";
 import { mergedInto } from "./orders/mergedInto.ts";
 import { maybeSameNo } from "./orders/roughMatch.ts";
 
@@ -116,7 +115,7 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
       await db
         .update(orderItems)
         .set({ name: next })
-        .where(inArray(orderItems.id, repeatsOf(await withBoxes(db, items), row.id)));
+        .where(inArray(orderItems.id, repeatsOf(items, row.id)));
     } else {
       await db.insert(orderItems).values({
         orderId,

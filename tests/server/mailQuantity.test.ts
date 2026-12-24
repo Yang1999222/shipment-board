@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { MailFix, StockPage } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orderItems, orders, sourceRecords } from "../../server/db/schema.ts";
+import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packages, sourceRecords } from "../../server/db/schema.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { createOrder } from "../../server/services/orders.ts";
@@ -201,6 +201,43 @@ describe("件数：不该动的", () => {
     await db.update(orderItems).set({ name: `${CUP} 红色`, quantity: 1 }).where(eq(orderItems.name, CUP));
     await ship(T3, [CUP, 1]);
     expect(await pieces()).toEqual({ [`${CUP} 红色`]: 1, [`${CUP} 蓝色`]: 1 });
+  });
+
+  it.each([["都没写价", [null, null]], ["一行写了价", ["900", null]], ["都写了价", ["900", "900"]]] as const)("同名两行、各自分到不同包裹（%s）：信里合起来写 2 件，不多加；信里加到 3 件才加 1 件；改名两行一起改", async (_, prices) => {
+    await ship(T1, [CUP, 1]);
+    const o = await only();
+    const [a] = await db.select().from(orderItems);
+    await db.update(orderItems).set({ unitPrice: prices[0] }).where(eq(orderItems.id, a!.id));
+    const [b] = await db.insert(orderItems).values({ orderId: o.id, name: CUP, quantity: 1, unitPrice: prices[1] }).returning();
+    const [p1] = await db.select().from(packages);
+    const [p2] = await db.insert(packages).values({ carrier: "京东", trackingNo: T2, stage: "in_transit" }).returning();
+    await db.insert(orderPackages).values({ orderId: o.id, packageId: p2!.id });
+    await db.insert(orderItemAllocations).values([{ orderItemId: a!.id, packageId: p1!.id, quantity: 1 }, { orderItemId: b!.id, packageId: p2!.id, quantity: 1 }]);
+    const all = async () => (await db.select().from(orderItems)).map((i) => i.quantity).sort();
+    await ship(T2, [CUP, 1]);
+    expect(await all()).toEqual([1, 1]);
+    await mail("确认", [[CUP, 2]]);
+    expect(await all()).toEqual([1, 1]);
+    expect(await listed()).toEqual([]);
+    await mail("确认", [[`${CUP} 带盖`, 3]]);
+    expect(await all()).toEqual([1, 2]);
+    expect(new Set((await db.select().from(orderItems)).map((i) => i.name))).toEqual(new Set([`${CUP} 带盖`]));
+    expect(await listed()).toEqual([]);
+    expect(await units()).toHaveLength(3);
+  });
+
+  it("同名两行、各自分到不同包裹，整单就这一样：确认信换了叫法、写了单价，也不多加一行", async () => {
+    await ship(T1, [CUP, 1]);
+    const o = await only();
+    const [a] = await db.select().from(orderItems);
+    const [b] = await db.insert(orderItems).values({ orderId: o.id, name: CUP, quantity: 1 }).returning();
+    const [p1] = await db.select().from(packages);
+    const [p2] = await db.insert(packages).values({ carrier: "京东", trackingNo: T2, stage: "in_transit" }).returning();
+    await db.insert(orderPackages).values({ orderId: o.id, packageId: p2!.id });
+    await db.insert(orderItemAllocations).values([{ orderItemId: a!.id, packageId: p1!.id, quantity: 1 }, { orderItemId: b!.id, packageId: p2!.id, quantity: 1 }]);
+    await mail("确认", [["样品 不锈钢随行杯", 2]]);
+    expect((await db.select().from(orderItems)).map((i) => [i.quantity, Number(i.unitPrice)])).toEqual([[1, 900], [1, 900]]);
+    expect(await units()).toHaveLength(2);
   });
 
   it("合并过的单，件数是合并时人定的：不动", async () => {

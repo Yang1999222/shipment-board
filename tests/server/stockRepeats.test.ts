@@ -151,6 +151,14 @@ describe("表格导入两行同名、各自分到不同包裹：分开买的，�
     expect((await units(id)).map((u) => [u.itemId === lamp!.id, Number(u.item)]).sort()).toEqual([[false, 100], [false, 100], [true, 800]]);
   });
 
+  it("在页面上改名：两行一起改，还是各算各的", async () => {
+    const { id } = await imported(["100", null]);
+    const r = await call(db, "PATCH", `/api/orders/${id}`, { itemName: "DEMO 新名字" });
+    expect(r.status, r.text).toBe(200);
+    expect((await db.select().from(orderItems).where(eq(orderItems.orderId, id))).map((i) => i.name)).toEqual(["DEMO 新名字", "DEMO 新名字"]);
+    expect(await units(id)).toHaveLength(2);
+  });
+
   it("上架、卖出一件，件数和另一件都不变", async () => {
     const { id, rows } = await imported(["100", null]);
     for (const [i, what] of (["list", "sell"] as const).entries()) {

@@ -3,7 +3,7 @@
  * 旧版本把网址里的「x7」当过件数，一单多件的只记了第一件，日亚中文邮件的「总价」没读到。
  *
  * - 件数、少记的商品：只查收邮件自动建的单；手动录入的件数以人填的为准。合并过的单，看件数照的是哪张。
- *   同名的几行是以前重复识别出来的（foldRepeats），当一行看，改就一起改。
+ *   同名的几行是以前重复识别出来的（foldRepeats），当一行看，改就一起改；分开买的，加起来比（countLines）。
  * - 金额空着的：拿得准的平时已经自动补了（mailIngest/amounts.ts），这里是剩下的。
  * - 金额少记的：邮件自动建的单，以前只记了商品价、漏了税和运费。没人碰过金额、登记的正好等于
  *   确认信里单价乘件数的合计、而信里写的实付更高，才列。人填的和信里不一样，不提示。
@@ -12,10 +12,11 @@
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { MailFix, MailFixLine } from "../../../shared/contracts/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
-import { matchLines, orderLinesFromMails, type MailRead, type OrderLine } from "../../../shared/domain/mailItems.ts";
+import { countFix, countLines } from "../../../shared/domain/mailCounts.ts";
+import { orderLinesFromMails, type MailRead, type OrderLine } from "../../../shared/domain/mailItems.ts";
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
-import { foldRepeats, type Folded } from "../../../shared/domain/stock.ts";
+import { foldRepeats, type Folded, type RepeatRow } from "../../../shared/domain/stock.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orders, reviewItems, sourceRecords } from "../../db/schema.ts";
@@ -91,15 +92,16 @@ function goodsTotal(reads: MailRead[]): number | null {
 }
 
 /** 和信里对不上的商品行。locked：商品名锁定了，不加新的。 */
-function linesOff(listed: OrderLine[], own: Folded<typeof orderItems.$inferSelect>[], locked: boolean): MailFixLine[] {
+function linesOff(listed: OrderLine[], own: Folded<RepeatRow>[], locked: boolean): MailFixLine[] {
   const lines: MailFixLine[] = [];
-  const hits = matchLines(own, listed);
+  const hits = countLines(own, listed);
   for (const l of listed) {
-    const hit = hits.get(l);
-    if (hit === null) continue; // 有几行都像，分不清是哪一行
+    const said = hits.get(l);
+    if (said === null) continue; // 有几行都像，分不清是哪一行
     // 信里看不全的（没写单号，不知道是不是另一个包裹），记得比信里多不算错
-    if (hit ? hit.quantity === l.quantity || (!l.exact && hit.quantity > l.quantity) : locked) continue;
-    lines.push({ itemId: hit?.id ?? null, name: hit?.name ?? l.name, from: hit?.quantity ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice), ...(hit?.repeats.length ? { repeats: hit.repeats, priceRow: hit.priceRow } : {}) });
+    // 分开买的几行加起来比信里多，不知道该减哪行，也不列
+    if (said ? said.had === l.quantity || (said.had > l.quantity && (!l.exact || said.rows.length > 1)) : locked) continue;
+    lines.push({ itemId: said?.row.id ?? null, name: said?.row.name ?? l.name, from: said?.had ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice), ...(said ? countFix(said, l) : {}) });
   }
   return lines;
 }
@@ -172,9 +174,9 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
       if (!o) continue;
       for (const l of f.lines) {
         if (l.itemId) {
-          await tx.update(orderItems).set({ quantity: l.to }).where(inArray(orderItems.id, [l.itemId, ...(l.repeats ?? [])]));
+          await tx.update(orderItems).set({ quantity: l.to - (l.besides ?? 0) }).where(inArray(orderItems.id, [l.itemId, ...(l.repeats ?? [])]));
           // 同名的几行只有一行有标价，才是同一样
-          await tx.update(orderItems).set({ unitPrice: sql`coalesce(${orderItems.unitPrice}, ${l.unitPrice}::numeric)` }).where(eq(orderItems.id, l.priceRow ?? l.itemId));
+          await tx.update(orderItems).set({ unitPrice: sql`coalesce(${orderItems.unitPrice}, ${l.unitPrice}::numeric)` }).where(inArray(orderItems.id, l.priceRows ?? [l.itemId]));
         }
         else await tx.insert(orderItems).values({ orderId: f.orderId, name: l.name, quantity: l.to, unitPrice: l.unitPrice });
       }

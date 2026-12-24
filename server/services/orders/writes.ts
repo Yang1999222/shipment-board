@@ -7,7 +7,8 @@ import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
-import { matchLines, type OrderLine } from "../../../shared/domain/mailItems.ts";
+import { countFix, countLines } from "../../../shared/domain/mailCounts.ts";
+import type { OrderLine } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
@@ -308,20 +309,22 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
     // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
     const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
-    const hits = matchLines(foldRepeats(await withBoxes(db, currentItems)), lines, unmatched === "same");
+    const hits = countLines(foldRepeats(await withBoxes(db, currentItems)), lines, unmatched === "same");
     for (const it of lines) {
-      const hit = hits.get(it);
-      if (hit) {
+      const said = hits.get(it);
+      if (said) {
+        const hit = said.row;
         // v2.5.0: a name edited on the page (lock itemName) is not renamed by mail.
         const fuller = locks.itemName?.locked ? hit.name : preferFullerProductName(hit.name, it.name) || hit.name;
         // 标价只补空的。数量对不上不在这里改，也不多插一行（多一行就多算一份货），由「按邮件核对」列出来让人定
-        if (hit.unitPrice == null && it.unitPrice != null) await db.update(orderItems).set({ unitPrice: String(it.unitPrice) }).where(eq(orderItems.id, hit.priceRow));
+        const blank = said.rows.filter((r) => r.unitPrice == null).map((r) => r.priceRow);
+        if (blank.length && it.unitPrice != null) await db.update(orderItems).set({ unitPrice: String(it.unitPrice) }).where(inArray(orderItems.id, blank));
         // 同名的几行一起改名：只改一行，库存会当成两样各算一份
-        if (fuller !== hit.name) await db.update(orderItems).set({ name: fuller }).where(inArray(orderItems.id, [hit.id, ...hit.repeats]));
+        if (fuller !== hit.name) await db.update(orderItems).set({ name: fuller }).where(inArray(orderItems.id, said.rows.flatMap((r) => [r.id, ...r.repeats])));
         continue;
       }
       // 有几行都像、分不清的，和不是这一张的，不加
-      if (hit === null || unmatched === "skip") continue;
+      if (said === null || unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
       await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
@@ -408,15 +411,17 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
  */
 export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
   const own = foldRepeats(await withBoxes(db, await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)))));
-  const said = new Map([...matchLines(own, before)].map(([l, i]) => [i, l]));
-  const changed = [...matchLines(own, now)].flatMap(([l, i]) => {
-    if (!i) return [];
-    const had = said.get(i);
-    const follows = l.quantity > i.quantity ? !had || had.quantity === i.quantity : l.quantity < i.quantity && l.exact && had?.quantity === i.quantity;
-    return follows ? [{ itemId: i.id, name: i.name, from: i.quantity, to: l.quantity, ...(i.repeats.length ? { repeats: i.repeats } : {}) }] : [];
+  const said = new Map([...countLines(own, before)].flatMap(([l, c]) => (c?.rows ?? []).map((r) => [r, l] as const)));
+  const changed = [...countLines(own, now)].flatMap(([l, c]) => {
+    if (!c) return [];
+    const { row: i, had } = c;
+    const last = said.get(i);
+    // 分开买的几行要减，不知道减哪行，不动
+    const follows = l.quantity > had ? !last || last.quantity === had : l.quantity < had && c.rows.length === 1 && l.exact && last?.quantity === had;
+    return follows ? [{ itemId: i.id, name: i.name, from: had, to: l.quantity, ...countFix(c, l) }] : [];
   });
   if (!changed.length) return;
-  for (const c of changed) await db.update(orderItems).set({ quantity: c.to }).where(inArray(orderItems.id, [c.itemId, ...(c.repeats ?? [])]));
+  for (const c of changed) await db.update(orderItems).set({ quantity: c.to - (c.besides ?? 0) }).where(inArray(orderItems.id, [c.itemId, ...(c.repeats ?? [])]));
   await db.insert(auditLogs).values({
     actor: "mail_job", action: "order.mail_quantity", objectType: "order", objectId: orderId,
     summary: `按来信改件数：${changed.map((c) => `「${c.name.slice(0, 40)}」${c.from} → ${c.to}`).join("，")}`, diff: { lines: changed },
@@ -595,7 +600,7 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
     const first = own[0]; // the same row the list shows first (reads have no ORDER BY either)
     if (first) {
       // 同名重复的几行一起改名：只改一行，库存会当成两样各算一份
-      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(await withBoxes(db, own), first.id)));
+      if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(own, first.id)));
     } else {
       await db.insert(orderItems).values({ orderId, name: itemName, quantity: 1 });
     }

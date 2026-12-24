@@ -108,7 +108,7 @@ export function matchLines<T extends Row, L extends Pick<MailLine, "name" | "qua
   }
   for (const l of rest) {
     if (like(l).length) out.set(l, null);
-    else if (pair && own.length === 1 && lines.length === 1) give(l, own[0]);
+    else if (pair && lines.length === 1 && own.every((i) => itemKey(i.name) === itemKey(own[0]!.name))) give(l, own[0]);
   }
   return out;
 }

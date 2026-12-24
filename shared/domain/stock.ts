@@ -111,9 +111,9 @@ export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (i
   });
 }
 
-/** 和这一行是同一样的几行（含它自己）：改名、改件数要一起改。 */
-export function repeatsOf(rows: readonly RepeatRow[], id: string): string[] {
-  const one = foldRepeats(rows).find((r) => r.id === id || r.repeats.includes(id));
+/** 和这一行一起改名的几行（含它自己）。不看分到了哪些包裹：是不是分开买的，都还是同一样商品。 */
+export function repeatsOf(rows: readonly Omit<RepeatRow, "boxes">[], id: string): string[] {
+  const one = foldRepeats(rows.map((r) => ({ ...r, boxes: [] }))).find((r) => r.id === id || r.repeats.includes(id));
   return one ? [one.id, ...one.repeats] : [id];
 }
 
