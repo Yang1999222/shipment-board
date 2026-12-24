@@ -19,6 +19,7 @@ import type { AppDb } from "../db/client.ts";
 import { auditLogs, consolidations, orderItems, orders, packageLegs, packages, productPresets } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
 import { backfillMailAmounts } from "./mailIngest/amounts.ts";
+import { keptApart } from "./orders/apart.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { savedPlatform } from "./savedNames.ts";
 import { enqueueNotionMirrorJob } from "./syncJobs.ts";
@@ -31,12 +32,6 @@ const readOrders = (db: AppDb) =>
     .select({ id: orders.id, platform: orders.platform, orderNo: orders.orderNo, accountKey: orders.accountKey, mergeKey: orders.mergeKey, notes: orders.notes, fieldLocks: orders.fieldLocks, v: orders.rowVersion })
     .from(orders)
     .orderBy(asc(orders.createdAt), asc(orders.id));
-
-/** 点过「不是重复的」、合并时「分开留着」的（orders/duplicates.ts 记的）。 */
-async function keptApart(db: AppDb): Promise<(a: string, b: string) => boolean> {
-  const sets = (await db.select({ diff: auditLogs.diff }).from(auditLogs).where(eq(auditLogs.action, "order.not_duplicate"))).map((r) => new Set((r.diff as { orderIds?: string[] } | null)?.orderIds ?? []));
-  return (a, b) => sets.some((ids) => ids.has(a) && ids.has(b));
-}
 
 /** 算出要改什么，不写库。picks：用户给占位单选的平台。 */
 async function plan(db: AppDb, picks: Map<string, string>) {

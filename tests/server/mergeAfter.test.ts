@@ -1,6 +1,6 @@
 /**
  * v3.7 合并重复的订单以后还会发生什么：又来邮件、人接着改、最近删除清掉、保留的那张也删了、几件事同时来、备份再恢复。
- * it.fails = 现在还不成立的，修好以后改成 it。数据全是编的。
+ * 数据全是编的。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
