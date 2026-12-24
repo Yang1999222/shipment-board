@@ -220,18 +220,35 @@ function undoKeys(v: unknown, was: unknown, now: unknown): unknown {
   return { ...cur, ...Object.fromEntries(Object.keys(a).filter((k) => k in b && plain(cur[k]) === plain(a[k])).map((k) => [k, b[k]])) };
 }
 
+type Rows = Record<string, unknown>[];
+/** 最近删除里的包裹，单号是哪张单的。只看这几张单。 */
+async function trashedTracking(tx: AppDb, orderIds: readonly string[]): Promise<Map<string, Set<string>>> {
+  const links = sql`${deletedShipments.payload}->'orderPackages'`;
+  const rows = await tx.select({ v: deletedShipments.payload }).from(deletedShipments).where(and(inTrash, or(...orderIds.map((orderId) => sql`${links} @> ${JSON.stringify([{ orderId }])}::jsonb`))));
+  const out = new Map<string, Set<string>>();
+  for (const { v } of rows) {
+    const p = v as { orderPackages: Rows; packages?: Rows; packageLegs?: Rows };
+    for (const box of [...(p.packages ?? []).map((x) => ({ id: x.id, no: x.trackingNo })), ...(p.packageLegs ?? []).map((x) => ({ id: x.packageId, no: x.trackingNo }))]) {
+      const no = trackingText(box.no);
+      for (const l of p.orderPackages) if (no && l.packageId === box.id) out.set(no, (out.get(no) ?? new Set()).add(String(l.orderId)));
+    }
+  }
+  return out;
+}
+
 /**
  * 合着时来的信记在保留的单上。信里的单号是搬回去的包裹的，跟着包裹走，不然「按邮件核对」会让保留的单多记一件。
- * 没写单号的、两张单都有这个单号的，不动。
+ * 包裹还在最近删除里的也算。没写单号的、两张单都有这个单号的，不动。
  */
 async function mailsBack(tx: AppDb, u: MergeUndo, others: readonly Other[]): Promise<void> {
   const known = new Set([...u.mails, ...[u, ...others.map((o) => o.undo)].flatMap((x) => x.texts.map((t) => t.id))]);
   const at = (k: string) => sql`${sourceRecords.processResult}->>${k} = ${u.keepId}`;
   const fresh = (await tx.select({ id: sourceRecords.id, v: sourceRecords.processResult }).from(sourceRecords).where(or(at("orderId"), at("arrivalOrderId")))).filter((r) => !known.has(r.id));
   if (!fresh.length) return;
-  const [mails, owners] = [await storedMails(tx, fresh.map((r) => r.id)), await trackingOwners(tx)];
+  const [mails, owners, trashed] = [await storedMails(tx, fresh.map((r) => r.id)), await trackingOwners(tx), await trashedTracking(tx, [u.keepId, u.dropId])];
   for (const r of fresh) {
-    const has = new Set(owners.get(trackingText(mails.get(r.id)?.trackingNo))?.map((o) => o.orderId));
+    const no = trackingText(mails.get(r.id)?.trackingNo);
+    const has = new Set([...(owners.get(no) ?? []).map((o) => o.orderId), ...(trashed.get(no) ?? [])]);
     if (!has.has(u.dropId) || has.has(u.keepId)) continue;
     await tx.update(sourceRecords).set({ processResult: swapIds(r.v, new Map([[u.keepId, u.dropId]])) }).where(eq(sourceRecords.id, r.id));
   }
