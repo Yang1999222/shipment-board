@@ -134,7 +134,7 @@ async function build(r: Rng): Promise<Made> {
       fieldLocks: Object.fromEntries(r.some(lockable, 0.12).map((f) => [f, { locked: true, lockedBy: "user" }])),
     };
     await db.insert(orders).values(o);
-    await db.insert(auditLogs).values({ actor: r.pick(["user", "mail_job"]), action: "order.create", objectType: "order", objectId: id, summary: "建单" });
+    await db.insert(auditLogs).values({ actor: r.pick(["user", "mail_job"]), action: "order.create", objectType: "order", objectId: id, summary: "建单", diff: { input: { amount: o.amount ?? undefined } } });
     const items = r.shuffle(NAMES).slice(0, r.pick([1, 1, 2, 3])).map((name) => ({
       id: r.id(), orderId: id, name, quantity: r.int(1, 7), unitPrice: r.chance(0.5) ? money() : null, sku: r.chance(0.3) ? `DEMO-${r.int(1, 9)}` : null, cancelled: false,
     }));
@@ -211,7 +211,7 @@ async function build(r: Rng): Promise<Made> {
   if (r.chance(0.6)) mails.push({ action: "order_created", orderId: r.pick(ids), ...(packageIds.length ? { packageId: r.pick(packageIds) } : {}) });
   if (r.chance(0.5)) mails.push({ action: "linked", linkedOrderIds: r.shuffle(ids).slice(0, 2) });
   if (r.chance(0.3)) mails.push({ arrivalOrderId: r.pick(ids) });
-  if (mails.length) await db.insert(sourceRecords).values(mails.map((processResult, i) => ({ id: r.id(), source: "qq_mail", externalId: `m${i}`, receivedAt: AT(5), dedupeKey: `m${i}`, processResult })));
+  if (mails.length) await db.insert(sourceRecords).values(mails.map((processResult, i) => ({ id: r.id(), source: "qq_mail", externalId: `m${i}`, receivedAt: AT(5), rawText: `运单号: ${TRACKS[i % TRACKS.length]}`, dedupeKey: `m${i}`, processResult })));
   if (r.chance(0.5)) await db.insert(reviewItems).values({ id: r.id(), reason: "ambiguous_duplicates", candidates: r.shuffle(ids).map((id) => ({ id, orderNo: NO })), createdAt: AT(6) } as never);
   if (r.chance(0.3)) await db.insert(reviewItems).values({ id: r.id(), reason: "missing_keys", status: "resolved", resolution: { action: "link_existing", targetOrderId: r.pick(ids) }, createdAt: AT(6) } as never);
 
@@ -442,7 +442,10 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   for (const f of [...prints(before, keepId), ...prints(before, gone)]) if (!prints(after, keepId).has(f)) add("清掉一张后：保留的单少了轨迹", f);
   for (const id of backIds) {
     if (!same(goods(after, id), goods(before, id))) add("清掉一张后：恢复的那张商品不对", [goods(before, id), goods(after, id)]);
-    if (!same(nos(boxesOf(after, id)), nos(boxesOf(before, id)))) add("清掉一张后：恢复的那张包裹不对", [nos(boxesOf(before, id)), nos(boxesOf(after, id))]);
+    // 它自己就有两个同单号的、其中一个和保留的或清掉的那张共用：合并时并成了一个，清掉后就这样定下来
+    const own = boxesOf(before, id);
+    const joinedUp = own.filter((p) => p.tracking_no && [keepId, gone].some((x) => boxesOf(before, x).includes(p)) && own.some((q) => q !== p && track(q.tracking_no) === track(p.tracking_no)));
+    if (![own, own.filter((p) => !joinedUp.includes(p))].some((l) => same(nos(boxesOf(after, id)), nos(l)))) add("清掉一张后：恢复的那张包裹不对", [nos(own), nos(boxesOf(after, id))]);
     if (!same(tagsOf(after, id), tagsOf(before, id))) add("清掉一张后：恢复的那张标签不对");
     const [x, y] = [before.get("orders")!.get(id)!, after.get("orders")!.get(id)!];
     for (const c of Object.keys(x)) if (!["updated_at", "row_version", "status", "merge_key"].includes(c) && !same(x[c], y[c])) add(`清掉一张后：恢复的那张 ${c} 变了`, [x[c], y[c]]);
@@ -541,6 +544,17 @@ async function deletedBefore(seed: number, log: string[]) {
 /** 最近删除里合掉的那几张 */
 const mergedAway = (d: Dump) => list(d, "deleted_shipments").filter((t) => t.state === "merged").map((t) => ({ id: String(t.id), orderId: String(t.order_id), into: (t.payload as { merged: { keepId: string }[] }).merged[0]!.keepId }));
 
+/** 都合成一张了：只有一个人填的金额时，分几次合也不能丢。 */
+function checkPaid(before: Dump, after: Dump, keepId: string, add: (sig: string, detail?: unknown) => void) {
+  const all = list(before, "orders").filter((o) => o.id === keepId || !after.get("orders")!.has(String(o.id)));
+  if (all.some((o) => ["amount", "currency"].some((f) => f in (o.field_locks as Row)))) return;
+  const byUser = new Set(list(before, "audit_logs").filter((a) => a.action === "order.create" && a.actor === "user").map((a) => a.object_id));
+  const paid = all.filter((o) => o.amount != null);
+  if (!paid.length || paid.some((o) => !byUser.has(o.id)) || new Set(paid.map((o) => `${Number(o.amount)}|${o.currency}`)).size > 1) return;
+  const now = after.get("orders")!.get(keepId)!;
+  if (Number(now.amount) !== Number(paid[0]!.amount)) add("分几次合，人填的金额丢了", [now.amount, paid[0]!.amount]);
+}
+
 /** 一张一张分几次合进同一张（像是隔几天又多出来一张），再清掉一张或都恢复。 */
 async function severalMerges(seed: number): Promise<Round> {
   const r = rng(seed);
@@ -571,6 +585,7 @@ async function severalMerges(seed: number): Promise<Round> {
   }
   if (done.size < 2) return { seed, merged: false, switched: false, apart: false, findings, log };
   const merged = await dump();
+  if (done.size === rows.length) checkPaid(before, merged, keepId, add);
   let left = r.shuffle(mergedAway(merged));
   // 合进中间那张的不单独清：中间那张回来后才是保留的单，下面的检查只认最后留下的
   let gone = r.chance(0.6) && left[0]!.into === keepId ? left[0] : undefined;

@@ -19,6 +19,7 @@ import { extractMail } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages, sourceRecords } from "../../db/schema.ts";
 import { detectForwarder } from "../forwarding.ts";
+import { amountOwners, mergedInto, type MergedInto } from "../orders/mergedInto.ts";
 import { asFieldLocks } from "../orders/writes.ts";
 import { markMails, restAfter } from "./marks.ts";
 import { isTrustedSender } from "./senders.ts";
@@ -168,9 +169,13 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
   return out;
 }
 
-/** 点过「不用改」的单。 */
-export async function keptOrders(db: AppDb): Promise<Set<string | null>> {
-  return new Set((await db.select({ id: auditLogs.objectId }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, MAIL_KEEP)))).map((l) => l.id));
+/** 点过「不用改」、金额不能动的单；金额照的是并进来的那张时，那张点过的也算。给了 `ids` 就只看这几张有没有并着别的单。 */
+export async function keptOrders(db: AppDb, ids?: string[]): Promise<Set<string>> {
+  const said = new Set((await db.select({ id: auditLogs.objectId }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, MAIL_KEEP)))).map((l) => l.id!));
+  const merged = said.size ? await mergedInto(db, ids) : new Map<string, MergedInto>();
+  if (!merged.size) return said;
+  const blank = new Set((await db.select({ id: orders.id }).from(orders).where(and(inArray(orders.id, [...merged.keys()]), isNull(orders.amount)))).map((o) => o.id));
+  return new Set([...said, ...[...merged].flatMap(([id, m]) => (amountOwners(m, blank.has(id)).some((x) => said.has(x)) ? [id] : []))]);
 }
 
 /** 还空着、可以自动补的单 */

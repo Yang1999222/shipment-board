@@ -10,6 +10,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
+import { mergedInto } from "../orders/mergedInto.ts";
 import { splitOrders, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
@@ -171,7 +172,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
 
 /**
  * 件数能不能跟着信走：邮件自动建的单才行，手动录入的以人填的为准。
- * 改过商品、合并过、点过「不用改」的，件数是人定的，也不动。
+ * 改过商品、点过「不用改」、还并着别的单的，件数是人定的，也不动。
  */
 async function countsFollowMail(db: AppDb, orderId: string): Promise<boolean> {
   const logs = await db
@@ -179,7 +180,8 @@ async function countsFollowMail(db: AppDb, orderId: string): Promise<boolean> {
     .from(auditLogs)
     .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, ["order.create", "order.field_patch", "order.merge", MAIL_KEEP])));
   const byMail = logs.some((l) => l.action === "order.create" && l.actor === "mail_job");
-  return byMail && !logs.some((l) => l.action === "order.merge" || l.action === MAIL_KEEP || l.renamed);
+  if (!byMail || logs.some((l) => l.action === MAIL_KEEP || l.renamed)) return false;
+  return !logs.some((l) => l.action === "order.merge") || !(await mergedInto(db, [orderId])).has(orderId);
 }
 
 /**
@@ -423,7 +425,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
 
   if (decision.result === "update" && decision.targetId) {
     // 发货信的合计可能只是一个包裹的；空着的金额由 fillFromMail 看过这单所有的信再补
-    const wholeOrder = isOrderConfirmation(row.subject) && !(await keptOrders(db)).has(decision.targetId);
+    const wholeOrder = isOrderConfirmation(row.subject) && !(await keptOrders(db, [decision.targetId])).has(decision.targetId);
     const split = proposed.items?.length && !known.length ? await splitOrders(db, [decision.targetId]) : null;
     const unmatched = split ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
     const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
