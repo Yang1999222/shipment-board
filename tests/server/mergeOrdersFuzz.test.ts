@@ -458,6 +458,7 @@ async function round(seed: number): Promise<Round> {
     if (!findings.some((f) => f.sig === sig)) findings.push({ sig, detail: JSON.stringify(detail ?? null).slice(0, 600) });
   };
   const { ids, log } = await build(r);
+  await deletedBefore(seed, log);
   const order = r.shuffle(ids);
   const keepId = order[0]!;
   // 三张以上时，一半的轮次有几张分开留着
@@ -481,7 +482,7 @@ async function round(seed: number): Promise<Round> {
   if (again.status !== 200 || !again.json.already) add("第二次请求没认出来", again.text);
   for (const d of diffOf(after, await dump())) add(`第二次请求改了 ${d.t}.${d.col}`, d);
 
-  const trash = list(await dump(), "deleted_shipments").map((t) => ({ id: String(t.id), orderId: String(t.order_id) }));
+  const trash = mergedAway(await dump());
   const side = rng(seed + 1_000_000);
   if (trash.length > 1 && side.chance(0.35)) {
     const [gone, ...rest] = side.shuffle(trash) as [(typeof trash)[number], ...typeof trash];
@@ -521,6 +522,25 @@ async function round(seed: number): Promise<Round> {
   return { seed, merged: true, switched: /改成以那张为准/.test(res.text), apart: apart.length > 0, findings, log };
 }
 
+/** 另一张单和其中一张共用包裹，早先已经删掉、在最近删除里：它记着的包裹编号，合并时跟着换，恢复后要换回来。 */
+async function deletedBefore(seed: number, log: string[]) {
+  const r = rng(seed + 2_000_000);
+  if (!r.chance(0.35)) return;
+  const [p] = r.shuffle([...new Set((await rowsOf<{ id: string }>("select package_id as id from order_packages order by 1")).map((x) => x.id))]);
+  if (!p) return;
+  const id = r.id();
+  await db.insert(orders).values({ id, platform: "Amazon.co.jp", orderNo: "250-9300009-1000009", mergeKey: "Amazon.co.jp｜250-9300009-1000009", createdAt: AT(9) });
+  await db.insert(orderItems).values({ id: r.id(), orderId: id, name: "DEMO 别的单", quantity: 2 });
+  await db.insert(orderPackages).values({ orderId: id, packageId: p, createdAt: AT(9) });
+  await ensureStock(db);
+  const x = await call(db, "POST", "/api/shipments/delete", { items: [{ orderId: id, packageId: p }] });
+  if (x.status !== 200 || x.json.deleted.length !== 1) throw new Error(`造数据失败 ${x.text}`);
+  await ensureStock(db);
+  log.push(`  别的单共用包裹 ${p.slice(0, 4)}，已经删掉`);
+}
+/** 最近删除里合掉的那几张 */
+const mergedAway = (d: Dump) => list(d, "deleted_shipments").filter((t) => t.state === "merged").map((t) => ({ id: String(t.id), orderId: String(t.order_id), into: (t.payload as { merged: { keepId: string }[] }).merged[0]!.keepId }));
+
 /** 一张一张分几次合进同一张（像是隔几天又多出来一张），再清掉一张或都恢复。 */
 async function severalMerges(seed: number): Promise<Round> {
   const r = rng(seed);
@@ -530,20 +550,30 @@ async function severalMerges(seed: number): Promise<Round> {
     if (!findings.some((f) => f.sig === sig)) findings.push({ sig, detail: JSON.stringify(detail ?? null).slice(0, 600) });
   };
   const { ids, log } = await build(r);
+  await deletedBefore(seed, log);
   const name = (id: string) => `单${ids.indexOf(id)}`;
-  const [keepId, ...drops] = r.shuffle(ids) as [string, ...string[]];
+  const [first, ...rows] = r.shuffle(ids) as [string, ...string[]];
+  let keepId = first;
   const before = await dump();
-  const done: string[] = [];
-  for (const d of drops) {
-    const itemsFrom = r.pick([keepId, d]);
-    const x = await call(db, "POST", "/api/orders/merge", { keepId, dropIds: [d], itemsFrom });
-    if (x.status === 200) done.push(d);
-    log.push(`${name(d)} 合进 ${name(keepId)}，件数以 ${name(itemsFrom)} 为准：${x.status === 200 ? "合了" : "没合"}`);
+  /** 合掉的 → 合它的时候还在看板上的别的几张 */
+  const done = new Map<string, string[]>();
+  const side = rng(seed + 3_000_000);
+  const chained = side.chance(0.5);
+  for (const next of rows) {
+    // 一半的轮次，留下的那张自己又合进新来的
+    const [keep, d] = chained && side.chance(0.6) ? [next, keepId] : [keepId, next];
+    const itemsFrom = r.pick([keep, d]);
+    const x = await call(db, "POST", "/api/orders/merge", { keepId: keep, dropIds: [d], itemsFrom });
+    log.push(`${name(d)} 合进 ${name(keep)}，件数以 ${name(itemsFrom)} 为准：${x.status === 200 ? "合了" : "没合"}`);
+    if (x.status !== 200) continue;
+    done.set(d, ids.filter((id) => id !== keep && id !== d && !done.has(id)));
+    keepId = keep;
   }
-  if (done.length < 2) return { seed, merged: false, switched: false, apart: false, findings, log };
+  if (done.size < 2) return { seed, merged: false, switched: false, apart: false, findings, log };
   const merged = await dump();
-  let left = r.shuffle(list(merged, "deleted_shipments").map((t) => ({ id: String(t.id), orderId: String(t.order_id) })));
-  let gone = r.chance(0.6) ? left[0] : undefined;
+  let left = r.shuffle(mergedAway(merged));
+  // 合进中间那张的不单独清：中间那张回来后才是保留的单，下面的检查只认最后留下的
+  let gone = r.chance(0.6) && left[0]!.into === keepId ? left[0] : undefined;
   if (gone) {
     const x = await call(db, "POST", "/api/trash/purge", { ids: [gone.id] });
     log.push(`永久删除 ${name(gone.orderId)}：${x.status === 200 ? "删了" : "没删"}`);
@@ -561,7 +591,7 @@ async function severalMerges(seed: number): Promise<Round> {
     const batch = together ? left : [left[0]!];
     const x = await call(db, "POST", "/api/trash/restore", { ids: batch.map((t) => t.id) });
     const failed = x.json.failed as { id: string; reason: string }[];
-    if (x.status !== 200 || (together && failed.length) || failed.some((f) => !/先恢复那一张/.test(f.reason))) add("恢复失败", x.text);
+    if (x.status !== 200 || (together && failed.length) || failed.some((f) => !/先恢复那一[张单]/.test(f.reason))) add("恢复失败", x.text);
     log.push(`恢复 ${batch.map((t) => name(t.orderId)).join("、")}${failed.length ? "：要先恢复别的" : ""}`);
     if (findings.length) return { seed, merged: true, switched: false, apart: false, purged: Boolean(gone), findings, log };
     if (together) break;
@@ -571,8 +601,8 @@ async function severalMerges(seed: number): Promise<Round> {
   }
   await ensureStock(db);
   const now = await dump();
-  // 合它的时候还没合进来的那几张，同单号的包裹当时归了它们
-  if (gone) checkAfterPurge(before, merged, now, keepId, gone.orderId, rest, drops.slice(drops.indexOf(gone.orderId) + 1), null, add);
+  // 合它的时候还在看板上的那几张，同单号的包裹当时归了它们
+  if (gone) checkAfterPurge(before, merged, now, keepId, gone.orderId, rest, done.get(gone.orderId)!, null, add);
   else checkRestored(before, now, add);
   await checkStock(now, [keepId, ...rest], add, "恢复后");
   return { seed, merged: true, switched: false, apart: false, purged: Boolean(gone), findings, log };
