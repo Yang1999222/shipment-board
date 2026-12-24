@@ -1,5 +1,5 @@
 /** v3.7 数据整理：只数个数，各项和各自的窗口对得上（全是编的数据）。 */
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -92,4 +92,17 @@ it("没有分类：数出来的个数，和点「去分类」在清单里看到�
   // 原来设成未分类的，后来又归了类：不再列在名单里
   await call(db, "POST", "/api/categories/apply", { orderIds: [a], categoryId: leaf });
   expect((await check([])).leftOut).toEqual([]);
+});
+
+it("有一项数不出来：说清楚是哪一项，别的照常；好了以后马上数得出", async () => {
+  const [o] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: "DEMO-000009", amount: "1", currency: "CNY" }).returning();
+  await db.insert(orderItems).values({ orderId: o!.id, name: "DEMO 杯子", quantity: 1 });
+  await db.insert(reviewItems).values({ reason: "missing_keys", proposed: {} } as never);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await client.exec("alter table review_items rename to review_items_away");
+  expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }], missed: ["review"] });
+  expect(log.mock.calls.flat().join()).toContain("review 没数出来");
+  await client.exec("alter table review_items_away rename to review_items");
+  log.mockRestore();
+  expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }, { kind: "review", total: 1 }], missed: [] });
 });
