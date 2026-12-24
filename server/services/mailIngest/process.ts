@@ -306,18 +306,13 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   }
 
   // 只有单号的信（快递公司发的）：单号在看板里就并进去，一箱挂着几单的也认
-  const known = extracted.orderNo ? [] : ((await trackingOwners(db)).get(trackingText(extracted.trackingNo)) ?? []);
+  const known = extracted.orderNo ? [] : ((await trackingOwners(db, extracted.trackingNo ?? null)).get(trackingText(extracted.trackingNo)) ?? []);
   // P2-4: match against existing orders (merge / review / create)
-  const matchExisting = known.length ? [] : await listMatchCandidates(db);
-  let decision: MatchDecision = known.length ? { result: "update", reason: "tracking_fallback", targetId: known[0]!.orderId, candidateIds: [...new Set(known.map((k) => k.orderId))] } : decideMatch({
-    platform: extracted.platform,
-    orderNo: extracted.orderNo,
-    carrier: carrierName(extracted.carrier) || undefined,
-    trackingNo: extracted.trackingNo,
-    existing: matchExisting,
-  });
+  const ref = { platform: extracted.platform, orderNo: extracted.orderNo, carrier: carrierName(extracted.carrier) || undefined, trackingNo: extracted.trackingNo };
+  const matchExisting = known.length ? [] : await listMatchCandidates(db, ref);
+  let decision: MatchDecision = known.length ? { result: "update", reason: "tracking_fallback", targetId: known[0]!.orderId, candidateIds: [...new Set(known.map((k) => k.orderId))] } : decideMatch({ ...ref, existing: matchExisting });
   // 同一个订单号有几张单（分开留着的，或还没合并的）：合并键对得上也不能直接写，先认是哪张
-  const several = known.length ? [] : [...new Set(findSameOrders({ platform: extracted.platform, orderNo: extracted.orderNo }, matchExisting).map((o) => o.id))];
+  const several = known.length ? [] : [...new Set(findSameOrders(ref, matchExisting).map((o) => o.id))];
   if (several.length > 1) decision = { ...decision, candidateIds: several };
 
   if (

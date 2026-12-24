@@ -2,7 +2,7 @@
  * Recover full product titles from linked / matching mail source bodies.
  * Amazon subjects often truncate with “…”, while the body still has `* Full Name`.
  */
-import { and, desc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, ne, or, sql } from "drizzle-orm";
 import {
   extractMail,
   preferFullerProductName,
@@ -13,6 +13,7 @@ import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import { isSameOrder } from "../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
+import { maybeSameNo } from "./orders/roughMatch.ts";
 
 function asText(value: unknown): string {
   return String(value || "").trim();
@@ -31,8 +32,9 @@ export async function findMailSourcesForOrder(
     .from(sourceRecords)
     .where(
       or(
-        sql`${sourceRecords.rawText} like ${`%${orderNo}%`}`,
-        sql`${sourceRecords.subject} like ${`%${orderNo}%`}`,
+        // strpos 比 like '%…%' 快三四倍，每封信、每次开详情都要找一遍
+        sql`strpos(${sourceRecords.rawText}, ${orderNo}) > 0`,
+        sql`strpos(${sourceRecords.subject}, ${orderNo}) > 0`,
       ),
     )
     .orderBy(desc(sourceRecords.receivedAt))
@@ -94,7 +96,7 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
   }
   // 同一个订单号还有别的单：信里的商品可能是另一张的，不是同一样就不改名
   if (!sameItem(current, next)) {
-    const others = await db.select({ orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(and(isNotNull(orders.orderNo), ne(orders.id, orderId)));
+    const others = await db.select({ orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(and(maybeSameNo(orders.orderNo, order.orderNo), ne(orders.id, orderId)));
     if (others.some((o) => isSameOrder(order, o))) return { updated: false as const, product: current || null };
   }
 
