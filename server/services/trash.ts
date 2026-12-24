@@ -608,7 +608,8 @@ export async function restoreTrash(
         await insertPayload(tx, payload);
         if (undo) {
           await afterUnmerge(tx as unknown as AppDb, undo);
-          await insertPayload(tx, { stockUnits: undo.replaced, events: payload.events });
+          const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");
+          await insertPayload(tx, { stockUnits: undo.replaced, events: undo.lastEvents.filter((e) => e.objectType === "order" || boxes.has(String(e.objectId))) });
         }
         await tx.delete(deletedShipments).where(eq(deletedShipments.id, r.id));
         await tx.insert(auditLogs).values({

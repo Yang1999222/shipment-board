@@ -413,6 +413,22 @@ describe("4 合掉的过了 30 天自动清掉、或被人永久删除：搬到�
     expect(await costs()).toEqual(wasCosts);
   });
 
+  it("先合乙、后合丙，三张的包裹有同一条轨迹：永久删除乙以后，丙还能恢复，轨迹两边都在", async () => {
+    const seen = (id: string) => db.insert(events).values({ objectType: "package", objectId: id, occurredAt: AT(20), summary: "揽收", fingerprint: "same" });
+    const a = await manual({ pkgs: [{ no: T1 }] });
+    const b = await byMail({ pkgs: [{ no: T1 }] });
+    await seen(a.pkgs[0]!);
+    await seen(b.pkgs[0]!);
+    await merge(a.id, [b.id]);
+    const c = await byMail({ no: `\u202b${NO}`, pkgs: [{ no: T1, legs: 2 }] });
+    await merge(a.id, [c.id]);
+    await ok("POST", "/api/trash/purge", { ids: (await trashOf(b.id)).map((t) => t.id) });
+    await back(c.id);
+    expect([(await boxes(a.id)).length, (await boxes(c.id)).length]).toEqual([1, 1]);
+    const at = new Set((await db.select().from(orderPackages).where(eq(orderPackages.orderId, a.id))).map((l) => l.packageId));
+    expect((await db.select().from(events).where(eq(events.fingerprint, "same"))).filter((e) => at.has(e.objectId))).toHaveLength(1);
+  });
+
   it("乙合进甲、甲又合进丙：乙要等甲恢复了才轮到；一起勾上就都恢复；甲不能单独永久删除", async () => {
     const c = await byMail({ no: `\u202b${NO}`, pkgs: [{ no: T1 }] });
     const a = await manual({ items: [{ name: CUP, quantity: 2 }] });

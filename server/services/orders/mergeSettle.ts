@@ -29,11 +29,9 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
     undo.moved = undo.moved.map((m) => withLaterEdits(m, gone.moved));
     // 和别的单一样、当时没留的轨迹：那张单恢复后把自己的拿走，保留的单还要有一条
     const swap = new Map(gone.swap);
-    const kept = (payload.events ?? []).flatMap((e) => {
-      const objectId = e.objectType === "order" ? gone.keepId : (swap.get(String(e.objectId)) ?? null);
-      return objectId ? [{ ...e, objectId, packageLegId: null }] : [];
-    });
-    if (kept.length) rest.events = [...(rest.events ?? []), ...kept];
+    const at = (e: Record<string, unknown>, other: string | null) => (e.objectType === "order" ? gone.keepId : (swap.get(String(e.objectId)) ?? other));
+    const left = [...(payload.events ?? []).map((e) => ({ ...e, objectId: at(e, null) })), ...gone.lastEvents.map((e) => ({ ...e, objectId: at(e, String(e.objectId)) }))];
+    undo.lastEvents.push(...left.filter((e) => e.objectId).map((e) => ({ ...e, packageLegId: null })));
     await tx.update(deletedShipments).set({ payload: rest as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
   }
 }
@@ -59,7 +57,8 @@ function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
   rest.orderPackages = swap(rest.orderPackages?.filter((l) => l.orderId !== keepId || !own.has(String(l.packageId))), "packageId");
   rest.orderItemAllocations = swap(rest.orderItemAllocations, "packageId");
   rest.stockUnits = swap(rest.stockUnits, "packageId");
-  rest.events = swap(rest.events, "objectId")?.map((e) => (e.objectType === "package" ? { ...e, packageLegId: null } : e));
+  undo.lastEvents.push(...(rest.events ?? []).filter((e) => own.has(String(e.objectId))).map((e) => ({ ...e, objectId: own.get(String(e.objectId)), packageLegId: null })));
+  rest.events = drop(rest.events, "objectId");
   for (const u of undo.units) if (own.has(String(u.set.packageId))) u.set.packageId = own.get(String(u.set.packageId))!;
   // 从那个包裹搬过来的、因为并它改过的，就这样定下来
   const stays = new Set(own.values());

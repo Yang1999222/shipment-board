@@ -422,7 +422,8 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   for (const p of list(after, "packages")) if (!linked.has(p.id)) add("清掉一张后：包裹没有主人", p);
   for (const c of list(after, "cost_entries")) if (c.scope_type === "package" && !linked.has(c.scope_id)) add("清掉一张后：费用没地方看", c);
   const nos = (ps: Row[]) => ps.map((p) => track(p.tracking_no)).filter(Boolean).sort();
-  const dead = base != null && /已取消/.test(String(before.get("orders")!.get(base)!.status));
+  // 保留的单和为准的那张都已取消，已取消的包裹才会带过来
+  const dead = base != null && [keepId, base].every((id) => /已取消/.test(String(before.get("orders")!.get(id)!.status)));
   const now = nos(boxesOf(after, keepId));
   // 和分开留着的单同单号的，合并时就归了那张
   const theirs = apart.flatMap((id) => nos(boxesOf(before, id)));
@@ -492,7 +493,10 @@ async function round(seed: number): Promise<Round> {
     for (const d of diffOf(was, await dump())) if (!["deleted_shipments", "audit_logs"].includes(d.t)) add(`永久删除改了 ${d.t}.${d.col}`, d);
     for (const t of rest) {
       const x = await call(db, "POST", "/api/trash/restore", { ids: [t.id] });
-      if (x.status !== 200 || x.json.failed.length) add("清掉一张后恢复失败", x.text);
+      if (x.status !== 200 || x.json.failed.length) {
+        add("清掉一张后恢复失败", x.text);
+        return { seed, merged: true, switched: false, apart: apart.length > 0, purged: true, findings, log };
+      }
     }
     await ensureStock(db);
     const now = await dump();
@@ -557,6 +561,7 @@ async function severalMerges(seed: number): Promise<Round> {
     const failed = x.json.failed as { id: string; reason: string }[];
     if (x.status !== 200 || (together && failed.length) || failed.some((f) => !/先恢复那一张/.test(f.reason))) add("恢复失败", x.text);
     log.push(`恢复 ${batch.map((t) => name(t.orderId)).join("、")}${failed.length ? "：要先恢复别的" : ""}`);
+    if (findings.length) return { seed, merged: true, switched: false, apart: false, purged: Boolean(gone), findings, log };
     if (together) break;
     stuck = failed.length ? stuck + 1 : 0;
     left = failed.length ? [...left.slice(1), left[0]!] : left.slice(1);

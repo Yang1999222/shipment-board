@@ -38,12 +38,14 @@ export type MergeUndo = {
   units: { id: string; o: string; set: Record<string, Plain> }[];
   /** 被搬来的件顶掉的没动过的件 */
   replaced: Record<string, unknown>[];
+  /** 永久删除了的那几张留给保留的单的轨迹：和这张的重复，等这张把自己的拿走了才补 */
+  lastEvents: Record<string, unknown>[];
   /** 后来又合进同一张、动过它带来的东西的单：它们恢复了才轮到这一张 */
   later: string[];
 };
 
 export const emptyUndo = (keepId: string, dropId: string): MergeUndo => ({
-  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [], later: [],
+  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [], lastEvents: [], later: [],
 });
 
 /** JSON 里整个等于某个编号的文字换成另一个（null = 没有了）；换完重复的去掉。 */
