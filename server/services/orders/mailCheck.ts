@@ -11,7 +11,7 @@
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { MailFix, MailFixLine } from "../../../shared/contracts/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
-import { orderLinesFromMails, sameItem, type MailRead, type OrderLine } from "../../../shared/domain/mailItems.ts";
+import { matchLines, orderLinesFromMails, type MailRead, type OrderLine } from "../../../shared/domain/mailItems.ts";
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
@@ -22,6 +22,7 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { MAIL_KEEP as KEEP, mailAmounts, storedMails } from "../mailIngest/amounts.ts";
 import { isTrustedSender } from "../mailIngest/senders.ts";
+import { splitOrders } from "./splitOrders.ts";
 import { amountTouched, amountTyped } from "./touched.ts";
 import { asFieldLocks } from "./writes.ts";
 
@@ -88,10 +89,10 @@ type Item = typeof orderItems.$inferSelect;
 /** 和信里对不上的商品行。locked：商品名锁定了，不加新的。 */
 function linesOff(listed: OrderLine[], own: Item[], locked: boolean): MailFixLine[] {
   const lines: MailFixLine[] = [];
-  const used = new Set<string>();
+  const hits = matchLines(own, listed);
   for (const l of listed) {
-    const hit = own.find((i) => !used.has(i.id) && sameItem(i.name, l.name)) ?? (own.length === 1 && listed.length === 1 ? own[0] : undefined);
-    if (hit) used.add(hit.id);
+    const hit = hits.get(l);
+    if (hit === null) continue; // 有几行都像，分不清是哪一行
     // 信里看不全的（没写单号，不知道是不是另一个包裹），记得比信里多不算错
     if (hit ? hit.quantity === l.quantity || (!l.exact && hit.quantity > l.quantity) : locked) continue;
     lines.push({ itemId: hit?.id ?? null, name: hit?.name ?? l.name, from: hit?.quantity ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice) });
@@ -115,11 +116,11 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
   const wanted = rows.filter((o) => !kept.has(o.id) && !apart.has(o.id) && !/取消/.test(o.status ?? "") && (byMail.has(o.id) || o.amount == null));
   if (!wanted.length) return [];
   const ids = wanted.map((o) => o.id);
-  const [mails, items] = await Promise.all([readMails(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
+  const [mails, split, items] = await Promise.all([readMails(db, ids, heads), splitOrders(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id)]);
   const itemsOf = groupMap(items.filter((i) => !i.cancelled), (i) => i.orderId);
   const looked = wanted.map((o) => {
     const reads = mails.get(o.id) ?? [];
-    const listed = wholeOrder(reads);
+    const listed = wholeOrder(split.countable(o.id, reads));
     const own = itemsOf.get(o.id) ?? [];
     const goodsOnly = o.amount != null && byMail.has(o.id) && !touched.has(o.id) && cents(Number(o.amount)) === goodsTotal(reads);
     return { o, listed, own, goodsOnly, lines: byMail.has(o.id) ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [] };

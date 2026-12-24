@@ -1,0 +1,57 @@
+/**
+ * 一个订单拆成几张单记的（「号-2」、核实队列里拆分新建、说过要分开留着），来信写的都是同一个订单号，会并到其中一张。
+ * 信里的包裹已经记在另一张上，就不能再拿来数这一张的件数，不然多算一遍。
+ *
+ * 只看同一个订单号的：两个不同的订单合装一箱很平常，各数各的。取消了的那张不算。
+ */
+import { and, eq, inArray, ne, or } from "drizzle-orm";
+import type { MailRead } from "../../../shared/domain/mailItems.ts";
+import { groupMap } from "../../../shared/domain/groupMap.ts";
+import { orderNoKey, wholeOrderNo } from "../../../shared/domain/orderNo.ts";
+import { isSplitPair } from "../../../shared/domain/sameOrder.ts";
+import type { AppDb } from "../../db/client.ts";
+import { orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
+import { keptApart } from "./apart.ts";
+import { maybeSameNo, trackingText } from "./roughMatch.ts";
+
+type Head = { id: string; orderNo: string | null; accountKey: string | null };
+export type SplitOrders = {
+  /** 这一单还有别的部分单独记着 */
+  has: (orderId: string) => boolean;
+  /** 这个快递单号记在同一个订单的另一张单上 */
+  holds: (orderId: string, trackingNo: string | null | undefined) => boolean;
+  /**
+   * 这一单的信里，能拿来数它的件数的。拆开记的：记在另一张上的包裹不数；
+   * 有确认信的一封都不数，它写的是整单，看不出这一张该有几件。
+   */
+  countable: <T extends MailRead>(orderId: string, reads: T[]) => T[];
+};
+
+const headColumns = { id: orders.id, orderNo: orders.orderNo, accountKey: orders.accountKey };
+
+/** `heads`：全部的单，已经查过的话传进来；不传就按单号去找。 */
+export async function splitOrders(db: AppDb, orderIds: string[], heads?: readonly Head[]): Promise<SplitOrders> {
+  const all = heads ?? (await sameNumber(db, orderIds));
+  const byNo = groupMap(all, (o) => orderNoKey(wholeOrderNo(o.orderNo)) || orderNoKey(o.orderNo));
+  const wanted = new Set(orderIds);
+  const groups = [...byNo].flatMap(([key, list]) => (key && list.length > 1 && list.some((o) => wanted.has(o.id)) ? [list] : []));
+  const said = groups.length ? await keptApart(db) : () => false;
+  const others = new Map(groups.flatMap((list) => list.filter((o) => wanted.has(o.id)).map((o) => [o.id, list.filter((x) => x.id !== o.id && (isSplitPair(o, x) || said(o.id, x.id))).map((x) => x.id)] as const)));
+  const ids = [...new Set([...others.values()].flat())];
+  const alive = new Map<string, Set<string>>();
+  if (ids.length) {
+    for (const o of await db.select({ id: orders.id, status: orders.status }).from(orders).where(inArray(orders.id, ids))) if (!/取消|cancel/i.test(o.status)) alive.set(o.id, new Set());
+    const boxes = await db.select({ orderId: orderPackages.orderId, no: packages.trackingNo, leg: packageLegs.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).leftJoin(packageLegs, eq(packageLegs.packageId, packages.id)).where(and(inArray(orderPackages.orderId, ids), ne(packages.stage, "cancelled")));
+    for (const b of boxes) for (const no of [b.no, b.leg]) if (trackingText(no)) alive.get(b.orderId)?.add(trackingText(no));
+  }
+  const parts = (orderId: string) => (others.get(orderId) ?? []).flatMap((id) => alive.get(id) ?? []);
+  const has = (orderId: string) => parts(orderId).length > 0;
+  const holds = (orderId: string, trackingNo: string | null | undefined) => parts(orderId).some((nos) => nos.has(trackingText(trackingNo)));
+  return { has, holds, countable: (orderId, reads) => (!has(orderId) ? reads : reads.some((r) => r.confirmed) ? [] : reads.filter((r) => !holds(orderId, r.trackingNo))) };
+}
+
+async function sameNumber(db: AppDb, orderIds: string[]): Promise<Head[]> {
+  const own = await db.select(headColumns).from(orders).where(inArray(orders.id, orderIds));
+  const near = own.flatMap((o) => maybeSameNo(orders.orderNo, wholeOrderNo(o.orderNo) || o.orderNo) ?? []);
+  return near.length ? db.select(headColumns).from(orders).where(or(...near)) : own;
+}

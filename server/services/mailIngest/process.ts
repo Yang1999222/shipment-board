@@ -3,14 +3,15 @@ import { isActionableMailClassification } from "../../../src/domain/classify.ts"
 import { extractHasKeys, extractMail, preferFullerProductName, type MailExtract } from "../../../src/domain/extract.ts";
 import { decideMatch } from "../../../src/domain/match.ts";
 import type { MailClassification, MatchDecision } from "../../../src/domain/types.ts";
-import { isOrderConfirmation, orderLinesFromMails } from "../../../shared/domain/mailItems.ts";
+import { isOrderConfirmation, isReturnMail, orderLinesFromMails } from "../../../shared/domain/mailItems.ts";
 import { carrierName } from "../../../shared/domain/names.ts";
 import { findSameOrders } from "../../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
-import { followMailQuantities } from "../orders/writes.ts";
+import { splitOrders, type SplitOrders } from "../orders/splitOrders.ts";
+import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { fillFromMail, keptOrders, MAIL_KEEP, storedMails } from "./amounts.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
@@ -181,12 +182,25 @@ async function countsFollowMail(db: AppDb, orderId: string): Promise<boolean> {
   return byMail && !logs.some((l) => l.action === "order.merge" || l.action === MAIL_KEEP || l.renamed);
 }
 
+/**
+ * 信里的商品和这一单的对不上名字时怎么办（见 MailExtractUpdateInput.unmatched）。
+ * 一单几样分开发、又没有确认信的，每封发货信只写自己那样：对不上就是另一样。
+ * 有确认信的，整单有哪些已经知道了；手动录的、人改过的，名字和件数以人的为准：都不多加。
+ */
+async function unmatchedItems(db: AppDb, orderId: string, split: SplitOrders, mail: { subject: string | null; trackingNo?: string }): Promise<MailExtractUpdateInput["unmatched"]> {
+  const confirmed = isOrderConfirmation(mail.subject);
+  if (isReturnMail(mail.subject) || (split.has(orderId) && (confirmed || split.holds(orderId, mail.trackingNo)))) return "skip";
+  if (confirmed || !(await countsFollowMail(db, orderId))) return "same";
+  const earlier = await db.select({ subject: sourceRecords.subject }).from(sourceRecords).where(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`);
+  return earlier.some((m) => isOrderConfirmation(m.subject)) ? "same" : "other";
+}
+
 /** 同一件货分几个包裹发，每封发货信只写自己那几件：把这一单收到过的信合起来数。 */
-async function countFromMails(db: AppDb, orderId: string, mailId: string): Promise<void> {
+async function countFromMails(db: AppDb, orderId: string, mailId: string, split: SplitOrders): Promise<void> {
   if (!(await countsFollowMail(db, orderId))) return;
   const mine = await db.select({ id: sourceRecords.id }).from(sourceRecords).where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id);
   const mails = await storedMails(db, mine.map((m) => m.id));
-  const reads = [...mails].map(([id, m]) => ({ id, ...m }));
+  const reads = split.countable(orderId, [...mails].map(([id, m]) => ({ id, ...m })));
   const [before, now] = [reads.filter((r) => r.id !== mailId), reads].map((list) => orderLinesFromMails(list, preferFullerProductName));
   await followMailQuantities(db, orderId, before!, now!);
 }
@@ -410,10 +424,13 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   if (decision.result === "update" && decision.targetId) {
     // 发货信的合计可能只是一个包裹的；空着的金额由 fillFromMail 看过这单所有的信再补
     const wholeOrder = isOrderConfirmation(row.subject) && !(await keptOrders(db)).has(decision.targetId);
+    const split = proposed.items?.length && !known.length ? await splitOrders(db, [decision.targetId]) : null;
+    const unmatched = split ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
     const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject
-      notes: extracted.itemName || undefined,
+      notes: (unmatched !== "skip" && extracted.itemName) || undefined,
+      unmatched,
       currency: wholeOrder || extracted.amount == null ? extracted.currency : undefined,
       amount: wholeOrder ? extracted.amount : undefined,
       orderedAt: extracted.orderedAt,
@@ -455,7 +472,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       })
       .where(eq(sourceRecords.id, id));
     // 一箱挂着几单的，信里的件数分不清是哪单的
-    if (proposed.items?.length && (decision.candidateIds?.length ?? 1) === 1) await countFromMails(db, decision.targetId, id);
+    if (proposed.items?.length && (decision.candidateIds?.length ?? 1) === 1) await countFromMails(db, decision.targetId, id, split ?? (await splitOrders(db, [decision.targetId])));
     return {
       ok: true as const,
       action: "order_updated" as const,

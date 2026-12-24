@@ -9,7 +9,7 @@
  */
 import { isAmazonOrderNo, siteFromPlatform } from "./amazonSite.ts";
 import { isPlaceholderPlatform, platformKey, platformName } from "./names.ts";
-import { cleanOrderNo, orderNoKey } from "./orderNo.ts";
+import { cleanOrderNo, orderNoKey, wholeOrderNo } from "./orderNo.ts";
 
 export type OrderRef = { platform?: string | null; orderNo?: string | null; accountKey?: string | null };
 
@@ -54,4 +54,16 @@ export function findSameOrders<T extends OrderRef>(target: OrderRef, existing: r
   const hits = existing.filter((o) => isSameOrder(target, o));
   const whole = hits.filter((o) => !isSplitOnPurpose(o.accountKey));
   return whole.length ? whole : hits;
+}
+
+/**
+ * 两张单是不是一个订单拆开记的：号一样、有一张是核实队列里拆分新建的，或者一张是「号」、另一张是「号-2」。
+ * 两张都带后缀的，只认亚马逊的号：别家的「2026-11」「2026-12」可能就是两个订单。
+ */
+export function isSplitPair(a: OrderRef, b: OrderRef): boolean {
+  const [x, y] = [orderNoKey(a.orderNo), orderNoKey(b.orderNo)];
+  if (!x || !y) return false;
+  if (x === y) return isSplitOnPurpose(a.accountKey) || isSplitOnPurpose(b.accountKey);
+  const [p, q] = [wholeOrderNo(a.orderNo), wholeOrderNo(b.orderNo)];
+  return orderNoKey(p) === y || orderNoKey(q) === x || (isAmazonOrderNo(p) && orderNoKey(p) === orderNoKey(q));
 }
