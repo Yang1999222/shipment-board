@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, orders } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
+import { withOrder } from "./orders/lock.ts";
 
 export const POINTS_STATUSES = ["pending", "received", "revoked"] as const;
 export type PointsStatus = (typeof POINTS_STATUSES)[number];
@@ -72,6 +73,11 @@ export async function setOrderPoints(db: AppDb, orderId: string, body: Record<st
   if (!UUID.test(orderId)) return { ok: false, code: "not_found", message: "订单不存在" };
   const checked = checkPoints(body);
   if (!checked.ok) return { ok: false, code: "invalid_field", field: checked.field, message: checked.message };
+  const r = await withOrder(db, orderId, (tx) => writePoints(tx, orderId, checked.value));
+  return r.ok ? r : { ok: false, code: "not_found", message: r.message };
+}
+
+async function writePoints(db: AppDb, orderId: string, v: OrderPoints): Promise<{ ok: true; points: OrderPoints }> {
   const [before] = await db
     .select({
       pointsUsed: orders.pointsUsed,
@@ -81,8 +87,6 @@ export async function setOrderPoints(db: AppDb, orderId: string, body: Record<st
     })
     .from(orders)
     .where(eq(orders.id, orderId));
-  if (!before) return { ok: false, code: "not_found", message: "订单不存在" };
-  const v = checked.value;
   await db
     .update(orders)
     .set({ ...v, updatedAt: new Date() })

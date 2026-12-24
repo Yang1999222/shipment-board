@@ -8,6 +8,7 @@
  */
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
+import { lockOrder, orderGone } from "./orders/lock.ts";
 import { mediaImages, orderItems, orderPackages, orders } from "../db/schema.ts";
 
 /**
@@ -223,6 +224,7 @@ export async function addImage(db: AppDb, input: AddImageInput): Promise<{ ok: t
   const source = ["paste", "url", "import"].includes(String(input.source)) ? String(input.source) : "upload";
 
   const row = await db.transaction(async (tx) => {
+    if (!(await lockOrder(tx as unknown as AppDb, order.id))) return null;
     let isMain = false;
     if (kind === "product") {
       const [existing] = await tx
@@ -253,6 +255,7 @@ export async function addImage(db: AppDb, input: AddImageInput): Promise<{ ok: t
       .returning();
     return r!;
   });
+  if (!row) return fail(409, "not_found", (await orderGone(db, order.id)).message);
   return { ok: true, image: meta({ ...row, hasThumb: Boolean(row.thumb) }) };
 }
 

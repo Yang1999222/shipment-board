@@ -219,23 +219,23 @@ describe("2 分开留着以后又来邮件", () => {
     for (const m of [whole, MAIL.发货, MAIL.签收]) await read(await letter(m));
     expect(await ids()).toEqual([a.id, b.id].sort());
   });
-  it.fails("整单的确认邮件：整单金额不写到其中一张上", async () => {
+  it("整单的确认邮件：整单金额不写到其中一张上", async () => {
     const { a, b } = await split();
     await read(await letter(whole));
     expect([Number((await one(a.id))!.amount), Number((await one(b.id))!.amount)]).toEqual([1000, 2000]);
   });
-  it.fails("整单的确认邮件：两张都还没金额时，也不把整单金额记给其中一张", async () => {
+  it("整单的确认邮件：两张都还没金额时，也不把整单金额记给其中一张", async () => {
     const { a, b } = await split(false);
     await read(await letter(whole));
     expect([(await one(a.id))!.amount, (await one(b.id))!.amount]).toEqual([null, null]);
   });
-  it.fails("整单的确认邮件：另一张上已经有的商品，不再补到这一张上", async () => {
+  it("整单的确认邮件：另一张上已经有的商品，不再补到这一张上", async () => {
     const { a, b } = await split();
     await read(await letter(whole));
     expect([await goods(a.id), await goods(b.id)]).toEqual([[`${CUP}×1`], [`${LAMP}×1`]]);
     expect([(await unitsOf(a.id)).length, (await unitsOf(b.id)).length]).toEqual([1, 1]);
   });
-  it.fails("另一张那个包裹的发货、签收邮件：进另一张，不在留下的那张上又建一个包裹", async () => {
+  it("另一张那个包裹的发货、签收邮件：进另一张，不在留下的那张上又建一个包裹", async () => {
     const { a, b } = await split();
     await read(await letter({ subject: MAIL.签收.subject, text: MAIL.签收.text.replace(T1, T2) }));
     expect([await boxes(a.id), (await boxes(b.id)).map((x) => x.split(" ")[0])]).toEqual([[`${T1} in_transit`], [T2]]);
@@ -587,7 +587,7 @@ describe("6 几件事同时来", () => {
   });
 
   /** 保存那一下：刚读完单子，合并正好插进来做完，再接着写 */
-  it.fails.each(["保留的", "合掉的"] as const)("保存%s那张时合并正好插在读和写之间：合过来的锁不丢，说成功的就真写上了", async (which) => {
+  it.each(["保留的", "合掉的"] as const)("保存%s那张时合并正好插在读和写之间：合过来的锁不丢，说成功的就真写上了", async (which) => {
     const h = await manual({ set: { amount: "3000", expectedDeliveryDate: null } });
     const m = await byMail({ set: { expectedDeliveryDate: "2026-12-20", fieldLocks: { expectedDeliveryDate: { locked: true } } as never } });
     let done = false;

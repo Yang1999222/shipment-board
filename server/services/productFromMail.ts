@@ -2,13 +2,15 @@
  * Recover full product titles from linked / matching mail source bodies.
  * Amazon subjects often truncate with “…”, while the body still has `* Full Name`.
  */
-import { desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import {
   extractMail,
   preferFullerProductName,
 } from "../../src/domain/extract.ts";
 import { isPlausibleItemName } from "../../src/lib/displayName.ts";
+import { sameItem } from "../../shared/domain/mailItems.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
+import { isSameOrder } from "../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
 
@@ -89,6 +91,11 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
   const next = preferFullerProductName(current, fromMail) || fromMail || current;
   if (!next || next === current) {
     return { updated: false as const, product: next || null };
+  }
+  // 同一个订单号还有别的单：信里的商品可能是另一张的，不是同一样就不改名
+  if (!sameItem(current, next)) {
+    const others = await db.select({ orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(and(isNotNull(orders.orderNo), ne(orders.id, orderId)));
+    if (others.some((o) => isSameOrder(order, o))) return { updated: false as const, product: current || null };
   }
 
   // Always ensure an order_items row carries the full title.

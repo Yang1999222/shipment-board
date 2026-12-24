@@ -7,6 +7,7 @@ import { and, asc, count, eq, inArray, isNotNull, isNull, sql } from "drizzle-or
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, categories, orderCategories, orderItems, orders } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
+import { orderGone } from "./orders/lock.ts";
 import {
   CATEGORY_APPLY_MAX,
   CATEGORY_CHILD_MAX,
@@ -292,8 +293,12 @@ export async function applyCategory(db: AppDb, orderIds: unknown, categoryId: un
     if (!target) return fail(404, "not_found", "没有这个分类", { field: "categoryId" });
     if (!target.parentId) return fail(400, "invalid_field", "只能归到二级分类", { field: "categoryId" });
   }
-  const found = (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, ids))).map((r) => r.id);
-  if (!found.length) return fail(404, "not_found", "订单不存在");
+  return db.transaction((tx) => writeCategory(tx as unknown as AppDb, ids, target));
+}
+
+async function writeCategory(db: AppDb, ids: string[], target: Row | null): Promise<{ ok: true; changed: number } | CategoryFail> {
+  const found = (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, ids)).orderBy(orders.id).for("update")).map((r) => r.id);
+  if (!found.length) return fail(404, "not_found", (await orderGone(db, ids[0]!)).message);
   const now = new Date();
   await db
     .insert(orderCategories)
