@@ -40,6 +40,8 @@ export type TidyNamesResult = {
   orders: number;
   /** 改了承运商的包裹 */
   packages: number;
+  /** 平台改对以后，从邮件补上了几单的价格 */
+  priced: number;
   /** 这次没改的：和另一单撞了 */
   skipped: NameConflict[];
 };

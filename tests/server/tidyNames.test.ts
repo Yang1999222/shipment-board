@@ -6,7 +6,7 @@ import type { StockPage } from "../../shared/contracts/stock.ts";
 import type { TidyNames, TidyNamesResult } from "../../shared/contracts/tidyNames.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, consolidations, orderItems, orderPackages, orders, packageLegs, packages, stockSettings } from "../../server/db/schema.ts";
+import { auditLogs, consolidations, orderItems, orderPackages, orders, packageLegs, packages, productPresets, sourceRecords, stockSettings } from "../../server/db/schema.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { purchaseSummary } from "../../server/services/ai/analysis.ts";
 import { createMemoryNotionClient } from "../../server/services/notionClient.ts";
@@ -140,6 +140,52 @@ describe("旧数据统一", () => {
     expect(r.skipped.map((s) => s.orderId)).toEqual([dup.id, held.id]);
     expect((await orderRow(dup.id)).platform).toBe("amazon.co.jp");
     expect((await orderRow(ok.id)).platform).toBe("Amazon.de");
+  });
+
+  it("说过「不是重复的」：平台照改，合并键先不换，不再叫人先合并", async () => {
+    const a = await old("Amazon.co.jp", NO);
+    const b = await old("本地录入", NO);
+    const c = await old("amazon.co.jp", `订单编号：${NO}`);
+    // 还没看过的照旧拦下
+    expect(((await apply({ [b.id]: "Amazon.co.jp" })).json as TidyNamesResult).skipped.map((s) => s.orderId)).toEqual([b.id, c.id]);
+    expect((await call(db, "POST", "/api/orders/duplicates/keep", { orderIds: [a.id, b.id, c.id] })).status).toBe(200);
+    expect(await preview()).toMatchObject({ conflicts: [], orders: 1 });
+    expect((await apply({ [b.id]: "Amazon.co.jp" })).json).toMatchObject({ orders: 2, skipped: [] });
+    expect(await orderRow(b.id)).toMatchObject({ platform: "Amazon.co.jp", orderNo: NO, mergeKey: `本地录入｜${NO}` });
+    expect(await orderRow(c.id)).toMatchObject({ platform: "Amazon.co.jp", orderNo: NO, mergeKey: `amazon.co.jp｜订单编号：${NO}` });
+    expect(await preview()).toMatchObject({ changes: [], unknown: [], conflicts: [] });
+  });
+
+  it("「重复的订单」里现在看不到的，不能叫人先合并：照改，改完就列出来", async () => {
+    const a = await old("Demo Shop", "D-1000001");
+    const b = await old("本地录入", "D-1000001");
+    const groups = async () => (await call(db, "GET", "/api/orders/duplicates")).json.groups as { orders: { id: string }[] }[];
+    expect(await groups()).toEqual([]);
+    expect((await apply({ [b.id]: "Demo Shop" })).json).toMatchObject({ orders: 1, skipped: [] });
+    expect((await orderRow(b.id)).platform).toBe("Demo Shop");
+    expect((await groups()).map((g) => g.orders.map((o) => o.id).sort())).toEqual([[a.id, b.id].sort()]);
+  });
+
+  it("平台改对以后马上从邮件补价格，「按邮件核对」里不再冒出来", async () => {
+    const o = await old("邮件导入", NO);
+    await db.update(orders).set({ amount: null }).where(eq(orders.id, o.id));
+    await db.insert(sourceRecords).values({
+      source: "qq_mail", externalId: "m1", dedupeKey: "m1", receivedAt: new Date(), subject: "已订购：“DEMO 保温杯”", sender: "auto-confirm@amazon.co.jp", processStatus: "processed",
+      rawText: `订单编号\n${NO}\n\n* DEMO 保温杯\n  数量: 1\n  3000 JPY\n\n总价\n3000 JPY\n`, processResult: { action: "order_created", orderId: o.id, amountFor: [NO.replaceAll("-", "")] },
+    });
+    expect((await call(db, "GET", "/api/stock/mail-check")).json.fixes).toEqual([]);
+    expect((await apply({ [o.id]: "Amazon.co.jp" })).json).toMatchObject({ orders: 1, priced: 1 });
+    expect(await orderRow(o.id)).toMatchObject({ amount: "3000.0000", currency: "JPY" });
+    expect((await call(db, "GET", "/api/stock/mail-check")).json.fixes).toEqual([]);
+  });
+
+  it("常用商品的平台跟着改，也写进操作记录", async () => {
+    const [p] = await db.insert(productPresets).values({ name: "DEMO 保温杯", nameKey: "demo 保温杯", platform: "amazon.co.jp" } as never).returning();
+    expect((await apply()).json).toMatchObject({ orders: 0, packages: 0 });
+    const logs = (await db.select().from(auditLogs)).filter((l) => l.action === "names.tidy");
+    expect(logs).toMatchObject([{ summary: "统一写法：0 单、0 个包裹、1 个常用商品", diff: { presets: [{ id: p!.id, from: "amazon.co.jp", to: "Amazon.co.jp" }] } }]);
+    await apply();
+    expect((await db.select().from(auditLogs)).filter((l) => l.action === "names.tidy")).toHaveLength(1);
   });
 
   it("没确认、平台填得不对：400，什么都没改；帮手 403", async () => {
