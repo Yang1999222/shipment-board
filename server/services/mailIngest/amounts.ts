@@ -15,7 +15,7 @@ import { AMAZON_SITES, siteFromPlatform } from "../../../shared/domain/amazonSit
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { isOrderConfirmation, isReturnMail, type MailRead } from "../../../shared/domain/mailItems.ts";
 import { readMailMoney, type MoneyHint, type MoneyReading, type ParsedMoney } from "../../../shared/domain/money.ts";
-import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { amazonOrderNos, orderNoKey } from "../../../shared/domain/orderNo.ts";
 import { isSameOrder } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import { extractMail } from "../../../src/domain/extract.ts";
@@ -40,7 +40,7 @@ const columns = { id: sourceRecords.id, subject: sourceRecords.subject, from: so
 type Mail = { id: string; subject: string | null; from: string | null; linkHosts: string | null; bodyText: string | null };
 
 /** 一封存下的信读出来的东西：商品（按邮件核对用）和实付（补价格用），一次读好。 */
-export type StoredMail = MailRead & { from: string | null; /** 订单号（统一写法）；没写是空的 */ orderKey: string; money: Read[] };
+export type StoredMail = MailRead & { from: string | null; /** 订单号（统一写法）；没写是空的 */ orderKey: string; /** 确认信里写到的所有订单号（统一写法）；别的信是空的 */ orderKeys: string[]; money: Read[] };
 
 function readMail(m: Mail): StoredMail {
   const e = extractMail(m, true);
@@ -51,7 +51,7 @@ function readMail(m: Mail): StoredMail {
   const paidMail = !detectForwarder(`${m.from ?? ""}\n${m.subject ?? ""}`) && e.merchant !== "buyship" && (amazon || Boolean(e.orderNo));
   const pieces = items.reduce((n, l) => n + l.quantity, 0);
   const money = paidMail ? [...readMailMoney({ subject: m.subject, body: String(m.bodyText ?? "").slice(0, 20_000) })] : [];
-  return { ...about, returned: isReturnMail(m.subject), from: m.from, orderKey: orderNoKey(e.orderNo), items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
+  return { ...about, returned: isReturnMail(m.subject), from: m.from, orderKey: orderNoKey(e.orderNo), orderKeys: about.confirmed ? amazonOrderNos(String(m.bodyText ?? "").slice(0, 20_000)).map(orderNoKey) : [], items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
 }
 
 /** 邮件正文存下后不变，读过一次就记住。按信的 id 记，事务里也不用重读。 */

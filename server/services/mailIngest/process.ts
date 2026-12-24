@@ -15,6 +15,7 @@ import { splitOrders, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { fillFromMail, keptOrders, MAIL_KEEP, storedMails } from "./amounts.ts";
+import { fillOrderDays } from "./orderDays.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
 import { classifySourceMail } from "./config.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
@@ -150,7 +151,10 @@ export async function processSourceRecord(db: AppDb, id: string) {
     return await db.transaction(async (raw) => {
       const tx = raw as unknown as AppDb;
       const done = await applySourceRecord(tx, row);
-      if (done.ok && done.action !== "ignored") await fillFromMail(tx, id);
+      if (done.ok && done.action !== "ignored") {
+        await fillFromMail(tx, id);
+        await fillOrderDays(tx, id);
+      }
       return done;
     });
   } catch (err) {

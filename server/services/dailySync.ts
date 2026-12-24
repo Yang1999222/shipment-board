@@ -14,6 +14,7 @@ import { currentActor } from "../identity.ts";
 import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { backfillMailAmounts } from "./mailIngest/amounts.ts";
+import { fillOrderDays } from "./mailIngest/orderDays.ts";
 import { backfillMailArrivals } from "./mailIngest/arrivals.ts";
 import { settleReviews } from "./mailIngest/reviewSweep.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
@@ -151,6 +152,8 @@ export async function runDailySync(
       // 邮件里写了实付、订单还空着的补上；放在取汇率前面，补出来的单当次就有下单那天的汇率
       const prices = isWriteFrozen() ? null : await backfillMailAmounts(db).catch(() => null);
       if (prices?.filled) parts.push(`从邮件补价格 ${prices.filled} 单`);
+      const ordered = isWriteFrozen() ? 0 : await fillOrderDays(db).catch(() => 0);
+      if (ordered) parts.push(`从确认信补下单日期 ${ordered} 单`);
 
       // Best effort: rates never change the run's status.
       const fx = await refreshIfStale(db);

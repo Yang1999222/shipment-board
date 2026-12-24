@@ -28587,6 +28587,13 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   resize: none;
 }
 
+.price-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .price-result {
   margin: 0;
   font-size: 0.85rem;

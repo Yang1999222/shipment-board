@@ -51,6 +51,7 @@ export const restoreUnits = (unitIds: string[]) => call<{ changed: number }>("/a
 export const receivePackages = (packageIds: string[]) => call<{ changed: number }>("/api/stock/receive", "POST", { packageIds });
 export const UNPRICED_KEY = [...TRADE_KEY, "unpriced"] as const;
 export const fetchUnpriced = () => call<UnpricedOrders>("/api/stock/unpriced");
+export const fillOrderDays = (items: { orderNo: string; day: string }[]) => call<{ changed: number }>("/api/stock/order-days", "POST", { items });
 export const fillOrderCosts = (items: { orderId: string; amount: string; currency: string }[]) => call<{ changed: number }>("/api/stock/order-cost", "POST", { items });
 
 export const fetchSales = (q: SalesQuery) => call<SalesPage>(`/api/sales${query(q)}`);

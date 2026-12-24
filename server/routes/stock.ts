@@ -39,6 +39,7 @@ import { cancelSale, createSale, createSales, patchSale, realizeSale, returnSale
 import { listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
 import { COST_MOVE, ensureStock } from "../services/stock/reconcile.ts";
 import { fillOrderCosts, unpricedOrders } from "../services/orders/fillAmounts.ts";
+import { fillOrderDaysByNo } from "../services/orders/fillDays.ts";
 import { applyMailFixes, keepAsIs, mailFixes } from "../services/orders/mailCheck.ts";
 import { projectForRole, seesMoney } from "../services/stock/redact.ts";
 import { boardToday, loadStock, orderCostsOf, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
@@ -142,6 +143,7 @@ export const stockRoutes: Route[] = [
   action("/api/stock/write-off", (db, b) => writeOffUnits(db, b.unitIds, b.reason, b.note)),
   action("/api/stock/restore", (db, b) => restoreUnits(db, b.unitIds)),
   action("/api/stock/order-cost", (db, b) => fillOrderCosts(db, b.items)),
+  action("/api/stock/order-days", (db, b) => fillOrderDaysByNo(db, b.items)),
   action(
     "/api/stock/receive",
     async (db, b) => {
