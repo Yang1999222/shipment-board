@@ -33,6 +33,8 @@ import { readBody, send } from "../http/respond.ts";
 import type { Route, RouteContext } from "../http/router.ts";
 import { currentActor } from "../identity.ts";
 import { readImageBytes } from "../services/mediaImages.ts";
+import type { Done, StockFail } from "../services/actionResult.ts";
+import { backfillOrderRates } from "../services/bill.ts";
 import { addCost } from "../services/costs.ts";
 import { completePackage } from "../services/orders.ts";
 import { cancelSale, createSale, createSales, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
@@ -72,6 +74,12 @@ const action = (pattern: string, run: (db: AppDb, body: Body) => Promise<{ ok: b
     reply(ctx, await run(ctx.db, body));
   },
 });
+
+/** 刚有了金额或下单日期的单，在后台取它们下单那天的汇率；不等它，也不影响这次的结果。 */
+function withRates(db: AppDb, r: Done | StockFail) {
+  if (r.ok && r.changed) void backfillOrderRates(db);
+  return r;
+}
 
 /** 卖出动作：做完把这一笔最新的样子带回去。 */
 async function saleReply(ctx: RouteContext, r: SaleOk | SaleFail) {
@@ -142,8 +150,8 @@ export const stockRoutes: Route[] = [
   action("/api/stock/check", (db, b) => markCheck(db, b.unitIds, b.state), true),
   action("/api/stock/write-off", (db, b) => writeOffUnits(db, b.unitIds, b.reason, b.note)),
   action("/api/stock/restore", (db, b) => restoreUnits(db, b.unitIds)),
-  action("/api/stock/order-cost", (db, b) => fillOrderCosts(db, b.items)),
-  action("/api/stock/order-days", (db, b) => fillOrderDaysByNo(db, b.items)),
+  action("/api/stock/order-cost", (db, b) => fillOrderCosts(db, b.items).then((r) => withRates(db, r))),
+  action("/api/stock/order-days", (db, b) => fillOrderDaysByNo(db, b.items).then((r) => withRates(db, r))),
   action(
     "/api/stock/receive",
     async (db, b) => {
@@ -167,7 +175,7 @@ export const stockRoutes: Route[] = [
     pattern: "/api/stock/mail-check",
     handle: async (ctx) => {
       const b = await bodyOf(ctx);
-      const r = b.keep ? await keepAsIs(ctx.db, b.keep) : await applyMailFixes(ctx.db, b.apply);
+      const r = b.keep ? await keepAsIs(ctx.db, b.keep) : withRates(ctx.db, await applyMailFixes(ctx.db, b.apply));
       if (r.ok) await ensureStock(ctx.db);
       reply(ctx, r);
     },
