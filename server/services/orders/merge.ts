@@ -125,11 +125,11 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const anchor = logs.get(base !== keepId ? base : dropIds[0]!)!;
   const logOf = (orderIds: string[]) => logs.get(orderIds.find((id) => logs.has(id)) ?? "") ?? anchor;
 
-  // 件的到手日期、多出来的件的成本，合并后对账会改掉；恢复时要用，每张都记一份
-  const units = [...used.map((u) => u.unit), ...idle.filter((u) => orderOf.get(u.orderItemId) === base)].flatMap((u) => {
-    const set: Record<string, Plain> = u.receivedAt ? { receivedAt: u.receivedAt.toISOString() } : {};
-    if (u.surplus) Object.assign(set, { surplus: true, packageId: u.packageId, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
-    return Object.keys(set).length ? [{ id: u.id, set }] : [];
+  // 件在哪个包裹、到手日期、多出来的件的成本，合并后对账会改掉；恢复时要用，每张都记一份
+  const units = [...used.map((u) => u.unit), ...idle.filter((u) => orderOf.get(u.orderItemId) === base)].map((u) => {
+    const set: Record<string, Plain> = { packageId: u.packageId, ...(u.receivedAt ? { receivedAt: u.receivedAt.toISOString() } : {}) };
+    if (u.surplus) Object.assign(set, { surplus: true, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
+    return { id: u.id, o: orderOf.get(u.orderItemId)!, set };
   });
   for (const log of logs.values()) log.undo.units = units;
 
@@ -427,8 +427,8 @@ async function repoint(tx: AppDb, swap: ReadonlyMap<string, string | null>, drop
     }
   }
   const alive = new Map([...swap].flatMap(([from, to]) => (to ? [[from, to] as const] : [])));
-  // 这一单更早删掉的包裹、更早并进这一单的，以后恢复时要找得到主人
-  for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(and(eq(deletedShipments.state, "trash"), sql`${deletedShipments.payload}::text ~ ${any}`))) {
+  // 这一单更早删掉的包裹，以后恢复时要找得到主人。更早并进这一单的不用换：要先恢复这一单，才轮到它
+  for (const r of await tx.select({ id: deletedShipments.id, orderId: deletedShipments.orderId, v: deletedShipments.payload }).from(deletedShipments).where(and(eq(deletedShipments.state, "trash"), sql`coalesce(${deletedShipments.payload}->'merged'->0->>'keepId', '') <> ${dropId}`, sql`${deletedShipments.payload}::text ~ ${any}`))) {
     const own = r.orderId === dropId;
     await tx.update(deletedShipments).set({ orderId: own ? keepId : r.orderId, payload: swapIds(r.v, alive) as Record<string, unknown[]> }).where(eq(deletedShipments.id, r.id));
     if (own) undo.trash.push(r.id);

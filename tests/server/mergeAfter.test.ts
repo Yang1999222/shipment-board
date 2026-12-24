@@ -358,7 +358,7 @@ describe("4 合掉的过了 30 天自动清掉、或被人永久删除：搬到�
     expect(await trashOf(m.id)).toHaveLength(1);
   });
 
-  it.fails("三张合一张，其中一张先永久删除，再恢复另一张：来信记录、包裹、状态都对，不指着没了的单", async () => {
+  it("三张合一张，其中一张先永久删除，再恢复另一张：来信记录、包裹、状态都对，不指着没了的单", async () => {
     for (const gone of [0, 1]) {
       await client.exec(clear);
       const a = await manual({ pkgs: [{ no: T1 }] });
@@ -377,7 +377,7 @@ describe("4 合掉的过了 30 天自动清掉、或被人永久删除：搬到�
     }
   });
 
-  it.fails("三张合一张，两张都带来同一个包裹：清掉一张、恢复另一张，清掉那张带来的包裹和费用还在保留的单上", async () => {
+  it("三张合一张，两张都带来同一个包裹：清掉一张、恢复另一张，清掉那张带来的包裹和费用还在保留的单上", async () => {
     const a = await manual();
     const b = await byMail({ pkgs: [{ no: T1, legs: 2 }] });
     const c = await byMail({ no: `\u202b${NO}`, pkgs: [{ no: T1 }] });
@@ -440,7 +440,7 @@ describe("5 保留的那张后来自己也删了", () => {
     expect(after.stock_units).toHaveLength(before.stock_units!.length);
   });
 
-  it.fails("两张一起勾上恢复，也能成", async () => {
+  it("两张一起勾上恢复，也能成", async () => {
     const { h, m, before } = await plainPair("m");
     await del(h.id);
     expect((await restore(h.id, m.id)).failed).toEqual([]);
@@ -448,16 +448,44 @@ describe("5 保留的那张后来自己也删了", () => {
     for (const t of SAME) expect(after[t], t).toEqual(before[t]);
   });
 
-  const alone = async (from: "h" | "m") => {
-    const { h, m } = await plainPair(from);
+  it.each(["h", "m"] as const)("件数以 %s 为准：里面还合着别的单，永久删除保留的会拒绝，说清是哪张；什么都没动，两张还能恢复", async (from) => {
+    const { h, m, before } = await plainPair(from);
     await del(h.id);
-    await ok("POST", "/api/trash/purge", { ids: (await trashOf(h.id)).map((r) => r.id) });
-    await back(m.id);
-    expect(await goods(m.id)).toEqual([`${CUP}×3`]);
-    expect(await unitsOf(m.id)).toHaveLength(3);
-  };
-  it("件数以保留的为准：保留的被永久删除后，合掉的还能单独恢复，商品和件数都在", () => alone("h"));
-  it.fails("件数以合掉的为准：保留的被永久删除后，合掉的还能单独恢复，商品和件数都在", () => alone("m"));
+    const was = await dump();
+    const r = await call(db, "POST", "/api/trash/purge", { ids: (await trashOf(h.id)).map((t) => t.id) });
+    expect([r.status, r.json.code, r.json.message]).toEqual([409, "merged_inside", expect.stringMatching(new RegExp(`还合着 1 张单：「${CUP}」.*一起勾上恢复.*一起勾上永久删除`))]);
+    expect(await dump()).toEqual(was);
+    await back(h.id, m.id);
+    const after = await dump();
+    for (const t of SAME) expect(after[t], t).toEqual(before[t]);
+  });
+
+  it("保留的和合掉的一起勾上永久删除、清空全部：都清掉", async () => {
+    for (const all of [false, true]) {
+      await client.exec(clear);
+      const { h, m } = await plainPair("m");
+      await del(h.id);
+      await ok("POST", "/api/trash/purge", all ? { all: true } : { ids: [...(await trashOf(h.id)), ...(await trashOf(m.id))].map((r) => r.id) });
+      expect(await db.select().from(deletedShipments)).toEqual([]);
+    }
+  });
+
+  it("到期自动清：合掉的那张晚到期，保留的那张连同包裹都等它；一起到期才清", async () => {
+    const { h, m, before } = await plainPair("m");
+    await del(h.id);
+    const day = (n: number) => new Date(Date.now() + n * DAY);
+    await db.update(deletedShipments).set({ purgeAt: day(40) }).where(eq(deletedShipments.orderId, m.id));
+    const was = await dump();
+    await purgeExpiredTrash(db, day(31));
+    expect(await dump()).toEqual(was);
+    await back(h.id, m.id);
+    const after = await dump();
+    for (const t of SAME) expect(after[t], t).toEqual(before[t]);
+    await merge(h.id, [m.id]);
+    await del(h.id);
+    await purgeExpiredTrash(db, day(31));
+    expect(await db.select().from(deletedShipments)).toEqual([]);
+  });
 
   it("只删了保留那张上搬过来的一个包裹，再恢复合掉的，再恢复那个包裹：包裹和费用都在", async () => {
     const { h, m } = await plainPair("h");

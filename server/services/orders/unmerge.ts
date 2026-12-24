@@ -32,10 +32,10 @@ export type MergeUndo = {
   /** 编号换成了哪个：[原来的, 现在的]；现在没有对应的是 null */
   swap: [string, string | null][];
   texts: TextSwap[];
-  /** 更早删掉的包裹、更早并进这一单的，在最近删除里的编号 */
+  /** 更早删掉的包裹，在最近删除里的编号 */
   trash: string[];
-  /** 合并前每件的到手日期；多出来的件还有位置和成本（对账不再算它们） */
-  units: { id: string; set: Record<string, Plain> }[];
+  /** 合并前每件在哪个包裹、到手日期；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
+  units: { id: string; o: string; set: Record<string, Plain> }[];
   /** 被搬来的件顶掉的没动过的件 */
   replaced: Record<string, unknown>[];
 };
@@ -66,7 +66,7 @@ const asColumn = (col: PgColumn, v: unknown) => (typeof v === "string" && col.ge
 
 type Other = { id: string; payload: Record<string, unknown>; undo: MergeUndo; dirty: boolean };
 /** 还并在同一张单里的别的单。 */
-async function stillMerged(tx: AppDb, u: MergeUndo): Promise<Other[]> {
+export async function stillMerged(tx: AppDb, u: MergeUndo): Promise<Other[]> {
   const rows = await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments)
     .where(and(eq(deletedShipments.state, "trash"), ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
   return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
@@ -167,7 +167,13 @@ async function moveBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void>
   const alive = new Set((await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, [...u.units.map((x) => x.set.packageId).filter((x): x is string => typeof x === "string"), u.keepId]))).map((r) => r.id));
   const cols = getTableColumns(stockUnits) as Record<string, PgColumn>;
   for (const x of u.units) {
-    const set = Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, k === "packageId" && !alive.has(String(v)) ? null : asColumn(cols[k]!, v)]));
+    const { packageId: box, ...rest } = x.set;
+    const set = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, asColumn(cols[k]!, v)]));
+    // 合着时件可能换过包裹：坐回原来那个，对账才不会把别的件算成到手。原来的包裹还没回来就先不动
+    const back = box == null || alive.has(String(box));
+    if (x.set.surplus) set.packageId = back ? box : null;
+    else if (back && (x.o === u.dropId || x.o === u.keepId)) set.packageId = box;
+    if (!Object.keys(set).length) continue;
     await tx.update(stockUnits).set(set).where(eq(stockUnits.id, x.id));
   }
 }

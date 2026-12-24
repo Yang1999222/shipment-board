@@ -7,6 +7,7 @@
  *   GET  /api/trash             → {ok, days, items:[TrashEntry]}
  *   POST /api/trash/restore     {ids}        → {ok, restored, failed:[{id,title,reason}]}
  *   POST /api/trash/purge       {ids} | {all:true}  → {ok, purged}（不可撤销）
+ *                               → 409 merged_inside：里面还合着别的单，没有一起勾上（v3.7）
  */
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
@@ -61,7 +62,9 @@ export const trashRoutes: Route[] = [
         send(res, 400, { ok: false, code: "bad_request", message: "没有要永久删除的运单" });
         return;
       }
-      send(res, 200, await purgeTrash(db, ids, { actor: currentActor() }));
+      const r = await purgeTrash(db, ids, { actor: currentActor() });
+      if (r.ok) send(res, 200, r);
+      else send(res, r.status, { ok: false, code: "merged_inside", message: r.message });
     },
   },
 ];

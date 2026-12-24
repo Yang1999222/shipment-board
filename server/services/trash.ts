@@ -48,6 +48,7 @@ import {
   taskLinks,
   tasks,
 } from "../db/schema.ts";
+import { settleMerge } from "./orders/mergeSettle.ts";
 import { afterUnmerge, beforeUnmerge, type MergeUndo } from "./orders/unmerge.ts";
 
 export const TRASH_DAYS = 30;
@@ -519,6 +520,10 @@ async function insertPayload(tx: Exec, payload: Payload) {
   }
 }
 
+type TrashRow = typeof deletedShipments.$inferSelect;
+/** 这一条是被合掉的单：合到了哪一张。 */
+const mergedInto = (r: TrashRow): string | undefined => (r.payload as Payload | null)?.merged?.[0]?.keepId;
+
 export type RestoreFailure = { id: string; title: string; reason: string };
 
 /**
@@ -549,8 +554,17 @@ export async function restoreTrash(
     const have = new Set(rows.map((r) => r.id));
     rows = rows.concat(holders.filter((h) => !have.has(h.id)));
   }
-  // 带订单的先恢复。
-  rows.sort((a, b) => Number(b.orderDeleted) - Number(a.orderDeleted));
+  // 带订单的先恢复，再是这一单的包裹；合进它的单要等这些都回来了，排在后面。
+  const turn = (r: TrashRow) => {
+    let depth = 0;
+    for (let o = rows.find((x) => x.orderDeleted && x.orderId === r.orderId); o && depth < rows.length; depth++) {
+      const into = mergedInto(o);
+      o = into ? rows.find((x) => x.orderDeleted && x.orderId === into) : undefined;
+    }
+    return 2 * depth + Number(!r.orderDeleted);
+  };
+  const turns = new Map(rows.map((r) => [r.id, turn(r)]));
+  rows.sort((a, b) => turns.get(a.id)! - turns.get(b.id)!);
   for (const r of rows) {
     try {
       await db.transaction(async (tx) => {
@@ -586,7 +600,7 @@ export async function restoreTrash(
         await insertPayload(tx, payload);
         if (undo) {
           await afterUnmerge(tx as unknown as AppDb, undo);
-          await insertPayload(tx, { stockUnits: undo.replaced });
+          await insertPayload(tx, { stockUnits: undo.replaced, events: payload.events });
         }
         await tx.delete(deletedShipments).where(eq(deletedShipments.id, r.id));
         await tx.insert(auditLogs).values({
@@ -609,14 +623,15 @@ export async function restoreTrash(
 /**
  * 永久删除（ids 为空 = 清空全部）。删掉带订单的那条时，同一单还在最近删除里的包裹条目
  * 已经没法恢复，一起清掉。keepBill 且订单删了的那条留个空壳给账单。
+ * 里面还合着别的单的不能先清：那几张的东西都在它身上。人点的拒绝并说清，到期的等它们一起到期。
  */
 export async function purgeTrash(
   db: AppDb,
   ids: string[] | "all",
   opts: { actor: string; reason?: "user" | "expired"; now?: Date },
-): Promise<{ ok: true; purged: number }> {
+): Promise<{ ok: true; purged: number } | { ok: false; status: number; message: string }> {
   const state = eq(deletedShipments.state, "trash");
-  let rows: (typeof deletedShipments.$inferSelect)[];
+  let rows: TrashRow[];
   if (ids === "all") {
     rows = await db.select().from(deletedShipments).where(state);
   } else if (opts.reason === "expired") {
@@ -638,8 +653,34 @@ export async function purgeTrash(
       rows = rows.concat(siblings.filter((s) => !have.has(s.id)));
     }
   }
+  if (ids !== "all" && rows.length) {
+    const inside = await db.select().from(deletedShipments).where(and(state, sql`${deletedShipments.payload} ? 'merged'`));
+    const waiting = (r: TrashRow) => inside.filter((m) => mergedInto(m) === r.orderId && !rows.some((x) => x.id === m.id));
+    if (opts.reason === "expired") {
+      // 等的那张自己也可能合着别的，一层一层往外等
+      for (let n = -1; n !== rows.length; ) {
+        n = rows.length;
+        rows = rows.filter((r) => !waiting(r).length);
+      }
+    } else {
+      const held = rows.find((r) => r.orderDeleted && waiting(r).length);
+      if (held) {
+        const others = waiting(held);
+        const names = others.slice(0, 3).map((m) => `「${m.title}」`).join("、");
+        return { ok: false, status: 409, message: `没有删：「${held.title}」里还合着 ${others.length} 张单：${names}，删了它，那${others.length > 1 ? "几" : ""}张就恢复不了了。要留着，就一起勾上恢复；都不要了，就一起勾上永久删除。` };
+      }
+    }
+  }
   if (!rows.length) return { ok: true, purged: 0 };
   await db.transaction(async (tx) => {
+    // 刚查完可能又被恢复了、交接过：以锁住时的为准
+    rows = await tx.select().from(deletedShipments).where(and(state, inArray(deletedShipments.id, rows.map((r) => r.id)))).orderBy(deletedShipments.id).for("update");
+    if (!rows.length) return;
+    const purging = new Set(rows.map((r) => r.id));
+    for (const r of rows) {
+      const payload = (r.payload ?? {}) as Payload;
+      if (payload.merged?.[0]) await settleMerge(tx as unknown as AppDb, payload.merged[0], payload, purging);
+    }
     const keep = rows.filter((r) => r.orderDeleted && r.keepBill && r.bill).map((r) => r.id);
     const drop = rows.filter((r) => !keep.includes(r.id)).map((r) => r.id);
     if (keep.length) {
