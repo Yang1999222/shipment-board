@@ -58,6 +58,13 @@ export function ensureStock(db: AppDb): Promise<void> {
   return run;
 }
 
+/** 要整块搬动库存的事（合并订单）排在对账后面做，做的时候不对账：对到一半商品被搬走会写错。里面不要再调 ensureStock。 */
+export function withStockPaused<T>(db: AppDb, run: () => Promise<T>): Promise<T> {
+  const p = (locks.get(db) ?? Promise.resolve()).catch(() => {}).then(run);
+  locks.set(db, p.then(() => {}, () => {}));
+  return p;
+}
+
 /** 整体核对一遍；写过库返回 true。 */
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;

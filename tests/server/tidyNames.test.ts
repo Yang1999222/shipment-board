@@ -48,7 +48,9 @@ describe("新写入先统一", () => {
   it("旧单是另一种写法，再录同一单不会多建", async () => {
     const o = await old("amazon.co.jp", NO);
     expect(await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO })).toMatchObject({ conflict: "duplicate_merge_key", existing: { id: o.id } });
-    expect((await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO, accountKey: "b" })).conflict).toBeNull();
+    // 亚马逊的单号全站唯一，写了账号也是同一单；别的平台账号不同才算两单
+    expect((await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO, accountKey: "b" })).conflict).toBe("duplicate_merge_key");
+    for (const accountKey of ["a", "b"]) expect((await createOrder(db, { platform: "Demo Shop", orderNo: "D-1000001", accountKey })).conflict).toBeNull();
   });
   it("改字段：只改大小写照写的存，不算人选过平台；撞旧写法的单拦下", async () => {
     const o = await old("demoshop", "D-1000001");

@@ -1,5 +1,7 @@
 /** orders · queries (split from server/services/orders.ts). */
-import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
+import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { findSameOrders, isSplitOnPurpose, type OrderRef } from "../../../shared/domain/sameOrder.ts";
+import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import type { MatchCandidate, PackageStage } from "../../../src/domain/types.ts";
 import { carrierName, platformKey } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -8,7 +10,7 @@ import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { tagIdsByOrder } from "../tags.ts";
 import { categoryIdByOrder } from "../categories.ts";
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 
 export function stageToPackageView(stage: string): PackageStage {
   const allowed: PackageStage[] = [
@@ -281,10 +283,10 @@ export async function resolveOrderRef(
     }
   }
 
-  const byNo = await db
-    .select()
-    .from(orders)
-    .where(eq(orders.orderNo, target));
+  let byNo = await db.select({ id: orders.id, orderNo: orders.orderNo }).from(orders).where(eq(orders.orderNo, target));
+  const key = orderNoKey(target);
+  // 旧单的单号可能带前缀或看不见的字符
+  if (!byNo.length && key) byNo = (await db.select({ id: orders.id, orderNo: orders.orderNo }).from(orders).where(isNotNull(orders.orderNo))).filter((o) => orderNoKey(o.orderNo) === key);
   if (byNo.length === 1) {
     return {
       ok: true,
@@ -312,16 +314,30 @@ export async function healthCheck(db: AppDb) {
   return result;
 }
 
+/**
+ * 台账里和它是同一单的（单号写法不同也算），建单、改单号之前都先问这里。
+ * 「拆分新建」是人说了要分开的，只挡完全一样的合并键。
+ */
+export async function sameOrdersInLedger(db: AppDb, ref: OrderRef): Promise<{ id: string; mergeKey: string | null }[]> {
+  const mergeKey = buildMergeKey({ platform: ref.platform ?? "", orderNo: ref.orderNo ?? "", accountKey: ref.accountKey ?? undefined });
+  const exact = mergeKey ? await db.select({ id: orders.id, mergeKey: orders.mergeKey }).from(orders).where(eq(orders.mergeKey, mergeKey)) : [];
+  if (exact.length || isSplitOnPurpose(ref.accountKey)) return exact;
+  if (!orderNoKey(ref.orderNo)) return [];
+  const all = await db.select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(isNotNull(orders.orderNo));
+  return findSameOrders(ref, all);
+}
+
 /** Candidates for decideMatch: order merge keys + linked package tracking keys. */
 export async function listMatchCandidates(db: AppDb): Promise<MatchCandidate[]> {
   const orderRows = await db
-    .select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform })
+    .select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey })
     .from(orders);
   const candidates: MatchCandidate[] = orderRows.map((o) => ({
     id: o.id,
     mergeKey: o.mergeKey,
     orderNo: o.orderNo,
     platform: o.platform,
+    accountKey: o.accountKey,
   }));
 
   const linked = await db

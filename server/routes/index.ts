@@ -5,6 +5,7 @@ import { ledgerRoutes } from "./ledger.ts";
 import { mailRoutes } from "./mail.ts";
 import { membersRoutes } from "./members.ts";
 import { opsRoutes } from "./ops.ts";
+import { duplicateRoutes } from "./duplicates.ts";
 import { ordersRoutes } from "./orders.ts";
 import { packagesRoutes } from "./packages.ts";
 import { providerRoutes } from "./providers.ts";
@@ -68,6 +69,7 @@ export const ROUTES: readonly Route[] = [
   ...membersRoutes,
   ...backupRoutes,
   ...fxRoutes,
+  ...duplicateRoutes,
   ...ordersRoutes,
   ...packagesRoutes,
   ...tasksRoutes,

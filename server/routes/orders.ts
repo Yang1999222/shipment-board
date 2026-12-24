@@ -170,7 +170,7 @@ export const ordersRoutes: Route[] = [
   },
   {
     method: "GET",
-    pattern: /^\/api\/orders\/([^/]+)$/,
+    pattern: /^\/api\/orders\/(?!duplicates$)([^/]+)$/, // duplicates 在 routes/duplicates.ts
     handle: async ({ res, db, match }) => {
       const orderMatch = match;
       const order = await getOrder(db, orderMatch[1]!);

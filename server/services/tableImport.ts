@@ -7,6 +7,7 @@
  * 图片不在这里：浏览器拿到返回的商品行 / 包裹 id 后再逐张上传。
  */
 import { and, eq } from "drizzle-orm";
+import { sameOrderKey } from "../../shared/domain/sameOrder.ts";
 import { checkOrderFields } from "../../src/domain/orderInput.ts";
 import { platformKey } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
@@ -73,7 +74,8 @@ export async function importTable(db: AppDb, rows: TableImportRow[]): Promise<Ta
       continue;
     }
     const orderNo = text(r.orderNo, 120);
-    const key = orderNo ? `${platformKey(text(r.platform, 80))}\u0000${orderNo}` : `row:${r.row}`;
+    const platform = text(r.platform, 80);
+    const key = orderNo ? sameOrderKey({ platform, orderNo }) || `${platformKey(platform)}\u0000${orderNo}` : `row:${r.row}`;
     const list = groups.get(key) || [];
     list.push(r);
     groups.set(key, list);

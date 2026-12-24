@@ -1,0 +1,67 @@
+/**
+ * 合并订单时，商品和件数以一张单为准，别的单上动过的件（上架、卖出、出库、验货、挂了费用）搬到它的商品下面。
+ * 纯函数：只排怎么搬，不碰数据库。
+ */
+import { sameItem } from "../../../shared/domain/mailItems.ts";
+import { nameKey } from "../../../shared/domain/stock.ts";
+import type { UnitRow, UnitUse } from "./usedUnits.ts";
+
+export type Item = { id: string; orderId: string; name: string; quantity: number; cancelled: boolean };
+export type UnitPlan = {
+  moves: { unit: UnitRow; itemId: string; seq: number; /** 让出位置的没动过的件 */ replaces: string | null }[];
+  /** 没地方放的 */
+  stuck: (UnitUse & { why: "no_item" | "no_room" })[];
+};
+
+/** 别的单上的商品对应 base 里的哪一件；对不上的没有这一项。 */
+export function matchItems(items: readonly Item[], baseId: string): Map<string, string> {
+  const live = (id: string) => items.filter((i) => i.orderId === id && !i.cancelled);
+  const base = items.filter((i) => i.orderId === baseId).sort((a, b) => Number(a.cancelled) - Number(b.cancelled));
+  const only = live(baseId).length === 1 ? live(baseId)[0] : undefined;
+  const out = new Map<string, string>();
+  for (const it of items) {
+    if (it.orderId === baseId) continue;
+    const hit = base.find((b) => nameKey(b.name) === nameKey(it.name)) ?? base.find((b) => sameItem(b.name, it.name)) ?? (live(it.orderId).length <= 1 ? only : undefined);
+    if (hit) out.set(it.id, hit.id);
+  }
+  return out;
+}
+
+export function planUnits(items: readonly Item[], baseId: string, used: readonly UnitUse[], idle: readonly UnitRow[], match: ReadonlyMap<string, string>): UnitPlan {
+  const itemOf = new Map(items.map((i) => [i.id, i]));
+  const isBase = (u: UnitRow) => itemOf.get(u.orderItemId)?.orderId === baseId;
+  const room = new Map<string, number>();
+  const seqs = new Map<string, Set<number>>();
+  const spare = new Map<string, UnitRow[]>();
+  for (const b of items) {
+    if (b.orderId !== baseId) continue;
+    const mine = used.filter((u) => u.unit.orderItemId === b.id);
+    room.set(b.id, (b.cancelled ? 0 : b.quantity) - mine.filter((u) => !u.unit.surplus).length);
+    const free = idle.filter((u) => u.orderItemId === b.id);
+    spare.set(b.id, [...free].sort((x, y) => x.seq - y.seq));
+    seqs.set(b.id, new Set([...mine.map((u) => u.unit.seq), ...free.map((u) => u.seq)]));
+  }
+  const plan: UnitPlan = { moves: [], stuck: [] };
+  // 订单里早就多出来的（surplus）排最后：有空位就占，没有也跟着走，照旧标着等人处理
+  const queue = used.filter((u) => !isBase(u.unit)).sort((a, b) => Number(a.unit.surplus) - Number(b.unit.surplus) || Number(b.traded) - Number(a.traded) || a.unit.seq - b.unit.seq);
+  for (const u of queue) {
+    const itemId = match.get(u.unit.orderItemId);
+    if (!itemId) {
+      plan.stuck.push({ ...u, why: "no_item" });
+      continue;
+    }
+    const left = room.get(itemId)!;
+    if (left <= 0 && !u.unit.surplus) {
+      plan.stuck.push({ ...u, why: "no_room" });
+      continue;
+    }
+    const gone = left > 0 ? spare.get(itemId)!.shift() : undefined;
+    const taken = seqs.get(itemId)!;
+    let seq = gone?.seq ?? 1;
+    if (!gone) while (taken.has(seq)) seq++;
+    taken.add(seq);
+    room.set(itemId, left - 1);
+    plan.moves.push({ unit: u.unit, itemId, seq, replaces: gone?.id ?? null });
+  }
+  return plan;
+}
