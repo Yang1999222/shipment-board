@@ -38,10 +38,12 @@ export type MergeUndo = {
   units: { id: string; o: string; set: Record<string, Plain> }[];
   /** 被搬来的件顶掉的没动过的件 */
   replaced: Record<string, unknown>[];
+  /** 后来又合进同一张、动过它带来的东西的单：它们恢复了才轮到这一张 */
+  later: string[];
 };
 
 export const emptyUndo = (keepId: string, dropId: string): MergeUndo => ({
-  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [],
+  keepId, dropId, moved: [], filled: [], added: { packages: [], tags: [], category: null, allocations: [], forwarding: [], inbound: [] }, swap: [], texts: [], trash: [], units: [], replaced: [], later: [],
 });
 
 /** JSON 里整个等于某个编号的文字换成另一个（null = 没有了）；换完重复的去掉。 */
@@ -60,13 +62,16 @@ export function swapIds(v: unknown, map: ReadonlyMap<string, string | null>): un
   return v;
 }
 
+/** 恢复资料里的编号换成另一个：只换，不去重（同一行会记好几笔）。 */
+export const swapAll = <T>(v: T, map: ReadonlyMap<string, string>): T => (map.size ? (JSON.parse(JSON.stringify(v), (_, x: unknown) => (typeof x === "string" ? (map.get(x) ?? x) : x)) as T) : v);
+
 export const plain = (v: unknown) => JSON.stringify(v instanceof Date ? v.toISOString() : (v ?? null));
 
 const asColumn = (col: PgColumn, v: unknown) => (typeof v === "string" && col.getSQLType().startsWith("timestamp") ? new Date(v) : (v ?? null));
 
 type Other = { id: string; payload: Record<string, unknown>; undo: MergeUndo; dirty: boolean };
 /** 还并在同一张单里的别的单。 */
-export async function stillMerged(tx: AppDb, u: MergeUndo): Promise<Other[]> {
+export async function stillMerged(tx: AppDb, u: Pick<MergeUndo, "keepId" | "dropId">): Promise<Other[]> {
   const rows = await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments)
     .where(and(eq(deletedShipments.state, "trash"), ne(deletedShipments.orderId, u.dropId), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${u.keepId}`));
   return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
@@ -105,7 +110,7 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
     const back = new Map(u.swap.flatMap(([from, to]) => (to ? [[to, from] as const] : [])));
     const where: SQL | undefined = and(inArray(deletedShipments.id, u.trash), eq(deletedShipments.orderId, u.keepId));
     for (const r of await tx.select({ id: deletedShipments.id, v: deletedShipments.payload }).from(deletedShipments).where(where)) {
-      await tx.update(deletedShipments).set({ orderId: u.dropId, payload: swapIds(r.v, back) as Record<string, unknown[]> }).where(eq(deletedShipments.id, r.id));
+      await tx.update(deletedShipments).set({ orderId: u.dropId, payload: swapAll(r.v as Record<string, unknown[]>, back) }).where(eq(deletedShipments.id, r.id));
     }
   }
   const touched = u.moved.filter((m) => m.t === "packages").map((m) => m.id);

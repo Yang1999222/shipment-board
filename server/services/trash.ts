@@ -521,8 +521,8 @@ async function insertPayload(tx: Exec, payload: Payload) {
 }
 
 type TrashRow = typeof deletedShipments.$inferSelect;
-/** 这一条是被合掉的单：合到了哪一张。 */
-const mergedInto = (r: TrashRow): string | undefined => (r.payload as Payload | null)?.merged?.[0]?.keepId;
+/** 这一条是被合掉的单：合到了哪一张、怎么搬回去。 */
+const undoOf = (r: TrashRow | undefined): MergeUndo | undefined => (r?.payload as Payload | null | undefined)?.merged?.[0];
 
 export type RestoreFailure = { id: string; title: string; reason: string };
 
@@ -554,16 +554,19 @@ export async function restoreTrash(
     const have = new Set(rows.map((r) => r.id));
     rows = rows.concat(holders.filter((h) => !have.has(h.id)));
   }
-  // 带订单的先恢复，再是这一单的包裹；合进它的单要等这些都回来了，排在后面。
-  const turn = (r: TrashRow) => {
-    let depth = 0;
-    for (let o = rows.find((x) => x.orderDeleted && x.orderId === r.orderId); o && depth < rows.length; depth++) {
-      const into = mergedInto(o);
-      o = into ? rows.find((x) => x.orderDeleted && x.orderId === into) : undefined;
+  // 带订单的先恢复，再是这一单的包裹；合进它的单要等这些都回来了，后来合的又排在先合的前面。
+  const byOrder = new Map(rows.flatMap((r) => (r.orderDeleted ? [[r.orderId, r] as const] : [])));
+  const depths = new Map<string, number>();
+  const depth = (orderId: string): number => {
+    if (!depths.has(orderId)) {
+      depths.set(orderId, 0);
+      const undo = undoOf(byOrder.get(orderId));
+      const first = undo ? [undo.keepId, ...undo.later].filter((id) => byOrder.has(id)) : [];
+      depths.set(orderId, Math.max(0, ...first.map((id) => 1 + depth(id))));
     }
-    return 2 * depth + Number(!r.orderDeleted);
+    return depths.get(orderId)!;
   };
-  const turns = new Map(rows.map((r) => [r.id, turn(r)]));
+  const turns = new Map(rows.map((r) => [r.id, 2 * depth(r.orderId) + Number(!r.orderDeleted)]));
   rows.sort((a, b) => turns.get(a.id)! - turns.get(b.id)!);
   for (const r of rows) {
     try {
@@ -577,7 +580,12 @@ export async function restoreTrash(
         const [order] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.id, r.orderId));
         if (r.orderDeleted) {
           if (order) throw new Error("看板上已经有这一单了");
-          if (undo && (await tx.select({ id: orders.id }).from(orders).where(eq(orders.id, undo.keepId))).length) await beforeUnmerge(tx as unknown as AppDb, undo);
+          if (undo && (await tx.select({ id: orders.id }).from(orders).where(eq(orders.id, undo.keepId))).length) {
+            const { keepId, later } = undo;
+            const [next] = later.length ? await tx.select({ title: deletedShipments.title }).from(deletedShipments).where(and(eq(deletedShipments.state, "trash"), inArray(deletedShipments.orderId, later), sql`${deletedShipments.payload}->'merged'->0->>'keepId' = ${keepId}`)) : [];
+            if (next) throw new Error(`「${next.title}」是后来合进同一单的，动过它的东西。先恢复那一张，或者一起勾上恢复`);
+            await beforeUnmerge(tx as unknown as AppDb, undo);
+          }
           else if (undo) {
             const [into] = await tx.select({ title: deletedShipments.title }).from(deletedShipments).where(and(eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, true), eq(deletedShipments.state, "trash")));
             if (into) throw new Error(`它合并到的那一单「${into.title}」也在最近删除里，先恢复那一单`);
@@ -623,7 +631,7 @@ export async function restoreTrash(
 /**
  * 永久删除（ids 为空 = 清空全部）。删掉带订单的那条时，同一单还在最近删除里的包裹条目
  * 已经没法恢复，一起清掉。keepBill 且订单删了的那条留个空壳给账单。
- * 里面还合着别的单的不能先清：那几张的东西都在它身上。人点的拒绝并说清，到期的等它们一起到期。
+ * 别的单要靠它才恢复得了的不能先清：合在它里面的，或者比它先合、又被它动过东西的。人点的拒绝并说清，到期的等它们一起到期。
  */
 export async function purgeTrash(
   db: AppDb,
@@ -655,7 +663,10 @@ export async function purgeTrash(
   }
   if (ids !== "all" && rows.length) {
     const inside = await db.select().from(deletedShipments).where(and(state, sql`${deletedShipments.payload} ? 'merged'`));
-    const waiting = (r: TrashRow) => inside.filter((m) => mergedInto(m) === r.orderId && !rows.some((x) => x.id === m.id));
+    const waiting = (r: TrashRow) => inside.filter((m) => {
+      const undo = undoOf(m)!;
+      return (undo.keepId === r.orderId || undo.later.includes(r.orderId)) && !rows.some((x) => x.id === m.id);
+    });
     if (opts.reason === "expired") {
       // 等的那张自己也可能合着别的，一层一层往外等
       for (let n = -1; n !== rows.length; ) {
@@ -667,7 +678,7 @@ export async function purgeTrash(
       if (held) {
         const others = waiting(held);
         const names = others.slice(0, 3).map((m) => `「${m.title}」`).join("、");
-        return { ok: false, status: 409, message: `没有删：「${held.title}」里还合着 ${others.length} 张单：${names}，删了它，那${others.length > 1 ? "几" : ""}张就恢复不了了。要留着，就一起勾上恢复；都不要了，就一起勾上永久删除。` };
+        return { ok: false, status: 409, message: `没有删：合掉的 ${names}${others.length > 3 ? ` 等 ${others.length} 张` : ""}要靠「${held.title}」才恢复得了。要留着，就一起勾上恢复；都不要了，就一起勾上永久删除。` };
       }
     }
   }

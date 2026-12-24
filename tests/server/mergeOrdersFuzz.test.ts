@@ -412,7 +412,7 @@ function checkRestored(before: Dump, after: Dump, add: (sig: string, detail?: un
 }
 
 /** 合掉的里永久删了 gone，再把别的都恢复：gone 带来的归保留的单，别的单和原来一样 */
-function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string, gone: string, backIds: string[], apart: string[], base: string, add: (sig: string, detail?: unknown) => void) {
+function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string, gone: string, backIds: string[], apart: string[], base: string | null, add: (sig: string, detail?: unknown) => void) {
   for (const t of ["sales", "sale_lines"]) for (const d of diffOf(before, after).filter((x) => x.t === t)) add(`清掉一张后 ${t} 变了：${d.col}`, d);
   for (const id of ACTED(before)) if (!after.get("stock_units")!.has(id)) add("清掉一张后：动过的件没了", id);
   for (const t of ["cost_entries", "tasks", "media_images"]) if (after.get(t)!.size !== before.get(t)!.size) add(`清掉一张后 ${t} 条数变了`, [before.get(t)!.size, after.get(t)!.size]);
@@ -422,7 +422,7 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   for (const p of list(after, "packages")) if (!linked.has(p.id)) add("清掉一张后：包裹没有主人", p);
   for (const c of list(after, "cost_entries")) if (c.scope_type === "package" && !linked.has(c.scope_id)) add("清掉一张后：费用没地方看", c);
   const nos = (ps: Row[]) => ps.map((p) => track(p.tracking_no)).filter(Boolean).sort();
-  const dead = /已取消/.test(String(before.get("orders")!.get(base)!.status));
+  const dead = base != null && /已取消/.test(String(before.get("orders")!.get(base)!.status));
   const now = nos(boxesOf(after, keepId));
   // 和分开留着的单同单号的，合并时就归了那张
   const theirs = apart.flatMap((id) => nos(boxesOf(before, id)));
@@ -432,7 +432,7 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   const were = [merged, before].flatMap((d) => twice(nos(boxesOf(d, keepId))));
   if (twice(now).some((x) => !were.includes(x))) add("清掉一张后：保留的单有两个同单号的包裹", now);
   const goods = (d: Dump, id: string) => list(d, "order_items").filter((i) => i.order_id === id).map((i) => `${i.id}×${i.quantity}${i.cancelled}`).sort();
-  if (!same(goods(after, keepId), goods(before, backIds.includes(base) ? keepId : base))) add("清掉一张后：保留的单商品不对", [goods(after, keepId), goods(before, keepId)]);
+  if (base && !same(goods(after, keepId), goods(before, backIds.includes(base) ? keepId : base))) add("清掉一张后：保留的单商品不对", [goods(after, keepId), goods(before, keepId)]);
   const tagsOf = (d: Dump, id: string) => list(d, "order_tags").filter((x) => x.order_id === id).map((x) => String(x.tag_id)).sort();
   for (const t of [...tagsOf(before, keepId), ...tagsOf(before, gone)]) if (!tagsOf(after, keepId).includes(t)) add("清掉一张后：保留的单少了标签");
   const prints = (d: Dump, id: string) => new Set(list(d, "events").filter((e) => e.object_id === id && e.fingerprint).map((e) => e.fingerprint));
@@ -515,15 +515,72 @@ async function round(seed: number): Promise<Round> {
   return { seed, merged: true, switched: /改成以那张为准/.test(res.text), apart: apart.length > 0, findings, log };
 }
 
+/** 一张一张分几次合进同一张（像是隔几天又多出来一张），再清掉一张或都恢复。 */
+async function severalMerges(seed: number): Promise<Round> {
+  const r = rng(seed);
+  await client.exec(clear);
+  const findings: Finding[] = [];
+  const add = (sig: string, detail?: unknown) => {
+    if (!findings.some((f) => f.sig === sig)) findings.push({ sig, detail: JSON.stringify(detail ?? null).slice(0, 600) });
+  };
+  const { ids, log } = await build(r);
+  const name = (id: string) => `单${ids.indexOf(id)}`;
+  const [keepId, ...drops] = r.shuffle(ids) as [string, ...string[]];
+  const before = await dump();
+  const done: string[] = [];
+  for (const d of drops) {
+    const itemsFrom = r.pick([keepId, d]);
+    const x = await call(db, "POST", "/api/orders/merge", { keepId, dropIds: [d], itemsFrom });
+    if (x.status === 200) done.push(d);
+    log.push(`${name(d)} 合进 ${name(keepId)}，件数以 ${name(itemsFrom)} 为准：${x.status === 200 ? "合了" : "没合"}`);
+  }
+  if (done.length < 2) return { seed, merged: false, switched: false, apart: false, findings, log };
+  const merged = await dump();
+  let left = r.shuffle(list(merged, "deleted_shipments").map((t) => ({ id: String(t.id), orderId: String(t.order_id) })));
+  let gone = r.chance(0.6) ? left[0] : undefined;
+  if (gone) {
+    const x = await call(db, "POST", "/api/trash/purge", { ids: [gone.id] });
+    log.push(`永久删除 ${name(gone.orderId)}：${x.status === 200 ? "删了" : "没删"}`);
+    if (x.status === 200) left = left.slice(1);
+    else {
+      gone = undefined;
+      if (x.status !== 409 || !/才恢复得了/.test(x.text)) add("永久删除失败", x.text);
+      for (const d of diffOf(merged, await dump())) add(`没删却改了 ${d.t}.${d.col}`, d);
+    }
+  }
+  const rest = left.map((t) => t.orderId);
+  const together = r.chance(0.4);
+  // 一张一张来时，说要先恢复别的，就换下一张，回头再来；全都不行才算坏了
+  for (let stuck = 0; left.length && stuck < left.length; ) {
+    const batch = together ? left : [left[0]!];
+    const x = await call(db, "POST", "/api/trash/restore", { ids: batch.map((t) => t.id) });
+    const failed = x.json.failed as { id: string; reason: string }[];
+    if (x.status !== 200 || (together && failed.length) || failed.some((f) => !/先恢复那一张/.test(f.reason))) add("恢复失败", x.text);
+    log.push(`恢复 ${batch.map((t) => name(t.orderId)).join("、")}${failed.length ? "：要先恢复别的" : ""}`);
+    if (together) break;
+    stuck = failed.length ? stuck + 1 : 0;
+    left = failed.length ? [...left.slice(1), left[0]!] : left.slice(1);
+    if (failed.length && stuck === left.length) add("互相等，谁都恢复不了", x.text);
+  }
+  await ensureStock(db);
+  const now = await dump();
+  // 合它的时候还没合进来的那几张，同单号的包裹当时归了它们
+  if (gone) checkAfterPurge(before, merged, now, keepId, gone.orderId, rest, drops.slice(drops.indexOf(gone.orderId) + 1), null, add);
+  else checkRestored(before, now, add);
+  await checkStock(now, [keepId, ...rest], add, "恢复后");
+  return { seed, merged: true, switched: false, apart: false, purged: Boolean(gone), findings, log };
+}
+
 describe("合并重复订单 · 随机", () => {
-  it(`${ONLY != null ? `第 ${ONLY} 轮` : `${ROUNDS} 轮`}：合并不丢东西，合不了的不动，恢复后和原来一样`, async () => {
+  const title = ONLY != null ? `第 ${ONLY} 轮` : `${ROUNDS} 轮`;
+  it.each([["一次合好", round], ["分几次合", severalMerges]] as const)(`%s，${title}：合并不丢东西，合不了的不动，恢复后和原来一样`, async (_, one) => {
     const seen = new Map<string, { n: number; first: Round; detail: string }>();
     const tally = { 合了: 0, 换了为准的单: 0, 有分开留着的: 0, 清掉过一张: 0, 没合: 0 };
     const crashed: string[] = [];
     for (const seed of ONLY != null ? [ONLY] : Array.from({ length: ROUNDS }, (_, i) => FROM + i)) {
       let x: Round;
       try {
-        x = await round(seed);
+        x = await one(seed);
       } catch (e) {
         crashed.push(`${seed}: ${e instanceof Error ? `${e.message} ${(e.cause as Error | undefined)?.message ?? ""}`.slice(0, 500) : e}`);
         continue;

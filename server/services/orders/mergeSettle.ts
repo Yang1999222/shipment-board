@@ -5,6 +5,7 @@
  * - 它碰过的包裹定在保留的单上。本来是别的单自己的，那张恢复后两张单共用这个包裹，物流、费用两边都看得到。
  * - 保留的单原来那个并掉的包裹不再放回来，不然同一个单号会有两个。
  * - 来信记录、核实项里它的编号换成保留的单。
+ * 先合的那张要靠后合的恢复时（later），后合的不能单独永久删除，见 trash.ts 的 purgeTrash。
  */
 import { eq } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
@@ -20,11 +21,12 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
   for (const o of await stillMerged(tx, gone)) {
     if (purging.has(o.id)) continue;
     const rest = o.payload as Payload;
-    settlePackages(gone, o.undo, rest);
-    o.undo.added.tags = o.undo.added.tags.filter((id) => !gone.added.tags.includes(id));
-    settleTexts(gone, o.undo);
-    settleFields(o.undo, payload.orders?.[0] ?? {});
-    o.undo.moved = o.undo.moved.map((m) => withLaterEdits(m, gone.moved));
+    const { undo } = o;
+    settlePackages(gone, undo, rest);
+    undo.added.tags = undo.added.tags.filter((id) => !payload.orderTags?.some((t) => t.tagId === id));
+    settleTexts(gone, undo);
+    settleFields(undo, payload.orders?.[0] ?? {});
+    undo.moved = undo.moved.map((m) => withLaterEdits(m, gone.moved));
     // 和别的单一样、当时没留的轨迹：那张单恢复后把自己的拿走，保留的单还要有一条
     const swap = new Map(gone.swap);
     const kept = (payload.events ?? []).flatMap((e) => {
@@ -37,6 +39,7 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
 }
 
 function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
+  const { keepId } = gone;
   const settled = new Set(gone.added.packages);
   const { added } = undo;
   for (const k of ["packages", "forwarding", "inbound"] as const) added[k] = added[k].filter((id) => !settled.has(id));
@@ -44,7 +47,7 @@ function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
   // 保留的单原来那个包裹 → 并进了哪个
   const into = new Map(undo.swap);
   const own = new Map((rest.orderPackages ?? []).flatMap((l) => {
-    const to = l.orderId === gone.keepId ? into.get(String(l.packageId)) : null;
+    const to = l.orderId === keepId ? into.get(String(l.packageId)) : null;
     return to && settled.has(to) ? [[String(l.packageId), to] as const] : [];
   }));
   if (!own.size) return;
@@ -53,7 +56,7 @@ function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
   rest.packages = drop(rest.packages, "id");
   for (const k of OF_PACKAGE) rest[k] = drop(rest[k], "packageId");
   // 两张单本来就共用那个包裹的，恢复的那张跟着挂到并进去的那个上
-  rest.orderPackages = swap(rest.orderPackages?.filter((l) => l.orderId !== gone.keepId || !own.has(String(l.packageId))), "packageId");
+  rest.orderPackages = swap(rest.orderPackages?.filter((l) => l.orderId !== keepId || !own.has(String(l.packageId))), "packageId");
   rest.orderItemAllocations = swap(rest.orderItemAllocations, "packageId");
   rest.stockUnits = swap(rest.stockUnits, "packageId");
   rest.events = swap(rest.events, "objectId")?.map((e) => (e.objectType === "package" ? { ...e, packageLegId: null } : e));
