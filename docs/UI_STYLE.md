@@ -19,7 +19,7 @@
 | 次要筛选 | 收进「更多筛选」折叠条 | `.ledger-more-filters` |
 | 按钮 | `.btn-primary`、`.btn-secondary`、`.btn-ghost`、`.btn-danger` | `src/index.css` |
 | 需跟进 | 琥珀色（`--warning-bg` / `--warning`），左侧色条 + 文字说明，和首页停更卡片一致 | `.home-kanban-stale-badge` |
-| 包裹状态灯（计划，没写程序） | 8px 圆点放在状态字前面，颜色用新加的一组 `--light-*` 变量，4 套配色各配一份；灰、蓝、紫、黄、红、绿、空心七种，慢呼吸 2.4 秒、快呼吸 1 秒，只动透明度和大小。做的时候把「需跟进」一行里的停更改成红色 | 细则见 `REQUIREMENTS_ARCHITECTURE_v3.md` §2.2.1 |
+| 包裹状态灯（计划，没写程序） | 8px 圆点放在状态标签最前面，代替原来的 ✈ ⚑ ⏱ ◷ 图标，颜色用新加的一组 `--light-*` 变量，4 套配色各配一份；灰、蓝、紫、黄、红、绿、空心七种，慢呼吸 2.4 秒、快呼吸 1 秒，只动透明度和大小。做的时候把「需跟进」一行里的停更改成红色 | 细则见 `REQUIREMENTS_ARCHITECTURE_v3.md` §2.2.1 |
 | 过期的日期 | 「原定 12月10日，已过 3 天」，琥珀色（`--warning`）；窄了只在逗号后换行（v3.5.0） | `src/components/stock/parts.tsx` 的 `DateTag` |
 | 一次性提示条 | 浅青底一行：一句话 + 次按钮 + 「不再提示」；要改数据的先在条里展开预览再确认（v3.5.0） | `src/components/CategoryStarter.tsx` |
 | 一次填一批 | 抽屉里一行一件，要填的格子排在名字下面，回车跳下一格；没填的行不保存；底部写合计；出错提示放底部，不跟着列表滚走（v3.6.0） | `src/components/stock/FillPricesDrawer.tsx`、`BatchSellDrawer.tsx` |
