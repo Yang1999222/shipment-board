@@ -6,10 +6,10 @@ import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { withBoxes } from "./boxes.ts";
 import { withOrder } from "./lock.ts";
-import { backByPackage, CANCELLED, onlyInStatus, onTheWay, settleSummary } from "./mailCancel.ts";
+import { backByPackage, CANCELLED, cancelState, onlyInStatus, onTheWay, settleSummary } from "./mailCancel.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
 
@@ -81,7 +81,9 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
 
   // Empty item rows = legacy "no manifesto" (omit), not quantityUnknown ([]).
   // 同名重复的几行只算一份，不然只买一件的单签收了还是「部分签收」
-  const bareCancelled = onlyInStatus(order?.status, items, views.map((v) => v.stage));
+  // 没有商品明细的单取消时，和别的单共用的包裹没跟着取消，不算它
+  const shared = order?.status === CANCELLED && !items.length && views.some((v) => v.stage !== "cancelled") ? (await cancelState(db, orderId)).shared : new Set<string>();
+  const bareCancelled = onlyInStatus(order?.status, items, views.filter((v) => !shared.has(v.id)).map((v) => v.stage));
   const status = bareCancelled ? CANCELLED : recomputeOrderStatus(forFinal, {
     items: items.length
       ? foldRepeats(await withBoxes(db, items)).map((it) => ({
@@ -105,6 +107,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
 /**
  * T17: cancel remaining delivery — mark items cancelled + packages cancelled,
  * recompute to 已取消 (never 已签收 via zero remaining qty).
+ * 包裹里还装着没取消的别的单的，不跟着取消，不然那一单也成了已取消。
  */
 export function cancelOrder(db: AppDb, orderId: string, opts?: { actor?: string; note?: string }) {
   return withOrder(db, orderId, (tx) => cancel(tx, orderId, opts));
@@ -133,6 +136,11 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
     .innerJoin(packages, eq(orderPackages.packageId, packages.id))
     .where(eq(orderPackages.orderId, orderId));
 
+  const live = linked.map((l) => l.pkg).filter((x) => x.stage !== "cancelled");
+  const shared = new Set(live.length ? (await db.select({ id: orderPackages.packageId }).from(orderPackages).innerJoin(orders, eq(orders.id, orderPackages.orderId))
+    .where(and(inArray(orderPackages.packageId, live.map((x) => x.id)), ne(orders.id, orderId), ne(orders.status, CANCELLED)))).map((r) => r.id) : []);
+  const stopping = live.filter((x) => !shared.has(x.id));
+
   // 先记下是人取消的：下面每取消一个包裹都会重算状态，还有包裹在路上时，会当成信取消错了又恢复
   await db.insert(auditLogs).values({
     actor,
@@ -142,16 +150,16 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
     summary: note,
     diff: {
       status: CANCELLED,
-      packagesCancelled: linked.length,
+      packagesCancelled: stopping.length,
       // 恢复时照这个放回去
       itemIds: stopped.map((i) => i.id),
       before: before.map((i) => i.id),
-      packages: linked.filter((l) => l.pkg.stage !== "cancelled").map((l) => ({ id: l.pkg.id, stage: l.pkg.stage })),
+      packages: stopping.map((x) => ({ id: x.id, stage: x.stage })),
+      shared: [...shared],
     },
   });
 
-  for (const row of linked) {
-    if (row.pkg.stage === "cancelled") continue;
+  for (const pkg of stopping) {
     await db
       .update(packages)
       .set({
@@ -159,8 +167,8 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
         latestSummary: note,
         updatedAt: now,
       })
-      .where(eq(packages.id, row.pkg.id));
-    await appendPackageEvent(db, row.pkg.id, {
+      .where(eq(packages.id, pkg.id));
+    await appendPackageEvent(db, pkg.id, {
       occurredAt: now.toISOString(),
       summary: note,
       eventType: "user_cancel",

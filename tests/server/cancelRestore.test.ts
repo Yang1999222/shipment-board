@@ -6,7 +6,7 @@ import type { StockPage } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, orderItems, orderPackages, orders, packageLegs, packages } from "../../server/db/schema.ts";
-import { applyMailExtractUpdate, cancelOrder, correctPackageStage, createOrder, linkPackage, undoCancel } from "../../server/services/orders.ts";
+import { applyMailExtractUpdate, cancelOrder, correctPackageStage, createOrder, linkPackage, refreshOrderStatus, undoCancel } from "../../server/services/orders.ts";
 import { healShippedCancelled } from "../../server/services/orders/cancelHeal.ts";
 import { call } from "./googleFake.ts";
 
@@ -45,6 +45,47 @@ const shippedUnderOld = async (id: string, stage = "in_transit") => {
   await db.insert(orderPackages).values({ orderId: id, packageId: p!.id, linkSource: "auto" });
   return p!.id;
 };
+
+describe("人点取消：包裹里还装着别的单", () => {
+  const share = async (a: string, b: string) => {
+    const [p] = await db.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, a));
+    await db.insert(orderPackages).values({ orderId: b, packageId: p!.id, linkSource: "manual" });
+  };
+
+  it.each([["有商品明细的", [CUP]], ["没有商品明细的", []]])("%s：只取消这一单，那个包裹和那一单照旧；恢复后和原来一样", async (_l, names) => {
+    const [a, b] = [await make(names, ["in_transit", "pending_ship"]), await make([LAMP])];
+    await share(a, b);
+    const [shared] = await db.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, b));
+    const [no] = await db.select({ stage: packages.stage }).from(packages).where(eq(packages.id, shared!.id));
+    await applyMailExtractUpdate(db, b, { status: "待发货", items: [], actor: "user" });
+    const before = [await look(a), await look(b)];
+    await cancelOrder(db, a, { actor: "user" });
+    const now = await look(a);
+    expect({ ...now, 包裹: [...now.包裹].sort() }).toEqual({ 状态: "已取消", 取消: [...names], 包裹: ["cancelled", no!.stage].sort(), 件: 0 });
+    expect(await look(b)).toEqual(before[1]);
+    // 包裹后来又有新动态，也不把这一单带回来
+    await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, shared!.id));
+    for (const id of [a, b]) await refreshOrderStatus(db, id);
+    expect([(await row(a)).status, (await row(b)).status]).toEqual(["已取消", "已签收"]);
+    await db.update(packages).set({ stage: no!.stage }).where(eq(packages.id, shared!.id));
+    await refreshOrderStatus(db, b);
+    await undoCancel(db, a);
+    expect([await look(a), await look(b)]).toEqual(before);
+  });
+
+  it("两张都取消了，包裹才跟着取消；先恢复后取消的那张，包裹回到原来那一步", async () => {
+    const [a, b] = [await make([CUP], ["in_transit"]), await make([LAMP])];
+    await share(a, b);
+    await cancelOrder(db, a, { actor: "user" });
+    expect(await boxes(b)).toEqual(["in_transit"]);
+    await cancelOrder(db, b, { actor: "user" });
+    expect([await look(a), await look(b)].map((x) => [x.状态, x.包裹])).toEqual([["已取消", ["cancelled"]], ["已取消", ["cancelled"]]]);
+    await undoCancel(db, b);
+    expect([(await row(a)).status, (await row(b)).status, await boxes(b)]).toEqual(["已取消", "运输中", ["in_transit"]]);
+    await undoCancel(db, a);
+    expect([(await row(a)).status, (await row(b)).status, await boxes(a)]).toEqual(["运输中", "运输中", ["in_transit"]]);
+  });
+});
 
 describe("人点恢复：商品和包裹一起回来", () => {
   it.each([["新版取消的", false], ["旧版本取消的", true]])("%s：没发出、在路上、已签收，都回到原来那一步", async (_l, old) => {
