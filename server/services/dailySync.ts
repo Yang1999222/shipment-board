@@ -165,7 +165,9 @@ export async function runDailySync(
             ? "汇率 更新失败（沿用旧汇率）"
             : fx.reason === "disabled"
               ? "汇率 自动更新已关闭"
-              : "汇率 已是最新",
+              : fx.reason === "frozen"
+                ? "汇率 停写中，没有更新"
+                : "汇率 已是最新",
       );
 
       // 以前处理过的发货邮件里写了到货日的，补给还空着的订单（每封只读一次，不联网）
