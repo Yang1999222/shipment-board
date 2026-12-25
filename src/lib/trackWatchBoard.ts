@@ -116,8 +116,9 @@ export function buildTrackWatchReport(
       continue;
     }
 
-    const t = eventMs(s.eventAt);
-    if (!t) {
+    const quietHours = shipmentStaleHours(s, nowMs, staleAfterMs);
+    // 换了新单号 48 小时还没有一条轨迹的，算停更
+    if (!eventMs(s.eventAt) && quietHours == null) {
       counts.no_events += 1;
       items.push({
         ...base,
@@ -133,7 +134,6 @@ export function buildTrackWatchReport(
       continue;
     }
 
-    const quietHours = shipmentStaleHours(s, nowMs, staleAfterMs);
     if (quietHours != null) {
       const quietDays = Math.max(1, Math.floor(quietHours / 24));
       const reason =

@@ -49,6 +49,10 @@ describe("停更从哪一刻算", () => {
     expect(packageLight(pkg({ lastEventAt: ago(120), trackingSince: ago(1) }), NOW)).toMatchObject({ color: "none", title: "国际运输，新单号还没查到物流" });
     expect(color({ lastEventAt: ago(120), trackingSince: ago(50) })).toBe("red");
     expect(color({ lastEventAt: ago(2), trackingSince: ago(50) })).toBe("blue");
+    // 从来没有过轨迹的也一样
+    expect(color({ lastEventAt: null, trackingSince: ago(1) })).toBe("none");
+    expect(color({ lastEventAt: null, trackingSince: ago(50) })).toBe("red");
+    expect(color({ lastEventAt: null })).toBe("none");
   });
 
   it("时间写在将来的轨迹不算", () => {

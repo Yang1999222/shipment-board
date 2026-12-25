@@ -8,6 +8,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { packages } from "../../server/db/schema.ts";
 import { addFollowupLeg } from "../../server/services/packageLegs.ts";
 import { appendPackageEvent } from "../../server/services/orders.ts";
+import { trackingSinceByPackageIds } from "../../server/services/orders/queries.ts";
 import { getPackageTrackMeta, ingestTrackWebhook, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
 
 const fake = vi.hoisted(() => ({ events: [] as { time: string; description: string }[] }));
@@ -61,5 +62,8 @@ it("手动加的轨迹比查到的新：不盖掉；将来的不算最后一条"
 
 it("换了新单号：新单号的轨迹再旧也是它的最新动态", async () => {
   expect((await addFollowupLeg(db, id, { trackingNo: "DEMO-LATEST-2", carrier: "Demo CN" })).ok).toBe(true);
+  expect((await trackingSinceByPackageIds(db, [id])).has(id)).toBe(true);
+  // 填单号常比发货晚：查回来的轨迹都比填的那一刻早，也算查到了
   expect(await query([5, "已揽收，等待发往下一站"])).toBe("已揽收，等待发往下一站");
+  expect((await trackingSinceByPackageIds(db, [id])).has(id)).toBe(false);
 });
