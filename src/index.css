@@ -1623,8 +1623,8 @@ h1 {
 
 .detail-sibling-chip {
   display: inline-grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 6px 8px;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 6px 10px;
   align-items: center;
   max-width: 100%;
   padding: 7px 10px;
@@ -1672,6 +1672,11 @@ h1 {
 .detail-sibling-status {
   font-size: 0.7rem;
   color: var(--muted);
+}
+
+.detail-sibling-status[data-stale="true"] {
+  color: var(--danger);
+  font-weight: 650;
 }
 
 .detail-back {
@@ -6880,11 +6885,11 @@ h3,
   border-color: var(--accent);
 }
 
+/* 停更：左侧一道红条 + 淡红底，和我的转运的停更行一样（琥珀色只留给没停更的） */
 .home-kanban-card[data-stale="true"] {
-  border-color: color-mix(in srgb, #e29f00 55%, var(--line));
-  /* 设计稿 v1.7.1 第二版：左侧一道琥珀色竖条 + 淡底（v2.2.0） */
-  box-shadow: inset 3px 0 0 #e29f00;
-  background: color-mix(in srgb, #ffeed9 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  box-shadow: inset 3px 0 0 var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .home-kanban-card-top {
@@ -6908,18 +6913,18 @@ h3,
   flex: none;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #ffeed9;
-  color: #5f4100;
-  border: 1px solid #e29f00;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger);
   font-size: 0.6875rem;
   font-weight: 700;
 }
 
-html[data-theme="ink"] .home-kanban-stale-badge,
-html[data-theme="slate"] .home-kanban-stale-badge {
-  background: #3a2d10;
-  color: #f0c14d;
-  border-color: #8a5a00;
+/* 没停更、但和列名不同的阶段（国内派送里的待取件） */
+.home-kanban-stale-badge[data-tone="phase"] {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-color: var(--warning);
 }
 
 .home-kanban-card-event {
@@ -7240,11 +7245,19 @@ button.track-watch-thumb:focus-visible {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
-  background: color-mix(in srgb, #575c82 16%, var(--surface));
-  color: #54597f;
+  background: var(--surface-2);
+  color: var(--ink);
   font-size: 0.75rem;
   font-weight: 650;
+}
+
+.detail-stitch-stage-pill[data-stale="true"],
+.detail-stitch-leg-stage[data-stale="true"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .detail-stitch-body {
@@ -7365,8 +7378,8 @@ button.track-watch-thumb:focus-visible {
 }
 
 .detail-stitch-leg[data-active="true"] {
-  border-color: color-mix(in srgb, #575c82 40%, var(--line));
-  background: color-mix(in srgb, #cdd1fe 22%, var(--surface));
+  border-color: var(--line-strong);
+  background: var(--surface);
 }
 
 .detail-stitch-leg[data-pending="true"] {
@@ -7375,15 +7388,12 @@ button.track-watch-thumb:focus-visible {
 
 .detail-stitch-leg-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
   font-size: 0.8125rem;
   font-weight: 650;
-}
-
-.detail-stitch-leg-stage {
-  color: var(--accent);
 }
 
 .detail-stitch-route-dl {
@@ -8105,6 +8115,17 @@ button.track-watch-thumb:focus-visible {
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ledger-stitch .stage-chip[data-tone="stale"] {
+  display: inline-block;
+  background: var(--danger-bg);
+  color: var(--danger);
+  white-space: normal;
+}
+
+.ledger-stitch .stage-chip[data-tone="stale"] > span {
   white-space: nowrap;
 }
 
@@ -8830,6 +8851,14 @@ button.track-watch-thumb:focus-visible {
   flex: 1 1 16rem;
 }
 
+/* 灯在最前面，对着图的中间 */
+.recent-event-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
 .recent-event-icon {
   flex: none;
   width: 36px;
@@ -8880,6 +8909,16 @@ button.track-watch-thumb:focus-visible {
 .recent-event-icon[data-tone="amber"] {
   background: var(--warning-bg);
   color: var(--warning);
+}
+
+.recent-event-icon[data-tone="red"] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.recent-event-state[data-stale] {
+  color: var(--danger);
+  font-weight: 650;
 }
 
 .recent-event-body {
@@ -10131,21 +10170,18 @@ span.recent-event-track {
   color: #b45309;
 }
 
-/* 运单详情：运输段的状态标签 */
-.detail-stitch-leg-stage[data-state] {
-  padding: 1px 8px;
-  border-radius: 999px;
+/* 运单详情：运输段的状态标签（颜色在灯上，标签中性；停更的变红在 .detail-stitch-stage-pill 那里） */
+.detail-stitch-leg-stage {
   font-size: 0.75rem;
   white-space: nowrap;
 }
-.detail-stitch-leg-stage[data-state="done"] {
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 12%, var(--surface));
-}
 .detail-stitch-leg-stage[data-state="active"] {
-  color: #92400e;
-  background: #fff4dc;
-  border: 1px solid #f3c56b;
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+}
+.detail-stitch-leg-stage[data-state="active"]:not([data-stale]) {
+  background: var(--surface-2);
 }
 .detail-stitch-leg-stage[data-state="pending"] {
   color: var(--muted);
@@ -10154,18 +10190,6 @@ span.recent-event-track {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.detail-stitch-leg-wait {
-  align-self: flex-start;
-  display: inline-block;
-  margin: 2px 0 4px;
-  padding: 1px 8px;
-  border: 1px solid #f3c56b;
-  border-radius: 999px;
-  background: #fff4dc;
-  color: #92400e;
-  font-size: 0.75rem;
-  font-weight: 650;
 }
 
 /* 核实队列：采用后的提示条、原因标签、最近已处理 */
@@ -10244,22 +10268,12 @@ span.recent-event-track {
 }
 
 /* 深色配色：琥珀色标签换成深底亮字 */
-html[data-theme="ink"] .detail-stitch-leg-stage[data-state="active"],
-html[data-theme="slate"] .detail-stitch-leg-stage[data-state="active"],
-html[data-theme="ink"] .detail-stitch-leg-wait,
-html[data-theme="slate"] .detail-stitch-leg-wait,
 html[data-theme="ink"] .review-rail-chip,
 html[data-theme="slate"] .review-rail-chip {
   background: #3a2d10;
   color: #f0c14d;
   border-color: #8a5a00;
 }
-html[data-theme="ink"] .home-kanban-card[data-stale="true"],
-html[data-theme="slate"] .home-kanban-card[data-stale="true"] {
-  background: color-mix(in srgb, #3a2d10 45%, var(--surface));
-  border-color: #8a5a00;
-}
-
 /* 账单费用明细「状态」列（v2.2.0） */
 .bill-status {
   display: inline-block;
@@ -12419,6 +12433,7 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .nt-badge[data-tone="red"] {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
   background: var(--danger-bg);
   color: var(--danger);
 }
@@ -12468,6 +12483,10 @@ html[data-theme="slate"] .nt-tasks {
   min-width: 0;
 }
 
+.nt-pkg > .pk-light {
+  margin-inline: 4px;
+}
+
 .nt-pkg-thumb {
   display: grid;
   flex: none;
@@ -12483,6 +12502,7 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .nt-pkg-no {
+  flex: none;
   padding: 1px 6px;
   border: 1px solid var(--nt-chip-line);
   border-radius: 4px;
@@ -17052,11 +17072,8 @@ html[data-theme="ink"] .mrp-day[data-edge] > span {
 
 /* ---- v2.22.0 运输地图 ---- */
 .tm-page {
-  --tm-intl: var(--accent);
-  --tm-customs: #e29f00;
-  --tm-domestic: var(--neutral);
-  --tm-warehouse: color-mix(in srgb, var(--accent) 55%, var(--faint));
-  --tm-inbound: var(--faint);
+  /* 还没走到的（不是状态）；状态的颜色都用 --light-* 那组 */
+  --tm-todo: var(--neutral);
   --tm-sea: color-mix(in srgb, var(--bg) 70%, var(--surface));
   --tm-land: color-mix(in srgb, var(--line) 40%, var(--surface));
   --tm-land-edge: var(--line);
@@ -17065,8 +17082,7 @@ html[data-theme="ink"] .mrp-day[data-edge] > span {
 }
 
 html[data-theme="ink"] .tm-page {
-  --tm-customs: #f0b43c;
-  --tm-domestic: #9aa0d6;
+  --tm-todo: #9aa0d6;
   --tm-sea: color-mix(in srgb, var(--bg) 92%, black);
   --tm-land: color-mix(in srgb, var(--line) 55%, var(--surface));
   --tm-land-edge: color-mix(in srgb, var(--line) 80%, white);
@@ -17256,20 +17272,31 @@ html[data-theme="ink"] .tm-page {
   stroke-linejoin: round;
 }
 
-[data-tone="intl"] {
-  --tm-c: var(--tm-intl);
+/* 线、标记、标签：跟状态灯同色（停更红），不闪 */
+.tm-page :is([data-tone="gray"], [data-tone="none"], [data-phase="inbound"]) {
+  --tm-c: var(--light-gray);
 }
-[data-tone="customs"] {
-  --tm-c: var(--tm-customs);
+.tm-page :is([data-tone="blue"], [data-phase="intl"]) {
+  --tm-c: var(--light-blue);
 }
-[data-tone="domestic"] {
-  --tm-c: var(--tm-domestic);
+.tm-page :is([data-tone="purple"], [data-phase="warehouse"]) {
+  --tm-c: var(--light-purple);
 }
-[data-tone="warehouse"] {
-  --tm-c: var(--tm-warehouse);
+.tm-page :is([data-tone="yellow"], [data-phase="customs"]) {
+  --tm-c: var(--light-yellow);
 }
-[data-tone="inbound"] {
-  --tm-c: var(--tm-inbound);
+.tm-page [data-tone="red"] {
+  --tm-c: var(--light-red);
+}
+.tm-page [data-tone="green"] {
+  --tm-c: var(--light-green);
+}
+/* 状态分布里要和国际运输、清关中分得开：国内派送、待取件用浅一档 */
+.tm-page [data-phase="domestic"] {
+  --tm-c: color-mix(in srgb, var(--light-blue) 50%, var(--surface));
+}
+.tm-page [data-phase="pickup"] {
+  --tm-c: color-mix(in srgb, var(--light-yellow) 50%, var(--surface));
 }
 
 .tm-route {
@@ -17317,12 +17344,10 @@ html[data-theme="ink"] .tm-page {
 }
 
 .tm-label[data-strong="true"] rect {
-  fill: var(--warning-bg);
-  stroke: var(--tm-c, var(--tm-customs));
+  stroke: var(--tm-c, var(--line-strong));
 }
 
 .tm-label[data-strong="true"] text {
-  fill: var(--warning);
   font-weight: 700;
 }
 
@@ -17339,8 +17364,8 @@ html[data-theme="ink"] .tm-page {
 }
 
 .tm-halo {
-  fill: color-mix(in srgb, var(--tm-c, var(--tm-customs)) 22%, transparent);
-  stroke: var(--tm-c, var(--tm-customs));
+  fill: color-mix(in srgb, var(--tm-c, var(--accent)) 22%, transparent);
+  stroke: var(--tm-c, var(--accent));
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
@@ -17351,30 +17376,26 @@ html[data-theme="ink"] .tm-page {
 }
 
 .tm-pin-n {
-  fill: #fff;
+  fill: var(--surface);
   font-family: var(--font-mono);
   font-weight: 700;
   pointer-events: none;
 }
 
 .tm-pin-box {
-  fill: #fff;
+  fill: var(--surface);
   pointer-events: none;
 }
 
 .tm-stop[data-state="todo"] .tm-pin-n {
-  fill: var(--tm-domestic);
+  fill: var(--tm-todo);
 }
 
 .tm-stop-todo {
   fill: var(--surface);
-  stroke: var(--tm-domestic);
+  stroke: var(--tm-todo);
   stroke-width: 2;
   stroke-dasharray: 3 2;
-}
-
-.tm-stop[data-state="current"] .tm-pin-n {
-  fill: #fff;
 }
 
 .tm-pop {
@@ -17483,11 +17504,6 @@ html[data-theme="ink"] .tm-page {
   background: color-mix(in srgb, var(--line) 22%, transparent);
 }
 
-.tm-pop-last[data-stale="true"] {
-  background: var(--warning-bg);
-  color: var(--warning);
-}
-
 .tm-pop-foot {
   display: flex;
   flex-wrap: wrap;
@@ -17553,6 +17569,11 @@ html[data-theme="ink"] .tm-page {
 .tm-pick-phase {
   color: var(--muted);
   font-size: 0.75rem;
+}
+
+.tm-pick-phase[data-stale="true"] {
+  color: var(--danger);
+  font-weight: 650;
 }
 
 .tm-dot {
@@ -17625,7 +17646,8 @@ html[data-theme="ink"] .tm-page {
 }
 
 .tm-leg-num[data-state="current"] {
-  background: var(--tm-customs);
+  background: var(--tm-c);
+  color: var(--surface);
 }
 
 .tm-zoom {
@@ -17698,13 +17720,13 @@ html[data-theme="ink"] .tm-page {
 }
 
 .tm-metrics [data-warn="true"] {
-  border-color: color-mix(in srgb, var(--tm-customs) 60%, transparent);
-  background: var(--warning-bg);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: var(--danger-bg);
 }
 
 .tm-metrics [data-warn="true"] strong,
 .tm-metrics [data-warn="true"] span {
-  color: var(--warning);
+  color: var(--danger);
 }
 
 .tm-card {
@@ -17829,6 +17851,7 @@ html[data-theme="ink"] .tm-page {
 
 .tm-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
 }
@@ -17874,12 +17897,13 @@ html[data-theme="ink"] .tm-page {
 
 .tm-timeline [data-state="current"] .tm-tl-n {
   background: var(--tm-c);
+  color: var(--surface);
 }
 
 .tm-timeline [data-state="todo"] .tm-tl-n {
-  border: 2px dashed var(--tm-domestic);
+  border: 2px dashed var(--tm-todo);
   background: var(--surface);
-  color: var(--tm-domestic);
+  color: var(--tm-todo);
 }
 
 .tm-tl-head {
@@ -18473,6 +18497,12 @@ html[data-theme="ink"] .tm-page {
 .gs-chip[data-soft="true"] {
   border-color: var(--line);
   color: var(--muted);
+}
+
+.gs-chip[data-tone="stale"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 /* v2.36.0 容错搜索：打错字也找到的结果 */
@@ -21331,10 +21361,10 @@ html[data-theme="ink"] .tm-page {
   outline-offset: 2px;
 }
 
-.home-focus-pill[data-tone="amber"] {
-  border-color: #e29f00;
-  background: color-mix(in srgb, #ffeed9 70%, var(--surface));
-  color: #5f4100;
+.home-focus-pill[data-tone="stale"] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 70%, var(--surface));
+  color: var(--danger);
 }
 
 .home-focus-pill[aria-expanded="true"] {
@@ -21342,9 +21372,9 @@ html[data-theme="ink"] .tm-page {
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
 
-.home-focus-pill[data-tone="amber"][aria-expanded="true"] {
-  border-color: #b97f00;
-  box-shadow: 0 0 0 1px #b97f00 inset;
+.home-focus-pill[data-tone="stale"][aria-expanded="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger) inset;
 }
 
 .home-focus-pill-icon {
@@ -21352,10 +21382,6 @@ html[data-theme="ink"] .tm-page {
   width: 1.1em;
   text-align: center;
   color: var(--accent);
-}
-
-.home-focus-pill[data-tone="amber"] .home-focus-pill-icon {
-  color: #b97f00;
 }
 
 .home-focus-pill-label {
@@ -21387,8 +21413,8 @@ html[data-theme="ink"] .tm-page {
 }
 
 .home-focus-panel[data-kind="stale"] {
-  border-color: color-mix(in srgb, #e29f00 60%, var(--line));
-  background: color-mix(in srgb, #ffeed9 40%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .home-focus-panel-close {
@@ -21488,7 +21514,13 @@ html[data-theme="ink"] .tm-page {
   gap: 8px;
 }
 
+.home-focus-stale-name > .pk-light {
+  align-self: flex-start;
+  margin: calc(0.5lh - 4px) 2px 0 4px;
+}
+
 .home-focus-stale-name code {
+  flex: none;
   color: var(--muted);
   font-size: 0.75rem;
 }
@@ -21546,10 +21578,10 @@ html[data-theme="ink"] .tm-page {
   border-color: var(--accent);
 }
 
-.home-focus-tool[data-tone="amber"][aria-pressed="true"] {
-  border-color: #e29f00;
-  background: #ffeed9;
-  color: #5f4100;
+.home-focus-tool[data-tone="stale"][aria-pressed="true"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .home-focus-empty {
@@ -21616,10 +21648,10 @@ html[data-theme="ink"] .tm-page {
 .home-kanban-strip-stale {
   writing-mode: vertical-rl;
   padding: 4px 1px;
-  border: 1px solid #e29f00;
+  border: 1px solid var(--danger);
   border-radius: 4px;
-  background: #ffeed9;
-  color: #5f4100;
+  background: var(--danger-bg);
+  color: var(--danger);
   font-size: 0.6875rem;
   font-weight: 700;
 }
@@ -21632,10 +21664,10 @@ html[data-theme="ink"] .tm-page {
   flex: 1;
 }
 
-.home-kanban-col-count[data-tone="amber"] {
-  border-color: #e29f00;
-  color: #5f4100;
-  background: #ffeed9;
+.home-kanban-col-count[data-tone="stale"] {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-bg);
 }
 
 .home-kanban-collapse {
@@ -21660,9 +21692,16 @@ html[data-theme="ink"] .tm-page {
   justify-content: flex-start;
 }
 
+/* 五列都有货时一列只有 200 多宽，名字一行只剩四五个字：最多两行 */
 .home-focus-kanban .home-kanban-card-title {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .home-kanban-thumb {
@@ -21712,8 +21751,13 @@ html[data-theme="ink"] .tm-page {
 }
 
 .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock {
-  color: #8a5a00;
+  color: var(--danger);
   font-weight: 700;
+}
+
+/* 灯和两边隔 10px，光晕才不会碰到图和字 */
+.home-kanban-card-top > .pk-light {
+  margin-inline: 2px;
 }
 
 .home-kanban-eta {
@@ -21749,6 +21793,23 @@ html[data-theme="ink"] .tm-page {
 .home-qd-title-wrap {
   flex: 1;
   min-width: 0;
+}
+
+/* 灯对着商品名的第一行 */
+.home-qd-title-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-left: 4px;
+  line-height: 1.4;
+}
+
+.home-qd-title-line > .pk-light {
+  margin-top: calc(0.7rem - 4px);
+}
+
+.home-qd-title-line > h2 {
+  line-height: inherit;
 }
 
 .home-qd-title-wrap h2 {
@@ -21788,6 +21849,11 @@ html[data-theme="ink"] .tm-page {
   font-weight: 700;
 }
 
+.home-qd-chip[data-tone="stale"] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .home-qd-block {
   padding: 12px;
   border: 1px solid var(--line);
@@ -21795,9 +21861,9 @@ html[data-theme="ink"] .tm-page {
   background: var(--surface-2);
 }
 
-.home-qd-block[data-tone="amber"] {
-  border-color: #e29f00;
-  background: color-mix(in srgb, #ffeed9 60%, var(--surface));
+.home-qd-block[data-tone="stale"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .home-qd-block h3 {
@@ -21821,7 +21887,7 @@ html[data-theme="ink"] .tm-page {
 
 .home-qd-hint {
   margin: 6px 0 0;
-  color: #8a5a00;
+  color: var(--danger);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -21857,34 +21923,6 @@ html[data-theme="ink"] .tm-page {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
-}
-
-html[data-theme="ink"] .home-focus-pill[data-tone="amber"],
-html[data-theme="slate"] .home-focus-pill[data-tone="amber"],
-html[data-theme="ink"] .home-focus-tool[data-tone="amber"][aria-pressed="true"],
-html[data-theme="slate"] .home-focus-tool[data-tone="amber"][aria-pressed="true"],
-html[data-theme="ink"] .home-kanban-strip-stale,
-html[data-theme="slate"] .home-kanban-strip-stale,
-html[data-theme="ink"] .home-kanban-col-count[data-tone="amber"],
-html[data-theme="slate"] .home-kanban-col-count[data-tone="amber"] {
-  background: #3a2d10;
-  color: #f0c14d;
-  border-color: #8a5a00;
-}
-
-html[data-theme="ink"] .home-focus-panel[data-kind="stale"],
-html[data-theme="slate"] .home-focus-panel[data-kind="stale"],
-html[data-theme="ink"] .home-qd-block[data-tone="amber"],
-html[data-theme="slate"] .home-qd-block[data-tone="amber"] {
-  background: color-mix(in srgb, #3a2d10 70%, var(--surface));
-  border-color: #8a5a00;
-}
-
-html[data-theme="ink"] .home-qd-hint,
-html[data-theme="slate"] .home-qd-hint,
-html[data-theme="ink"] .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock,
-html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock {
-  color: #f0c14d;
 }
 
 @media (max-width: 1100px) {
@@ -22030,6 +22068,20 @@ html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"]
   font-weight: 700;
 }
 
+.detail-times-cell[data-tone="red"] {
+  background: color-mix(in srgb, var(--danger-bg) 75%, var(--surface));
+}
+
+.detail-times-cell[data-tone="red"] dt,
+.detail-times-cell[data-tone="red"] .detail-times-value,
+.detail-times-cell[data-tone="red"] .detail-times-sub {
+  color: var(--danger);
+}
+
+.detail-times-cell[data-tone="red"] .detail-times-sub {
+  font-weight: 700;
+}
+
 .detail-times-cell[data-tone="accent"] .detail-times-sub {
   color: var(--accent);
   font-weight: 700;
@@ -22051,10 +22103,10 @@ html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"]
   gap: 4px 12px;
   margin: 0 0 12px;
   padding: 8px 12px;
-  border: 1px solid #e29f00;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line));
   border-radius: 6px;
-  background: color-mix(in srgb, #ffeed9 80%, var(--surface));
-  color: #5f4100;
+  background: color-mix(in srgb, var(--danger-bg) 80%, var(--surface));
+  color: var(--danger);
   font-size: 0.8125rem;
   font-weight: 700;
 }
@@ -22118,20 +22170,83 @@ html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"]
   background: var(--line);
 }
 
-.detail-tl-dot::after {
-  content: "";
+/* 最新那条前面是包裹的灯，更早的是不动的灰点，比现在晚的是空心点 */
+.detail-tl-dot .pk-light {
+  --d: 10px;
   position: absolute;
   top: 13px;
   left: 5px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent);
   box-shadow: 0 0 0 3px var(--surface);
 }
 
-.detail-tl-row[data-stale="true"] .detail-tl-dot::after {
-  background: #e29f00;
+.detail-tl-dot .pk-light[data-light="red"] {
+  box-shadow: 0 0 0 5px var(--surface);
+}
+
+.detail-tl-dot .pk-light[data-light="none"] {
+  background: var(--surface);
+}
+
+.detail-tl-old {
+  position: absolute;
+  top: 15px;
+  left: 7px;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--light-gray);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+
+.detail-tl-old[data-future="true"] {
+  top: 14px;
+  left: 6px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--light-gray);
+  background: var(--surface);
+}
+
+/* 顶上单独的「现在」一行 */
+.detail-tl-now {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-tl-now .detail-tl-time {
+  padding-top: 11px;
+  font-family: var(--font);
+  font-size: 0.8125rem;
+}
+
+.detail-tl-now .detail-tl-dot::before {
+  top: 19px;
+}
+
+.detail-tl-now .detail-tl-card {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.detail-tl-now[data-alone="true"] {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.detail-tl-now[data-alone="true"] .detail-tl-dot::before {
+  display: none;
+}
+
+.detail-tl-order {
+  margin: 14px 0 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
 }
 
 .detail-tl-body {
@@ -22150,8 +22265,8 @@ html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"]
 }
 
 .detail-tl-row[data-stale="true"] .detail-tl-card {
-  border-color: #e29f00;
-  background: color-mix(in srgb, #ffeed9 60%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger-bg) 60%, var(--surface));
 }
 
 .detail-tl-top {
@@ -22176,9 +22291,9 @@ html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"]
 }
 
 .detail-tl-row[data-stale="true"] .detail-tl-new {
-  border-color: #e29f00;
-  background: #ffeed9;
-  color: #5f4100;
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .detail-tl-rel {
@@ -22273,13 +22388,7 @@ html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"]
 }
 
 html[data-theme="ink"] .detail-times-cell[data-tone="amber"],
-html[data-theme="slate"] .detail-times-cell[data-tone="amber"],
-html[data-theme="ink"] .detail-tl-stale,
-html[data-theme="slate"] .detail-tl-stale,
-html[data-theme="ink"] .detail-tl-row[data-stale="true"] .detail-tl-card,
-html[data-theme="slate"] .detail-tl-row[data-stale="true"] .detail-tl-card,
-html[data-theme="ink"] .detail-tl-row[data-stale="true"] .detail-tl-new,
-html[data-theme="slate"] .detail-tl-row[data-stale="true"] .detail-tl-new {
+html[data-theme="slate"] .detail-times-cell[data-tone="amber"] {
   background: color-mix(in srgb, #3a2d10 75%, var(--surface));
   border-color: #8a5a00;
   color: #f0c14d;
@@ -22578,6 +22687,19 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   white-space: nowrap;
 }
 
+/* 灯在截断的那层外面，光晕才不会被切掉 */
+.ledger-table .summary-name-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 4px;
+}
+
+.ledger-table .summary-name-line > .summary-name {
+  min-width: 0;
+}
+
 .ledger-table .summary-link:focus-visible,
 .ledger-check:focus-visible,
 .ledger-copy:focus-visible,
@@ -22778,8 +22900,8 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   }
 
   .ledger-table .ledger-col-name {
-    min-width: 150px;
-    max-width: 170px;
+    min-width: 165px;
+    max-width: 190px;
   }
 
   .ledger-table-wrap {
@@ -22982,13 +23104,6 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 }
 
 .tm-map[data-dim="globe"] {
-  /* 3d_5.md 的状态色：国际 #14B8A6（深色底上用亮一点的 #2DD4BF）、清关 #F59E0B、国内 #38BDF8；
-     和 GlobeView 的 GLOBE_TONE 一致，图例和弹层的圆点跟着变 */
-  --tm-intl: #2dd4bf;
-  --tm-customs: #f59e0b;
-  --tm-domestic: #38bdf8;
-  --tm-warehouse: #a5b4fc;
-  --tm-inbound: #94a3b8;
   background: #020408;
   border-color: #1b2533;
 }
@@ -23099,11 +23214,24 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   text-align: center;
 }
 
-/* 地球是深色背景：图例换成深色底 */
+/* 地球是深色背景：图例换成深色底，灯的颜色用夜间那组（和 src/domain/globe.ts 的 GLOBE_TONE 一致） */
 .tm-map[data-dim="globe"] .tm-legend {
+  --light-gray: #96a3b1;
+  --light-blue: #4aa8ff;
+  --light-purple: #c08bff;
+  --light-yellow: #f5c237;
+  --light-red: #ff766a;
   border-color: rgba(148, 163, 184, 0.3);
   background: rgba(10, 16, 24, 0.78);
   color: #e2e8f0;
+}
+
+.tm-map[data-dim="globe"] .tm-leg-num {
+  color: #0f172a;
+}
+
+.tm-map[data-dim="globe"] .tm-leg-num:not([data-state]) {
+  background: #2dd4bf;
 }
 
 @media (max-width: 800px) {
@@ -23146,6 +23274,12 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   background: color-mix(in srgb, #f59e0b 7%, var(--surface));
 }
 
+/* 停更：和状态灯一样是红的 */
+.dfc-main[data-tone="stale"] {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
+}
+
 .dfc-eyebrow {
   color: var(--muted);
   font-size: 0.75rem;
@@ -23166,6 +23300,11 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .dfc-main[data-tone="warn"] .dfc-detail {
   color: var(--warn, #a16207);
+  font-weight: 600;
+}
+
+.dfc-main[data-tone="stale"] .dfc-detail {
+  color: var(--danger);
   font-weight: 600;
 }
 
@@ -23206,6 +23345,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .dfc-next[data-action="contact"] strong {
   color: var(--warn, #a16207);
+}
+
+.dfc-main[data-tone="stale"] .dfc-next[data-action="contact"] strong {
+  color: var(--danger);
 }
 
 .dfc-actions {
@@ -23251,6 +23394,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .dfc-times > div[data-tone="warn"] dd {
   color: var(--warn, #a16207);
+}
+
+.dfc-times > div[data-tone="stale"] dd {
+  color: var(--danger);
 }
 
 .dfc-times dt {
@@ -23900,12 +24047,6 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   .wh-rate-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-/* v2.50.0 石墨夜间：「轨迹停更」图标的琥珀色在深底上偏暗 */
-html[data-theme="ink"] .home-focus-pill[data-tone="amber"] .home-focus-pill-icon,
-html[data-theme="slate"] .home-focus-pill[data-tone="amber"] .home-focus-pill-icon {
-  color: var(--warning);
 }
 
 /* v2.52.0 运单详情 · 选择仓库（Stitch「运单详情 · 选择仓库」） */
@@ -27480,10 +27621,31 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .trade-latest {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 170px;
+  max-width: 210px;
+}
+
+.trade-latest .trade-sub {
+  margin-top: 4px;
   white-space: nowrap;
+}
+
+.trade-card-state {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.trade-card-state small {
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+/* 手机上字长（清关中 · 停更 72 小时 · 1/2 已签收）时在标签里换行，不撑宽 */
+.trade-card-state .trade-chip,
+.trade-latest-full .trade-chip {
+  white-space: normal;
 }
 
 .trade-dates .trade-date {
@@ -27801,6 +27963,9 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .trade-latest-full {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
   margin: 0;
   font-size: 0.875rem;
 }
@@ -27992,8 +28157,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   max-height: none;
 }
 
+/* 里面有不换行的商品名：列宽跟着页面走，不被长名字撑出去 */
 .home-flow-panel {
   margin-top: 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 900px) {

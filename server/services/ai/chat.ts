@@ -10,11 +10,13 @@
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { carrierName, platformName } from "../../../shared/domain/names.ts";
+import { FUTURE_GRACE_MS, packagePhase, STALE_AFTER_MS, staleHours } from "../../../shared/domain/packageLight.ts";
 import type { AppDb } from "../../db/client.ts";
 import { packages } from "../../db/schema.ts";
 import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
 import { cachedBill } from "../bill.ts";
+import { trackingSinceByPackageIds } from "../orders/queries.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
 import { currentActor, currentIdentity } from "../../identity.ts";
 import { allCustomModels, availability, anyProviderReady, readAiSettings, routeFor } from "./aiSettings.ts";
@@ -51,12 +53,12 @@ export const CHAT_TOOLS: AiTool[] = [
   {
     name: "list_shipments",
     description:
-      "按状态列出包裹。filter：open=未签收的全部；stale=超过 hours 小时（默认 72）没有新轨迹；customs=清关中；exception=有异常标记；due_soon=3 天内预计送达（走转运的是预计到转运仓，看 expectedAtForwarderWarehouse）；delivered_recent=最近 7 天签收。",
+      "按状态列出包裹。filter：open=未签收的全部；stale=超过 hours 小时（默认 48）没有新轨迹；customs=清关中；exception=有异常标记；due_soon=3 天内预计送达（走转运的是预计到转运仓，看 expectedAtForwarderWarehouse）；delivered_recent=最近 7 天签收。",
     parameters: {
       type: "object",
       properties: {
         filter: { type: "string", enum: ["open", "stale", "customs", "exception", "due_soon", "delivered_recent"] },
-        hours: { type: "integer", description: "filter=stale 时多少小时没更新算停更，默认 72" },
+        hours: { type: "integer", description: "filter=stale 时多少小时没更新算停更，默认 48" },
         limit: { type: "integer", description: `最多返回几票，默认 ${LIST_LIMIT}` },
       },
       required: ["filter"],
@@ -108,7 +110,7 @@ export const CHAT_TOOLS: AiTool[] = [
 export const ANALYSIS_TOOL: AiTool = {
   name: "purchase_summary",
   description:
-    "购买与物流汇总（只读）：最近 days 天（7–365，默认 30）下的单，按 groupBy（forwarder=转运商，platform=平台，carrier=承运商）分组的单数、包裹数、金额（人民币，按下单那天的汇率，没有下单日期的按录入那天），按周（56 天以内）或按月的趋势，以及超过 72 小时没新轨迹、要跟进的包裹。统计类问题先用它，不要自己加总。",
+    "购买与物流汇总（只读）：最近 days 天（7–365，默认 30）下的单，按 groupBy（forwarder=转运商，platform=平台，carrier=承运商）分组的单数、包裹数、金额（人民币，按下单那天的汇率，没有下单日期的按录入那天），按周（56 天以内）或按月的趋势，以及超过 48 小时没新轨迹、要跟进的包裹。统计类问题先用它，不要自己加总。",
   parameters: {
     type: "object",
     properties: {
@@ -170,6 +172,8 @@ type PkgRow = {
   latest_summary: string | null;
   anomaly_flags: string[] | null;
   last_at: string | Date | null;
+  /** 换上当前单号的时间；没换过的没有 */
+  tracking_since?: string;
   eta: string | null;
   /** eta 是手动定的 */
   eta_manual?: boolean;
@@ -184,9 +188,12 @@ async function rows<T>(db: AppDb, q: ReturnType<typeof sql>): Promise<T[]> {
   return Array.isArray(r) ? r : r.rows || [];
 }
 
+/** 比现在晚 1 小时以上的（承运商时区写错了）不算最新，和 latestEventAtByPackageIds 一样 */
+const LAST_AT = sql`(SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id AND e.occurred_at <= now() + ${FUTURE_GRACE_MS} * interval '1 millisecond')`;
+
 const PKG_SELECT = sql`
   SELECT p.id, p.tracking_no, p.carrier, p.stage, p.latest_summary, p.anomaly_flags,
-    (SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id) AS last_at,
+    ${LAST_AT} AS last_at,
     COALESCE(o.expected_delivery_date::text, p.expected_delivery_date::text) AS eta,
     COALESCE((o.field_locks->'expectedDeliveryDate'->>'locked')::boolean, false) AS eta_manual,
     (SELECT i.name FROM order_items i WHERE i.order_id = o.id ORDER BY i.id LIMIT 1) AS product,
@@ -196,9 +203,31 @@ const PKG_SELECT = sql`
     SELECT o2.* FROM order_packages op JOIN orders o2 ON o2.id = op.order_id WHERE op.package_id = p.id LIMIT 1
   ) o ON true`;
 
+type Watched = Pick<PkgRow, "id" | "tracking_no" | "stage" | "latest_summary" | "last_at" | "tracking_since">;
+const lightOf = (r: Watched) => ({
+  stage: r.stage,
+  trackingNo: r.tracking_no,
+  latest: r.latest_summary,
+  lastEventAt: r.last_at ? new Date(r.last_at).toISOString() : null,
+  trackingSince: r.tracking_since,
+});
+async function withTrackingSince<T extends Watched>(db: AppDb, list: T[]): Promise<T[]> {
+  const since = await trackingSinceByPackageIds(db, list.map((r) => r.id));
+  return since.size ? list.map((r) => ({ ...r, tracking_since: since.get(r.id) })) : list;
+}
+
+/** 在路上的包裹里，按状态灯的判断挑（清关、停更），最久没动静的在前。 */
+async function pickOpen(db: AppDb, want: (p: ReturnType<typeof lightOf>) => boolean): Promise<string[]> {
+  const list = await rows<Watched>(
+    db,
+    sql`SELECT p.id, p.tracking_no, p.stage, p.latest_summary, ${LAST_AT} AS last_at FROM packages p WHERE p.stage NOT IN ('delivered', 'cancelled') ORDER BY last_at ASC NULLS FIRST, p.id`,
+  );
+  return (await withTrackingSince(db, list)).filter((r) => want(lightOf(r))).map((r) => r.id);
+}
+
 /** 查包裹，并标出预计日期说的是到仓还是到手（和库存总表、运单详情同一口径）。 */
 async function pkgRows(db: AppDb, q: ReturnType<typeof sql>): Promise<PkgRow[]> {
-  const list = await rows<PkgRow>(db, q);
+  const list = await withTrackingSince(db, await rows<PkgRow>(db, q));
   if (!list.some((r) => r.eta && !r.eta_manual)) return list;
   const routes = await listPackageRoutes(db);
   return list.map((r) => (r.eta && !r.eta_manual && routes[r.id]?.route === "forwarding" ? { ...r, to_warehouse: true } : r));
@@ -228,7 +257,7 @@ export type ChatRef = {
   stage: string;
   /** v2.56.0 预计送达「MM-DD」 */
   eta: string | null;
-  /** v2.56.0 未签收且超过 48 小时没新轨迹时的小时数 */
+  /** 停更了多少小时（和状态灯同一个判断）；没停更 null */
   staleHours: number | null;
 };
 
@@ -288,16 +317,13 @@ function addRefs(ctx: ToolCtx, list: PkgRow[], explicit = false) {
   for (const r of list) {
     if (!r.tracking_no) continue;
     const prev = ctx.refs.get(r.id);
-    const last = r.last_at ? new Date(r.last_at).getTime() : null;
-    const quietH = last ? Math.floor((ctx.nowMs - last) / 3_600_000) : null;
-    const open = r.stage !== "delivered" && r.stage !== "cancelled";
     ctx.refs.set(r.id, {
       packageId: r.id,
       trackingNo: r.tracking_no,
       label: ctx.privacy.allowProductName && r.product ? r.product : r.carrier || "包裹",
       stage: packageStageLabel(r.stage),
       eta: r.eta && !r.to_warehouse ? r.eta.slice(5, 10) : null,
-      staleHours: open && quietH !== null && quietH >= 48 ? quietH : null,
+      staleHours: staleHours(lightOf(r), ctx.nowMs),
       explicit: explicit || Boolean(prev?.explicit),
     });
   }
@@ -342,21 +368,26 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
     case "list_shipments": {
       const f = String(input.filter ?? "open");
       const limit = clampLimit(input.limit, LIST_LIMIT);
-      const staleH = Math.min(720, Math.max(24, Math.floor(Number(input.hours) || 72)));
+      const staleH = Math.min(720, Math.max(24, Math.floor(Number(input.hours) || STALE_AFTER_MS / 3_600_000)));
       const open = sql`p.stage NOT IN ('delivered', 'cancelled')`;
-      const cond =
+      const picked =
         f === "stale"
-          ? sql`${open} AND (SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id) < ${new Date(nowMs - staleH * 3_600_000)}`
+          ? await pickOpen(db, (p) => staleHours(p, nowMs, staleH * 3_600_000) != null)
           : f === "customs"
-            ? sql`p.stage = 'customs'`
-            : f === "exception"
-              ? sql`${open} AND coalesce(array_length(p.anomaly_flags, 1), 0) > 0`
-              : f === "due_soon"
-                ? sql`${open} AND COALESCE(o.expected_delivery_date, p.expected_delivery_date) BETWEEN ${new Date(nowMs).toISOString().slice(0, 10)}::date AND ${new Date(nowMs + 3 * DAY).toISOString().slice(0, 10)}::date`
-                : f === "delivered_recent"
-                  ? sql`p.stage = 'delivered' AND p.updated_at > ${new Date(nowMs - 7 * DAY)}`
-                  : open;
-      const [cnt] = await rows<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM (${PKG_SELECT} WHERE ${cond}) x`);
+            ? await pickOpen(db, (p) => packagePhase(p) === "customs")
+            : null;
+      const cond = picked
+        ? picked.length
+          ? sql`p.id IN (${sql.join(picked.slice(0, limit).map((id) => sql`${id}::uuid`), sql`, `)})`
+          : sql`false`
+        : f === "exception"
+          ? sql`${open} AND coalesce(array_length(p.anomaly_flags, 1), 0) > 0`
+          : f === "due_soon"
+            ? sql`${open} AND COALESCE(o.expected_delivery_date, p.expected_delivery_date) BETWEEN ${new Date(nowMs).toISOString().slice(0, 10)}::date AND ${new Date(nowMs + 3 * DAY).toISOString().slice(0, 10)}::date`
+            : f === "delivered_recent"
+              ? sql`p.stage = 'delivered' AND p.updated_at > ${new Date(nowMs - 7 * DAY)}`
+              : open;
+      const [cnt] = picked ? [{ n: picked.length }] : await rows<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM (${PKG_SELECT} WHERE ${cond}) x`);
       const list = await pkgRows(db, sql`${PKG_SELECT} WHERE ${cond} ORDER BY last_at ASC NULLS FIRST LIMIT ${limit}`);
       addRefs(ctx, list);
       return json({

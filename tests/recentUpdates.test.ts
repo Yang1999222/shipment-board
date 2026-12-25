@@ -6,6 +6,7 @@ import {
   pickRecentUpdateCta,
   pickRecentUpdates,
   recentEventTitle,
+  recentUpdateItem,
 } from "../src/lib/recentUpdates.ts";
 import type { Shipment } from "../src/types.ts";
 
@@ -44,9 +45,10 @@ describe("pickRecentUpdates", () => {
         row({ id: "c", name: "中", eventAt: "2026-11-15T00:00:00.000Z", latest: "中动态" }),
       ],
       2,
+      Date.parse("2026-11-30T12:00:00.000Z"),
     );
     expect(got.map((x) => x.id)).toEqual(["b", "c"]);
-    expect(got[0]?.cta.label).toBe("查看运单");
+    expect(got.map((x) => x.cta.label)).toEqual(["查看运单", "查看检测"]); // 第二条 15 天没动了
   });
 });
 
@@ -80,37 +82,32 @@ describe("groupRecentUpdatesByDay", () => {
 });
 
 describe("recentEventTitle", () => {
-  it("maps stale customs and verify events to Stitch headlines", () => {
-    expect(
-      recentEventTitle({
-        latest: "进口清关处理中 · 77 小时未更新",
-        status: "运输中",
-        item: "Fitbit",
-        name: "Fitbit",
-      }),
-    ).toBe("检测到清关轨迹停更超过 48 小时");
-    expect(
-      recentEventTitle({
-        latest: "国内段单号已核实",
-        status: "运输中",
-        item: "x",
-        name: "x",
-      }),
-    ).toBe("国内段单号已核实");
+  const now = Date.parse("2026-12-08T08:00:00.000Z");
+  const customs = row({ id: "c", name: "DEMO 手环", eventAt: "2026-12-05T08:00:00.000Z", packageStage: "in_transit", packageLatest: "进口清关处理中", latest: "进口清关处理中" });
+
+  it("清关停更照包裹自己的时间算，不看字里有没有「小时」", () => {
+    expect(recentEventTitle(customs, now)).toBe("检测到清关轨迹停更超过 48 小时");
+    expect(recentEventTitle({ ...customs, eventAt: "2026-12-08T04:00:00.000Z", latest: "预计 4 小时后完成进口清关" }, now)).toBe("预计 4 小时后完成进口清关");
+    // 刚换了单号，重新算 48 小时
+    expect(recentEventTitle({ ...customs, trackingSince: "2026-12-08T01:00:00.000Z" }, now)).toBe("进口清关处理中");
+    expect(recentEventTitle(row({ id: "v", name: "x", eventAt: "2026-12-08T04:00:00.000Z", latest: "国内段单号已核实" }), now)).toBe("国内段单号已核实");
+  });
+
+  it("页面开着，过了 48 小时标题和按钮自己变", () => {
+    const at = (h: number) => recentUpdateItem(customs, Date.parse(customs.eventAt) + h * 3_600_000);
+    expect([at(47).title, at(47).cta.label]).toEqual(["进口清关处理中", "查看运单"]);
+    expect([at(48).title, at(48).cta.label]).toEqual(["检测到清关轨迹停更超过 48 小时", "查看检测"]);
   });
 });
 
 describe("pickRecentUpdateCta", () => {
   it("maps stale / review / done to Stitch CTAs", () => {
-    expect(pickRecentUpdateCta({ status: "运输中", tone: "warning", filterTag: "watch", latest: "停更 48 小时" }).label).toBe(
-      "查看检测",
-    );
-    expect(pickRecentUpdateCta({ status: "待核实", tone: "accent", filterTag: "active", latest: "运费差异" }).label).toBe(
-      "去核实",
-    );
-    expect(pickRecentUpdateCta({ status: "已签收", tone: "success", filterTag: "done", latest: "签收" }).label).toBe(
-      "查看清单",
-    );
+    const now = Date.parse("2026-12-08T08:00:00.000Z");
+    const cta = (p: Partial<Shipment>) => pickRecentUpdateCta(row({ id: "a", name: "a", eventAt: "2026-12-08T04:00:00.000Z", ...p }), now).label;
+    expect(cta({ tone: "warning", filterTag: "watch", latest: "停更 48 小时" })).toBe("查看检测");
+    expect(cta({ eventAt: "2026-12-05T04:00:00.000Z" })).toBe("查看检测");
+    expect(cta({ status: "待核实", latest: "运费差异" })).toBe("去核实");
+    expect(cta({ status: "已签收", tone: "success", filterTag: "done", latest: "签收" })).toBe("查看清单");
   });
 });
 

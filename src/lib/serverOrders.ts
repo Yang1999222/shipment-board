@@ -121,7 +121,8 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       filterTag: statusMeta.filterTag,
       pct: statusMeta.pct,
       latest: pkg.latestSummary || order.latestSummary || "服务端订单",
-      packageLatest: pkg.latestSummary || "",
+      // 还没有包裹的单，上面补的那一行用的是订单的动态，不是包裹的
+      packageLatest: (order.packages?.length && pkg.latestSummary) || "",
       // Stale triage / RecentUpdates must use logistics event time, not order.updatedAt
       // (poll/refresh bumps write clocks even when no new track nodes arrive).
       eventAt: asIso(pkg.lastEventAt),

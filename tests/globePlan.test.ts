@@ -1,11 +1,17 @@
 /** v2.60.2 运输地图 3D 地球：同一条线合并画、光点上限、累计长度取点。编造的数据。 */
 import { describe, expect, it } from "vitest";
 import { cumLengths, pointAlong, pointAlongCum } from "../src/domain/globe.ts";
+import { packageLight } from "../shared/domain/packageLight.ts";
+import { GLOBE_TONE } from "../src/domain/globe.ts";
 import { buildOverviewPlan, MAX_FLOWS } from "../src/lib/globePlan.ts";
 import type { MapRow } from "../src/lib/transitMapApi.ts";
 
+const NOW = Date.parse("2026-12-25T04:00:00Z");
+const light = (hoursAgo: number, latest = "离开转运中心") =>
+  packageLight({ stage: "in_transit", trackingNo: "DEMO0001", latest, lastEventAt: new Date(NOW - hoursAgo * 3_600_000).toISOString() }, NOW);
+
 const row = (id: string, origin: string, current: string, dest: string | null, extra: Partial<MapRow> = {}): MapRow =>
-  ({ packageId: id, origin, current, dest, nodes: [], phase: "intl", stale: false, name: `Acme ${id}`, tail: "7890", pageId: null, ...extra }) as unknown as MapRow;
+  ({ packageId: id, origin, current, dest, nodes: [], phase: "intl", stale: false, light: light(5), name: `Acme ${id}`, tail: "7890", pageId: null, ...extra }) as unknown as MapRow;
 
 describe("运输地图 · 同一条线只画一次", () => {
   it("同起运地、同当前位置、同目的地的票合成一条线，记票数；不同的分开", () => {
@@ -36,6 +42,22 @@ describe("运输地图 · 同一条线只画一次", () => {
     expect(plan.lines.at(-1)!.row.packageId).toBe("b");
     expect(plan.flows).toHaveLength(1);
     expect(plan.flows[0]!.alpha).toBe(1);
+  });
+
+  it("线用状态灯的颜色，停更的单独一条红的；同一个地方几票，标记照最急的", () => {
+    const rows = [
+      row("a", "losangeles", "anchorage", "shanghai"),
+      row("b", "losangeles", "anchorage", "shanghai", { stale: true, light: light(72) }),
+      row("c", "tokyo", "ningbo", "shanghai", { light: light(3, "进口清关处理中") }),
+      row("d", "tokyo", "ningbo", "shanghai"),
+    ];
+    const plan = buildOverviewPlan(rows, null);
+    const la = plan.segs.filter((s) => !s.dashed && s.n === 1).map((s) => s.color);
+    expect(la).toContain(GLOBE_TONE.red);
+    expect(la).toContain(GLOBE_TONE.blue);
+    expect(la).toContain(GLOBE_TONE.yellow);
+    expect(plan.tones.get("anchorage")).toBe("red");
+    expect(plan.tones.get("ningbo")).toBe("yellow");
   });
 
   it("光点最多给票最多的那些线", () => {

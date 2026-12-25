@@ -5,10 +5,12 @@ import { orderDayText } from "../../../shared/domain/orderDayText.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
 import { checkUnits, fetchUnit, receivePackages, restoreUnits, unitKey, unlistUnits } from "../../lib/stockApi.ts";
+import { stockLatest } from "../../lib/stockLight.ts";
+import { useNow } from "../../lib/useNow.ts";
 import { BrandPicker } from "../BrandPicker.tsx";
 import { MarketPricePanel } from "../MarketPricePanel.tsx";
 import type { TradeActions } from "./useTrade.tsx";
-import { DateTag, Drawer, Profit, StatusChip, Thumb, yuan } from "./parts.tsx";
+import { DateTag, Drawer, LogisticsState, Profit, StatusChip, Thumb, yuan } from "./parts.tsx";
 
 const MOVE_LABEL: Record<string, string> = { ...STOCK_STATUS_LABEL, unlisted: "未上架", check: "需验货", checked: "验好了" };
 const when = (iso: string) => new Date(iso).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -20,6 +22,7 @@ const costOf = (v: string | null) => (v == null || !Number.isFinite(Number(v)) ?
 export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeActions; onClose: () => void }) {
   const q = useQuery({ queryKey: unitKey(id), queryFn: () => fetchUnit(id) });
   const [busy, setBusy] = useState(false);
+  const now = useNow();
   const u = q.data?.unit;
   const act = async (run: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -58,7 +61,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
 
       <section className="od-section">
         <div className="od-section-head"><h3>物流</h3><span>{ROUTE_LABEL[u.route]}{u.forwarder ? ` · ${u.forwarder}` : ""}</span></div>
-        <p className="trade-latest-full">{u.latestSummary || (u.packageId ? "还没有轨迹" : "还没有包裹，填了单号就能跟踪")}</p>
+        <p className="trade-latest-full"><LogisticsState unit={u} now={now} /><span>{stockLatest(u)}{u.packages.length || u.place === "inhand" ? "" : "，填了单号就能跟踪"}</span></p>
         <p className="trade-date-row">{u.dates.map((d) => <DateTag key={d.kind} date={d} label />)}</p>
         {u.packageId ? <p className="od-note">{[u.carrier, u.trackingNo].filter(Boolean).join(" ")}{trade.onOpenShipment ? <button type="button" className="od-link" onClick={() => { onClose(); trade.onOpenShipment!(u.orderId, u.packageId!); }}>打开运单详情</button> : null}</p> : null}
       </section>

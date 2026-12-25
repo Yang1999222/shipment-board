@@ -30,6 +30,8 @@ import { safeExternalUrl } from "../lib/safeUrl.ts";
 import type { Shipment } from "../types.ts";
 import { TASK_KIND_LABEL, taskKind, type TaskKind } from "../../shared/domain/taskKind.ts";
 import { useNow } from "../lib/useNow.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
+import { StatusLight } from "./StatusLight.tsx";
 
 const PAGE_SIZE = 30;
 
@@ -549,7 +551,7 @@ export function TodayTasks({
                               <SymbolIcon name="day" />
                               {formatTaskDay(task.dueAt, nowMs)}
                             </span>
-                            <PackageChip ship={ship} trackingNo={ship?.trackingNo || card.trackingNo} />
+                            <PackageChip ship={ship} trackingNo={ship?.trackingNo || card.trackingNo} nowMs={nowMs} />
                             {note ? (
                               <span className="nt-note" title={note}>
                                 · {note}
@@ -698,7 +700,7 @@ export function TodayTasks({
                                 <SymbolIcon name="day" />
                                 {clock ? `${clock} 完成` : "已完成"}
                               </span>
-                              <PackageChip ship={ship} trackingNo={ship?.trackingNo || card.trackingNo} />
+                              <PackageChip ship={ship} trackingNo={ship?.trackingNo || card.trackingNo} nowMs={nowMs} />
                             </div>
                           </div>
                           <div className="nt-actions">
@@ -753,12 +755,13 @@ export function TodayTasks({
   );
 }
 
-/** 关联包裹：商品首字小图 + 单号 + 商品名。 */
-function PackageChip({ ship, trackingNo }: { ship: Shipment | undefined; trackingNo: string }) {
+/** 关联包裹：状态灯 + 商品首字小图 + 单号 + 商品名。 */
+function PackageChip({ ship, trackingNo, nowMs }: { ship: Shipment | undefined; trackingNo: string; nowMs: number }) {
   if (!trackingNo) return null;
   const product = (ship?.item || ship?.name || "").trim();
   return (
     <span className="nt-pkg">
+      {ship ? <StatusLight light={shipmentLight(ship, nowMs)} speak /> : null}
       {product ? (
         <span className="nt-pkg-thumb" aria-hidden="true">
           {[...product][0]}

@@ -48,6 +48,8 @@ export type LightPackage = {
 };
 
 const CUSTOMS = /清关|通关|报关|海关|口岸|查验|放行|customs|clearance|zoll|通関|税関/i;
+/** 出口那头的清关：货还没出发国，不用用户管，算国际运输 */
+const EXPORT = /出口(清关|报关|通关|海关|查验)|export[ -](customs|clearance)|customs[ -]export|輸出通関|ausfuhr\S*/gi;
 /** 出口那头的口岸：还没到清关 */
 const ORIGIN_PORT = /(离开|驶离|始发|出口|起运).{0,6}口岸/;
 const CUSTOMS_WORD = /清关|通关|报关|海关|查验|customs|clearance|zoll|通関|税関/i;
@@ -58,7 +60,7 @@ const INTL = /航班|离港|中转机场|货站|安检放行|国际|JFK|浦东|�
 
 /** 这条轨迹说的是正在清关（已经放行的不算）。 */
 export function inCustoms(text: string | null | undefined): boolean {
-  const t = String(text || "");
+  const t = String(text || "").replace(EXPORT, " ");
   if (!CUSTOMS.test(t) || CUSTOMS_DONE.test(t)) return false;
   return CUSTOMS_WORD.test(t) || !ORIGIN_PORT.test(t);
 }

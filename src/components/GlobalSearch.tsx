@@ -6,6 +6,9 @@ import type { ApiTask } from "../lib/tasksApi.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
 import { calendarIndexFor } from "../lib/calendarItems.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
+import { useNow } from "../lib/useNow.ts";
+import { StatusLight } from "./StatusLight.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
 import {
@@ -178,6 +181,7 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
     }
   };
 
+  const nowMs = useNow();
   const q = result.query;
   const showPanel = open && Boolean(query.trim());
   const optId = (i: number) => `${listId}-o${i}`;
@@ -252,10 +256,12 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
                 <span>{result.shipmentTotal} 条匹配</span>
               </li>
             ) : null}
-            {result.shipments.map((h) =>
-              row(
+            {result.shipments.map((h) => {
+              const light = shipmentLight(h.shipment, nowMs);
+              return row(
                 h,
                 <>
+                  <StatusLight light={light} />
                   <span className="gs-thumb" aria-hidden="true">
                     {thumbOf(h.shipment) ? (
                       <img src={imageUrl(thumbOf(h.shipment)!, "thumb")} alt="" loading="lazy" />
@@ -268,7 +274,9 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
                       <strong>
                         <Marked text={h.shipment.name || h.shipment.item || "未命名"} q={q} />
                       </strong>
-                      {h.shipment.status ? <span className="gs-chip">{h.shipment.status}</span> : null}
+                      <span className="gs-chip" data-tone={light.staleHours != null ? "stale" : undefined}>
+                        {light.text}
+                      </span>
                       {h.rank === RANK_TYPO ? (
                         <span className="gs-chip gs-typo" title="没有完全对上，可能是打错了字或单号差一两位">
                           相近
@@ -289,13 +297,13 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
                           <Marked text={h.shipment.latest} q={q} />
                         </span>
                       ) : null}
-                      {h.shipment.eventAt ? <span>{formatRelativeZh(h.shipment.eventAt)}</span> : null}
+                      {h.shipment.eventAt ? <span>{formatRelativeZh(h.shipment.eventAt, nowMs)}</span> : null}
                     </span>
                   </span>
                 </>,
                 "打开运单",
-              ),
-            )}
+              );
+            })}
             {result.orders.length ? (
               <li role="presentation" className="gs-group">
                 <span>订单 / 清单</span>

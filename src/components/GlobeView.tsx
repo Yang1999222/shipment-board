@@ -3,7 +3,7 @@
  *
  * 不引新依赖：Canvas 2D 逐像素反投影贴卫星图（NASA Blue Marble，public/earth-blue-marble-1024.jpg），
  * 加昼夜明暗和大气边缘；航线、地点、标签画在上面一层。地球那层只在镜头动了才重算，
- * 上面一层每帧画（停更的红圈要闪）。拖动旋转带惯性，滚轮平滑缩放，点线 / 点地点飞过去。
+ * 上面一层每帧画（方向光点一直在走）。状态只用颜色分，标记不闪。拖动旋转带惯性，滚轮平滑缩放，点线 / 点地点飞过去。
  *
  * v2.51.0 补完（Stitch 3d_5 / 3d_6）：程序生成的云层（慢慢向东漂，可关）；总览的线按轨迹里报过的地点连；
  * 走过的航段上有方向光点；单包裹的站点用带引线的浮卡（停更的红卡），挤在一起的站点在右下角放大镜里看。
@@ -21,6 +21,7 @@ import {
   visible,
   wrapLon,
   DEG,
+  GLOBE_PASSED,
   GLOBE_TONE,
   cloudAlpha,
   cloudField,
@@ -32,6 +33,7 @@ import {
   type Box,
   type Camera,
 } from "../domain/globe.ts";
+import { staleText } from "../../shared/domain/packageLight.ts";
 import { placeByKey } from "../domain/places.ts";
 import { isFullscreen } from "../lib/pageHidden.ts";
 import { stamp, type MapPrefs, type MapRow, type RouteStop } from "../lib/transitMapApi.ts";
@@ -47,7 +49,7 @@ const TEXTURE_URL = `${import.meta.env.BASE_URL}earth-blue-marble-1024.jpg`;
 /** 地球那层最多算这么多像素（再多拖动会卡） */
 const MAX_PIXELS = 420_000;
 
-const STALE = "#ef4444";
+const STALE = GLOBE_TONE.red;
 
 /** 云图大小（经度 × 纬度），第一次用到时生成一次 */
 const CLOUD_W = 512;
@@ -64,14 +66,6 @@ const readClouds = () => {
     return true;
   }
 };
-
-/** 「停更 72 小时」「停更 4 天」 */
-function quietText(lastAt: string | null, nowMs: number): string {
-  const t = lastAt ? Date.parse(lastAt) : NaN;
-  if (!Number.isFinite(t)) return "停更";
-  const hours = Math.max(0, Math.floor((nowMs - t) / 3_600_000));
-  return hours < 96 ? `停更 ${hours} 小时` : `停更 ${Math.floor(hours / 24)} 天`;
-}
 
 export type GlobePick = { label: string; rows: MapRow[]; fx: number };
 
@@ -108,9 +102,6 @@ function loadTexture(): Promise<Texture> {
 }
 
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-
-/** 线和标记的颜色：停更的按清关中的琥珀色（和二维地图一样），当前位置再加红圈。 */
-const toneOf = (r: MapRow) => (r.stale ? "customs" : r.phase);
 
 /** 光点：带光晕的小白点按颜色先画好一张，之后每帧直接贴（以前每个点现做 shadowBlur 模糊，很慢）。 */
 const glowCache = new Map<string, HTMLCanvasElement>();
@@ -313,10 +304,9 @@ export function GlobeView({
         }
       }
       const still = reducedMotion();
-      const pulse = props.current.rows.some((r) => r.stale) && !still;
       // 方向光点要一直动；云每 0.25° 才重算地球那层（paintGlobe 按 key 判断）
       const flow = !still && (props.current.single ? props.current.stops.length > 1 : props.current.rows.length > 0);
-      if (!moved && !s.dirty && !pulse && !flow) return;
+      if (!moved && !s.dirty && !flow) return;
       s.dirty = false;
       draw(c, now);
       const pct = Math.round(s.cam.zoom * 100);
@@ -509,14 +499,13 @@ export function GlobeView({
       }
     };
 
-    const pulseRing = (x: number, y: number) => {
-      const t = reducedMotion() ? 0.5 : ((now / 1400) % 1);
+    /** 停更的多一圈，不闪；r 是标记的半径 */
+    const staleRing = (x: number, y: number, r: number) => {
       g.save();
       g.strokeStyle = STALE;
-      g.globalAlpha = 1 - t;
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(x, y, 7 + t * 12, 0, Math.PI * 2);
+      g.arc(x, y, r + 4, 0, Math.PI * 2);
       g.stroke();
       g.restore();
     };
@@ -551,7 +540,7 @@ export function GlobeView({
 
     if (one) {
       // 单包裹：一站一站连起来，走过的实线，没到的虚线
-      const color = one.stale ? GLOBE_TONE.customs! : GLOBE_TONE[one.phase] || GLOBE_TONE.intl!;
+      const color = GLOBE_TONE[one.light.color];
       const walked: [number, number][] = [];
       for (let i = 1; i < sts.length; i++) {
         const a = sts[i - 1]!.place;
@@ -572,9 +561,9 @@ export function GlobeView({
       const taken: Box[] = [...reserved];
       if (mag) taken.push({ x: mag.x - mag.r - 4, y: mag.y - mag.r - 4, w: mag.r * 2 + 8, h: mag.r * 2 + 8 });
       for (const { stop, q } of shown) {
-        if (stop.state === "current" && one.stale) pulseRing(q.x, q.y);
-        // 和图例一致：走过的青绿、当前位置琥珀、没到的空心
-        g.fillStyle = stop.state === "todo" ? "#0f172a" : stop.state === "current" ? GLOBE_TONE.customs! : GLOBE_TONE.intl!;
+        if (stop.state === "current" && one.stale) staleRing(q.x, q.y, 9);
+        // 走过的青绿、当前位置是这票的状态色、没到的空心
+        g.fillStyle = stop.state === "todo" ? "#0f172a" : stop.state === "current" ? color : GLOBE_PASSED;
         g.strokeStyle = stop.state === "todo" ? color : "#0f172a";
         g.lineWidth = 2;
         g.beginPath();
@@ -597,7 +586,7 @@ export function GlobeView({
         const stale = stop.state === "current" && one.stale;
         const title = `${stop.n} · ${stop.place.label}${crowd.length > 1 && i === lead ? ` 等 ${crowd.length} 站` : ""}`;
         const sub = stale
-          ? `${stamp(one.lastEventAt)} · ${quietText(one.lastEventAt, Date.now())}`
+          ? `${stamp(one.lastEventAt)} · ${staleText(one.light.staleHours!)}`
           : stop.state === "todo"
             ? "目的地 · 还没到"
             : stop.lastAt
@@ -613,7 +602,7 @@ export function GlobeView({
         taken.push(box);
         const end = leaderEnd(q, box);
         g.save();
-        g.strokeStyle = stale ? "rgba(239, 68, 68, 0.85)" : "rgba(148, 163, 184, 0.75)";
+        g.strokeStyle = stale ? STALE : "rgba(148, 163, 184, 0.75)";
         g.lineWidth = 1;
         g.beginPath();
         g.moveTo(q.x, q.y);
@@ -653,13 +642,13 @@ export function GlobeView({
         if (pts.length > 1) flows.push({ pts, color: f.color, alpha: f.alpha, n: f.n });
       }
       flowDots();
-      type G = { label: string; lat: number; lon: number; rows: MapRow[] };
+      type G = { key: string; label: string; lat: number; lon: number; rows: MapRow[] };
       const group = (pick: (r: MapRow) => string | null) => {
         const m = new Map<string, G>();
         for (const r of list) {
           const p = placeByKey(pick(r));
           if (!p) continue;
-          const x = m.get(p.key) || { label: p.label, lat: p.lat, lon: p.lon, rows: [] };
+          const x = m.get(p.key) || { key: p.key, label: p.label, lat: p.lat, lon: p.lon, rows: [] };
           x.rows.push(r);
           m.set(p.key, x);
         }
@@ -697,11 +686,11 @@ export function GlobeView({
         for (const x of group((r) => r.current)) {
           const q = P(x.lat, x.lon);
           if (!q.vis) continue;
-          const stale = x.rows.some((r) => r.stale);
-          if (stale) pulseRing(q.x, q.y);
+          const tone = plan.tones.get(x.key) ?? "gray";
           const isSel = sel != null && x.rows.some((r) => r.packageId === sel);
           const rad = Math.min(12, 6 + x.rows.length);
-          g.fillStyle = GLOBE_TONE[toneOf(x.rows[0]!)] || GLOBE_TONE.intl!;
+          if (tone === "red") staleRing(q.x, q.y, rad);
+          g.fillStyle = GLOBE_TONE[tone];
           g.strokeStyle = isSel ? "#ffffff" : "#0f172a";
           g.lineWidth = isSel ? 3 : 2;
           g.beginPath();
@@ -802,7 +791,7 @@ export function GlobeView({
         g.arc(q.x, q.y, 10, 0, Math.PI * 2);
         g.stroke();
       }
-      g.fillStyle = stop.state === "todo" ? "#0b1622" : stop.state === "current" ? GLOBE_TONE.customs! : GLOBE_TONE.intl!;
+      g.fillStyle = stop.state === "todo" ? "#0b1622" : stop.state === "current" ? color : GLOBE_PASSED;
       g.strokeStyle = stop.state === "todo" ? color : "#ffffff";
       g.lineWidth = 1.5;
       g.beginPath();
