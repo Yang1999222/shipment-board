@@ -6885,11 +6885,11 @@ h3,
   border-color: var(--accent);
 }
 
+/* 停更：左侧一道红条 + 淡红底，和我的转运的停更行一样（琥珀色只留给没停更的） */
 .home-kanban-card[data-stale="true"] {
-  border-color: color-mix(in srgb, #e29f00 55%, var(--line));
-  /* 设计稿 v1.7.1 第二版：左侧一道琥珀色竖条 + 淡底（v2.2.0） */
-  box-shadow: inset 3px 0 0 #e29f00;
-  background: color-mix(in srgb, #ffeed9 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  box-shadow: inset 3px 0 0 var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .home-kanban-card-top {
@@ -6913,18 +6913,18 @@ h3,
   flex: none;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #ffeed9;
-  color: #5f4100;
-  border: 1px solid #e29f00;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger);
   font-size: 0.6875rem;
   font-weight: 700;
 }
 
-html[data-theme="ink"] .home-kanban-stale-badge,
-html[data-theme="slate"] .home-kanban-stale-badge {
-  background: #3a2d10;
-  color: #f0c14d;
-  border-color: #8a5a00;
+/* 没停更、但和列名不同的阶段（国内派送里的待取件） */
+.home-kanban-stale-badge[data-tone="phase"] {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-color: var(--warning);
 }
 
 .home-kanban-card-event {
@@ -8084,6 +8084,17 @@ button.track-watch-thumb:focus-visible {
   white-space: nowrap;
 }
 
+.ledger-stitch .stage-chip[data-tone="stale"] {
+  display: inline-block;
+  background: var(--danger-bg);
+  color: var(--danger);
+  white-space: normal;
+}
+
+.ledger-stitch .stage-chip[data-tone="stale"] > span {
+  white-space: nowrap;
+}
+
 .ledger-stitch .col.latest {
   font-size: 0.8125rem;
   color: var(--ink);
@@ -8821,6 +8832,14 @@ button.track-watch-thumb:focus-visible {
   flex: 1 1 16rem;
 }
 
+/* 灯在最前面，对着图的中间 */
+.recent-event-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
 .recent-event-icon {
   flex: none;
   width: 36px;
@@ -8871,6 +8890,16 @@ button.track-watch-thumb:focus-visible {
 .recent-event-icon[data-tone="amber"] {
   background: var(--warning-bg);
   color: var(--warning);
+}
+
+.recent-event-icon[data-tone="red"] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.recent-event-state[data-stale] {
+  color: var(--danger);
+  font-weight: 650;
 }
 
 .recent-event-body {
@@ -10226,12 +10255,6 @@ html[data-theme="slate"] .review-rail-chip {
   color: #f0c14d;
   border-color: #8a5a00;
 }
-html[data-theme="ink"] .home-kanban-card[data-stale="true"],
-html[data-theme="slate"] .home-kanban-card[data-stale="true"] {
-  background: color-mix(in srgb, #3a2d10 45%, var(--surface));
-  border-color: #8a5a00;
-}
-
 /* 账单费用明细「状态」列（v2.2.0） */
 .bill-status {
   display: inline-block;
@@ -12391,6 +12414,7 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .nt-badge[data-tone="red"] {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
   background: var(--danger-bg);
   color: var(--danger);
 }
@@ -12440,6 +12464,10 @@ html[data-theme="slate"] .nt-tasks {
   min-width: 0;
 }
 
+.nt-pkg > .pk-light {
+  margin-inline: 4px;
+}
+
 .nt-pkg-thumb {
   display: grid;
   flex: none;
@@ -12455,6 +12483,7 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .nt-pkg-no {
+  flex: none;
   padding: 1px 6px;
   border: 1px solid var(--nt-chip-line);
   border-radius: 4px;
@@ -18371,6 +18400,12 @@ html[data-theme="ink"] .tm-page {
   color: var(--muted);
 }
 
+.gs-chip[data-tone="stale"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 /* v2.36.0 容错搜索：打错字也找到的结果 */
 .gs-chip.gs-typo {
   border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
@@ -21217,10 +21252,10 @@ html[data-theme="ink"] .tm-page {
   outline-offset: 2px;
 }
 
-.home-focus-pill[data-tone="amber"] {
-  border-color: #e29f00;
-  background: color-mix(in srgb, #ffeed9 70%, var(--surface));
-  color: #5f4100;
+.home-focus-pill[data-tone="stale"] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 70%, var(--surface));
+  color: var(--danger);
 }
 
 .home-focus-pill[aria-expanded="true"] {
@@ -21228,9 +21263,9 @@ html[data-theme="ink"] .tm-page {
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
 
-.home-focus-pill[data-tone="amber"][aria-expanded="true"] {
-  border-color: #b97f00;
-  box-shadow: 0 0 0 1px #b97f00 inset;
+.home-focus-pill[data-tone="stale"][aria-expanded="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger) inset;
 }
 
 .home-focus-pill-icon {
@@ -21238,10 +21273,6 @@ html[data-theme="ink"] .tm-page {
   width: 1.1em;
   text-align: center;
   color: var(--accent);
-}
-
-.home-focus-pill[data-tone="amber"] .home-focus-pill-icon {
-  color: #b97f00;
 }
 
 .home-focus-pill-label {
@@ -21273,8 +21304,8 @@ html[data-theme="ink"] .tm-page {
 }
 
 .home-focus-panel[data-kind="stale"] {
-  border-color: color-mix(in srgb, #e29f00 60%, var(--line));
-  background: color-mix(in srgb, #ffeed9 40%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .home-focus-panel-close {
@@ -21374,7 +21405,13 @@ html[data-theme="ink"] .tm-page {
   gap: 8px;
 }
 
+.home-focus-stale-name > .pk-light {
+  align-self: flex-start;
+  margin: calc(0.5lh - 4px) 2px 0 4px;
+}
+
 .home-focus-stale-name code {
+  flex: none;
   color: var(--muted);
   font-size: 0.75rem;
 }
@@ -21432,10 +21469,10 @@ html[data-theme="ink"] .tm-page {
   border-color: var(--accent);
 }
 
-.home-focus-tool[data-tone="amber"][aria-pressed="true"] {
-  border-color: #e29f00;
-  background: #ffeed9;
-  color: #5f4100;
+.home-focus-tool[data-tone="stale"][aria-pressed="true"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .home-focus-empty {
@@ -21502,10 +21539,10 @@ html[data-theme="ink"] .tm-page {
 .home-kanban-strip-stale {
   writing-mode: vertical-rl;
   padding: 4px 1px;
-  border: 1px solid #e29f00;
+  border: 1px solid var(--danger);
   border-radius: 4px;
-  background: #ffeed9;
-  color: #5f4100;
+  background: var(--danger-bg);
+  color: var(--danger);
   font-size: 0.6875rem;
   font-weight: 700;
 }
@@ -21518,10 +21555,10 @@ html[data-theme="ink"] .tm-page {
   flex: 1;
 }
 
-.home-kanban-col-count[data-tone="amber"] {
-  border-color: #e29f00;
-  color: #5f4100;
-  background: #ffeed9;
+.home-kanban-col-count[data-tone="stale"] {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-bg);
 }
 
 .home-kanban-collapse {
@@ -21546,9 +21583,16 @@ html[data-theme="ink"] .tm-page {
   justify-content: flex-start;
 }
 
+/* 五列都有货时一列只有 200 多宽，名字一行只剩四五个字：最多两行 */
 .home-focus-kanban .home-kanban-card-title {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .home-kanban-thumb {
@@ -21598,8 +21642,13 @@ html[data-theme="ink"] .tm-page {
 }
 
 .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock {
-  color: #8a5a00;
+  color: var(--danger);
   font-weight: 700;
+}
+
+/* 灯和两边隔 10px，光晕才不会碰到图和字 */
+.home-kanban-card-top > .pk-light {
+  margin-inline: 2px;
 }
 
 .home-kanban-eta {
@@ -21635,6 +21684,23 @@ html[data-theme="ink"] .tm-page {
 .home-qd-title-wrap {
   flex: 1;
   min-width: 0;
+}
+
+/* 灯对着商品名的第一行 */
+.home-qd-title-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-left: 4px;
+  line-height: 1.4;
+}
+
+.home-qd-title-line > .pk-light {
+  margin-top: calc(0.7rem - 4px);
+}
+
+.home-qd-title-line > h2 {
+  line-height: inherit;
 }
 
 .home-qd-title-wrap h2 {
@@ -21674,6 +21740,11 @@ html[data-theme="ink"] .tm-page {
   font-weight: 700;
 }
 
+.home-qd-chip[data-tone="stale"] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .home-qd-block {
   padding: 12px;
   border: 1px solid var(--line);
@@ -21681,9 +21752,9 @@ html[data-theme="ink"] .tm-page {
   background: var(--surface-2);
 }
 
-.home-qd-block[data-tone="amber"] {
-  border-color: #e29f00;
-  background: color-mix(in srgb, #ffeed9 60%, var(--surface));
+.home-qd-block[data-tone="stale"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .home-qd-block h3 {
@@ -21707,7 +21778,7 @@ html[data-theme="ink"] .tm-page {
 
 .home-qd-hint {
   margin: 6px 0 0;
-  color: #8a5a00;
+  color: var(--danger);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -21743,34 +21814,6 @@ html[data-theme="ink"] .tm-page {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
-}
-
-html[data-theme="ink"] .home-focus-pill[data-tone="amber"],
-html[data-theme="slate"] .home-focus-pill[data-tone="amber"],
-html[data-theme="ink"] .home-focus-tool[data-tone="amber"][aria-pressed="true"],
-html[data-theme="slate"] .home-focus-tool[data-tone="amber"][aria-pressed="true"],
-html[data-theme="ink"] .home-kanban-strip-stale,
-html[data-theme="slate"] .home-kanban-strip-stale,
-html[data-theme="ink"] .home-kanban-col-count[data-tone="amber"],
-html[data-theme="slate"] .home-kanban-col-count[data-tone="amber"] {
-  background: #3a2d10;
-  color: #f0c14d;
-  border-color: #8a5a00;
-}
-
-html[data-theme="ink"] .home-focus-panel[data-kind="stale"],
-html[data-theme="slate"] .home-focus-panel[data-kind="stale"],
-html[data-theme="ink"] .home-qd-block[data-tone="amber"],
-html[data-theme="slate"] .home-qd-block[data-tone="amber"] {
-  background: color-mix(in srgb, #3a2d10 70%, var(--surface));
-  border-color: #8a5a00;
-}
-
-html[data-theme="ink"] .home-qd-hint,
-html[data-theme="slate"] .home-qd-hint,
-html[data-theme="ink"] .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock,
-html[data-theme="slate"] .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock {
-  color: #f0c14d;
 }
 
 @media (max-width: 1100px) {
@@ -22535,6 +22578,19 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   white-space: nowrap;
 }
 
+/* 灯在截断的那层外面，光晕才不会被切掉 */
+.ledger-table .summary-name-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 4px;
+}
+
+.ledger-table .summary-name-line > .summary-name {
+  min-width: 0;
+}
+
 .ledger-table .summary-link:focus-visible,
 .ledger-check:focus-visible,
 .ledger-copy:focus-visible,
@@ -22735,8 +22791,8 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   }
 
   .ledger-table .ledger-col-name {
-    min-width: 150px;
-    max-width: 170px;
+    min-width: 165px;
+    max-width: 190px;
   }
 
   .ledger-table-wrap {
@@ -23888,12 +23944,6 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   .wh-rate-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-/* v2.50.0 石墨夜间：「轨迹停更」图标的琥珀色在深底上偏暗 */
-html[data-theme="ink"] .home-focus-pill[data-tone="amber"] .home-focus-pill-icon,
-html[data-theme="slate"] .home-focus-pill[data-tone="amber"] .home-focus-pill-icon {
-  color: var(--warning);
 }
 
 /* v2.52.0 运单详情 · 选择仓库（Stitch「运单详情 · 选择仓库」） */
@@ -27999,8 +28049,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   max-height: none;
 }
 
+/* 里面有不换行的商品名：列宽跟着页面走，不被长名字撑出去 */
 .home-flow-panel {
   margin-top: 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 900px) {

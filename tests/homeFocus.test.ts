@@ -92,6 +92,9 @@ describe("homeFocus", () => {
       NOW,
     );
     expect(list.map((s) => s.id)).toEqual(["100h", "72h"]);
+    // 换过单号的从换的那一刻算
+    const swapped = row({ id: "换单号 60h", eventAt: new Date(NOW - 200 * 3_600_000).toISOString(), trackingSince: new Date(NOW - 60 * 3_600_000).toISOString() });
+    expect(staleShipments([swapped, ...list], NOW).map((s) => s.id)).toEqual(["100h", "72h", "换单号 60h"]);
   });
 
   it("remembers collapsed columns; empty columns start collapsed", () => {
