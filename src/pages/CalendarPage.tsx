@@ -321,9 +321,9 @@ function MonthGrid({
                   {c.day === today ? <span className="cal-today-tag">今天</span> : null}
                 </span>
                 {list.slice(0, CELL_MAX).map((i) => (
-                  <span key={i.key} className="cal-chip" data-kind={i.kind} data-forecast={i.forecast ? "1" : undefined}>
+                  <span key={i.key} className="cal-chip" title={i.cell} data-kind={i.kind} data-forecast={i.forecast ? "1" : undefined}>
                     <span aria-hidden="true">{KIND_ICON[i.kind]}</span>
-                    {i.cell}
+                    <b className="cal-chip-text">{i.cell}</b>
                   </span>
                 ))}
                 {list.length > CELL_MAX ? <span className="cal-more">还有 {list.length - CELL_MAX} 项</span> : null}

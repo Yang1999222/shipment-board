@@ -10579,6 +10579,13 @@ html[data-theme="slate"] .cal-page {
   color: var(--c);
 }
 
+.cal-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: inherit;
+}
+
 .cal-chip[data-forecast] {
   border-style: dashed;
   border-color: var(--c);

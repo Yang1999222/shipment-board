@@ -224,6 +224,9 @@ export function OrderDrawer({
                   <button type="button" className="od-link" disabled={restoring} onClick={() => void restore()}>没有取消，恢复</button>
                 </p>
               ) : null}
+              {order.status === "已取消" && liveItems.length && pkgs.length && !restoreMsg ? (
+                <p className="form-msg form-msg-warn">包裹已取消，这一单不算进库存和账单。没有取消的话，到「打开运单详情」里把包裹状态改回来。</p>
+              ) : null}
               {restoreMsg ? <p className="form-msg form-msg-error" role="status">{restoreMsg}</p> : null}
               <OrderPointsCard
                 key={pointsKey}
