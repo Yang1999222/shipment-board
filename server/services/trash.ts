@@ -553,7 +553,7 @@ async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Prom
   const [keep] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, r.orderId));
   if (!keep || /已取消|cancel/i.test(keep.status)) return;
   const live = await tx.select({ id: packages.id }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(and(eq(orderPackages.orderId, r.orderId), ne(packages.stage, "cancelled"))).limit(1);
-  if (!live.length) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张「${from.title}」，再恢复它`);
+  if (!live.length) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张${named(from)}，再恢复它`);
 }
 
 /** 合掉的单搬回来之前：后来又合进同一单的、拿着它东西的，都要先回来。 */
