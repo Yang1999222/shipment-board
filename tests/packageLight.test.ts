@@ -43,6 +43,12 @@ describe("停更从哪一刻算", () => {
     expect(staleHours(pkg({ lastEventAt: ago(60), trackingSince: ago(120) }), NOW)).toBe(60);
   });
 
+  it("新单号还没查到轨迹：48 小时内空心，超过了才红", () => {
+    expect(packageLight(pkg({ lastEventAt: ago(120), trackingSince: ago(1) }), NOW)).toMatchObject({ color: "none", title: "国际运输，新单号还没查到物流" });
+    expect(color({ lastEventAt: ago(120), trackingSince: ago(50) })).toBe("red");
+    expect(color({ lastEventAt: ago(2), trackingSince: ago(50) })).toBe("blue");
+  });
+
   it("时间写在将来的轨迹不算", () => {
     expect(staleHours(pkg({ lastEventAt: ago(-9) }), NOW)).toBeNull();
     expect(color({ lastEventAt: ago(-0.5) })).toBe("blue");

@@ -127,7 +127,10 @@ export function packageLight(p: LightPackage, nowMs: number): PackageLight {
   if (phase === "awaiting_inbound") return lit("gray");
   if (phase === "awaiting_pickup") return lit("yellow");
   if (MOVING.has(phase) && !String(p.trackingNo || "").trim()) return lit("none", `${label}，还没填单号`);
-  if (time(p.lastEventAt) == null) return lit("none", `${label}，还没查到物流`);
+  const at = time(p.lastEventAt);
+  if (at == null) return lit("none", `${label}，还没查到物流`);
+  // 换了单号（合箱发出、填后续单号），最新那条还是上一个单号的
+  if ((time(p.trackingSince) ?? 0) > at) return lit("none", `${label}，新单号还没查到物流`);
   return lit(phase === "customs" ? "yellow" : "blue");
 }
 
