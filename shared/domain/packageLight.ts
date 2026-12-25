@@ -47,21 +47,97 @@ export type LightPackage = {
   trackingSince?: string | null;
 };
 
-const CUSTOMS = /清关|通关|报关|海关|口岸|查验|放行|customs|clearance|zoll|通関|税関/i;
-/** 出口那头的清关：货还没出发国，不用用户管，算国际运输 */
-const EXPORT = /出口(清关|报关|通关|海关|查验)|export[ -](customs|clearance)|customs[ -]export|輸出通関|ausfuhr\S*/gi;
+const CUSTOMS = /清关|通关|报关|海关|口岸|查验|放行|customs|clearance|zoll(?!stra(?:ß|ss)e)|通関|税関|輸入許可/i;
+const CUSTOMS_WORD = /清关|通关|报关|海关|查验|customs|clearance|zoll|通関|税関|輸入許可/i;
 /** 出口那头的口岸：还没到清关 */
 const ORIGIN_PORT = /(离开|驶离|始发|出口|起运).{0,6}口岸/;
-const CUSTOMS_WORD = /清关|通关|报关|海关|查验|customs|clearance|zoll|通関|税関/i;
-const CUSTOMS_DONE =
-  /[清通]关(手续)?(已经?)?(完成|成功|完毕|结束|放行)|已(完成)?[清通]关|(?<![待未])放行(?!中)|(?<!not )(?<!not yet )(?<!un)(released|cleared)\b|clearance.{0,12}(complete|finished)|(complete|finished).{0,12}clearance|(?<!nicht )(verzollt|freigegeben)|(verzollung|zollabfertigung).{0,16}(abgeschlossen|beendet)|通関.{0,8}(完了|許可)|輸入許可/i;
-const DOMESTIC = /派送|揽收|营业点|网点|顺丰|中通|圆通|韵达|申通|极兔|京东快递/;
-const INTL = /航班|离港|中转机场|货站|安检放行|国际|JFK|浦东|仁川|特拉华/;
 
-/** 这条轨迹说的是正在清关（已经放行的不算）。 */
+const any = (flags: string, ...parts: string[]) => new RegExp(parts.join("|"), flags);
+
+/**
+ * 判断前先去掉的：出口那头的清关（货还没出发国，不用用户管，算国际运输）和机场安检。
+ * 中文后面多去几个字，遇到「进、到、目的」就停，免得把后半句的进口清关也去掉。
+ */
+const ELSEWHERE = any(
+  "gi",
+  "(?:海关|报关)?(?:(?<!进)出口|(?:始发|起运|启运|发件|寄件|发货)[国地]|始发|起运|启运)[^，。；,;进到目]{0,4}(?:清关|报关|通关|海关|口岸|查验|检查|放行|申报)[^，。；,; 进到抵目]{0,6}",
+  "安检[^，。；,;]{0,4}放行",
+  "\\b(?:export|origin(?: country)?)[ -](?:customs(?: clearance)?|clearance)(?: (?:is|has|been|was|started|completed?|cleared|released|finished)\\b){0,3}",
+  "\\b(?:customs(?: clearance)?|clearance)[ -](?:for |at )?(?:the )?(?:export|origin)\\b",
+  "(?:zollabfertigung|verzollung) (?:im|in der|für die|für den|zur|zum) (?:ausfuhr|export|ursprung)\\S*",
+  "export-?(?:zoll|verzoll)\\S*",
+  "ausfuhr\\S*",
+  "輸出[^。、 ]{0,6}(?:通関|税関)",
+);
+
+/**
+ * 清关这一关「过了」和「还没过」的说法，中、英、德、日各一份。
+ * DONE 是过了；前面有 WAIT 那些词（等待放行、not released），或者后面跟着「…后将」「once…」「待ち」，就是还没过。
+ * 中间隔几个字都有上限，字再长也不慢。
+ */
+const PAPERS = "资料|材料|文件|信息|申报";
+const WAIT = {
+  zh: "未|没|尚|不予|不能|不可|不得|不准|暂不|无法|拒绝|待|等候|(?<![无不])[需须]|才[能会可]|[方即]可|预计|预期|尽快|申请|一旦|如(?!期)|正在|即?将",
+  en: "\\bnot\\b|n['’]t\\b|\\bcannot\\b|\\bunable\\b|\\bnever\\b|\\bfailed\\b|\\b(?:once|when|until|before|if|will|must|should|expected|pending|waiting|being)\\b|\\bawait\\w{0,3}\\b|\\bto be\\b",
+  de: "\\b(?:nicht|wartet|warten|sobald|wird|werden|muss|kann|bevor)\\b",
+};
+const DONE = {
+  zh: [
+    "放行(?!中)",
+    `[清通]关(?:(?!${WAIT.zh}|${PAPERS})[^，。；,;]){0,6}(?:完成|成功|完毕|完结|结束|通过|办结)`,
+    `完成[^，。；,;]{0,6}[清通]关(?!${PAPERS})`,
+    `已经?(?:进口)?[清通]关(?!${PAPERS})`,
+    "(?:查验|检查)已?通过",
+    "通过了?(?:进口)?(?:海关)?(?:查验|检查|清关)",
+    "(?:离开|驶离)[^，。；,;]{0,4}海关",
+  ].join("|"),
+  en: [
+    "\\b(?:released(?! to customs)|cleared)\\b",
+    `\\bclearance\\b(?:(?!${WAIT.en})[^.,;]){0,20}\\b(?:completed?|finished|success(?:ful(?:ly)?)?)\\b`,
+    "\\b(?:completed|finished|passed) (?:the )?(?:import )?(?:customs )?clearance\\b",
+    "\\b(?:left|departed|exited|passed|out of) (?:from |through |the )?(?:import )?customs\\b",
+  ].join("|"),
+  de: [
+    "(?<!un)verzollt",
+    "freigegeben",
+    "freigabe (?:ist |wurde )?(?:erteilt|erfolgt|erhalten)",
+    `(?:verzollung|zollabfertigung)(?:(?!${WAIT.de})[^.,;]){0,20}(?:abgeschlossen|beendet|erfolgreich|ist erfolgt)`,
+    "\\bzoll verlassen",
+  ].join("|"),
+  ja: "通関(?:(?!未)[^。、 ]){0,8}(?:完了|許可|終了|終え|済)|輸入許可|税関から受領|税関(?:検査)?を?通過",
+};
+const CUSTOMS_DONE = any("i", DONE.zh, DONE.en, DONE.de, DONE.ja);
+const CUSTOMS_WAIT = any(
+  "i",
+  `(?:${WAIT.zh})[^，。；,;已]{0,10}(?:${DONE.zh})`,
+  // 「清关完成后将安排派送」是还没完成；「放行后已交快递」是过了
+  `(?:${DONE.zh})[之以]?后(?!续)(?![^。；;]{0,12}已)`,
+  `(?:${WAIT.en})[^.,;]{0,40}(?:${DONE.en})`,
+  `(?:${DONE.en}) (?:once|when|if|upon|until)\\b`,
+  `(?:${WAIT.de})[^.,;]{0,40}(?:${DONE.de})`,
+  `(?:${DONE.ja})(?:[^。、 ]{0,6}(?:待|ませ|ない|次第|申請|必要)|予定|見込|前|中)`,
+);
+
+/** 国外的地名：在那边揽收、派送不算国内派送 */
+const ABROAD =
+  "海外|境外|国外|日本|东京|東京|成田|羽田|大阪|关西|千叶|埼玉|横滨|名古屋|福冈|神户|札幌|冲绳|(?<![南北])京都|韩国|首尔|仁川|釜山|美国|纽约|新泽西|洛杉矶|旧金山|西雅图|芝加哥|特拉华|俄勒冈|加州|德国|法兰克福|柏林|汉堡|慕尼黑|科隆|莱比锡|英国|伦敦|曼彻斯特|伯明翰";
+const DOMESTIC = /派送|揽收|营业点|网点|顺丰|中通|圆通|韵达|申通|极兔|京东快递/;
+/** 同一句里紧接着的几个字；「国际运输中，预计派送」这种不算紧接着 */
+const NEAR = "[^，。；,;预等待后将 ]{0,12}";
+/** 还在国际段。「上海浦东营业点」「顺丰国际快件正在派送」是国内的 */
+const INTL = any(
+  "",
+  "航班|离港|中转机场|货站|安检放行|JFK|仁川|特拉华",
+  `浦东(?!${NEAR}(?:派送|揽收|营业点|网点))`,
+  `国际(?!${NEAR}(?:派送|营业点|网点))`,
+  `(?:${ABROAD})(?:[^】，。；,;]{0,10}】[^，。；,;]{0,16}|[^，。；,;的发到达往至转]{0,8})(?:派送|揽收|营业点|网点)`,
+);
+
+/** 这条轨迹说的是正在清关（已经放行的不算）。拿不准的算还在清关：黄灯只是提醒，漏掉更糟。 */
 export function inCustoms(text: string | null | undefined): boolean {
-  const t = String(text || "").replace(EXPORT, " ");
-  if (!CUSTOMS.test(t) || CUSTOMS_DONE.test(t)) return false;
+  const t = String(text || "").replace(/\s+/g, " ").replace(ELSEWHERE, " ");
+  if (!CUSTOMS.test(t)) return false;
+  if (CUSTOMS_DONE.test(t) && !CUSTOMS_WAIT.test(t)) return false;
   return CUSTOMS_WORD.test(t) || !ORIGIN_PORT.test(t);
 }
 
