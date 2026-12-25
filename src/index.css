@@ -21687,9 +21687,11 @@ html[data-theme="ink"] .tm-page {
   background: var(--surface);
 }
 
+/* 灯和两边隔 6px，光晕最多伸到这里，不碰到图和字 */
 .home-focus-kanban .home-kanban-card-top {
   align-items: center;
   justify-content: flex-start;
+  gap: 6px;
 }
 
 /* 五列都有货时一列只有 200 多宽，名字一行只剩四五个字：最多两行 */
@@ -21753,11 +21755,6 @@ html[data-theme="ink"] .tm-page {
 .home-focus-kanban .home-kanban-card[data-stale="true"] .home-kanban-card-clock {
   color: var(--danger);
   font-weight: 700;
-}
-
-/* 灯和两边隔 10px，光晕才不会碰到图和字 */
-.home-kanban-card-top > .pk-light {
-  margin-inline: 2px;
 }
 
 .home-kanban-eta {
