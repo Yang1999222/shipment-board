@@ -1,6 +1,8 @@
 /** orders routes (moved verbatim from the old server/index.ts if-chain). */
 import { autoClassifyOrders } from "../services/categories.ts";
 import { autoTagOrders } from "../services/tags.ts";
+import { backfillOrderRates } from "../services/bill.ts";
+import { fillOrderDays } from "../services/mailIngest/orderDays.ts";
 import { setOrderPoints } from "../services/orderPoints.ts";
 import { checkOrderFields } from "../../src/domain/orderInput.ts";
 import { currentActor } from "../identity.ts";
@@ -383,6 +385,11 @@ export const ordersRoutes: Route[] = [
         patch.reason = body.reason;
       }
       const result = await patchOrderFields(db, orderPatchMatch[1]!, patch);
+      // 换了订单号、下单日期空着的：按新号的确认信记上
+      if (result.ok && patch.orderNo && !result.order?.orderedAt && (await fillOrderDays(db).catch(() => 0))) {
+        result.order = await getOrder(db, orderPatchMatch[1]!);
+        void backfillOrderRates(db);
+      }
       const code = result.ok
         ? 200
         : "conflict" in result && result.conflict

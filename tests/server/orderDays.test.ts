@@ -8,8 +8,9 @@ import { auditLogs, fxRates, orders, sourceRecords } from "../../server/db/schem
 import { fillOrderDays } from "../../server/services/mailIngest/orderDays.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
+import { isPlacedNow } from "../../shared/domain/mailItems.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
-import { patchOrderFields } from "../../server/services/orders/writes.ts";
+import { applyMailExtractUpdate, patchOrderFields } from "../../server/services/orders/writes.ts";
 import { fillOrderDaysByNo } from "../../server/services/orders/fillDays.ts";
 import { call } from "./googleFake.ts";
 
@@ -138,6 +139,128 @@ describe("新来的信", () => {
     expect(await dayOf(o!.id)).toBeNull();
     await fresh({ day: "2026-12-03" });
     expect(await dayOf(o!.id)).toBe("2026-12-03");
+  });
+});
+
+describe("信记的日期什么时候作数", () => {
+  const patch = async (id: string, fields: object) => {
+    const r = await patchOrderFields(db, id, fields as never);
+    expect(r.ok).toBe(true);
+  };
+  it("信记过以后又从别处改了的，更早的信不往前改；还是信记的那天才改", async () => {
+    const [a, b] = [await order(A), await order(B)];
+    for (const no of [A, B]) await old({ day: "2026-12-20", no });
+    await fillOrderDays(db);
+    await applyMailExtractUpdate(db, a, { orderedAt: "2026-12-10", actor: "notion_import" });
+    await db.update(orders).set({ orderedAt: null }).where(eq(orders.id, b));
+    expect(await fillOrderDaysByNo(db, [{ orderNo: B, day: "2026-12-11" }])).toMatchObject({ changed: 1 });
+    for (const no of [A, B]) await old({ day: "2026-12-03", no });
+    expect(await fillOrderDays(db)).toBe(0);
+    expect([await dayOf(a), await dayOf(b)]).toEqual(["2026-12-10", "2026-12-11"]);
+  });
+  it("往前改过两次，第三次照样改", async () => {
+    const id = await order(A);
+    for (const day of ["2026-12-20", "2026-12-10", "2026-12-03"]) {
+      await old({ day });
+      expect(await fillOrderDays(db)).toBe(1);
+      expect(await dayOf(id)).toBe(day);
+    }
+  });
+  it("改了订单号：旧号的日期不作数，按新号的信记；没有信就空着", async () => {
+    const [a, b] = [await order(A), await order("250-0000005-0000005")];
+    for (const [no, day] of [[A, "2026-12-03"], ["250-0000005-0000005", "2026-12-04"], [B, "2026-12-10"]] as const) await old({ day, no });
+    await fillOrderDays(db);
+    await patch(a, { orderNo: B });
+    await patch(b, { orderNo: "250-0000006-0000006" });
+    expect([await dayOf(a), await dayOf(b)]).toEqual([null, null]);
+    expect(await fillOrderDays(db)).toBe(1);
+    expect([await dayOf(a), await dayOf(b)]).toEqual(["2026-12-10", null]);
+  });
+  it("在页面上改订单号：存完就是新号那封信的日期", async () => {
+    const id = await order(A);
+    await old({ day: "2026-12-03" });
+    await old({ day: "2026-12-10", no: B });
+    await fillOrderDays(db);
+    const r = await call(db, "PATCH", `/api/orders/${id}`, { orderNo: B });
+    expect((r.json as { order: { orderedAt: string } }).order.orderedAt).toMatch(/^2026-12-10/);
+  });
+  it("不经过编辑换了订单号的（合并、整理），下次全部过一遍时改过来", async () => {
+    const [a, b] = [await order(A), await order("250-0000005-0000005")];
+    for (const [no, day] of [[A, "2026-12-03"], ["250-0000005-0000005", "2026-12-04"], [B, "2026-12-10"]] as const) await old({ day, no });
+    await fillOrderDays(db);
+    await db.update(orders).set({ orderNo: B }).where(eq(orders.id, a));
+    await db.update(orders).set({ orderNo: "250-0000006-0000006" }).where(eq(orders.id, b));
+    expect(await fillOrderDays(db)).toBe(2);
+    expect([await dayOf(a), await dayOf(b)]).toEqual(["2026-12-10", null]);
+    expect(await fillOrderDays(db)).toBe(0);
+  });
+  it("只是去掉前缀、加上「-2」，还是同一单；人改过日期的、粘贴记的，换了号也不动", async () => {
+    const [a, b, c] = [await order(`订单编号 ${A}`), await order(B), await order("250-0000005-0000005")];
+    for (const no of [A, B]) await old({ day: "2026-12-03", no });
+    await fillOrderDays(db);
+    await fillOrderDaysByNo(db, [{ orderNo: "250-0000005-0000005", day: "2026-12-05" }]);
+    await patch(a, { orderNo: `${A}-2` });
+    await patch(b, { orderedAt: "2026-12-08" });
+    await patch(b, { orderNo: "250-0000007-0000007" });
+    await patch(c, { orderNo: "250-0000008-0000008" });
+    await fillOrderDays(db);
+    expect([await dayOf(a), await dayOf(b), await dayOf(c)]).toEqual(["2026-12-03", "2026-12-08", "2026-12-05"]);
+  });
+  it("先录入、确认信过了零点才到：一小时以内的算；再晚的说的不是这次", async () => {
+    const [a, b] = [await order(A), await order(B)];
+    await db.update(orders).set({ createdAt: new Date("2026-12-03T15:58:00Z") });
+    const send = async (no: string, t: string) => void (await db.insert(sourceRecords).values({ ...row({ day: "2026-12-03", no }), receivedAt: new Date(t), dedupeKey: `m${n}`, processStatus: "processed", processResult: {} }));
+    await send(A, "2026-12-03T16:02:00Z");
+    await send(B, "2026-12-03T17:30:00Z");
+    expect(await fillOrderDays(db)).toBe(1);
+    expect([await dayOf(a), await dayOf(b)]).toEqual(["2026-12-04", null]);
+  });
+  it("确认信里顺带提到的别的单号不记；自己成一行、前面写着「订单编号」的都记", async () => {
+    const C = "250-0000003-0000003";
+    const ids = [await order(A), await order(B), await order(C)];
+    await old({ day: "2026-12-03", body: `感谢您的订购\n订单编号 ${B}\n* DEMO 灯\n数量: 1\n800 JPY\n您之前的订单 ${A} 还在配送中\n订单编号：\n${C}\n* DEMO 杯子\n数量: 1\n1200 JPY\n` });
+    expect(await fillOrderDays(db)).toBe(2);
+    expect([await dayOf(ids[0]!), await dayOf(ids[1]!), await dayOf(ids[2]!)]).toEqual([null, "2026-12-03", "2026-12-03"]);
+  });
+  it("发票、催评价、取件、今天送达的信，不是下单那天发的", async () => {
+    const id = await order(A);
+    for (const subject of ["Invoice for your order of “DEMO cup”", "Ihre Bestellung bei Amazon.de: Rechnung", "How was your order of “DEMO cup”?", "Rate your order of “DEMO cup”", "Did your order of “DEMO cup” arrive?", "Your order of “DEMO cup” is ready for pickup", "Your order of “DEMO cup” is arriving today", "Ihre Bestellung ist abholbereit", "Ihre Bestellung kommt heute an", "ご注文の確認 領収書のご案内", "ご注文の確認 本日お届け予定です", "订单确认：发票已开具", "您的订单确认收货"])
+      await old({ day: "2026-12-04", subject });
+    expect(await fillOrderDays(db)).toBe(0);
+    expect(await dayOf(id)).toBeNull();
+    for (const subject of ["Ordered: “DEMO invoice book, ready for pickup”", "Your Amazon.co.uk order of “DEMO heute Rechnung”"]) expect(isPlacedNow(subject), subject).toBe(true);
+  });
+});
+
+describe("信的正文里写着下单日期", () => {
+  const ship = async (day: string, x: string) => {
+    const r = await upsertSourceRecord(db, row({ day, subject: "発送済み：「DEMO カップ」", from: "shipment-tracking@amazon.co.jp", body: `注文番号 ${A}\n${x}* DEMO カップ\n数量: 1\n` }));
+    if (!r.inserted) throw new Error("没存进去");
+    expect((await processSourceRecord(db, r.record.id)).ok).toBe(true);
+  };
+  const at0 = async (id: string) => (await db.select({ d: orders.orderedAt }).from(orders).where(eq(orders.id, id)))[0]!.d?.toISOString() ?? null;
+  it("空着的才记，按写的那天，不看电脑在哪个时区；已经有的不盖", async () => {
+    const tz = process.env.TZ;
+    try {
+      for (const zone of ["Asia/Tokyo", "America/Los_Angeles"]) {
+        process.env.TZ = zone;
+        const [a, b] = [await order(A), await order(B, { orderedAt: at("2026-12-03") })];
+        await ship("2026-12-05", "注文日：2026/12/01\n");
+        await db.update(orders).set({ orderNo: B }).where(eq(orders.id, a));
+        await db.update(orders).set({ orderNo: A }).where(eq(orders.id, b));
+        await ship("2026-12-06", "注文日：2026/12/01\n");
+        expect([await at0(a), await at0(b)], zone).toEqual(["2026-12-01T00:00:00.000Z", at("2026-12-03").toISOString()]);
+        await db.delete(orders);
+      }
+    } finally {
+      if (tz == null) delete process.env.TZ;
+      else process.env.TZ = tz;
+    }
+  });
+  it("正文里别的日期，不当成下单日期", async () => {
+    const id = await order(A);
+    await ship("2026-12-05", "お届け予定 2026-12-08\n");
+    expect(await dayOf(id)).toBeNull();
   });
 });
 
