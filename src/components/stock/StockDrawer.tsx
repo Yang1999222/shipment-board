@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
+import { orderDayText } from "../../../shared/domain/orderDayText.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
 import { checkUnits, fetchUnit, receivePackages, restoreUnits, unitKey, unlistUnits } from "../../lib/stockApi.ts";
@@ -36,7 +37,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
   return (
     <Drawer
       title={u.name}
-      sub={<><span>{[u.platform, u.orderNo, `${u.orderedDay} 下单`].filter(Boolean).join(" · ")}</span><StatusChip unit={u} /></>}
+      sub={<><span>{[u.platform, u.orderNo, orderDayText(u.orderedDay, u.dayRecorded)].filter(Boolean).join(" · ")}</span><StatusChip unit={u} /></>}
       onClose={onClose}
       busy={busy}
       foot={<UnitActions u={u} busy={busy} sellable={sellable} trade={trade} act={act} />}

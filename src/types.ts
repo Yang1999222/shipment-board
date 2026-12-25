@@ -52,6 +52,8 @@ export interface Shipment {
   /** v2.65.0 订单金额折合人民币的数（人民币订单就是金额本身）；不知道 null。转运仓库合计用。 */
   amountCnyValue?: number | null;
   orderedAt: string;
+  /** 录入看板的时间；没有下单日期时用它 */
+  recordedAt?: string | null;
   note: string;
   /** The user's own note (备注) on the order; "" when none. */
   remark?: string;

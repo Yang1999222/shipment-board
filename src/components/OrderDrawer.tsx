@@ -185,7 +185,7 @@ export function OrderDrawer({
             </button>
           </div>
           <div className="od-head-meta">
-            <span>下单日期：{orderDay(order?.orderedAt) || "—"}</span>
+            <span>{order && !order.orderedAt ? `录入：${orderDay(order.createdAt)}（没有下单日期）` : `下单日期：${orderDay(order?.orderedAt) || "—"}`}</span>
             <span className="od-total">
               实付金额：<strong>{total || "—"}</strong>
               {cny ? <small>{cny}</small> : null}

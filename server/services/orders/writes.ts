@@ -434,7 +434,7 @@ async function applyCancelMail(db: AppDb, order: typeof orders.$inferSelect, inp
     ...(asFieldLocks(order.fieldLocks).latestSummary?.locked ? {} : { latestSummary: summary }), updatedAt: new Date(),
   }).where(eq(orders.id, order.id));
   await refreshOrderStatus(db, order.id);
-  return done;
+  return { ...done, cancelNote: summary };
 }
 
 /**

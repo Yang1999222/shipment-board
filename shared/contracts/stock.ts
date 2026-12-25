@@ -28,6 +28,8 @@ export type StockUnitView = {
   seq: number;
   of: number;
   orderedDay: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   /** 商品图缩略图地址，没有是 null */
   thumb: string | null;
   brand: { id: string; name: string; source: "auto" | "manual" } | null;
@@ -118,6 +120,8 @@ export type UnpricedOrder = {
   /** 商品有几种、整单一共几件 */
   kinds: number; pieces: number;
   thumb: string | null; orderedDay: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   /** 站点默认币种；不是亚马逊的用登记的 */
   currency: string;
   /** 里面有没卖出的件，补了会算进占用资金；false = 都卖出了，补了只影响利润 */

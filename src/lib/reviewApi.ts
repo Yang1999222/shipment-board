@@ -25,7 +25,11 @@ export type ApiReviewItem = {
   sameTracking?: boolean;
   /** 没单号也没说要办什么：建不了单、对不上单 */
   deadEnd?: boolean;
+  /** 可能是看板里的哪几张，取消了的也在内 */
+  choices?: ReviewChoice[];
 };
+
+export type ReviewChoice = { orderId: string; name: string; status: string; day: string; /** 没有下单日期，这一天是录入的日子 */ dayRecorded?: true; /** 「保温杯 ×1」 */ goods: string[] };
 
 /** 最近 30 天系统自己收好的信。 */
 export type ReviewAuto = {
@@ -96,7 +100,7 @@ export async function resolveReviewItem(
     note?: string;
     platform?: string;
   },
-): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean }> {
+): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean; /** 做了什么、哪张单 */ said?: string }> {
   const res = await boardFetch(`/api/review-items/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -108,6 +112,7 @@ export async function resolveReviewItem(
     sideEffect?: unknown;
     track?: ReviewTrackResult;
     merged?: boolean;
+    said?: string;
   };
 }
 
@@ -186,16 +191,4 @@ export function summarizeProposed(proposed: unknown): string {
     flat["商品名称"] || p.notes,
   ].filter(Boolean);
   return bits.length ? bits.map(String).join(" · ") : "（无提案字段）";
-}
-
-export function candidateIds(candidates: unknown): string[] {
-  if (!Array.isArray(candidates)) return [];
-  return candidates
-    .map((c) => {
-      if (c && typeof c === "object" && "id" in c) {
-        return String((c as { id: unknown }).id);
-      }
-      return "";
-    })
-    .filter(Boolean);
 }

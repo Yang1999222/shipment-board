@@ -67,6 +67,7 @@ describe("calendar index", () => {
     const orders = [
       { id: "o1", platform: "Acme Shop", orderNo: "ACME-4912", orderedAt: "2026-12-07T17:00:00Z", currency: "USD", amount: "24.5000", status: "运输中", createdAt: "2026-12-07T17:00:00Z", amountCny: { cny: "173.95", rate: "7.1", rateDay: "2026-12-07", rateSource: "history", exact: true } },
       { id: "o2", platform: "Acme Shop", orderNo: "ACME-1", orderedAt: "2026-12-01T00:00:00Z", currency: "USD", amount: "1", status: "已取消", createdAt: "2026-12-01T00:00:00Z" },
+      { id: "o3", platform: "Acme Shop", orderNo: "ACME-5", orderedAt: null, currency: "USD", amount: "3", status: "运输中", createdAt: "2026-12-08T01:00:00Z" },
     ] as unknown as ApiOrder[];
     const idx = buildCalendarIndex({
       shipments: [
@@ -85,14 +86,15 @@ describe("calendar index", () => {
     expect(itemsOn(idx, "2026-12-11", all)).toEqual([]);
     const today = itemsOn(idx, "2026-12-08", all);
     // follow → tasks (all-day first, then by time) → logistics → fee
-    expect(today.map((i) => i.key)).toEqual(["follow:c", "task:t2", "task:t1", "ev:b", "fee:o1"]);
+    expect(today.map((i) => i.key)).toEqual(["follow:c", "task:t2", "task:t1", "ev:b", "fee:o1", "fee:o3"]);
     expect(today.find((i) => i.key === "task:t2")).toMatchObject({ tag: "逾期", time: "逾期 3 天" });
     expect(today.find((i) => i.key === "task:t1")).toMatchObject({ time: "10:30" });
     expect(today.find((i) => i.key === "ev:b")?.tag).toBe("已签收");
     expect(itemsOn(idx, "2026-12-07", all).map((i) => i.key)).toEqual(["ev:a"]);
     // order placed 2026-12-07T17:00Z = 12-08 01:00 in Shanghai
     expect(today.find((i) => i.key === "fee:o1")).toMatchObject({ title: "ACME-4912 · USD 24.5 · ≈ ¥173.95" });
-    expect(itemsOn(idx, "2026-12-08", new Set(["fee"] as const)).map((i) => i.key)).toEqual(["fee:o1"]);
+    expect(today.find((i) => i.key === "fee:o3")).toMatchObject({ title: "ACME-5 · USD 3 · 录入那天" });
+    expect(itemsOn(idx, "2026-12-08", new Set(["fee"] as const)).map((i) => i.key)).toEqual(["fee:o1", "fee:o3"]);
     expect(itemsOn(idx, "2026-11-30", all).map((i) => i.key)).toEqual(["ev:c"]);
     expect(itemsOn(idx, "2026-12-06", all).map((i) => i.key)).toEqual(["review:r1"]);
     expect([...idx.byDay.values()].flat().some((i) => i.key === "fee:o2" || i.key === "review:r2" || i.key === "task:t3")).toBe(false);
