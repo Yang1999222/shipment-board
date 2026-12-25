@@ -20,6 +20,7 @@ import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { appendPackageEvent } from "./packageOps.ts";
+import { asFieldLocks } from "./writes.ts";
 
 export const CANCELLED = "已取消";
 /** 读信读出来是这几种，就是真的发货了 */
@@ -193,9 +194,14 @@ export async function backByPackage(db: AppDb, orderId: string, moving: readonly
   return true;
 }
 
-/** 恢复以后，最新动态还写着「已取消」的，改成现在的状态。 */
-export const settleSummary = (db: AppDb, orderId: string, status: string) =>
-  db.update(orders).set({ latestSummary: status }).where(and(eq(orders.id, orderId), eq(orders.latestSummary, CANCELLED)));
+/** 恢复以后，最新动态还写着「已取消」「『某样』已取消」的，改成现在的样子：还有取消着的写是哪几样，没有就写状态。写的是别的事、人锁了这一栏的，不动。 */
+export async function settleSummary(db: AppDb, orderId: string, status: string) {
+  const [order] = await db.select({ said: orders.latestSummary, locks: orders.fieldLocks }).from(orders).where(eq(orders.id, orderId));
+  if (!order?.said || !/^(「.*」)?已取消$/s.test(order.said) || asFieldLocks(order.locks).latestSummary?.locked) return;
+  const off = await db.select({ name: orderItems.name }).from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, true))).orderBy(orderItems.id);
+  const latestSummary = status === CANCELLED || !off.length ? status : `${[...new Set(off.map((i) => `「${i.name.slice(0, 40)}」`))].join("")}${CANCELLED}`;
+  if (latestSummary !== order.said) await db.update(orders).set({ latestSummary }).where(eq(orders.id, orderId));
+}
 
 /** 人点「恢复」。恢复过的单，以后的取消信只提醒、不再动它。 */
 export function undoCancel(db: AppDb, orderId: string, itemIds?: string[]) {
