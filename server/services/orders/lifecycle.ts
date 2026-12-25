@@ -6,9 +6,9 @@ import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { withOrder } from "./lock.ts";
-import { backByPackage, CANCELLED, onTheWay } from "./mailCancel.ts";
+import { backByPackage, CANCELLED, onTheWay, settleSummary } from "./mailCancel.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
 
@@ -22,7 +22,8 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
   const readItems = () => db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
   let items = await readItems();
   // 信说取消了，单上却有了在路上的包裹：没有取消
-  if (items.length && items.every((it) => it.cancelled) && (await backByPackage(db, orderId, linked.filter((l) => onTheWay(l.pkg.stage)).map((l) => l.pkg.id)))) items = await readItems();
+  const revived = items.length > 0 && items.every((it) => it.cancelled) && (await backByPackage(db, orderId, linked.filter((l) => onTheWay(l.pkg.stage)).map((l) => l.pkg.id)));
+  if (revived) items = await readItems();
 
   const views = linked.map((l) => ({
     id: l.pkg.id,
@@ -96,6 +97,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
     .update(orders)
     .set({ status, updatedAt: new Date() })
     .where(eq(orders.id, orderId));
+  if (revived) await settleSummary(db, orderId, status);
 
   return status;
 }
@@ -117,10 +119,11 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
   const note = opts?.note?.trim() || "整单取消，无剩余交付";
   const now = new Date();
 
+  const before = await db.select({ id: orderItems.id }).from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, true)));
   const stopped = await db
     .update(orderItems)
     .set({ cancelled: true })
-    .where(eq(orderItems.orderId, orderId))
+    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)))
     .returning({ id: orderItems.id });
   await db.update(orders).set({ status: CANCELLED }).where(eq(orders.id, orderId));
 
@@ -160,6 +163,7 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
       packagesCancelled: linked.length,
       // 恢复时照这个放回去
       itemIds: stopped.map((i) => i.id),
+      before: before.map((i) => i.id),
       packages: linked.filter((l) => l.pkg.stage !== "cancelled").map((l) => ({ id: l.pkg.id, stage: l.pkg.stage })),
     },
   });

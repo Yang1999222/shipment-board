@@ -21,7 +21,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
-import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED } from "./mailCancel.ts";
+import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
 import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
@@ -245,6 +245,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
 
   if (input.status === CANCELLED) return applyCancelMail(db, existing, input);
   const back = await backByShipMail(db, existing, input);
+  // 还是取消的，又来一封确认、延误一类的信：最新动态不写成「待发货」
+  const stillOff = existing.status === CANCELLED && !back && !SHIPPED.has(input.status ?? "");
 
   const keepAmount = Boolean(input.amountIfEmpty) && existing.amount != null;
   // 人填过、改过的金额（没锁的旧单也算），信不能改；信里写的不一样，记在下面的操作记录里
@@ -279,7 +281,9 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           ? String(input.amount)
           : undefined,
       expectedDeliveryDate: input.expectedDeliveryDate,
-      latestSummary: input.latestSummary || (input.notes ? fullerNotes : undefined),
+      latestSummary: stillOff
+        ? (existing.latestSummary && existing.latestSummary !== "待发货" ? undefined : CANCELLED)
+        : input.latestSummary || (input.notes ? fullerNotes : undefined),
       orderedAt: input.orderedAt,
     },
     held,

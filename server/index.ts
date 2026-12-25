@@ -63,6 +63,7 @@ import { startBackupScheduler } from "./services/autoBackup.ts";
 import { startOffsiteSync } from "./services/offsiteBackup.ts";
 import { noteRequest } from "./http/activity.ts";
 import { refreshIfStale } from "./services/fxRates.ts";
+import { healShippedCancelled } from "./services/orders/cancelHeal.ts";
 import { backfillOrderRates } from "./services/bill.ts";
 import { startTrashPurger } from "./services/trash.ts";
 import { startSummaryScheduler } from "./services/ai/summary.ts";
@@ -336,6 +337,12 @@ async function main() {
     void Promise.all([refreshIfStale(db), pricesFilled]).then(() => backfillOrderRates(db));
     // 数据整理的个数先在后台数一遍：第一次要读几千封旧信，别让人打开主界面时等。
     void pricesFilled.then(() => (isWriteFrozen() ? undefined : tidySummary(db))).catch(() => undefined);
+    // 退回旧版本用过一阵的：信取消过、后来又发货了的单，那边没有恢复，这里补上。
+    if (!isWriteFrozen()) {
+      void healShippedCancelled(db)
+        .then((n) => n && console.log(`[订单] ${n} 单取消信之后又发货了，已恢复`))
+        .catch((err) => console.warn("[订单] 取消后又发货的单没补算成，下次启动再试：", err instanceof Error ? err.message : err));
+    }
     // 升级后第一次打开：旧邮件里写的到货日补给还空着的订单（每封只读一次，不联网）。
     if (!isWriteFrozen()) {
       void backfillMailArrivals(db)

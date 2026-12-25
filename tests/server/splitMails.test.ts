@@ -116,6 +116,9 @@ describe("只有「号-2」，没有整号那张", () => {
     const r = await mail("确认", [[CUP, 2]], { total: 2000 });
     expect([r.action, await count(), await amount(b)]).toEqual(["review_enqueued", { 单: 1, 包裹: 1 }, 1000]);
     expect(await asked()).toEqual([{ reason: "split_parts_only", 候选: [b] }]);
+    // 队列里写明是哪一张，不是只给「确认采用」
+    const { reviewItems: list } = await ok("GET", "/api/review-items") as { reviewItems: { id: string; known: { orderId: string; name: string }[]; sameTracking: boolean }[] };
+    expect(list.map((i) => [i.id, i.known.map((k) => [k.orderId, k.name]), i.sameTracking])).toEqual([[r.reviewItemId, [[b, `${NO}-2`]], false]]);
     await ok("POST", `/api/review-items/${r.reviewItemId}/resolve`, { action: "link_existing", targetOrderId: b });
     expect([await count(), await goods(b), await amount(b), await asked()]).toEqual([{ 单: 1, 包裹: 1 }, { [CUP]: 1 }, 1000, []]);
   });

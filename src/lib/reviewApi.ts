@@ -19,7 +19,7 @@ export type ApiReviewItem = {
   createdAt: string;
   /** Joined from source_records when sourceRecordId is set. */
   sourceMail?: ApiReviewSourceMail | null;
-  /** 看板里已经有的单：自己的单号对上的，或信里提到的包裹（v3.6.0） */
+  /** 看板里已经有的单：自己的单号对上的，或信里提到的包裹（v3.6.0）；只有拆开记的「号-2」时是那几张（v3.7.1） */
   known?: { orderId: string; packageId: string; name: string }[];
   /** 是它自己的单号对上了，不只是信里提到 */
   sameTracking?: boolean;
