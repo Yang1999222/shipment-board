@@ -12,18 +12,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { aiExplainKey, fetchExplanation } from "../lib/aiApi.ts";
 import { numberEvents } from "../lib/aiExplain.ts";
-import {
-  homeColumnForShipment,
-  HOME_COLUMNS,
-  isStaleShipment,
-} from "../lib/homePipeline.ts";
-import { groupTimeline, mdTime, type TimelineInput } from "../lib/detailTimes.ts";
+import { legState, nowNote, timelineLight } from "../lib/detailLight.ts";
+import { groupTimeline, mdTime, type TimelineDay, type TimelineInput } from "../lib/detailTimes.ts";
 import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
-import { quietHoursSince } from "../lib/relativeTime.ts";
-import { packageStageLabel } from "../lib/syncHealth.ts";
+import type { PackageLight } from "../../shared/domain/packageLight.ts";
 import type { Shipment } from "../types.ts";
 import { DetailRoutePicker } from "./DetailRoutePicker.tsx";
-import { useNow } from "../lib/useNow.ts";
+import { StatusLight } from "./StatusLight.tsx";
 
 type LegRow = {
   id: string;
@@ -39,14 +34,6 @@ type LegRow = {
   consolidationId?: string | null;
 };
 
-function stageBadge(shipment: Shipment): string {
-  const col = homeColumnForShipment(shipment);
-  if (col) {
-    return HOME_COLUMNS.find((c) => c.id === col)?.title || packageStageLabel(shipment.packageStage);
-  }
-  return packageStageLabel(shipment.packageStage);
-}
-
 function parsePlace(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const parts = raw.split("·").map((s) => s.trim()).filter(Boolean);
@@ -54,9 +41,31 @@ function parsePlace(raw: string | null | undefined): string | null {
   return null;
 }
 
+function timelineRows(events: ApiTimelineEvent[]): TimelineInput[] {
+  const seen = new Set<string>();
+  const rows: TimelineInput[] = [];
+  for (const e of events) {
+    const occurred = e.occurredAt
+      ? typeof e.occurredAt === "string"
+        ? e.occurredAt
+        : e.occurredAt.toISOString()
+      : "";
+    const title = String(e.summary || e.rawText || e.eventType || "物流事件").trim();
+    const key = `${occurred}|${title}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ key, title, occurredAt: occurred, place: parsePlace(e.rawText), raw: e.rawText ? String(e.rawText) : null });
+  }
+  return rows;
+}
+
 export function DetailStitchBody({
   shipment,
+  light,
+  nowMs,
   events,
+  orderEvents,
+  loading,
   onOrdersChanged,
   onOpenCalendar,
   onOpenMap,
@@ -68,7 +77,14 @@ export function DetailStitchBody({
   onNotify,
 }: {
   shipment: Shipment;
+  /** 这个包裹的状态灯，和标题旁边的是同一盏 */
+  light: PackageLight;
+  nowMs: number;
+  /** 这个包裹自己的轨迹 */
   events: ApiTimelineEvent[];
+  /** 包裹还没轨迹时：整张订单的记录，单独列在下面，不当成包裹的轨迹 */
+  orderEvents: ApiTimelineEvent[];
+  loading: boolean;
   /** v2.40.0 时间线标题旁写数据源 */
   trackProviderName?: string | null;
   /** v2.19.0 预计送达改了之后刷新订单 */
@@ -131,24 +147,7 @@ export function DetailStitchBody({
     }
   };
 
-  const timeline = useMemo(() => {
-    const seen = new Set<string>();
-    const rows: TimelineInput[] = [];
-    for (const e of events) {
-      const occurred = e.occurredAt
-        ? typeof e.occurredAt === "string"
-          ? e.occurredAt
-          : e.occurredAt.toISOString()
-        : "";
-      const title = String(e.summary || e.rawText || e.eventType || "物流事件").trim();
-      const key = `${occurred}|${title}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      rows.push({ key, title, occurredAt: occurred, place: parsePlace(e.rawText), raw: e.rawText ? String(e.rawText) : null });
-    }
-    return rows;
-  }, [events]);
-  const nowMs = useNow();
+  const timeline = useMemo(() => timelineRows(events), [events]);
   // v2.54.0 AI 解读：事件编号（1 = 最早）、被引用的事件、点了哪条
   const numbered = useMemo(() => numberEvents(events), [events]);
   const nByKey = useMemo(() => new Map(numbered.map((e) => [e.key, e.n])), [numbered]);
@@ -180,10 +179,61 @@ export function DetailStitchBody({
     });
   };
   const days = useMemo(() => groupTimeline(timeline, nowMs), [timeline, nowMs]);
+  const orderDays = useMemo(() => groupTimeline(timelineRows(orderEvents), nowMs), [orderEvents, nowMs]);
+  const { latest, lit } = timelineLight(
+    days.flatMap((d) => d.rows),
+    shipment.trackingSince,
+  );
+  const stale = light.staleHours != null;
 
-  const stale = isStaleShipment(shipment);
-  const quietH = quietHoursSince(shipment.eventAt);
-  const badge = stageBadge(shipment);
+  const dayList = (list: TimelineDay[]) =>
+    list.map((day) => (
+      <li key={day.day || "unknown"} className="detail-tl-day">
+        <h4 className="detail-tl-day-label tabular-nums">{day.label}</h4>
+        <ol className="detail-tl-rows">
+          {day.rows.map((row) => {
+            const newest = row.key === lit;
+            const n = nByKey.get(row.key);
+            const cited = n != null && citedN.has(n);
+            return (
+              <li
+                key={row.key}
+                data-ev-key={row.key}
+                data-ai-focus={citeKey === row.key ? "true" : undefined}
+                className="detail-tl-row"
+                data-current={newest ? "true" : undefined}
+                data-stale={newest && stale ? "true" : undefined}
+              >
+                <span className="detail-tl-time tabular-nums" title={row.relative}>
+                  {row.time}
+                </span>
+                <span className="detail-tl-dot">
+                  {newest ? <StatusLight light={light} speak /> : <i className="detail-tl-old" data-future={row.future ? "true" : undefined} />}
+                </span>
+                <div className="detail-tl-body">
+                  <div className="detail-tl-card">
+                    <div className="detail-tl-top">
+                      <strong>{row.title}</strong>
+                      {newest ? <span className="detail-tl-new">最新</span> : null}
+                      {cited ? <span className="detail-tl-ai">✦ AI 引用 · 事件 {n}</span> : null}
+                      <span className="detail-tl-rel tabular-nums">{row.relative}</span>
+                    </div>
+                    {row.place ? <p className="detail-tl-place">{row.place}</p> : null}
+                    {row.key === latest && row.raw && row.raw !== row.title ? (
+                      <pre className="detail-stitch-raw" tabIndex={0}>
+                        {row.raw}
+                      </pre>
+                    ) : null}
+                  </div>
+                  {row.gapToOlder ? <p className="detail-tl-gap tabular-nums">{row.gapToOlder}</p> : null}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </li>
+    ));
+
   // v2.52.0 去掉早期的占位地名（没记就直说），始发仓库交给 DetailWarehousePicker
   const legOrigin = legs.find((l) => l.origin)?.origin || null;
   const destination = legs.find((l) => l.destination)?.destination || "还没记录";
@@ -215,62 +265,37 @@ export function DetailStitchBody({
             共 {timeline.length} 条轨迹
           </span>
         </header>
-        {stale && quietH != null && timeline.length ? (
+        {stale && lit ? (
           <p className="detail-tl-stale" role="note">
-            <span>⚠ 距今已 {quietH < 96 ? `${quietH} 小时` : `${Math.floor(quietH / 24)} 天`}无新轨迹</span>
+            <span>距今已 {light.staleHours! < 96 ? `${light.staleHours} 小时` : `${Math.floor(light.staleHours! / 24)} 天`}无新轨迹</span>
             <span className="tabular-nums">最后更新 {mdTime(shipment.eventAt)}</span>
           </p>
         ) : null}
-        {timeline.length === 0 ? (
-          <p className="empty">还没有物流事件。</p>
-        ) : (
-          <ol className="detail-tl-days">
-            {days.map((day, di) => (
-              <li key={day.day || "unknown"} className="detail-tl-day">
-                <h4 className="detail-tl-day-label tabular-nums">{day.label}</h4>
-                <ol className="detail-tl-rows">
-                  {day.rows.map((row, ri) => {
-                    const newest = di === 0 && ri === 0;
-                    const n = nByKey.get(row.key);
-                    const cited = n != null && citedN.has(n);
-                    return (
-                      <li
-                        key={row.key}
-                        data-ev-key={row.key}
-                        data-ai-focus={citeKey === row.key ? "true" : undefined}
-                        className="detail-tl-row"
-                        data-current={newest ? "true" : undefined}
-                        data-stale={newest && stale ? "true" : undefined}
-                      >
-                        <span className="detail-tl-time tabular-nums" title={row.relative}>
-                          {row.time}
-                        </span>
-                        <span className="detail-tl-dot" aria-hidden="true" />
-                        <div className="detail-tl-body">
-                          <div className="detail-tl-card">
-                            <div className="detail-tl-top">
-                              <strong>{row.title}</strong>
-                              {newest ? <span className="detail-tl-new">最新</span> : null}
-                              {cited ? <span className="detail-tl-ai">✦ AI 引用 · 事件 {n}</span> : null}
-                              <span className="detail-tl-rel tabular-nums">{row.relative}</span>
-                            </div>
-                            {row.place ? <p className="detail-tl-place">{row.place}</p> : null}
-                            {newest && row.raw && row.raw !== row.title ? (
-                              <pre className="detail-stitch-raw" tabIndex={0}>
-                                {row.raw}
-                              </pre>
-                            ) : null}
-                          </div>
-                          {row.gapToOlder ? <p className="detail-tl-gap tabular-nums">{row.gapToOlder}</p> : null}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </li>
-            ))}
-          </ol>
-        )}
+        <ol className="detail-tl-days">
+          {lit ? null : (
+            <li className="detail-tl-row detail-tl-now" data-stale={stale ? "true" : undefined} data-alone={days.length ? undefined : "true"}>
+              <span className="detail-tl-time">现在</span>
+              <span className="detail-tl-dot">
+                <StatusLight light={light} />
+              </span>
+              <div className="detail-tl-body">
+                <div className="detail-tl-card">
+                  <div className="detail-tl-top">
+                    <strong>{light.text}</strong>
+                  </div>
+                  <p className="detail-tl-place">{loading ? "正在读取轨迹…" : nowNote(shipment, light, nowMs)}</p>
+                </div>
+              </div>
+            </li>
+          )}
+          {dayList(days)}
+        </ol>
+        {orderDays.length ? (
+          <>
+            <p className="detail-tl-order">订单的记录（不是这个包裹的轨迹）</p>
+            <ol className="detail-tl-days">{dayList(orderDays)}</ol>
+          </>
+        ) : null}
       </section>
       </div>
 
@@ -301,31 +326,29 @@ export function DetailStitchBody({
                 stage: shipment.packageStage || "in_transit",
                 origin: null,
                 destination: null,
-                latestSummary: shipment.latest || null,
+                latestSummary: (shipment.packageLatest ?? shipment.latest) || null,
                 closedAt: null,
               },
-            ]).map((leg) => {
-              const active = !leg.closedAt;
-              // v2.58.0 收尾的段：签收 / 到仓 / 取消照实写，其它是交给了下一段（如手动加入后续单号）
-              const label = active
-                ? badge
-                : ["delivered", "at_warehouse", "cancelled"].includes(leg.stage)
-                  ? packageStageLabel(leg.stage)
-                  : "已交接";
+            ]).map((leg, i, all) => {
+              const last = i === all.length - 1;
+              const st = legState(leg.stage, last, light);
               return (
                 <li
                   key={leg.id}
                   className="detail-stitch-leg"
-                  data-active={active ? "true" : undefined}
+                  data-active={last ? "true" : undefined}
                 >
                   <div className="detail-stitch-leg-head">
                     <span className="detail-stitch-leg-seq">#{leg.seq}</span>
-                    <span
-                      className="detail-stitch-leg-stage"
-                      data-state={active ? "active" : "done"}
-                    >
-                      {active ? "⏱ " : "✓ "}
-                      {label}
+                    <span className="pk-state">
+                      <StatusLight light={st.light} />
+                      <span
+                        className="detail-stitch-leg-stage"
+                        data-state={last ? "active" : "done"}
+                        data-stale={st.stale ? "true" : undefined}
+                      >
+                        {st.text}
+                      </span>
                     </span>
                   </div>
                   <div className="detail-stitch-leg-track">
@@ -350,11 +373,13 @@ export function DetailStitchBody({
               <li className="detail-stitch-leg" data-pending="true">
                 <div className="detail-stitch-leg-head">
                   <span className="detail-stitch-leg-seq">国内派送段</span>
-                  <span className="detail-stitch-leg-stage" data-state="pending">
-                    未开始
+                  <span className="pk-state">
+                    <StatusLight light={{ color: "none", title: "未开始" }} />
+                    <span className="detail-stitch-leg-stage" data-state="pending">
+                      未开始
+                    </span>
                   </span>
                 </div>
-                <span className="detail-stitch-leg-wait">⏱ 待回传</span>
                 <p className="field-hint">清关放行后由转运商回传国内单号</p>
                 {packageId ? (
                   <button type="button" className="detail-leg-add-inline" onClick={() => setAdding(true)}>
@@ -419,5 +444,3 @@ export function DetailStitchBody({
     </div>
   );
 }
-
-export { stageBadge };

@@ -4,6 +4,7 @@
  */
 import { findMilestones } from "./segments.ts";
 import { eventPlace, type Place } from "./places.ts";
+import { FUTURE_GRACE_MS, PHASE_LABEL, type PackagePhase } from "../../shared/domain/packageLight.ts";
 
 const HOUR = 3_600_000;
 /** 停更这么久就建议联系承运商（和看板的「停更」高亮 48 小时分开：再多等一天） */
@@ -108,26 +109,31 @@ export type Focus = {
  * 当前焦点：
  * - 清关中：比同口岸近 30 票清关用时；超过 75 分位或停更 ≥ 72 小时 → 联系承运商，否则等放行。
  * - 不在清关、停更 ≥ 72 小时 → 联系承运商。
- * - 其他：正常走着。
- * 已签收或一条物流都没有返回 null（不显示这张卡）。
+ * - 其他：正常走着。已入仓的在等合箱，多久没新轨迹都算正常。
+ * 停更从 quietSince 算起（和状态灯一样）；比现在晚的轨迹不算最新。
+ * 已签收、已取消，或一条物流都没有返回 null（不显示这张卡）。
  */
 export function detailFocus(input: {
   events: FocusEvent[];
-  delivered: boolean;
-  /** 「国际运输中」「国内派送中」之类（看板阶段的文字） */
-  stageLabel: string;
+  /** 包裹走到哪一步（和状态灯同一个判断） */
+  phase: PackagePhase;
+  /** 停更从哪一刻算起：最后一条轨迹和换上当前单号，取晚的；没单号 null，不算停更 */
+  quietSince: number | null;
   nowMs: number;
   portStats: Record<string, PortStat> | null | undefined;
 }): Focus | null {
-  if (input.delivered) return null;
-  const evs = sorted(input.events);
+  const { phase } = input;
+  if (phase === "delivered" || phase === "cancelled") return null;
+  const evs = sorted(input.events).filter((e) => e.at <= input.nowMs + FUTURE_GRACE_MS);
   const last = evs[evs.length - 1];
   if (!last) return null;
-  const quietH = Math.max(0, (input.nowMs - last.at) / HOUR);
+  const agoH = Math.max(0, (input.nowMs - last.at) / HOUR);
+  const quietH = phase === "at_warehouse" || input.quietSince == null ? 0 : Math.max(0, (input.nowMs - input.quietSince) / HOUR);
   let place: Place | null = null;
   for (let i = evs.length - 1; i >= 0 && !place; i--) place = eventPlace(evs[i]!.summary, evs[i]!.raw);
   const quietText = `已停更 ${durationZh(quietH)}`;
-  const cw = customsWindow(evs, { delivered: false });
+  // 已入仓、待取件照记下的阶段，不因为以前的轨迹提过清关就说在清关
+  const cw = phase === "at_warehouse" || phase === "awaiting_pickup" ? null : customsWindow(evs, { delivered: false });
 
   if (cw && cw.done == null) {
     const usedH = Math.max(0, (input.nowMs - cw.start) / HOUR);
@@ -157,7 +163,7 @@ export function detailFocus(input: {
     };
   }
 
-  const head = place ? `${place.label} · ${input.stageLabel}` : input.stageLabel;
+  const head = place ? `${place.label} · ${PHASE_LABEL[phase]}` : PHASE_LABEL[phase];
   if (quietH >= CONTACT_QUIET_HOURS) {
     return {
       kind: "quiet",
@@ -172,7 +178,7 @@ export function detailFocus(input: {
   return {
     kind: "moving",
     headline: head,
-    detail: quietH < 1 ? "刚有新轨迹。" : `最新轨迹在 ${durationZh(quietH)}前。`,
+    detail: agoH < 1 ? "刚有新轨迹。" : `最新轨迹在 ${durationZh(agoH)}前。`,
     tone: quietH >= 48 ? "warn" : "normal",
     next: { action: "none", hint: "" },
     place,
