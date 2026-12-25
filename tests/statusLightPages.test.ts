@@ -102,3 +102,11 @@ describe("删除确认框", () => {
     expect(html).toContain('data-tone="danger">国际运输 · 停更 75 小时');
   });
 });
+
+describe("物流动态检测 · 还没有包裹的订单", () => {
+  it("does not land in 清关中 because of the order's own text", () => {
+    const order = ship("o", { source: "server", serverPackageId: undefined, serverOrderId: "ord-o", trackingNo: "", latest: "海关查验", packageLatest: undefined });
+    const html = render(createElement(TrackWatchBoard, { shipments: [order], apiOnline: false, kindFilter: "customs", onKindFilterChange: () => {} }));
+    expect(html).not.toContain("track-watch-stage\"");
+  });
+});

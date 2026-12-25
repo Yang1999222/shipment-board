@@ -15563,15 +15563,15 @@ img.wh-pkg-thumb {
 .wh-event-dot {
   flex: none;
   box-sizing: border-box;
-  width: 7px;
-  height: 7px;
-  margin: 0 2px 0 6px;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 0 6px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--muted) 65%, var(--surface));
+  background: var(--light-gray);
 }
 
 .wh-event-dot[data-future] {
-  border: 1.5px solid color-mix(in srgb, var(--muted) 65%, var(--surface));
+  border: 1.5px solid var(--light-gray);
   background: transparent;
 }
 

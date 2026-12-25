@@ -7,7 +7,7 @@ import { fetchSyncStatus } from "../lib/syncStatusApi.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { routeLine } from "../lib/routeLine.ts";
-import { shipmentLight, shipmentPhase } from "../lib/shipmentLight.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
 import { formatSyncClock } from "../lib/syncHealth.ts";
 import {
   summarizeTrackWatch,
@@ -128,7 +128,7 @@ export function TrackWatchBoard({
     [shipments],
   );
 
-  const customs = useMemo(() => activeShipments.filter((s) => shipmentPhase(s) === "customs"), [activeShipments]);
+  const customs = useMemo(() => activeShipments.filter((s) => shipmentLight(s, nowMs).phase === "customs"), [activeShipments, nowMs]);
 
   const rows: Row[] = useMemo(() => {
     const issues = new Map(report.items.map((i) => [i.pageId, i]));
