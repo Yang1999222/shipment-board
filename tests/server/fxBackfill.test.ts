@@ -7,7 +7,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { fxRates, orders } from "../../server/db/schema.ts";
-import { backfillOrderRates, buildBill } from "../../server/services/bill.ts";
+import { backfillOrderRates, buildBill, cachedBill } from "../../server/services/bill.ts";
 import { invalidateFxIndex, refreshIfStale } from "../../server/services/fxRates.ts";
 import { freezeWrites, unfreezeWrites } from "../../server/services/writeFreeze.ts";
 
@@ -81,15 +81,17 @@ describe("后台补汇率", () => {
     vi.spyOn(Date, "now").mockReturnValue(now + 6 * 60_000);
     expect(await backfillOrderRates(db)).toMatchObject({ inserted: 1 });
   });
-  it("后台正在取的时候打开账单：不等，先用已有的算", async () => {
+  it("后台正在取的时候打开账单：不等，先用已有的算；汇率到了再打开就是新的", async () => {
     await order("2026-03-05");
     const go = slowApi(rates);
     const run = backfillOrderRates(db);
     await vi.waitFor(() => expect(asked).toHaveLength(1));
-    expect((await buildBill(db, { year: 2026 })).year).toBe(2026);
+    const early = await cachedBill(db, { year: 2026 });
     expect(await stored()).toEqual([]);
     go();
     await run;
+    const late = await cachedBill(db, { year: 2026 });
+    expect(JSON.stringify(late.orders)).not.toBe(JSON.stringify(early.orders));
     expect(asked).toHaveLength(1);
   });
   it("停写中不去取；取的时候才停写的，也不写进库；解冻以后照样取", async () => {
