@@ -30,6 +30,7 @@ import {
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
 import { createTask } from "./tasks.ts";
+import { isUuid } from "./trash.ts";
 
 function asProposedRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -198,7 +199,7 @@ export async function listReviewItems(
 }
 
 export type ReviewHints = {
-  /** 看板里已经有的单：自己的单号对上的，或者信里提到的包裹 */
+  /** 看板里已经有的单：自己的单号对上的，或者信里提到的包裹；整单那张不在时，是拆开记的那几张（packageId 空着） */
   known: { orderId: string; packageId: string; name: string }[];
   /** 是它自己的单号对上了（不只是信里提到） */
   sameTracking: boolean;
@@ -207,7 +208,7 @@ export type ReviewHints = {
 };
 
 /** 每条待核实的旁边写明看板里有没有：有就并进去，不用人自己去找。 */
-async function withHints<T extends { status: string; proposed: unknown; sourceRecordId: string | null; sourceMail: { subject: string | null } | null }>(db: AppDb, rows: T[]): Promise<(T & ReviewHints)[]> {
+async function withHints<T extends { status: string; reason: string; candidates: unknown; proposed: unknown; sourceRecordId: string | null; sourceMail: { subject: string | null } | null }>(db: AppDb, rows: T[]): Promise<(T & ReviewHints)[]> {
   const open = rows.filter((r) => r.status === "open");
   if (!open.length) return rows.map((r) => ({ ...r, known: [], sameTracking: false, deadEnd: false }));
   const owners = await trackingOwners(db);
@@ -226,8 +227,14 @@ async function withHints<T extends { status: string; proposed: unknown; sourceRe
     for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, o.notes || o.no || "没有名字的单");
     for (const i of await db.select({ id: orderItems.orderId, name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, orderIds))) names.set(i.id, i.name);
   }
+  // 只有拆开记的「号-2」：写出是哪几张，不然人点了新建，两边都算
+  const partIds = (r: T) => (r.reason === "split_parts_only" && Array.isArray(r.candidates) ? (r.candidates as { id?: unknown }[]).map((c) => String(c?.id ?? "")).filter(isUuid) : []);
+  const wanted = [...new Set(open.flatMap(partIds))];
+  const partNo = new Map(wanted.length ? (await db.select({ id: orders.id, no: orders.orderNo }).from(orders).where(inArray(orders.id, wanted))).map((o) => [o.id, o.no ?? ""]) : []);
   return rows.map((r) => {
     const f = found.get(r);
+    const parts = f ? partIds(r).filter((id) => partNo.has(id)) : [];
+    if (parts.length) return { ...r, known: parts.map((id) => ({ orderId: id, packageId: "", name: partNo.get(id)! })), sameTracking: false, deadEnd: false };
     if (!f) return { ...r, known: [], sameTracking: false, deadEnd: false };
     const one = [...new Map(f.all.map((o) => [o.orderId, o])).values()];
     const norm = normalizeReviewProposed(r.proposed);

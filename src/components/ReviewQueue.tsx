@@ -160,6 +160,8 @@ export function ReviewQueue({
   const known = active?.item.known ?? [];
   const same = Boolean(active?.item.sameTracking && known.length);
   const mentioned = known.length > 0 && !same;
+  // 只有拆开记的「号-2」：再建一张整单，两边都算
+  const split = mentioned && active?.item.reason === "split_parts_only";
 
   async function run(
     id: string,
@@ -568,7 +570,7 @@ export function ReviewQueue({
                         : active.card.orderNo || "已有候选，待确认关联"}
                     </p>
                     <p className="field-hint">
-                      {known.length ? <KnownOrders known={known} same={same} onOpenOrder={onOpenOrder} /> : active.card.missing.length
+                      {known.length ? <KnownOrders known={known} lead={same ? "在这一单上：" : split ? "拆开记的：" : "信里提到看板里的："} onOpenOrder={onOpenOrder} /> : active.card.missing.length
                         ? `待补：${active.card.missing.join("、")}`
                         : candidateIds(active.item.candidates).length
                           ? `候选订单 ${candidateIds(active.item.candidates).length} 个`
@@ -685,7 +687,9 @@ export function ReviewQueue({
                 <p className="field-hint review-adopt-hint">
                   {same
                     ? "并进去不会再建一单；真要另建一单，点「关联与拆分 → 拆分新建」。"
-                    : mentioned
+                    : split
+                      ? "这个订单拆开记的已经在看板里，再建一张会多算一份。想补金额，点上面的单号去填那一张，再回来点「看过了，收起」。信里说的是还没记的那一箱，才新建。"
+                      : mentioned
                       ? "这封信说的是看板里已有的包裹，一般看过收起就行。"
                       : "确认采用后会更新清单台账中的对应字段，并写入审计记录；处理完留在这里，可以接着核实下一条。"}
                 </p>
@@ -707,10 +711,10 @@ export function ReviewQueue({
   );
 }
 
-function KnownOrders({ known, same, onOpenOrder }: { known: NonNullable<ApiReviewItem["known"]>; same: boolean; onOpenOrder?: (info: { orderId: string; packageId?: string }) => void }) {
+function KnownOrders({ known, lead, onOpenOrder }: { known: NonNullable<ApiReviewItem["known"]>; lead: string; onOpenOrder?: (info: { orderId: string; packageId?: string }) => void }) {
   return (
     <span className="review-known">
-      {same ? "在这一单上：" : "信里提到看板里的："}
+      {lead}
       {known.map((k) => onOpenOrder
         ? <button key={k.orderId} type="button" className="od-link" onClick={() => onOpenOrder({ orderId: k.orderId, packageId: k.packageId })}>{k.name || "没有名字的单"}</button>
         : <span key={k.orderId}>{k.name || "没有名字的单"}</span>)}
