@@ -83,9 +83,10 @@ export function MailCheckDrawer({ onClose, onDone, onKept, onOpenOrder }: {
 }
 
 function changesOf(f: MailFix): { what: string; from?: string; to: string }[] {
-  const many = f.lines.length > 1;
+  // 标题写的是单里第一样；改的是别的一样，要写明是哪样
+  const named = (name: string) => f.lines.length > 1 || name !== f.name;
   return [
-    ...f.lines.map((l) => (l.from == null ? { what: "少记了", to: `${l.name} × ${l.to}` } : { what: many ? `${l.name.slice(0, 20)} 件数` : "件数", from: `${l.from} 件`, to: `${l.to} 件` })),
+    ...f.lines.map((l) => (l.from == null ? { what: "少记了", to: `${l.name} × ${l.to}` } : { what: named(l.name) ? `${l.name.slice(0, 20)} 件数` : "件数", from: `${l.from} 件`, to: `${l.to} 件` })),
     ...(f.amount ? [{ what: f.amount.what ? `金额（${f.amount.what}）` : "金额", from: f.amount.from == null ? "没填" : plain(f.amount.from), to: money(f.amount.amount, f.amount.currency) }] : []),
   ];
 }

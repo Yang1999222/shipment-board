@@ -36,5 +36,7 @@ it("同一单还有别的要改：照旧能勾，这一句也在，写明是哪�
   expect(html).toContain("按邮件改 1 单");
   expect(html).toContain("checkbox");
   expect(html).toContain(`「${CUP}」信里 1 件`);
+  // 标题是杯子，件数要改的是台灯
+  expect(html).toContain("DEMO 台灯 件数");
   expect(html).toContain("不用改<");
 });

@@ -127,7 +127,7 @@ export function AllocationTools({
 
   return (
     <section className="audit-bar" aria-label="商品分配工具">
-      <p>商品 ↔ 包裹分配（§5.2）</p>
+      <p>商品分配：哪几件在哪个包裹</p>
       <div className="fulfillment-confirm">
         {orders.length ? (
           <SearchPick
