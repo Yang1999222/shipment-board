@@ -42,7 +42,7 @@ import { FORWARDING_KEY, fetchForwarding } from "./lib/forwardingApi.ts";
 import { attachTags, useTags } from "./lib/tagsApi.ts";
 import { attachCategories, CATEGORY_FILTER_TODO, useCategories } from "./lib/categoriesApi.ts";
 import { withStaleWatch } from "./lib/staleWatch.ts";
-import { trackWatchReportFor } from "./lib/trackWatchBoard.ts";
+import { useStaleCount } from "./lib/useTrackWatch.ts";
 import { fetchSettings, type BoardSettings } from "./lib/settingsApi.ts";
 import { useBoardData } from "./queries/boardData.ts";
 import type { Shipment } from "./types.ts";
@@ -190,10 +190,7 @@ export default function App() {
   const recentSource = onPage === "recent" ? shipments : deferredShipments;
   const recentItems = useMemo(() => pickRecentUpdates(recentSource, RECENT_LIMIT), [recentSource]);
   // Sidebar badge = the 「轨迹停更」 chip on 物流动态检测 (Stitch _2), so the two numbers match.
-  const trackWatchIssues = useMemo(
-    () => trackWatchReportFor(shipments).counts.stale,
-    [shipments],
-  );
+  const trackWatchIssues = useStaleCount(shipments);
   // v3.1 首页的三个数和待处理；侧栏徽标也从这里来，几处数字一致
   const queryClient = useQueryClient();
   const today = useQuery({ queryKey: TODAY_KEY, queryFn: fetchToday, enabled: apiOnline, staleTime: 15_000 });

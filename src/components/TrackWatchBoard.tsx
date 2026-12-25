@@ -6,22 +6,21 @@ import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts"
 import { fetchSyncStatus } from "../lib/syncStatusApi.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
-import {
-  homeColumnForShipment,
-  HOME_COLUMNS,
-} from "../lib/homePipeline.ts";
 import { routeLine } from "../lib/routeLine.ts";
-import { formatSyncClock, packageStageLabel } from "../lib/syncHealth.ts";
+import { shipmentLight, shipmentPhase } from "../lib/shipmentLight.ts";
+import { formatSyncClock } from "../lib/syncHealth.ts";
 import {
-  trackWatchReportFor,
   summarizeTrackWatch,
   trackWatchKindLabel,
+  type TrackWatchItem,
   type TrackWatchKind,
-  type TrackWatchReport,
 } from "../lib/trackWatchBoard.ts";
+import { useTrackWatchReport } from "../lib/useTrackWatch.ts";
+import type { PackageLight } from "../../shared/domain/packageLight.ts";
 import { boardKeys } from "../queries/boardData.ts";
 import type { Shipment } from "../types.ts";
 import { OrderImageQuick, type ImageTarget } from "./OrderImageQuick.tsx";
+import { StatusLight } from "./StatusLight.tsx";
 
 export type TrackWatchKindFilter = "all" | TrackWatchKind | "customs";
 
@@ -40,9 +39,8 @@ type Row = {
   carrierRaw: string;
   kind: TrackWatchKind | "ok" | "customs";
   reason: string;
-  quietDays: number | null;
   eventAt: string;
-  stageLabel: string;
+  light: PackageLight;
   latest: string;
 };
 
@@ -56,18 +54,12 @@ const FILTERS: { key: TrackWatchKindFilter; label: string }[] = [
   { key: "no_tracking", label: "单号待回传" },
 ];
 
-function stageLabelFor(s: Shipment): string {
-  const col = homeColumnForShipment(s);
-  if (col) return HOME_COLUMNS.find((c) => c.id === col)?.title || packageStageLabel(s.packageStage);
-  return packageStageLabel(s.packageStage);
-}
-
 const PROVIDER_NAME_RE =
   /TrackingMore|17TRACK|Ship24|AfterShip|快递100|快递鸟|顺丰/;
 
-function shipmentToOkRow(s: Shipment): Row {
+function toRow(s: Shipment, issue: TrackWatchItem | undefined, nowMs: number): Row {
   const pageId = s.pageId || s.id;
-  const col = homeColumnForShipment(s);
+  const light = shipmentLight(s, nowMs);
   const carrierRaw = String(s.carrier || "").trim();
   const carrierBits = carrierRaw.split(" · ").map((p) => p.trim()).filter(Boolean);
   const providerFromCarrier = carrierBits.find((bit) => PROVIDER_NAME_RE.test(bit));
@@ -86,12 +78,12 @@ function shipmentToOkRow(s: Shipment): Row {
     packageId: s.serverPackageId,
     orderId: s.serverOrderId,
     carrierRaw,
-    kind: col === "customs" || s.packageStage === "customs" ? "customs" : "ok",
-    reason: s.latest || "在途正常",
-    quietDays: null,
+    kind: issue?.kind ?? (light.phase === "customs" ? "customs" : "ok"),
+    reason: issue?.reason || s.latest || "在途正常",
     eventAt: s.eventAt || "",
-    stageLabel: stageLabelFor(s),
-    latest: s.latest || "—",
+    light,
+    // 停更几天已经写在阶段标签上，这里只写包裹自己的轨迹
+    latest: s.packageLatest || s.latest || issue?.reason || "—",
   };
 }
 
@@ -127,120 +119,29 @@ export function TrackWatchBoard({
   });
   const lastSyncAt = syncStatus?.daily?.lastRunAt || syncStatus?.daily?.lastOkAt || null;
 
-  const report: TrackWatchReport = useMemo(
-    () => trackWatchReportFor(shipments),
-    [shipments],
-  );
+  const report = useTrackWatchReport(shipments);
+  // 灯和「轨迹停更」的个数按同一个时刻算
+  const nowMs = report.generatedAtMs;
 
   const activeShipments = useMemo(
     () => shipments.filter((s) => !isShipmentDone(s)),
     [shipments],
   );
 
-  const activeByPage = useMemo(() => {
-    const m = new Map<string, Shipment>();
-    for (const s of activeShipments) m.set(s.pageId || s.id, s);
-    return m;
-  }, [activeShipments]);
-
-  const issueByPage = useMemo(() => {
-    const m = new Map<string, (typeof report.items)[number]>();
-    for (const item of report.items) m.set(item.pageId, item);
-    return m;
-  }, [report.items]);
-
-  const customsCount = useMemo(
-    () =>
-      activeShipments.filter(
-        (s) =>
-          s.packageStage === "customs" || homeColumnForShipment(s) === "customs",
-      ).length,
-    [activeShipments],
-  );
+  const customs = useMemo(() => activeShipments.filter((s) => shipmentPhase(s) === "customs"), [activeShipments]);
 
   const rows: Row[] = useMemo(() => {
-    if (kindFilter === "all") {
-      return activeShipments.map((s) => {
-        const issue = issueByPage.get(s.pageId || s.id);
-        if (issue) {
-          const base = shipmentToOkRow(s);
-          return {
-            ...base,
-            pageId: issue.pageId,
-            name: issue.name || base.name,
-            platform: issue.platform || base.platform,
-            carrier: base.carrier,
-            trackingNo: issue.trackingNo,
-            kind: issue.kind,
-            reason: issue.reason,
-            quietDays: issue.quietDays,
-            eventAt: issue.eventAt,
-            stageLabel: stageLabelFor(s),
-            latest: s.latest || issue.reason,
-          };
-        }
-        return shipmentToOkRow(s);
-      });
-    }
-    if (kindFilter === "customs") {
-      return activeShipments
-        .filter(
-          (s) =>
-            s.packageStage === "customs" ||
-            homeColumnForShipment(s) === "customs",
-        )
-        .map((s) => {
-          const issue = issueByPage.get(s.pageId || s.id);
-          const base = shipmentToOkRow(s);
-          if (!issue) return { ...base, kind: "customs" as const };
-          return {
-            ...base,
-            kind: issue.kind,
-            reason: issue.reason,
-            quietDays: issue.quietDays,
-            eventAt: issue.eventAt || base.eventAt,
-            latest: s.latest || issue.reason,
-          };
-        });
-    }
-    return report.items
-      .filter((i) => i.kind === kindFilter)
-      .map((issue) => {
-        const ship = activeByPage.get(issue.pageId);
-        if (ship) {
-          const base = shipmentToOkRow(ship);
-          return {
-            ...base,
-            pageId: issue.pageId,
-            name: issue.name || base.name,
-            trackingNo: issue.trackingNo || base.trackingNo,
-            kind: issue.kind,
-            reason: issue.reason,
-            quietDays: issue.quietDays,
-            eventAt: issue.eventAt || base.eventAt,
-            latest: ship.latest || issue.reason,
-          };
-        }
-        return {
-          pageId: issue.pageId,
-          name: issue.name,
-          platform: issue.platform,
-          route: issue.platform || "路线待补全",
-          carrier: issue.carrier || "—",
-          providerHint: "",
-          trackingNo: issue.trackingNo,
-          packageId: issue.serverPackageId,
-          orderId: issue.serverOrderId,
-          carrierRaw: issue.carrier,
-          kind: issue.kind,
-          reason: issue.reason,
-          quietDays: issue.quietDays,
-          eventAt: issue.eventAt,
-          stageLabel: "未知阶段",
-          latest: issue.reason,
-        };
-      });
-  }, [kindFilter, activeShipments, activeByPage, issueByPage, report.items]);
+    const issues = new Map(report.items.map((i) => [i.pageId, i]));
+    const row = (s: Shipment) => toRow(s, issues.get(s.pageId || s.id), nowMs);
+    if (kindFilter === "all") return activeShipments.map(row);
+    if (kindFilter === "customs") return customs.map(row);
+    // 停更最久的在最前面：照检测结果的顺序
+    const byPage = new Map(activeShipments.map((s) => [s.pageId || s.id, s]));
+    return report.items.flatMap((i) => {
+      const s = i.kind === kindFilter ? byPage.get(i.pageId) : undefined;
+      return s ? [toRow(s, i, nowMs)] : [];
+    });
+  }, [kindFilter, activeShipments, customs, report.items, nowMs]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / TRACK_WATCH_PAGE_SIZE));
   const currentPage = Math.min(Math.max(1, page), totalPages);
@@ -305,7 +206,7 @@ export function TrackWatchBoard({
 
   function filterCount(key: TrackWatchKindFilter): number {
     if (key === "all") return report.totalActive;
-    if (key === "customs") return customsCount;
+    if (key === "customs") return customs.length;
     return report.counts[key];
   }
 
@@ -405,8 +306,11 @@ export function TrackWatchBoard({
                             onOpen={(imageId) => setImage({ mode: imageId ? "view" : "add", imageId, orderId: item.orderId!, name: item.name, packageId: item.packageId })}
                           />
                           <div className="track-watch-product">
-                            <span className="track-watch-name" title={item.name}>
-                              {item.name}
+                            <span className="track-watch-name-line">
+                              <StatusLight light={item.light} speak className="on-phone" />
+                              <span className="track-watch-name" title={item.name}>
+                                {item.name}
+                              </span>
                             </span>
                             <span className="track-watch-platform">{item.route}</span>
                             <span className="track-watch-track-row">
@@ -451,11 +355,11 @@ export function TrackWatchBoard({
                         </div>
                       </td>
                       <td data-label="当前阶段">
-                        <span
-                          className="track-watch-stage"
-                          data-stage={item.stageLabel}
-                        >
-                          {item.stageLabel}
+                        <span className="pk-state">
+                          <StatusLight light={item.light} className="on-wide" />
+                          <span className="track-watch-stage" data-stale={item.light.staleHours != null || undefined}>
+                            {item.light.text}
+                          </span>
                         </span>
                         {item.kind === "no_tracking" ||
                         item.kind === "no_events" ? (
@@ -467,18 +371,11 @@ export function TrackWatchBoard({
                       <td data-label="最近物流事件" title={item.reason}>
                         <span className="track-watch-event">{item.latest}</span>
                       </td>
-                      <td data-label="距上次轨迹" className="tabular-nums">
+                      <td data-label="距上次轨迹" className="track-watch-when tabular-nums">
                         {item.kind === "stale" ? (
-                          <span className="track-watch-stale-time">
-                            <span className="track-watch-stale-icon" aria-hidden="true">
-                              ⏱
-                            </span>
-                            {formatRelativeZh(item.eventAt)} · 停更
-                          </span>
-                        ) : item.eventAt ? (
-                          formatRelativeZh(item.eventAt)
+                          <span className="track-watch-stale-time">{formatRelativeZh(item.eventAt, nowMs)}</span>
                         ) : (
-                          "—"
+                          formatRelativeZh(item.eventAt, nowMs)
                         )}
                       </td>
                   </tr>
