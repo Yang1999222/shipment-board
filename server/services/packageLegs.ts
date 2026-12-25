@@ -109,9 +109,14 @@ export async function mirrorPackageOntoOpenLeg(
     nextStage === "cancelled" ||
     nextStage === "at_warehouse";
 
+  const no = (v: string | null | undefined) => normalizeTrackingNo(v ?? "");
+  // 单号填错改对了：这一段从现在重新算，之前收到的轨迹是错单号的
+  const renumbered = Boolean(no(open.trackingNo) && no(patch.trackingNo) && no(open.trackingNo) !== no(patch.trackingNo));
+
   const [fresh] = await db
     .update(packageLegs)
     .set({
+      ...(renumbered ? { createdAt: new Date() } : {}),
       stage: nextStage,
       carrier: patch.carrier !== undefined ? patch.carrier : open.carrier,
       trackingNo:

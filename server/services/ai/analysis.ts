@@ -78,8 +78,8 @@ export async function purchaseSummary(
       orders.set(x.order_id, o);
     }
     if (x.package_id && !o.packages.includes(x.package_id)) o.packages.push(x.package_id);
-    if (x.package_id && x.last_at) {
-      const quiet = staleHours({ stage: x.stage, trackingNo: x.tracking_no, lastEventAt: new Date(x.last_at).toISOString(), trackingSince: trackingSince.get(x.package_id) }, opts.nowMs);
+    if (x.package_id) {
+      const quiet = staleHours({ stage: x.stage, trackingNo: x.tracking_no, lastEventAt: x.last_at ? new Date(x.last_at).toISOString() : null, trackingSince: trackingSince.get(x.package_id) }, opts.nowMs);
       if (quiet != null) attention.set(x.package_id, quiet);
     }
   }

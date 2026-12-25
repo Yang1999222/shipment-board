@@ -508,7 +508,8 @@ function HomeColumn({
           </span>
           <TagChips tags={s.tags} max={2} category={s.category} />
           {light.staleHours != null || light.label !== title ? (
-            <span className="home-kanban-stale-badge" data-tone={light.staleHours != null ? undefined : "phase"}>
+            // 灯已经把这几个字念过了
+            <span className="home-kanban-stale-badge" aria-hidden="true" data-tone={light.staleHours != null ? undefined : "phase"}>
               {/* 列名已经写了阶段；待取件和派送在同一列，要写出来 */}
               {light.label !== title ? light.text : staleText(light.staleHours!)}
             </span>

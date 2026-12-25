@@ -3,7 +3,7 @@
  * 筛选、分页、首页三个数、待处理、汇总都从这一份里算，数字不会各说各话。
  * 这里返回的都带成本和利润，出接口前由路由过 projectForRole。
  */
-import { and, asc, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type {
   OrderCosts,
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPackage, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
@@ -93,7 +93,6 @@ async function build(db: AppDb, day: string): Promise<StockData> {
       .select({ orderId: orderPackages.orderId, id: packages.id, stage: packages.stage, carrier: packages.carrier, trackingNo: packages.trackingNo, latest: packages.latestSummary })
       .from(orderPackages)
       .innerJoin(packages, eq(packages.id, orderPackages.packageId))
-      .where(ne(packages.stage, "cancelled"))
       .orderBy(asc(orderPackages.createdAt), asc(orderPackages.packageId)),
   ]);
   const [routes, trackingSince] = await Promise.all([
@@ -112,6 +111,8 @@ async function build(db: AppDb, day: string): Promise<StockData> {
   });
   const packagesOf = new Map<string, StockPackage[]>();
   for (const { orderId, ...p } of links) packagesOf.set(orderId, [...(packagesOf.get(orderId) ?? []), packageOf(p)]);
+  // 取消了的包裹不算「可能在的」；全取消了的留着，灯才和清单一样写「已取消」
+  for (const [orderId, list] of packagesOf) if (list.some((p) => p.stage !== "cancelled")) packagesOf.set(orderId, list.filter((p) => p.stage !== "cancelled"));
   const listingOf = new Map(listingRows.map((l) => [l.id, l]));
   const brandOf = new Map(brandRows.map((b) => [b.id, b]));
   const catOf = new Map(categoryRows.map((c) => [c.id, c]));

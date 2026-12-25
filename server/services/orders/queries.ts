@@ -68,17 +68,25 @@ export async function latestEventAtByPackageIds(
   return map;
 }
 
-/** 换上当前单号的时间：最后一段是第 2 段起的（合箱发出、填后续单号），就是开那一段的时间。停更从这里重新算。 */
+/**
+ * 换上当前单号的时间：最后一段是第 2 段起的（合箱发出、填后续单号），就是开那一段的时间；单号填错改对了的，是改的时间。停更从这里重新算。
+ * 新单号自己的轨迹已经查到了的没有：填单号常比发货晚几天，查回来的轨迹都比填的那一刻早，照轨迹算就行。
+ */
 export async function trackingSinceByPackageIds(db: AppDb, packageIds: string[]): Promise<Map<string, string>> {
   const ids = [...new Set(packageIds.filter(Boolean))];
   if (!ids.length) return new Map();
   const later = gt(packageLegs.seq, 1);
   const rows = await db
-    .select({ packageId: packageLegs.packageId, at: packageLegs.createdAt })
+    .select({
+      packageId: packageLegs.packageId,
+      at: packageLegs.createdAt,
+      seen: sql<boolean>`EXISTS (SELECT 1 FROM events e WHERE e.package_leg_id = package_legs.id AND e.received_at >= package_legs.created_at AND (e.event_type IS NULL OR e.event_type LIKE 'track%') AND e.occurred_at <= ${new Date(Date.now() + FUTURE_GRACE_MS)})`,
+    })
     .from(packageLegs)
     .where(ids.length > WIDE_IN_LIST ? later : and(later, inArray(packageLegs.packageId, ids)))
     .orderBy(asc(packageLegs.seq));
-  return new Map(rows.map((r) => [r.packageId, r.at.toISOString()]));
+  const last = new Map(rows.map((r) => [r.packageId, r]));
+  return new Map([...last.values()].filter((r) => !r.seen).map((r) => [r.packageId, r.at.toISOString()]));
 }
 
 /**

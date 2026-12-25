@@ -43,7 +43,7 @@ export type LightPackage = {
   latest: string | null | undefined;
   /** 最后一条轨迹的时间 */
   lastEventAt: string | null | undefined;
-  /** 换上当前单号的时间（合箱发出、填后续单号）；一直是第一个单号的没有 */
+  /** 换上当前单号的时间（合箱发出、填后续单号）；一直是第一个单号的、新单号已经查到轨迹的没有 */
   trackingSince?: string | null;
 };
 
@@ -157,12 +157,12 @@ const time = (iso: string | null | undefined): number | null => {
   return Number.isFinite(t) && t > 0 ? t : null;
 };
 
-/** 停更从哪一刻算起：最后一条轨迹和换上当前单号，取晚的。没单号、没轨迹的没有。 */
+/** 停更从哪一刻算起：最后一条轨迹和换上当前单号，取晚的。没单号的没有；没轨迹、也没换过单号的没有。 */
 export function quietSince(p: Omit<LightPackage, "latest">, nowMs: number): number | null {
   if (!String(p.trackingNo || "").trim()) return null;
   const at = time(p.lastEventAt);
-  if (at == null || at > nowMs + FUTURE_GRACE_MS) return null;
-  return Math.max(at, time(p.trackingSince) ?? 0);
+  const since = Math.max(at != null && at <= nowMs + FUTURE_GRACE_MS ? at : 0, time(p.trackingSince) ?? 0);
+  return since || null;
 }
 
 /** 停更了多少小时；没停更的 null。已入仓、已签收、已取消的不算停更。 */
@@ -206,9 +206,9 @@ export function packageLight(p: LightPackage, nowMs: number): PackageLight {
   if (phase === "awaiting_pickup") return lit("yellow");
   if (MOVING.has(phase) && !String(p.trackingNo || "").trim()) return lit("none", `${label}，还没填单号`);
   const at = time(p.lastEventAt);
-  if (at == null) return lit("none", `${label}，还没查到物流`);
   // 换了单号（合箱发出、填后续单号），最新那条还是上一个单号的
-  if ((time(p.trackingSince) ?? 0) > at) return lit("none", `${label}，新单号还没查到物流`);
+  if ((time(p.trackingSince) ?? 0) > (at ?? 0)) return lit("none", `${label}，新单号还没查到物流`);
+  if (at == null) return lit("none", `${label}，还没查到物流`);
   return lit(phase === "customs" ? "yellow" : "blue");
 }
 
