@@ -181,6 +181,12 @@ const CONFIRMED = /已订购|订单确认|确认订单|ご注文の確認|注文
 /** 「Ihre Bestellung wurde versandt」「Your order of … has been dispatched」是发货信，不是确认信 */
 const LATER = /versandt|verschickt|versendet|unterwegs|zugestellt|geliefert|dispatched|shipped|on its way|out for delivery|delivered|発送|出荷|配達|已发货|发货|配送|派送|送达|cancell?ed|storniert|取消|キャンセル|refund|退款|返金|erstattung/i;
 
+/** 标题也写着「你的订单」，但不是下单当时发的：延误、付款没成、退换货、改了什么 */
+const NOT_NOW = /\b(?:estimate|update[ds]?|delay(?:ed)?|payment|declined|problem|issue|action required|reminder|replacement|exchange|return|review|feedback|changed?)\b|verzöger|aktualisier|zahlung|ersatz|umtausch|rücksendung|rückgabe|erinnerung|支払|遅延|遅れ|変更|更新|交換|返品|レビュー|延误|延遲|延迟|付款|支付|换货|換貨|退货|退貨|更新|更改|提醒|评价/i;
+
+/** 下单当时发的那封确认信：收信那天就是下单那天。 */
+export const isPlacedNow = (subject: string | null | undefined): boolean => isOrderConfirmation(subject) && !NOT_NOW.test(subjectFrame(calmSubject(subject)));
+
 /** 下单确认邮件列的是整单；发货邮件可能只列这个包裹里的几件。 */
 export function isOrderConfirmation(subject: string | null | undefined): boolean {
   const frame = subjectFrame(calmSubject(subject));

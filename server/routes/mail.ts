@@ -11,6 +11,7 @@ import {
 import {
   enqueueDeferredInbound,
 } from "../services/deferredInbounds.ts";
+import { backfillOrderRates } from "../services/bill.ts";
 import {
   classifySourceMail,
   getSourceRecord,
@@ -266,6 +267,8 @@ export const mailRoutes: Route[] = [
         unreadOnly,
         mailboxId,
       });
+      // 拉到旧信会补上金额和以前的下单日期：在后台取那几天的汇率
+      if (result.ok) void backfillOrderRates(db);
       send(res, result.ok ? 200 : 503, result);
       return;
     },

@@ -282,11 +282,12 @@ describe("1 合并后又来信", () => {
     await mail("发货", [[CUP, 1]], { track: T2, total: 1000 });
     expect((await look(m)).boxes).toEqual([T1, T2]);
     expect(await goods(m)).toEqual({ [CUP]: 1 });
-    expect((await fixes()).map((f) => [f.id, f.lines])).toEqual([[m, [[CUP, 1, 2]]]]);
+    // 金额原来只是第一箱的，跟件数一起改成两箱加起来的
+    expect(await fixes()).toEqual([{ id: m, lines: [[CUP, 1, 2]], amount: ["1000", "2000"] }]);
     await ok("POST", "/api/stock/mail-check", { apply: [m] });
     expect(await goods(m)).toEqual({ [CUP]: 2 });
     expect(await fixes()).toEqual([]);
-    await healthy({ 件: 2, 占用: 50 });
+    await healthy({ 件: 2, 占用: 100 });
   });
 
   it("没有确认信，留着的是人录的、件数照邮件那张：第二个包裹来了，至少要在「按邮件核对」里列出来", async () => {
