@@ -313,6 +313,27 @@ describe("2 合并前就删掉的包裹，合着的时候单独恢复", () => {
   });
 });
 
+describe("合掉的两张带来过同一个包裹，它从留的单上删掉以后", () => {
+  it.each([["b", "c"], ["c", "b"]] as const)("先恢复 %s 再恢复 %s，最后恢复它：回原来那张，不留在留的单上", async (first, second) => {
+    const h = await order([{ no: T1 }]);
+    const b = await order([{ no: T2 }, { no: T3, bare: true }]);
+    const c = await order([{ no: T3, bare: true }]);
+    const other = await order([], { no: "250-9310009-1000009" });
+    await db.insert(orderPackages).values({ orderId: other.id, packageId: b.pkgs[1]! });
+    await db.update(packages).set({ latestSummary: null }).where(eq(packages.trackingNo, T3));
+    await refreshOrderStatus(db, other.id);
+    const before = await dump();
+    await merge(h, [b, c]);
+    expect(await boxesOf(h)).toEqual([h.pkgs[0], ...b.pkgs]);
+    await remove(h, b.pkgs[1]!);
+    const x = { b, c };
+    await back(x[first].id);
+    await back(x[second].id);
+    await back(b.pkgs[1]!);
+    expect(await dump()).toEqual(before);
+  });
+});
+
 describe("3 恢复以后合并键不空着", () => {
   it("合掉的占用时恢复的那张先空着；键让出来了就补回去", async () => {
     const a = await order();
