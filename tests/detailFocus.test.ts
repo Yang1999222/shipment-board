@@ -71,7 +71,13 @@ describe("detailFocus", () => {
     expect(f.headline).toBe("宁波进口清关处理中");
     expect(f.detail).toBe("清关已 3 天，已停更 3 天，高于宁波口岸近 30 票清关中位数（2 天）。");
     expect(f.next.action).toBe("contact");
-    expect(f.tone).toBe("warn");
+    expect(f.tone).toBe("stale");
+  });
+
+  it("清关比平常久但没停更是黄的，停更了才是红的", () => {
+    const portStats = ports(30, [6, 8, 8, 10]);
+    expect(detailFocus({ ...base, events: inCustoms, nowMs: T0 + 80 * H, portStats })!.tone).toBe("warn");
+    expect(detailFocus({ ...base, events: inCustoms, nowMs: T0 + 92 * H, portStats })!.tone).toBe("stale");
   });
 
   it("customs within the usual time → wait", () => {

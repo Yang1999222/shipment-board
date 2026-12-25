@@ -4,7 +4,7 @@
  */
 import { findMilestones } from "./segments.ts";
 import { eventPlace, type Place } from "./places.ts";
-import { FUTURE_GRACE_MS, PHASE_LABEL, type PackagePhase } from "../../shared/domain/packageLight.ts";
+import { FUTURE_GRACE_MS, PHASE_LABEL, STALE_AFTER_MS, type PackagePhase } from "../../shared/domain/packageLight.ts";
 
 const HOUR = 3_600_000;
 /** 停更这么久就建议联系承运商（和看板的「停更」高亮 48 小时分开：再多等一天） */
@@ -97,7 +97,8 @@ export type Focus = {
   headline: string;
   /** 一句话说明 */
   detail: string;
-  tone: "warn" | "normal";
+  /** stale = 停更（红，和状态灯一样）；warn = 没停更，但清关比平常久 */
+  tone: "stale" | "warn" | "normal";
   /** contact = 建议联系承运商；wait = 再等等（hint 说通常多久） */
   next: { action: "contact" | "wait" | "none"; hint: string };
   /** 最新一条在哪 */
@@ -129,6 +130,7 @@ export function detailFocus(input: {
   if (!last) return null;
   const agoH = Math.max(0, (input.nowMs - last.at) / HOUR);
   const quietH = phase === "at_warehouse" || input.quietSince == null ? 0 : Math.max(0, (input.nowMs - input.quietSince) / HOUR);
+  const stale = quietH * HOUR >= STALE_AFTER_MS;
   let place: Place | null = null;
   for (let i = evs.length - 1; i >= 0 && !place; i--) place = eventPlace(evs[i]!.summary, evs[i]!.raw);
   const quietText = `已停更 ${durationZh(quietH)}`;
@@ -139,7 +141,7 @@ export function detailFocus(input: {
     const usedH = Math.max(0, (input.nowMs - cw.start) / HOUR);
     const stat = cw.port ? input.portStats?.[cw.port.key] || null : null;
     const where = cw.port?.label || "";
-    const parts: string[] = [quietH >= 48 ? `清关已 ${durationZh(usedH)}，${quietText}` : `清关已 ${durationZh(usedH)}`];
+    const parts: string[] = [stale ? `清关已 ${durationZh(usedH)}，${quietText}` : `清关已 ${durationZh(usedH)}`];
     let slow = quietH >= CONTACT_QUIET_HOURS;
     if (stat) {
       const median = durationZh(stat.p50Hours);
@@ -156,7 +158,7 @@ export function detailFocus(input: {
       kind: "customs",
       headline: `${where}进口清关处理中`,
       detail: `${parts.join("，")}。`,
-      tone: slow ? "warn" : "normal",
+      tone: stale ? "stale" : slow ? "warn" : "normal",
       next: { action: slow ? "contact" : "wait", hint },
       place: cw.port || place,
       port: stat,
@@ -169,7 +171,7 @@ export function detailFocus(input: {
       kind: "quiet",
       headline: head,
       detail: `${quietText}${place ? `，最后一条在${place.label}` : ""}。`,
-      tone: "warn",
+      tone: "stale",
       next: { action: "contact", hint: "很久没有新轨迹，可以问承运商包裹现在在哪" },
       place,
       port: null,
@@ -179,7 +181,7 @@ export function detailFocus(input: {
     kind: "moving",
     headline: head,
     detail: agoH < 1 ? "刚有新轨迹。" : `最新轨迹在 ${durationZh(agoH)}前。`,
-    tone: quietH >= 48 ? "warn" : "normal",
+    tone: stale ? "stale" : "normal",
     next: { action: "none", hint: "" },
     place,
     port: null,

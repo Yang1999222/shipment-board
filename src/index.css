@@ -23115,6 +23115,12 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   background: color-mix(in srgb, #f59e0b 7%, var(--surface));
 }
 
+/* 停更：和状态灯一样是红的 */
+.dfc-main[data-tone="stale"] {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
+}
+
 .dfc-eyebrow {
   color: var(--muted);
   font-size: 0.75rem;
@@ -23135,6 +23141,11 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .dfc-main[data-tone="warn"] .dfc-detail {
   color: var(--warn, #a16207);
+  font-weight: 600;
+}
+
+.dfc-main[data-tone="stale"] .dfc-detail {
+  color: var(--danger);
   font-weight: 600;
 }
 
@@ -23175,6 +23186,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .dfc-next[data-action="contact"] strong {
   color: var(--warn, #a16207);
+}
+
+.dfc-main[data-tone="stale"] .dfc-next[data-action="contact"] strong {
+  color: var(--danger);
 }
 
 .dfc-actions {
@@ -23220,6 +23235,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .dfc-times > div[data-tone="warn"] dd {
   color: var(--warn, #a16207);
+}
+
+.dfc-times > div[data-tone="stale"] dd {
+  color: var(--danger);
 }
 
 .dfc-times dt {
