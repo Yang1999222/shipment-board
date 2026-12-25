@@ -134,8 +134,8 @@ export function detailFocus(input: {
   let place: Place | null = null;
   for (let i = evs.length - 1; i >= 0 && !place; i--) place = eventPlace(evs[i]!.summary, evs[i]!.raw);
   const quietText = `已停更 ${durationZh(quietH)}`;
-  // 已入仓、待取件照记下的阶段，不因为以前的轨迹提过清关就说在清关
-  const cw = phase === "at_warehouse" || phase === "awaiting_pickup" ? null : customsWindow(evs, { delivered: false });
+  // 灯说在清关才说清关：以前的轨迹提过清关、后来没写「放行」就换了国内快递的，不算还在清关
+  const cw = phase === "customs" ? customsWindow(evs, { delivered: false }) : null;
 
   if (cw && cw.done == null) {
     const usedH = Math.max(0, (input.nowMs - cw.start) / HOUR);

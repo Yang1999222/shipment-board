@@ -70,7 +70,8 @@ async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrac
       and(
         eq(events.objectType, "package"),
         eq(events.objectId, packageId),
-        like(events.eventType, "track%"),
+        // 查件、推送、手动加的轨迹；看板自己记的（改阶段、签收、关联单号）不算
+        or(isNull(events.eventType), like(events.eventType, "track%")),
         lte(events.occurredAt, now),
         // 只和这个单号自己的比；没记段的是第一段的
         leg ? (leg.seq > 1 ? eq(events.packageLegId, leg.id) : or(eq(events.packageLegId, leg.id), isNull(events.packageLegId))) : undefined,
@@ -413,6 +414,7 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
     )
     .orderBy(desc(auditLogs.createdAt))
     .limit(1);
+  const now = Date.now();
   const recentEvents = await db
     .select({
       id: events.id,
@@ -426,7 +428,8 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
     )
     .orderBy(desc(events.occurredAt))
     .limit(20);
-  const lastEvent = recentEvents[0];
+  // 时间写在将来的不算最后一条，和 latestEventAtByPackageIds 一样
+  const lastEvent = recentEvents.find((e) => e.occurredAt.getTime() <= now + FUTURE_GRACE_MS);
   const { ensurePackageLeg, listPackageLegs } = await import("./packageLegs.ts");
   await ensurePackageLeg(db, packageId);
   const legs = await listPackageLegs(db, packageId);

@@ -74,6 +74,12 @@ describe("detailFocus", () => {
     expect(f.tone).toBe("stale");
   });
 
+  it("灯没说在清关的，不写「进口清关处理中」", () => {
+    const f = detailFocus({ phase: "domestic", quietSince: T0 + 46 * H, events: [...inCustoms, { at: T0 + 46 * H, summary: "已交国内承运商" }], nowMs: T0 + 50 * H, portStats: null })!;
+    expect(f.kind).toBe("moving");
+    expect(f.headline).toContain("国内派送");
+  });
+
   it("清关比平常久但没停更是黄的，停更了才是红的", () => {
     const portStats = ports(30, [6, 8, 8, 10]);
     expect(detailFocus({ ...base, events: inCustoms, nowMs: T0 + 80 * H, portStats })!.tone).toBe("warn");

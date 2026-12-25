@@ -91,6 +91,11 @@ describe("recentEventTitle", () => {
     // 刚换了单号，重新算 48 小时
     expect(recentEventTitle({ ...customs, trackingSince: "2026-12-08T01:00:00.000Z" }, now)).toBe("进口清关处理中");
     expect(recentEventTitle(row({ id: "v", name: "x", eventAt: "2026-12-08T04:00:00.000Z", latest: "国内段单号已核实" }), now)).toBe("国内段单号已核实");
+    // 还没核实、没回传的不能写成「已核实」；订单「待核实」不等于运费待核实
+    const fresh = (p: Partial<Shipment>) => recentEventTitle(row({ id: "w", name: "x", eventAt: "2026-12-08T04:00:00.000Z", ...p }), now);
+    expect(fresh({ latest: "国内单号待回传" })).toBe("国内单号待回传");
+    expect(fresh({ latest: "国内段单号待核实" })).not.toBe("国内段单号已核实");
+    expect(fresh({ latest: "航班已起飞", status: "待核实" })).toBe("航班已起飞");
   });
 
   it("页面开着，过了 48 小时标题和按钮自己变", () => {

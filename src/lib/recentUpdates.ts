@@ -140,13 +140,13 @@ export function recentEventTitle(s: Shipment, nowMs = Date.now()): string {
   const latest = String(s.latest || "").trim();
   const status = String(s.status || "").trim();
   const blob = `${latest} ${status}`;
-  if (/(?<!国内.*?)国内.*核实|单号已核实|已采用|回传/.test(blob)) {
+  if (/(?<!国内.*?)国内.*(?<!待)核实|单号已核实|已采用|(?<!待)回传/.test(latest)) {
     return "国内段单号已核实";
   }
   if (isStaleShipment(s, nowMs) && shipmentPhase(s) === "customs") {
     return "检测到清关轨迹停更超过 48 小时";
   }
-  if (/核实|运费|对账/.test(blob)) {
+  if (/核实|运费|对账/.test(latest)) {
     return "转运对账表导入产生待核实运费";
   }
   if (/入库|称重|入仓/.test(blob)) {

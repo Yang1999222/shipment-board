@@ -23,23 +23,13 @@ export function withStaleWatch(
     // In the warehouse, no number, no usable event time: not 停更 (shared/domain/packageLight.ts).
     const hours = shipmentStaleHours(s, nowMs, staleMs);
     if (hours == null) return s;
-    const quietLabel =
-      hours < 96 ? `${hours} 小时未更新` : `${Math.floor(hours / 24)} 天未更新`;
-    // Same input object + same quiet bucket → same output object, so rows that
-    // did not change keep their identity (and their cached search text).
-    const cached = staleCache.get(s);
-    if (cached && cached.hours === hours) return cached.out;
-    const out: Shipment = {
-      ...s,
-      filterTag: "watch",
-      tone: s.tone === "danger" ? s.tone : "warning",
-      latest: s.latest?.includes("未更新")
-        ? s.latest
-        : `${s.latest || "无新动态"} · ${quietLabel}`,
-    };
-    staleCache.set(s, { hours, out });
+    // Same input object → same output object, so rows that did not change keep
+    // their identity (and their cached search text). 停更多久由状态灯的标签写，
+    // 不写进 latest：页面开着时那个数不会跟着走。
+    let out = staleCache.get(s);
+    if (!out) staleCache.set(s, (out = { ...s, filterTag: "watch", tone: s.tone === "danger" ? s.tone : "warning" }));
     return out;
   });
 }
 
-const staleCache = new WeakMap<Shipment, { hours: number; out: Shipment }>();
+const staleCache = new WeakMap<Shipment, Shipment>();

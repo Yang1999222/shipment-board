@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { staleText } from "../../shared/domain/packageLight.ts";
 import { etaCountdown, mdTime, toMs, weekdayOfDay } from "../lib/detailTimes.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
@@ -36,27 +36,12 @@ export function DetailTimeOverview({
   nowMs: number;
 }) {
   const packageId = shipment.serverPackageId || "";
-  const [meta, setMeta] = useState<{ key: string; trackedAt: string | null; eventAt: string | null } | null>(null);
-
-  useEffect(() => {
-    if (!packageId) return;
-    let cancelled = false;
-    void fetchPackageTrackMeta(packageId)
-      .then((m) => {
-        if (!cancelled && m) setMeta({ key: packageId, trackedAt: m.lastTrackedAt || null, eventAt: m.lastEventAt || null });
-      })
-      .catch(() => {
-        /* keep the list's eventAt */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [packageId]);
-
-  const mine = meta && meta.key === packageId ? meta : null;
-  const trackedAt = mine?.trackedAt || null;
-  const lastEventAt = mine?.eventAt || shipment.eventAt || null;
-  const quietH = shipmentStaleHours({ ...shipment, eventAt: lastEventAt || "" }, nowMs);
+  // 和焦点卡共用一份；同步完、来了新轨迹时详情页会叫它重读
+  const meta = useQuery({ queryKey: ["track-meta", packageId], queryFn: () => fetchPackageTrackMeta(packageId), enabled: shipment.source === "server" && Boolean(packageId), staleTime: 30_000 });
+  const trackedAt = meta.data?.lastTrackedAt || null;
+  // 用运单自己的，和标题的灯是同一个时间
+  const lastEventAt = shipment.eventAt || null;
+  const quietH = shipmentStaleHours(shipment, nowMs);
   const eta = arrivalLabel(shipment, nowMs);
   const etaDay = eta?.day ?? "";
   const etaManual = Boolean(shipment.fieldLocks?.expectedDeliveryDate?.locked);

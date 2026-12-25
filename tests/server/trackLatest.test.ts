@@ -7,7 +7,8 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { packages } from "../../server/db/schema.ts";
 import { addFollowupLeg } from "../../server/services/packageLegs.ts";
-import { ingestTrackWebhook, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
+import { appendPackageEvent } from "../../server/services/orders.ts";
+import { getPackageTrackMeta, ingestTrackWebhook, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
 
 const fake = vi.hoisted(() => ({ events: [] as { time: string; description: string }[] }));
 vi.mock("../../scripts/providers/index.mjs", async (importOriginal) => ({
@@ -49,6 +50,13 @@ it("推送来的旧轨迹也一样", async () => {
 it("时间写在将来的不算最新；有更新的照常换", async () => {
   expect(await query([-9, "预计明天送达"], [2, "海关已放行"])).toBe("海关已放行");
   expect(await query([1, "派送员正在派送"])).toBe("派送员正在派送");
+});
+
+it("手动加的轨迹比查到的新：不盖掉；将来的不算最后一条", async () => {
+  await appendPackageEvent(db, id, { occurredAt: ago(0.5), summary: "快递员说下午到" });
+  expect(await query([1, "派送员正在派送"])).toBe("快递员说下午到");
+  await appendPackageEvent(db, id, { occurredAt: ago(-30), summary: "预计后天送达" });
+  expect((await getPackageTrackMeta(db, id))!.lastEventAt! < new Date().toISOString()).toBe(true);
 });
 
 it("换了新单号：新单号的轨迹再旧也是它的最新动态", async () => {

@@ -132,7 +132,7 @@ describe("前端拼数据", () => {
     expect(rows.map((r) => r.stale)).toEqual([true, false, false]);
   });
 
-  it("阶段和灯照运单卡的；卡片是国际运输、还没到转运仓的，字留「待入仓」，灯是蓝的", () => {
+  it("阶段和灯照运单卡的，和清单、详情一样", () => {
     const at = (h: number) => new Date(now - h * 3_600_000).toISOString();
     const card = (id: string, over: object) =>
       ({ id: `s-${id}`, serverPackageId: id, name: id, trackingNo: `DEMO${id}`, status: "运输中", packageStage: "in_transit", packageLatest: "离开转运中心", eventAt: at(5), ...over }) as unknown as Shipment;
@@ -145,9 +145,9 @@ describe("前端拼数据", () => {
     expect(look(joined("d", { phase: "customs" }, { packageLatest: "派送员正在派送" }))).toEqual(["domestic", "blue", "国内派送", false]);
     expect(look(joined("p", { phase: "domestic" }, { packageStage: "awaiting_pickup" }))).toEqual(["pickup", "yellow", "待取件", false]);
     expect(look(joined("i", { phase: "customs" }, {}))).toEqual(["intl", "blue", "国际运输", false]);
-    // 服务端认出还没到转运仓
-    expect(look(joined("n", { phase: "inbound" }, {}))).toEqual(["inbound", "blue", "待入仓", false]);
-    expect(look(joined("n", { phase: "inbound" }, { eventAt: at(60) }))).toEqual(["inbound", "red", "待入仓 · 停更 60 小时", true]);
+    // 服务端认出还没到转运仓的，也和清单写一样的字
+    expect(look(joined("n", { phase: "inbound" }, {}))).toEqual(["intl", "blue", "国际运输", false]);
+    expect(look(joined("n", { phase: "inbound" }, { eventAt: at(60) }))).toEqual(["intl", "red", "国际运输 · 停更 60 小时", true]);
     // 停更跟着时间走：数据没变，过了 48 小时就红
     expect(joined("t", {}, { eventAt: at(47) }).stale).toBe(false);
     expect(joined("t", {}, { eventAt: at(47) }, now + 3_600_000).light.text).toBe("国际运输 · 停更 48 小时");

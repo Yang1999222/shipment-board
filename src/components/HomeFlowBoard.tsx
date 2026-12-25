@@ -680,6 +680,7 @@ function HomeQuickDrawer({
             <span className="home-qd-chip" data-tone={isStale ? "stale" : undefined}>
               {light.text}
             </span>
+            {["部分签收", "待核实"].includes(s.status) ? <span className="home-qd-chip">订单{s.status}</span> : null}
             <TagChips tags={s.tags} max={4} category={s.category} />
           </div>
 

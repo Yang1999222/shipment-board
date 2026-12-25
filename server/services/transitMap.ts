@@ -16,6 +16,7 @@ import { writeEpoch } from "../db/writeEpoch.ts";
 import { eventPlace, placeByKey, placeIn, type Place } from "../../src/domain/places.ts";
 import { CUSTOMS_DONE_RE, CUSTOMS_RE, DOMESTIC_RE, findMilestones, type TrackEvent } from "../../src/domain/segments.ts";
 import { carrierKey, carrierName } from "../../shared/domain/names.ts";
+import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { shanghaiDay, transitStats } from "./eta.ts";
 import { forwarderName, listPackageForwarding } from "./forwarding.ts";
 import { asFieldLocks } from "./orders/writes.ts";
@@ -181,7 +182,8 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
   const packagesOut: MapPackage[] = [];
   for (const r of active) {
     const id = String(r.id);
-    const evs = parseEvents(r.evs);
+    // 时间写在将来的（承运商时区写错、预告）不算走到了那里
+    const evs = parseEvents(r.evs).filter((e) => e.at <= nowMs + FUTURE_GRACE_MS);
     const f = fwd.get(id);
     const forwarded = Boolean(f);
     // 起运地：转运仓
