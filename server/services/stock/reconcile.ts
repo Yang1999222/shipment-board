@@ -9,6 +9,7 @@
  * - 单独记过费用的件先留。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
  * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占。
  * - 分不尽的几分钱按固定的先后给：单子建的时间、有没有标价、行编号、第几件。连着对两遍，第二遍什么都不改。
+ *   时间只看到毫秒：最近删除里存的就到毫秒，看得更细，一次导入的几单里恢复回来的那张会排到前面。
  * - 卖出的件成本变了，写一条 stock_moves，利润读的时候现算，跟着变。
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
@@ -114,7 +115,7 @@ function seatApart(items: readonly Row[], folded: ReadonlyMap<string, Row>, unit
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;
   const [orderRows, itemRows, linkRows, allocRows, pkgRows, boxRows, costRows, unitRows, lineRows, settingRows] = await Promise.all([
-    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders).orderBy(orders.createdAt, orders.id),
+    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders).orderBy(sql`date_trunc('milliseconds', ${orders.createdAt})`, orders.id),
     db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled, raw: orderItems.raw }).from(orderItems).orderBy(orderItems.id),
     db.select({ orderId: orderPackages.orderId, packageId: orderPackages.packageId }).from(orderPackages).orderBy(orderPackages.orderId, orderPackages.packageId),
     db.select({ itemId: orderItemAllocations.orderItemId, packageId: orderItemAllocations.packageId, quantity: orderItemAllocations.quantity }).from(orderItemAllocations).orderBy(orderItemAllocations.packageId),

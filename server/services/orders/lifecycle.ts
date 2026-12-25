@@ -6,10 +6,10 @@ import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { withBoxes } from "./boxes.ts";
 import { withOrder } from "./lock.ts";
-import { backByPackage, CANCELLED, cancelState, onlyInStatus, onTheWay, settleSummary } from "./mailCancel.ts";
+import { backByPackage, CANCELLED, cancelState, heldLive, onlyInStatus, onTheWay, settleSummary } from "./mailCancel.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
 
@@ -137,8 +137,7 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
     .where(eq(orderPackages.orderId, orderId));
 
   const live = linked.map((l) => l.pkg).filter((x) => x.stage !== "cancelled");
-  const shared = new Set(live.length ? (await db.select({ id: orderPackages.packageId }).from(orderPackages).innerJoin(orders, eq(orders.id, orderPackages.orderId))
-    .where(and(inArray(orderPackages.packageId, live.map((x) => x.id)), ne(orders.id, orderId), ne(orders.status, CANCELLED)))).map((r) => r.id) : []);
+  const shared = await heldLive(db, live.map((x) => x.id), [orderId]);
   const stopping = live.filter((x) => !shared.has(x.id));
 
   // 先记下是人取消的：下面每取消一个包裹都会重算状态，还有包裹在路上时，会当成信取消错了又恢复
@@ -159,15 +158,9 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
     },
   });
 
+  // 先都停好再写动态：写动态会重算状态，停到一半，没有商品明细的单会被算成没取消
+  if (stopping.length) await db.update(packages).set({ stage: "cancelled", latestSummary: note, updatedAt: now }).where(inArray(packages.id, stopping.map((x) => x.id)));
   for (const pkg of stopping) {
-    await db
-      .update(packages)
-      .set({
-        stage: "cancelled",
-        latestSummary: note,
-        updatedAt: now,
-      })
-      .where(eq(packages.id, pkg.id));
     await appendPackageEvent(db, pkg.id, {
       occurredAt: now.toISOString(),
       summary: note,

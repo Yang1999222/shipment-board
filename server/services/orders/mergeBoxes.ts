@@ -9,7 +9,7 @@
  */
 import { and, eq, inArray, ne } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
-import { consolidationPackages, deletedShipments, orderItemAllocations, orderPackages, packages } from "../../db/schema.ts";
+import { consolidationPackages, deletedShipments, orderItemAllocations, orderItems, orderPackages, packages } from "../../db/schema.ts";
 import { packRows, type Payload, type TableKey } from "../trash.ts";
 import { keepApart } from "./boxes.ts";
 import { absorb, TRACKING_MIN } from "./mergePackages.ts";
@@ -181,28 +181,51 @@ export async function takeInBox(tx: AppDb, r: { id: string; orderId: string; pac
   return joinTwin(tx, r.orderId, x, home?.id, now);
 }
 
+/** 后合进来的排前面：换过几次的编号要倒着换回去。 */
+function newestFirst(list: readonly Other[]): Other[] {
+  const [left, out]: [Other[], Other[]] = [[...list], []];
+  while (left.length) out.push(...left.splice(Math.max(0, left.findIndex((o) => !left.some((x) => x !== o && o.undo.later.includes(x.undo.dropId)))), 1));
+  return out;
+}
+
 /**
- * 单独恢复一个包裹之前：它还挂着别的合掉的单（包裹在最近删除里的时候，那张恢复过、又合了进来）。
- * 关联、分到这个包裹的件数记到那一张里，恢复它时再放回去；它的图片先挂在保留的单上，不然放不回来。
+ * 单独恢复一个包裹之前，合着的单以后拆开要用的，记到那一张里：
+ * - 包裹还挂着别的合掉的单（包裹在最近删除里的时候，那张恢复过、又合了进来）：关联和分到这个包裹的件数，恢复它时再放回去；它的图片先挂在保留的单上，不然放不回来。
+ * - 商品行合并时被换掉了：分配先算在换上来的那行，拆开时回到原来那行。
+ * - 合并前就从保留的单上拿走的，合进来的单也挂着它：保留的单自己又有了，拆开时不能跟着去掉。
+ * 返回换回合并前编号的 payload，给 takeInBox 接着往里找。
  */
-export async function rememberLinks(tx: AppDb, r: { id: string; orderId: string }, payload: Payload): Promise<void> {
+export async function rememberLinks(tx: AppDb, r: { id: string; orderId: string; packageId: string | null; deletedAt: Date }, payload: Payload): Promise<Payload> {
   const keepId = r.orderId;
-  if (![...(payload.orderPackages ?? []), ...(payload.mediaImages ?? [])].some((x) => x.orderId !== keepId)) return;
-  for (const o of await stillMerged(tx, { keepId, dropId: keepId })) {
+  const all = newestFirst(await stillMerged(tx, { keepId, dropId: keepId }));
+  if (!all.length) return payload;
+  const seats = payload.orderItemAllocations ?? [];
+  const own = !all.some((o) => o.undo.trash.some((t) => t.id === r.id && t.own)) && payload.orderPackages?.some((l) => l.orderId === keepId && l.packageId === r.packageId);
+  const alive = new Set(seats.length ? (await tx.select({ id: orderItems.id }).from(orderItems).where(inArray(orderItems.id, seats.map((a) => String(a.orderItemId))))).map((i) => i.id) : []);
+  let rows = seats;
+  for (const o of all) {
     const { undo } = o;
+    const again = own && r.deletedAt < o.at && undo.added.packages.includes(r.packageId!);
     const have = linksOf(o as Log, undo.dropId);
     const links = (payload.orderPackages ?? []).filter((l) => l.orderId === undo.dropId && !have.includes(String(l.packageId)));
     const pics = (payload.mediaImages ?? []).filter((m) => m.orderId === undo.dropId);
-    if (!links.length && !pics.length) continue;
-    put(o as Log, "orderPackages", links);
     const items = new Set((o.payload.orderItems as Rows | undefined)?.map((i) => String(i.id)));
     // 合并时换成了保留的单的商品编号的，换回来记
     const swap = undo.trash.find((t) => t.id === r.id && !t.own)?.swap ?? [];
-    const was = swapAll(payload.orderItemAllocations ?? [], new Map(swap.map(([from, to]) => [to, from])));
-    for (const [i, a] of was.entries()) {
-      if (!items.has(String(a.orderItemId))) continue;
+    const was = swapAll(rows, new Map(swap.map(([from, to]) => [to, from])));
+    const mine = was.flatMap((a, i) => {
+      const id = String(a.orderItemId);
+      return items.has(id) && (links.length || id !== rows[i]!.orderItemId || !alive.has(id)) ? [{ a, now: rows[i]! }] : [];
+    });
+    if (!links.length && !pics.length && !mine.length && !swap.length && !again) continue;
+    if (again) {
+      undo.added.packages = undo.added.packages.filter((id) => id !== r.packageId);
+      // 合着时挂上的那条让开，放回原来那条
+      await tx.delete(orderPackages).where(and(eq(orderPackages.orderId, keepId), eq(orderPackages.packageId, r.packageId!)));
+    }
+    put(o as Log, "orderPackages", links);
+    for (const { a, now } of mine) {
       put(o as Log, "orderItemAllocations", [a]);
-      const now = payload.orderItemAllocations![i]!;
       if (now.orderItemId !== a.orderItemId) undo.added.allocations.push([String(now.orderItemId), String(now.packageId)]);
     }
     if (swap.length) undo.trash = undo.trash.filter((t) => t.id !== r.id);
@@ -213,7 +236,9 @@ export async function rememberLinks(tx: AppDb, r: { id: string; orderId: string 
       Object.assign(m, to);
     }
     await saveLog(tx, o);
+    rows = was;
   }
+  return { ...payload, ...(seats.length ? { orderItemAllocations: rows } : {}) };
 }
 
 /** 单子上已经有同一个单号的包裹：并成一个。 */
@@ -247,11 +272,20 @@ async function joinTwin(tx: AppDb, keepId: string, x: string, homeId: string | u
     if (bringers(stay.id).length) log.undo.added.packages.push(stay.id);
   } else {
     put(log, "orderPackages", packRows("orderPackages", [link!]));
-    put(log, "orderItemAllocations", packRows("orderItemAllocations", seats));
+    // 换上来的那行临时占的不算它自己的，rememberLinks 已经记了原来那行
+    put(log, "orderItemAllocations", packRows("orderItemAllocations", seats.filter((a) => !logs.some((l) => l.undo.added.allocations.some(([i, p]) => i === a.orderItemId && p === x)))));
   }
   for (const a of seats) {
     const added = await tx.insert(orderItemAllocations).values({ ...a, packageId: stay.id }).onConflictDoNothing().returning({ id: orderItemAllocations.orderItemId });
     if (added.length) log.undo.added.allocations.push([a.orderItemId, stay.id]);
+  }
+  // rememberLinks 记在别的那几张里的分配：这个包裹要等 to 恢复了才回来，留在那里，那几张就恢复不了
+  for (const o of logs.filter((l) => l !== to)) {
+    const [seats, rest] = split(o.payload.orderItemAllocations as Rows | undefined, (a) => a.packageId === x);
+    if (!seats.length) continue;
+    o.payload.orderItemAllocations = rest;
+    if (!home) put(log, "orderItemAllocations", seats);
+    await saveLog(tx, o);
   }
   log.undo.swap.push([x, stay.id]);
   await saveLog(tx, to);

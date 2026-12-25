@@ -110,6 +110,16 @@ export function apartMarks<T extends RepeatRow>(rows: readonly T[], after: (r: T
   return new Map([...[...now].map((id) => [id, true] as const), ...apartRows(marked).filter((id) => !now.has(id)).map((id) => [id, false] as const)].filter(([id, v]) => old.get(id) !== v));
 }
 
+/** 有记号，可是没有它、光看现在的分配和标价，件数也一样算的那几行：包裹都回来了，记号用不着了。同名的几行一起看。 */
+export function spareMarks(rows: readonly RepeatRow[]): string[] {
+  const counted = (list: readonly RepeatRow[]) => JSON.stringify([list, list.map((r) => ({ ...r, cancelled: false }))].map((all) => foldRepeats(all).map((r) => [r.id, r.quantity, r.repeats])));
+  return groupBy(rows, (r) => nameKey(r.name)).flatMap((list) => {
+    const marked = list.filter((r) => r.apart !== null);
+    const same = marked.length && counted(list) === counted(list.map((r) => ({ ...r, apart: null })));
+    return same ? marked.map((r) => r.id) : [];
+  });
+}
+
 /**
  * 同一单里同名的几行，最多只有一行有标价或 SKU 的，是以前同一样商品从信里读出来几遍：只算一份，按多的那行。
  * 库存对账、合并订单、收信、按邮件核对都按这一条，不能各数各的。

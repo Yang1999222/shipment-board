@@ -2,10 +2,10 @@
  * 每行商品分到了哪些包裹（「商品分配」和表格导入写的），记没记过「分开买」。foldRepeats 靠它分出同名的几行是记重复了，还是分开买的。
  *
  * 记号（order_items.raw 的 apart，是、不是）只在分配要跟着包裹没了的时候写：包裹从单上删掉、解绑、合并时并掉。
- * 人在「商品分配」里改过再保存，就按保存的那份重新算，记号去掉。没记过的照旧从分配推，升级时一行都不改。
+ * 包裹恢复回来、分配又看得出来了，就去掉；人在「商品分配」里改过再保存，也按保存的那份重新算，记号去掉。没记过的照旧从分配推，升级时一行都不改。
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { apartMarks, isApart, type BoxShare } from "../../../shared/domain/stock.ts";
+import { apartMarks, isApart, spareMarks, type BoxShare } from "../../../shared/domain/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import type { AppDb } from "../../db/client.ts";
 import { orderItemAllocations, orderItems } from "../../db/schema.ts";
@@ -32,9 +32,18 @@ export async function markApart(db: Pick<AppDb, "update">, marks: ReadonlyMap<st
   }
 }
 
-/** 去掉这一单的记号。 */
-export async function clearApart(db: Pick<AppDb, "update">, orderId: string): Promise<void> {
-  await db.update(orderItems).set({ raw: sql`nullif(${orderItems.raw} - 'apart', '{}'::jsonb)` }).where(and(eq(orderItems.orderId, orderId), sql`${orderItems.raw}->'apart' IS NOT NULL`));
+/** 去掉这一单的记号；给了 itemIds 就只去掉这几行的。 */
+export async function clearApart(db: Pick<AppDb, "update">, orderId: string, itemIds?: string[]): Promise<void> {
+  await db.update(orderItems).set({ raw: sql`nullif(${orderItems.raw} - 'apart', '{}'::jsonb)` }).where(and(eq(orderItems.orderId, orderId), itemIds && inArray(orderItems.id, itemIds), sql`${orderItems.raw}->'apart' IS NOT NULL`));
+}
+
+/** 包裹恢复回来以后：分配看得出来了的，记号去掉，和删之前一样。 */
+export async function dropSpareMarks(db: Pick<AppDb, "select" | "update">, orderIds: readonly string[]): Promise<void> {
+  const rows = await db.select().from(orderItems).where(and(inArray(orderItems.orderId, [...orderIds]), sql`${orderItems.orderId} IN (SELECT ${orderItems.orderId} FROM ${orderItems} WHERE ${orderItems.raw}->'apart' IS NOT NULL)`));
+  for (const [orderId, list] of groupMap(await withBoxes(db, rows), (r) => r.orderId)) {
+    const spare = spareMarks(list);
+    if (spare.length) await clearApart(db, orderId, spare);
+  }
 }
 
 /** 这个包裹要从单上拿走了，趁分配还在：装着它的几单里，是不是分开买的照现在的记下来。`orderId`：只看这一单。 */

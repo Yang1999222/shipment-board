@@ -11,6 +11,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { costEntries, deletedShipments, fxRates, orderItems, orderPackages, orders, packages } from "../../server/db/schema.ts";
 import { healShippedCancelled } from "../../server/services/orders/cancelHeal.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
+import { appendPackageEvent } from "../../server/services/orders/packageOps.ts";
 import { applyMailExtractUpdate } from "../../server/services/orders/writes.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
@@ -512,6 +513,199 @@ describe("分不尽的一分钱", () => {
       await db.update(orders).set({ status: "待发货" }).where(eq(orders.id, id));
       await refreshOrderStatus(db, id);
       expect(await stock()).toEqual(first);
+    }
+  });
+});
+
+/** 两张单的货装在同一个包裹里 */
+const share = async (id: string, no: string) => {
+  const [p] = await db.select().from(packages).where(eq(packages.trackingNo, no));
+  await db.insert(orderPackages).values({ orderId: id, packageId: p!.id });
+  await refreshOrderStatus(db, id);
+};
+const move = async (no: string, stage: string, ...ids: string[]) => {
+  await db.update(packages).set({ stage }).where(eq(packages.trackingNo, no));
+  for (const id of ids) await refreshOrderStatus(db, id);
+};
+describe("两张单共用一个包裹，取消一张，再合并、拆开", () => {
+  const WHO = [["人点", cancel], ["来信", (id: string) => cancelMail(id)]] as const;
+  for (const [who, off] of WHO) for (const from of ["取消的", "没取消的"] as const) for (const keep of ["取消的", "没取消的"] as const) for (const stage of ["pending_ship", "in_transit"] as const)
+    it(`${who}取消一张，留${keep}、照${from}，包裹 ${stage}：前后一样；再恢复取消，各自对`, async () => {
+      const [a, b] = [await order([[CUP, 1]], [T1, stage]), await order([[CUP, 2]])];
+      await share(b, T1);
+      const zero = [await look(a), await look(b)];
+      await off(a);
+      const was = [await look(a), await look(b), await stock()];
+      const [k, d] = keep === "取消的" ? [a, b] : [b, a];
+      await merge(k, [d], from === "取消的" ? a : b);
+      expect(await look(k)).toBe(from === "取消的" && !(who === "来信" && stage === "in_transit") ? `已取消｜杯1×｜1:${stage}` : `${stage === "in_transit" ? "运输中" : "待发货"}｜杯${from === "取消的" ? 1 : 2}｜1:${stage}`);
+      await again(k);
+      await back(d);
+      expect([await look(a), await look(b), await stock()]).toEqual(was);
+      await again(a, b);
+      if (was[0] !== zero[0]) { await undo(a); expect([await look(a), await look(b)]).toEqual(zero); }
+    });
+  for (const [who, off] of WHO) for (const from of [0, 1]) for (const keep of [0, 1])
+    it(`合着时${who}取消整单（留 ${keep}、照 ${from}）：拆开都是已取消；恢复一张，另一张不跟着`, async () => {
+      const ids = [await order([[CUP, 1]], [T1, "pending_ship"]), await order([[CUP, 2]])] as const;
+      await share(ids[1], T1);
+      const [k, d] = [ids[keep]!, ids[1 - keep]!];
+      await merge(k, [d], ids[from]!);
+      await off(k);
+      await back(d);
+      expect([await look(ids[0]), await look(ids[1]), (await stock()).件]).toEqual(["已取消｜杯1×｜1:cancelled", "已取消｜杯2×｜1:cancelled", 0]);
+      await undo(d);
+      expect([await look(d), await look(k)]).toEqual([`待发货｜杯${2 - keep}｜1:pending_ship`, `已取消｜杯${keep + 1}×｜1:pending_ship`]);
+      await move(T1, "in_transit", ...ids);
+      expect([await look(d), await look(k)]).toEqual([`运输中｜杯${2 - keep}｜1:in_transit`, `已取消｜杯${keep + 1}×｜1:in_transit`]);
+      await undo(k);
+      expect(await look(k)).toBe(`运输中｜杯${keep + 1}｜1:in_transit`);
+      await again(...ids);
+    });
+  for (const [who, off] of WHO) for (const keep of [0, 1])
+    it(`没有商品明细的两张，合着时${who}取消（留 ${keep}）：恢复一张，另一张还是已取消`, async () => {
+      const ids = [await order([], [T1, "pending_ship"]), await order([])] as const;
+      await share(ids[1], T1);
+      const [k, d] = [ids[keep]!, ids[1 - keep]!];
+      await merge(k, [d]);
+      await off(k);
+      await back(d);
+      expect([await look(k), await look(d)]).toEqual(["已取消｜｜1:cancelled", "已取消｜｜1:cancelled"]);
+      await undo(d);
+      await again(k, d);
+      expect([await look(k), await look(d)]).toEqual(["已取消｜｜1:pending_ship", "待发货｜｜1:pending_ship"]);
+    });
+  it.each([0, 1])("合着时来信取消了一样、单上什么都不剩了，拆开以后另一张还有别的商品（留 %i）：包裹照旧", async (keep) => {
+    const ids = [await order([[CUP, 1]], [T1, "pending_ship"]), await order([[CUP, 1], [LAMP, 1]])] as const;
+    await share(ids[1], T1);
+    const [k, d] = [ids[keep]!, ids[1 - keep]!];
+    await merge(k, [d], ids[0]);
+    await cancelMail(k, [CUP, 1]);
+    expect(await look(k)).toBe("已取消｜杯1×｜1:cancelled");
+    await back(d);
+    expect([await look(ids[0]), await look(ids[1])]).toEqual(["已取消｜杯1×｜1:pending_ship", "待发货｜杯1× 灯1｜1:pending_ship"]);
+    await again(...ids);
+    await move(T1, "in_transit", ...ids);
+    expect([await look(ids[0]), await look(ids[1])]).toEqual(["已取消｜杯1×｜1:in_transit", "运输中｜杯1× 灯1｜1:in_transit"]);
+  });
+  for (const [who, off] of WHO) for (const lines of [[[CUP, 1]], []] as Line[][])
+    it(`一张在最近删除里，${who}取消另一张（商品 ${lines.length} 行）；恢复回来的没取消，包裹也回到原来那一步`, async () => {
+      const [a, b] = [await order(lines, [T1, "at_warehouse"], [T2, "pending_ship"]), await order(lines, [T3, "pending_ship"])];
+      await share(b, T1);
+      const was = await look(a);
+      await ok("POST", "/api/shipments/delete", { items: (await db.select().from(orderPackages).where(eq(orderPackages.orderId, a))).map((l) => ({ orderId: a, packageId: l.packageId })) });
+      if (who === "来信") await move(T1, "pending_ship", b);
+      await off(b);
+      expect(await look(b)).toBe(`已取消｜${lines.length ? "杯1×" : ""}｜1:cancelled 3:cancelled`);
+      await back(a);
+      if (who === "来信") await move(T1, "at_warehouse", a, b);
+      expect([await look(a), await look(b)]).toEqual([was, `已取消｜${lines.length ? "杯1×" : ""}｜1:at_warehouse 3:cancelled`]);
+      await again(a, b);
+      await undo(b);
+      expect(await look(b)).toBe(`待集运｜${lines.length ? "杯1" : ""}｜1:at_warehouse 3:pending_ship`);
+    });
+  for (const lines of [[[CUP, 1]], []] as Line[][])
+    it(`两张先后都取消，只恢复先取消的那张（商品 ${lines.length} 行）：共用的包裹跟着回来，另一张还是已取消`, async () => {
+      const [a, b] = [await order(lines, [T1, "at_warehouse"], [T2, "pending_ship"]), await order(lines, [T3, "pending_ship"])];
+      await share(b, T1);
+      const was = await look(a);
+      await cancel(a);
+      await cancel(b);
+      await undo(a);
+      expect([await look(a), await look(b)]).toEqual([was, `已取消｜${lines.length ? "杯1×" : ""}｜1:at_warehouse 3:cancelled`]);
+      await again(a, b);
+      await undo(b);
+      expect(await look(b)).toBe(`待集运｜${lines.length ? "杯1" : ""}｜1:at_warehouse 3:pending_ship`);
+    });
+  for (const who of ["甲先", "合掉的先", "一起"])
+    it(`甲在最近删除里，共用包裹的乙和丙合了又取消；恢复${who}：甲没取消，包裹也没取消`, async () => {
+      const [a, b, c] = [await order([[CUP, 1]], [T1, "at_warehouse"]), await order([[CUP, 1]], [T3, "pending_ship"]), await order([[CUP, 1]], [T2, "pending_ship"])];
+      await share(b, T1);
+      const was = await look(a);
+      const [l] = await db.select().from(orderPackages).where(eq(orderPackages.orderId, a));
+      await ok("POST", "/api/shipments/delete", { items: [{ orderId: a, packageId: l!.packageId }] });
+      await merge(b, [c]);
+      await cancel(b);
+      if (who !== "一起") await back(who === "甲先" ? a : c);
+      if (who === "甲先") await back(c);
+      else if (who === "合掉的先") await back(a);
+      else await ok("POST", "/api/trash/restore", { ids: (await db.select({ id: deletedShipments.id }).from(deletedShipments)).map((t) => t.id) });
+      expect([await look(a), await look(b), await look(c)]).toEqual([was, "已取消｜杯1×｜1:at_warehouse 3:cancelled", "已取消｜杯1×｜2:cancelled"]);
+      await again(a, b, c);
+      await undo(b);
+      expect(await look(b)).toBe("待集运｜杯1｜1:at_warehouse 3:pending_ship");
+    });
+  it.each([[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]])("留的单没有商品明细、已取消，合了三张再按 %i %i %i 恢复：最新动态还写着已取消", async (...turn) => {
+    const a = await order([], [T1, "pending_ship"]);
+    const drops = [await order([[CUP, 2]], [T2, "delivered"], [T3, "at_warehouse"]), await order([[CUP, 1]], [T3, "pending_ship"]), await order([[CUP, 2]], [T3, "pending_ship"])];
+    await db.update(orders).set({ orderNo: NO, mergeKey: "demo" }).where(eq(orders.id, drops[2]!));
+    await cancelMail(a);
+    await cancel(a);
+    await cancelMail(drops[1]!);
+    const said = async () => (await db.select({ s: orders.latestSummary, t: orders.status }).from(orders).where(eq(orders.id, a)))[0];
+    const was = await said();
+    await merge(a, drops, drops[2]!);
+    for (const i of turn) await back(drops[i]!);
+    expect(await said()).toEqual(was);
+  });
+  it.each(["发货信", "人点"])("留的单有个包裹并进了合过来的同号那个，合着时信按名字取消；拆开以后%s照样恢复，包裹都回来", async (who) => {
+    const [a, b] = [await order([[CUP, 1]], [T1, "pending_ship"], [T2, "pending_ship"]), await order([[CUP, 1]], [T2, "pending_ship"])];
+    const [l] = await db.select().from(orderPackages).where(eq(orderPackages.orderId, b));
+    await appendPackageEvent(db, l!.packageId, { occurredAt: "2026-12-02T00:00:00Z", summary: "已下单" });
+    const was = await look(a);
+    await merge(a, [b]);
+    expect(await db.select().from(orderPackages).where(eq(orderPackages.packageId, l!.packageId))).toMatchObject([{ orderId: a }]);
+    await cancelMail(a, [CUP, 1]);
+    await back(b);
+    await again(a, b);
+    expect([await look(a), await look(b)]).toEqual(["已取消｜杯1×｜1:cancelled 2:cancelled", "已取消｜杯1×｜2:cancelled"]);
+    await (who === "人点" ? undo(a) : shipMail(a));
+    expect([await look(a), await look(b)]).toEqual([was, "已取消｜杯1×｜2:cancelled"]);
+  });
+  it("信取消的单在最近删除里时，共用的包裹并进了同号、已到仓的另一个：恢复它、再拆开，都还是已取消", async () => {
+    const [a, b, c] = [await order([[CUP, 1]], [T3, "at_warehouse"]), await order([[CUP, 1]], [T3, "pending_ship"]), await order([[CUP, 1]])];
+    const [l] = await db.select().from(orderPackages).where(eq(orderPackages.orderId, b));
+    await db.insert(orderPackages).values({ orderId: c, packageId: l!.packageId });
+    await cancelMail(c);
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: c, packageId: l!.packageId }] });
+    await merge(a, [b]);
+    await back(c);
+    await again(c);
+    expect(await look(c)).toBe("已取消｜杯1×｜3:at_warehouse");
+    await back(b);
+    await again(a, b, c);
+    expect([await look(b), await look(c)]).toEqual(["待发货｜杯1｜3:pending_ship", "已取消｜杯1×｜3:pending_ship"]);
+  });
+  it("在最近删除里的那张自己也取消了的，恢复回来，包裹还是已取消", async () => {
+    const [a, b] = [await order([[CUP, 1]], [T1, "pending_ship"]), await order([[CUP, 1]])];
+    await share(b, T1);
+    await cancel(a);
+    const [l] = await db.select().from(orderPackages).where(eq(orderPackages.orderId, a));
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: a, packageId: l!.packageId }] });
+    await cancel(b);
+    await back(a);
+    expect([await look(a), await look(b)]).toEqual(["已取消｜杯1×｜1:cancelled", "已取消｜杯1×｜1:cancelled"]);
+  });
+  it.each([0, 1])("没有商品明细的单，两个自己的包裹、一个和别的单共用的：点了就是已取消，恢复都回来（先建共用的 %i）", async (first) => {
+    const boxes = [[T1, "pending_ship"], [T2, "in_transit"], [T3, "at_warehouse"]] as [string, string][];
+    const a = await order([], ...(first ? boxes : boxes.toReversed()));
+    await share(await order([[CUP, 1]]), T1);
+    await cancel(a);
+    expect(await look(a)).toBe("已取消｜｜1:pending_ship 2:cancelled 3:cancelled");
+    await again(a);
+    await undo(a);
+    expect(await look(a)).toBe("待集运｜｜1:pending_ship 2:in_transit 3:at_warehouse");
+  });
+  it.each(["人点", "来信"])("没有商品明细的两张，%s取消一张再合并、拆开：前后一样", async (who) => {
+    const [a, b] = [await order([], [T1, "pending_ship"]), await order([[CUP, 1]])];
+    await share(b, T1);
+    await (who === "人点" ? cancel(a) : cancelMail(a));
+    const was = [await look(a), await look(b)];
+    for (const [k, d] of [[a, b], [b, a]] as const) {
+      await merge(k, [d]);
+      await back(d);
+      expect([await look(a), await look(b)]).toEqual(was);
+      await again(a, b);
     }
   });
 });
