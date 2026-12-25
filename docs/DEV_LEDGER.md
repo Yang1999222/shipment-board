@@ -37,6 +37,7 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
+| 下单日期自动记、取消信真的取消、拆开记和分开买的单算准、合并恢复补齐（v3.7.1） | 用户「继续」 | 2026-12-25 | CHANGELOG #176–#180 · 分支 `feature/v371` → `main` · 标签 `v3.7.1` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |
 | 把数据弄准：数据整理、合并重复的单、写法统一、从邮件读价格和转运费（v3.7.0） | 用户「直接给我最终版本」 | 2026-12-24 | CHANGELOG #172–#175 · 分支 `feature/v370` → `main` · 标签 `v3.7.0` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |
 | 一次记一批卖出、核实队列自己收拾（v3.6.0） | 用户「继续」 | 2026-12-24 | CHANGELOG #170–#171 · 分支 `feature/v360` → `main` · 标签 `v3.6.0` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |
 | 补数据的空：到货日从邮件读、一次补一批价格、一键加常用分类（v3.5.0） | 用户「继续往下做」 | 2026-12-23 | CHANGELOG #167–#169 · 分支 `feature/v350` → `main` · 标签 `v3.5.0` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |

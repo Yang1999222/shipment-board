@@ -21,7 +21,7 @@ afterEach(() => client.close());
 
 const NO = "250-0000001-0000001";
 const mail = (items: [string, number, number][], total: number) => `订单编号\n${NO}\n\n${items.map(([n, q, p]) => `* ${n}\n  数量: ${q}\n  ${p} JPY\n`).join("\n")}\n总价\n${total} JPY\n`;
-async function order(o: { by?: string; amount?: string; items: { name: string; quantity: number }[]; mails: [string, string][] }) {
+async function order(o: { by?: string; amount?: string; items: { name: string; quantity: number; unitPrice?: string | null }[]; mails: [string, string][] }) {
   const [row] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: NO, amount: o.amount, currency: o.amount ? "JPY" : null }).returning();
   await db.insert(orderItems).values(o.items.map((i) => ({ orderId: row!.id, ...i })));
   await db.insert(auditLogs).values({ actor: o.by ?? "mail_job", action: "order.create", objectType: "order", objectId: row!.id, summary: "建单" });
@@ -60,6 +60,28 @@ describe("按邮件核对", () => {
     expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
     expect((await lines(id)).map((l) => [l.q, Number(l.p)]).sort()).toEqual([[1, 0], [1, 3000]]);
     expect(await db.select().from(stockUnits)).toHaveLength(1);
+    expect(await fixes()).toEqual([]);
+  });
+
+  it.each([["都没写价", [null, null]], ["一行写了价", ["3000", null]], ["都写了价", ["3000", "3000"]]] as const)("两行同名、各自分到了不同包裹，信里写的是一行 2 件（%s）：件数对得上，不提示；信里写 3 件才提示", async (_, prices) => {
+    const name = "DEMO 保温杯 480ml";
+    const id = await order({ amount: "6000", items: prices.map((unitPrice) => ({ name, quantity: 1, unitPrice })), mails: [["已订购：“DEMO 保温杯”", mail([[name, 2, 3000]], 6000)]] });
+    const items = await db.select().from(orderItems).where(eq(orderItems.orderId, id));
+    const boxes = await db.insert(packages).values(items.map((_x, i) => ({ carrier: "DEMO", trackingNo: `DEMO000000${i}`, stage: "in_transit" }))).returning();
+    await db.insert(orderPackages).values(boxes.map((b) => ({ orderId: id, packageId: b.id })));
+    // 还没分配、最多一行有价：是信里重复读出来的，只算 1 件
+    expect(await fixes()).toMatchObject(prices[1] ? [] : [{ lines: [{ from: 1, to: 2 }] }]);
+    const put = await call(db, "PUT", `/api/orders/${id}/allocations`, { allocations: items.map((i, k) => ({ orderItemId: i.id, packageId: boxes[k]!.id, quantity: 1 })) });
+    expect(put.status, put.text).toBe(200);
+    expect(await fixes()).toEqual([]);
+    await ensureStock(db);
+    expect(await db.select().from(stockUnits)).toHaveLength(2);
+
+    await db.insert(sourceRecords).values({ ...(await db.select().from(sourceRecords))[0]!, id: undefined, externalId: "再来一封", dedupeKey: "再来一封", rawText: mail([[name, 3, 3000]], 9000) });
+    expect(await fixes()).toMatchObject([{ lines: [{ from: 2, to: 3 }] }]);
+    expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
+    await ensureStock(db);
+    expect(await db.select().from(stockUnits)).toHaveLength(3);
     expect(await fixes()).toEqual([]);
   });
 

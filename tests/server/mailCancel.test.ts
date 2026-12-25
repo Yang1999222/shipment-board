@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { MailFix, StockPage } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orderItems, orders, packages, reviewItems } from "../../server/db/schema.ts";
+import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packages, reviewItems } from "../../server/db/schema.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { createOrder, refreshOrderStatus } from "../../server/services/orders.ts";
@@ -155,6 +155,48 @@ describe("只取消其中一样", () => {
     await cancelSome([CUP, 1]);
     expect(await off()).toEqual([CUP]);
     expect((await db.select().from(orders)).map((o) => o.status)).not.toContain("已取消");
+  });
+});
+
+describe("同一样商品在单上有两行", () => {
+  /** apart：各自分到不同的包裹，是分开买的；不是的就是记重复了，只算 1 件 */
+  async function twoRows(apart: boolean, byHand = false) {
+    if (byHand) await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO, items: [{ name: CUP, quantity: 1 }, { name: LAMP, quantity: 1 }] } as Parameters<typeof createOrder>[1]);
+    else await confirm([CUP, apart ? 2 : 1], [LAMP, 1]);
+    const { id } = await one();
+    const [a] = await db.update(orderItems).set({ quantity: 1 }).where(eq(orderItems.name, CUP)).returning();
+    const [b] = await db.insert(orderItems).values({ orderId: id, name: CUP, quantity: 1 }).returning();
+    if (!apart) return;
+    const made = await db.insert(packages).values([T1, T2].map((trackingNo) => ({ carrier: "京东", trackingNo, stage: "pending_ship" }))).returning();
+    await db.insert(orderPackages).values(made.map((p) => ({ orderId: id, packageId: p.id })));
+    await db.insert(orderItemAllocations).values([a!, b!].map((i, k) => ({ orderItemId: i.id, packageId: made[k]!.id, quantity: 1 })));
+  }
+  const missing = async () => ((await call(db, "GET", "/api/stock/mail-check")).json as { fixes: MailFix[] }).fixes.flatMap((f) => f.lines);
+
+  it.each([["记重复了的", false, 1], ["分开买的", true, 2]] as const)("%s：取消了两行一起取消，核对邮件不让人加回来；又发货一起恢复", async (_n, apart, q) => {
+    await twoRows(apart);
+    expect(await units()).toHaveLength(q + 1);
+    await cancelSome([CUP, q]);
+    expect(await off()).toEqual([CUP, CUP]);
+    expect(await units()).toEqual([LAMP]);
+    expect(await missing()).toEqual([]);
+    await ship("JD9600000003", [CUP, q]);
+    expect(await off()).toEqual([]);
+    expect(await units()).toHaveLength(q + 1);
+  });
+
+  it("分开买的两件，信里只取消 1 件：不知道是哪件，不动，写在最新动态里", async () => {
+    await twoRows(true);
+    await cancelSome([CUP, 1]);
+    expect(await off()).toEqual([]);
+    expect((await one()).latestSummary).toContain("单里有 2 件");
+  });
+
+  it.each([["记重复了的", false, 1], ["分开买的", true, 2]] as const)("手动录的单，%s取消以后，同样的信又来一封：不会把剩下的那样也取消", async (_n, apart, q) => {
+    await twoRows(apart, true);
+    for (let i = 0; i < 2; i++) await cancelSome([CUP, q]);
+    expect(await off()).toEqual([CUP, CUP]);
+    expect(await units()).toEqual([LAMP]);
   });
 });
 

@@ -27,6 +27,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
 import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { withBoxes } from "./boxes.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
 import type { MergeDiff } from "./mergedInto.ts";
@@ -108,7 +109,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const orderOf = new Map(items.map((i) => [i.id, i.orderId]));
   const unitsAt = groupMap([...used.map((u) => u.unit), ...idle], (u) => u.orderItemId);
   // 刚对过账：没标多出来的件都在同一行下面，不用再看卖没卖过
-  const counted = asCounted(items, (id) => stockedAs(unitsAt.get(id)));
+  const counted = asCounted(await withBoxes(tx, items), (id) => stockedAs(unitsAt.get(id)));
   let base = itemsFrom;
   if (!items.some((i) => i.orderId === base)) base = [keepId, ...dropIds].find((id) => items.some((i) => i.orderId === id)) ?? keepId;
   const isDead = (id: string) => CANCELLED.test(rows.get(id)!.status);

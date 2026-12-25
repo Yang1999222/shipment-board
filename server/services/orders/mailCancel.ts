@@ -10,12 +10,13 @@
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { STAGE_RANK } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
-import { matchLines } from "../../../shared/domain/mailItems.ts";
-import { foldRepeats } from "../../../shared/domain/stock.ts";
+import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
+import { foldRepeats, type RepeatRow } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
+import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { appendPackageEvent } from "./packageOps.ts";
@@ -36,6 +37,8 @@ type CancelState = {
   /** v3.7.0 和更早的取消记录：没写包裹原来到哪一步 */
   lost: boolean;
 };
+/** 取消了的几行，同名的照没取消时那样并 */
+const foldOff = <T extends RepeatRow>(rows: readonly T[]) => foldRepeats(rows.map((r) => ({ ...r, cancelled: false })));
 
 const ACTIONS = ["order.cancel", "order.mail_cancel", "order.cancel_undo", "order.mail_uncancel"];
 
@@ -94,33 +97,33 @@ export async function bornCancelled(db: AppDb, orderId: string, actor: string) {
 export async function cancelByMail(db: AppDb, orderId: string, lines: readonly Line[], actor: string): Promise<{ summary: string }> {
   const note = (summary: string) => ({ summary });
   if ((await cancelState(db, orderId)).undone) return note("来信说取消了。这一单你恢复过，没有动");
-  const all = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id);
+  const all = await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id));
   const own = foldRepeats(all.filter((i) => !i.cancelled && i.quantity > 0));
   const told = lines.map((l) => ({ name: l.name, quantity: l.quantity ?? 1, unitPrice: l.unitPrice }));
   // 同一样又来一封取消信：不能再拿它去对剩下的那样
-  const before = matchLines(foldRepeats(all.filter((i) => i.cancelled)), told, false);
+  const before = countLines(foldOff(all.filter((i) => i.cancelled)), told, false);
   const rest = told.filter((l) => !before.get(l));
   if (all.length && !own.length) return note(CANCELLED);
   if (told.length && !rest.length) return note(`「${told[0]!.name.slice(0, 40)}」${CANCELLED}`);
 
   // 手动录的单，商品名常是自己起的：两边都只有一样，就当同一样
-  const hits = matchLines(own, rest, own.length === 1 && rest.length === 1 && (await typedByUser(db, orderId)));
-  const gone = rest.length ? rest.flatMap((l) => { const i = hits.get(l); return i && i.quantity <= l.quantity ? [i] : []; }) : own;
+  const hits = countLines(own, rest, rest.length === 1 && (await typedByUser(db, orderId)));
+  const gone = rest.length ? rest.flatMap((l) => { const c = hits.get(l); return c && c.had <= l.quantity ? c.rows : []; }) : own;
   if (rest.length && !gone.length) {
     const some = rest.map((l) => hits.get(l)).find(Boolean);
-    return note(some ? `来信说「${some.name.slice(0, 40)}」取消了，单里有 ${some.quantity} 件，看不出是不是都取消了，没有动` : `来信说「${rest[0]!.name.slice(0, 40)}」取消了，和单里的商品对不上，没有动`);
+    return note(some ? `来信说「${some.row.name.slice(0, 40)}」取消了，单里有 ${some.had} 件，看不出是不是都取消了，没有动` : `来信说「${rest[0]!.name.slice(0, 40)}」取消了，和单里的商品对不上，没有动`);
   }
   const left = own.length - gone.length;
   const boxes = await linkedPackages(db, orderId);
   if (!left && boxes.some((p) => onTheWay(p.stage))) return note("来信说取消了，但包裹已经发出，没有动");
 
-  const itemIds = gone.flatMap((i) => [i.id, ...i.repeats]);
+  const itemIds = rowIds(gone);
   if (itemIds.length) await db.update(orderItems).set({ cancelled: true }).where(inArray(orderItems.id, itemIds));
   const live = left ? [] : boxes.filter((p) => p.stage !== "cancelled");
   // 还装着别的单的包裹，不能跟着取消
   const shared = live.length ? new Set((await db.select({ id: orderPackages.packageId }).from(orderPackages).where(and(inArray(orderPackages.packageId, live.map((p) => p.id)), ne(orderPackages.orderId, orderId)))).map((r) => r.id)) : new Set<string>();
   const stopped = live.filter((p) => !shared.has(p.id)).map((p) => ({ id: p.id, stage: p.stage ?? "unknown" }));
-  const summary = left ? `${gone.map((i) => `「${i.name.slice(0, 40)}」`).join("")}${CANCELLED}` : CANCELLED;
+  const summary = left ? `${[...new Set(gone.map((i) => `「${i.name.slice(0, 40)}」`))].join("")}${CANCELLED}` : CANCELLED;
   for (const p of stopped) await setStage(db, p.id, "cancelled", "来信说订单取消了");
   await log(db, orderId, "order.mail_cancel", actor, `来信说取消了：${summary}`, { whole: !told.length, itemIds, packages: stopped, shared: [...shared] });
   return note(summary);
@@ -165,13 +168,13 @@ async function bringBack(db: AppDb, orderId: string, state: CancelState, itemIds
  */
 export async function backByShipMail(db: AppDb, order: { id: string; status: string }, mail: { status?: string; items?: readonly Line[]; unmatched?: string }): Promise<boolean> {
   if (!SHIPPED.has(mail.status ?? "")) return false;
-  const off = await db.select().from(orderItems).where(and(eq(orderItems.orderId, order.id), eq(orderItems.cancelled, true)));
+  const off = await withBoxes(db, await db.select().from(orderItems).where(and(eq(orderItems.orderId, order.id), eq(orderItems.cancelled, true))));
   if (!off.length && order.status !== CANCELLED) return false;
   const state = await cancelState(db, order.id);
   if (state.by !== "mail") return false;
   const lines = (mail.items ?? []).map((l) => ({ name: l.name, quantity: l.quantity ?? 1, unitPrice: l.unitPrice }));
   const mine = off.filter((i) => state.whole || state.itemIds.has(i.id));
-  const hit = [...matchLines(foldRepeats(mine), lines, false).values()].flatMap((i) => (i ? [i.id] : []));
+  const hit = [...countLines(foldOff(mine), lines, false).values()].flatMap((c) => rowIds(c?.rows ?? []));
   const whole = !hit.length && order.status === CANCELLED && (!lines.length || (mail.unmatched ?? "same") === "same");
   if (!hit.length && !whole) return false;
   const itemIds = await bringBack(db, order.id, state, whole ? undefined : hit);
