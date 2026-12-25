@@ -59,12 +59,12 @@ describe("认清关", () => {
   it.each([
     "进口清关处理中", "已到达目的口岸", "海关查验", "等待放行", "清关未放行", "离开始发口岸，已提交清关",
     "Held by customs", "Customs clearance in progress", "Package not yet released by customs",
-    "Sendung befindet sich in der Zollabfertigung", "通関手続き中", "税関検査のため保留",
+    "Sendung befindet sich in der Zollabfertigung", "通関手続き中", "税関検査のため保留", "出口清关完成，进口清关中",
   ])("算：%s", (t) => expect(inCustoms(t)).toBe(true));
 
   it.each([
     "清关完成", "已清关，交付国内快递", "海关已放行", "离开始发口岸", "安检放行，等待装机", "Released by customs", "Cleared customs",
-    "Customs clearance completed", "Verzollung abgeschlossen", "Sendung verzollt", "通関手続きが完了しました", "輸入許可", "离开转运中心", "", null,
+    "Customs clearance completed", "Verzollung abgeschlossen", "Sendung verzollt", "通関手続きが完了しました", "輸入許可", "Handed over to export customs", "出口清关中", "出口海关放行", "离开转运中心", "", null,
   ])("不算：%s", (t) => expect(inCustoms(t)).toBe(false));
 
   it("已入仓、待取件的先判，不会因为轨迹里有「清关」变成清关中", () => {
