@@ -139,7 +139,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     if (u.surplus) Object.assign(set, { surplus: true, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
     return { id: u.id, o: orderOf.get(u.orderItemId)!, set };
   });
-  for (const log of logs.values()) log.undo.units = units;
+  for (const log of logs.values()) Object.assign(log.undo, { units, keepStatus: keep.status });
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
@@ -175,7 +175,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     undo.moved.push({ t: "stockUnits", id: m.unit.id, own: "orderItemId", from: { orderItemId: m.unit.orderItemId, seq: m.unit.seq }, to });
   }
   await moveImages(tx, keepId, ids, (id) => (orderOf.get(id) === base ? id : (match.get(id) ?? null)), logOf);
-  await moveAllocations(tx, items, counted, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId), logOf, orderOf, save);
+  await moveAllocations(tx, items, counted, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId && !behind.has(a.packageId)), logOf, orderOf, save);
 
   const losers = items.filter((i) => i.orderId !== base);
   const swapped = new Set(plan.moves.map((m) => m.replaces));
