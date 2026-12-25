@@ -113,12 +113,12 @@ function seatApart(items: readonly Row[], folded: ReadonlyMap<string, Row>, unit
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;
   const [orderRows, itemRows, linkRows, allocRows, pkgRows, boxRows, costRows, unitRows, lineRows, settingRows] = await Promise.all([
-    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders),
+    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders).orderBy(orders.id), // 先后要固定：分不尽的一分钱才不会一会儿在这件、一会儿在那件
     db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).orderBy(orderItems.id),
-    db.select({ orderId: orderPackages.orderId, packageId: orderPackages.packageId }).from(orderPackages),
+    db.select({ orderId: orderPackages.orderId, packageId: orderPackages.packageId }).from(orderPackages).orderBy(orderPackages.orderId, orderPackages.packageId),
     db.select({ itemId: orderItemAllocations.orderItemId, packageId: orderItemAllocations.packageId, quantity: orderItemAllocations.quantity }).from(orderItemAllocations).orderBy(orderItemAllocations.packageId),
     db.select({ id: packages.id, stage: packages.stage }).from(packages),
-    db.select({ boxId: consolidationPackages.consolidationId, packageId: consolidationPackages.packageId, role: consolidationPackages.role }).from(consolidationPackages),
+    db.select({ boxId: consolidationPackages.consolidationId, packageId: consolidationPackages.packageId, role: consolidationPackages.role }).from(consolidationPackages).orderBy(consolidationPackages.packageId),
     db.select().from(costEntries),
     db.select().from(stockUnits),
     db.selectDistinct({ unitId: saleLines.stockUnitId }).from(saleLines),

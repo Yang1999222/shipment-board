@@ -15,8 +15,9 @@ import { backByPackage, CANCELLED, onTheWay, settleSummary } from "./mailCancel.
 
 /** 返回恢复了几单。一张出错只跳过这一张，下次启动再试。 */
 export async function healShippedCancelled(db: AppDb, onEach?: (orderId: string) => void): Promise<number> {
+  // 合并过的，取消可能记在合掉的那张名下；是不是信取消的，backByPackage 会再看
   const byMail = db.select({ id: auditLogs.id }).from(auditLogs)
-    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orders.id), eq(auditLogs.action, "order.mail_cancel")));
+    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orders.id), inArray(auditLogs.action, ["order.mail_cancel", "order.merge"])));
   const rows = await db.select({ orderId: orders.id, packageId: packages.id }).from(orders)
     .innerJoin(orderPackages, eq(orderPackages.orderId, orders.id)).innerJoin(packages, eq(packages.id, orderPackages.packageId))
     .where(and(eq(orders.status, CANCELLED), inArray(packages.stage, Object.keys(STAGE_RANK).filter(onTheWay)), exists(byMail)));

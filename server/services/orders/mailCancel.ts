@@ -6,12 +6,14 @@
  * - 对不上、只取消了几件里的一部分、包裹已经发出、人恢复过的：都不动，写在最新动态里等人看。
  * - 恢复：人点「恢复」；或者后来真的发货了（发货信，或单上有了在路上的包裹）。人自己取消的单，信不会带回来。
  * - 人点「恢复」：商品和包裹一起回来，回到点取消之前的样子。信先取消了一样、人又取消整单的，那样还是取消。
+ * - 合并过的单：操作记录还在原来那张名下，看的时候连还合着的那几张一起看（cancelState）；合着时取消、恢复的，
+ *   说的是这个订单，恢复合掉的那张时两张都算（splitCancels）。
  */
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 import { STAGE_RANK } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
-import { foldRepeats, type RepeatRow } from "../../../shared/domain/stock.ts";
+import { foldRepeats, nameKey, type RepeatRow } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
@@ -19,6 +21,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
+import type { MergeDiff } from "./mergedInto.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { asFieldLocks } from "./writes.ts";
 
@@ -30,7 +33,20 @@ export const onTheWay = (stage: string | null | undefined): boolean => (STAGE_RA
 
 type Line = { name: string; quantity?: number; unitPrice?: number };
 /** 取消、恢复的操作记录里要用到的几样。旧记录没有，都当没写 */
-type CancelDiff = { whole?: boolean; itemIds?: string[]; /** 人点取消之前就已经取消的 */ before?: string[]; packages?: { id: string; stage: string }[]; shared?: string[] };
+type CancelDiff = {
+  whole?: boolean;
+  itemIds?: string[];
+  /** 人点取消之前就已经取消的 */
+  before?: string[];
+  packages?: { id: string; stage: string }[];
+  shared?: string[];
+  /** 只因为单上有了在路上的包裹才恢复的；packages 是跟着带回来的 */
+  byPackage?: boolean;
+  /** 恢复合掉的单时抄过来的：说的是哪几样商品。这一张没有的也记着，它里面还合着的单要用 */
+  names?: string[];
+  /** 恢复合掉的单以后，这一张是什么样；前面的都不用再看 */
+  state?: Saved;
+};
 type CancelState = {
   by: "mail" | "user" | null; whole: boolean; itemIds: Set<string>; packages: Map<string, string>; shared: Set<string>; undone: boolean;
   /** 人点取消之前就已经取消的，整单恢复时不动 */
@@ -38,44 +54,89 @@ type CancelState = {
   /** v3.7.0 和更早的取消记录：没写包裹原来到哪一步 */
   lost: boolean;
 };
+type Saved = Pick<CancelState, "by" | "whole" | "undone" | "lost"> & { itemIds: string[]; packages: [string, string][]; shared: string[]; before: { by: "mail" | "user" | null; itemIds: string[] } | null };
+const save = (s: CancelState): Saved => ({ ...s, itemIds: [...s.itemIds], packages: [...s.packages], shared: [...s.shared], before: s.before && { by: s.before.by, itemIds: [...s.before.itemIds] } });
+const load = (s: Saved): CancelState => ({ ...s, itemIds: new Set(s.itemIds), packages: new Map(s.packages), shared: new Set(s.shared), before: s.before && { by: s.before.by, itemIds: new Set(s.before.itemIds) } });
 /** 取消了的几行，同名的照没取消时那样并 */
 const foldOff = <T extends RepeatRow>(rows: readonly T[]) => foldRepeats(rows.map((r) => ({ ...r, cancelled: false })));
 
-const ACTIONS = ["order.cancel", "order.mail_cancel", "order.cancel_undo", "order.mail_uncancel"];
+const SPLIT = "order.cancel_split";
+const ACTIONS = ["order.cancel", "order.mail_cancel", "order.cancel_undo", "order.mail_uncancel", SPLIT];
+const MERGE = "order.merge";
 
-/** 现在的取消是谁定的、取消了什么。按操作记录从头走一遍。 */
-export async function cancelState(db: AppDb, orderId: string): Promise<CancelState> {
-  const logs = await db.select({ action: auditLogs.action, diff: auditLogs.diff }).from(auditLogs)
-    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, ACTIONS))).orderBy(asc(auditLogs.createdAt));
-  const fresh = (undone: boolean): CancelState => ({ by: null, whole: false, itemIds: new Set(), packages: new Map(), shared: new Set(), undone, before: null, lost: false });
-  let s = fresh(false);
-  for (const { action, diff } of logs) {
-    const d = (diff ?? {}) as CancelDiff;
-    if (action === "order.cancel" || action === "order.mail_cancel") {
-      const user = action === "order.cancel";
-      if (user) {
-        // 信已经整单取消了的，人再点一次没有多取消什么，恢复时一样全回来
-        s.before ??= { by: s.by, itemIds: new Set(d.before ?? (s.whole ? [] : s.itemIds)) };
-        s.lost ||= !d.packages;
-      }
-      s.by = user ? "user" : (s.by ?? "mail");
-      s.whole ||= user || Boolean(d.whole);
-      for (const id of [...(d.itemIds ?? []), ...(d.before ?? [])]) s.itemIds.add(id);
-      for (const p of d.packages ?? []) s.packages.set(p.id, p.stage);
-      for (const id of d.shared ?? []) s.shared.add(id);
-    } else {
-      const left = [...s.itemIds].filter((id) => d.itemIds && !d.itemIds.includes(id));
-      const { before } = s;
-      // 剩下的都是人点取消之前就取消了的：还是当时那个说了算
-      const back = before && left.every((id) => before.itemIds.has(id));
-      s = { ...fresh(s.undone || action === "order.cancel_undo"), by: left.length ? (back ? before.by : s.by) : null, itemIds: new Set(left), before: left.length && !back ? before : null };
+/** 取消只记在状态上、商品没有标的（没有商品明细，或者是包裹取消的、包裹又不在看板上了）：重算不能丢。 */
+export const onlyInStatus = (status: string | undefined, items: readonly { cancelled: boolean | null }[], stages: readonly string[]): boolean =>
+  status === CANCELLED && !items.some((i) => i.cancelled) && (items.length ? !stages.length : stages.every((s) => s === "cancelled"));
+
+/** 一张单名下的取消、恢复、合并，先后排好。合并和它带来的恢复同一刻的，合并在前。 */
+async function cancelLogs(db: AppDb, orderId: string, until?: Date) {
+  const rows = await db.select({ action: auditLogs.action, actor: auditLogs.actor, summary: auditLogs.summary, diff: auditLogs.diff, at: auditLogs.createdAt }).from(auditLogs)
+    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, [...ACTIONS, MERGE]), until && lt(auditLogs.createdAt, until)));
+  return rows.sort((a, b) => a.at.getTime() - b.at.getTime() || Number(b.action === MERGE) - Number(a.action === MERGE));
+}
+
+const fresh = (undone: boolean): CancelState => ({ by: null, whole: false, itemIds: new Set(), packages: new Map(), shared: new Set(), undone, before: null, lost: false });
+
+/** 走一条取消、恢复的记录。返回走完以后的样子。 */
+function step(was: CancelState, action: string, d: CancelDiff): CancelState {
+  if (d.state) return load(d.state);
+  const s = load(save(was));
+  if (action === "order.cancel" || action === "order.mail_cancel") {
+    const user = action === "order.cancel";
+    if (user) {
+      // 信已经整单取消了的，人再点一次没有多取消什么，恢复时一样全回来
+      s.before ??= { by: s.by, itemIds: new Set(d.before ?? (s.whole ? [] : s.itemIds)) };
+      s.lost ||= !d.packages;
     }
+    s.by = user ? "user" : (s.by ?? "mail");
+    s.whole ||= user || Boolean(d.whole);
+    for (const id of [...(d.itemIds ?? []), ...(d.before ?? [])]) s.itemIds.add(id);
+    for (const p of d.packages ?? []) s.packages.set(p.id, p.stage);
+    for (const id of d.shared ?? []) s.shared.add(id);
+    return s;
+  }
+  const left = [...s.itemIds].filter((id) => d.itemIds && !d.itemIds.includes(id));
+  const { before } = s;
+  // 剩下的都是人点取消之前就取消了的：还是当时那个说了算
+  const back = before && left.every((id) => before.itemIds.has(id));
+  return { ...fresh(s.undone || action === "order.cancel_undo"), by: left.length ? (back ? before.by : s.by) : null, itemIds: new Set(left), before: left.length && !back ? before : null };
+}
+
+/** 现在的取消是谁定的、取消了什么。按操作记录从头走一遍；给了 until 就是那时候的。 */
+export async function cancelState(db: AppDb, orderId: string, until?: Date): Promise<CancelState> {
+  const logs = await cancelLogs(db, orderId, until);
+  const trashIds = logs.flatMap((l) => (l.action === MERGE ? (l.diff as MergeDiff).trashIds : []));
+  const trashId = sql<string>`${auditLogs.diff}->>'trashId'`;
+  const restored = new Set(trashIds.length ? (await db.select({ id: trashId }).from(auditLogs).where(and(eq(auditLogs.action, "shipment.restore"), inArray(trashId, trashIds)))).map((r) => r.id) : []);
+  let s = fresh(false);
+  for (const { action, diff, at } of logs) {
+    if (action !== MERGE) {
+      s = step(s, action, (diff ?? {}) as CancelDiff);
+      continue;
+    }
+    const m = diff as Merged;
+    const inside = m.dropIds.filter((_, i) => !restored.has(m.trashIds[i]!));
+    if (inside.length) s = joined(s, new Map(await Promise.all(inside.map(async (id) => [id, await cancelState(db, id, at)] as const))), m);
   }
   return s;
 }
 
-const log = (db: AppDb, orderId: string, action: string, actor: string, summary: string, diff: CancelDiff) =>
-  db.insert(auditLogs).values({ actor, action, objectType: "order", objectId: orderId, summary, diff });
+type Merged = MergeDiff & { packages?: Record<string, string> };
+/** 合并以后：取消了哪几样照件数为准的那张，包裹几张的都有。有一张是人取消的，信就不带回来；有一张人恢复过，信就不再取消。 */
+function joined(keep: CancelState, drops: ReadonlyMap<string, CancelState>, m: Merged): CancelState {
+  const all = [keep, ...drops.values()];
+  const base = drops.get(m.itemsFrom) ?? keep;
+  // 包裹并进了别的那个的，两个编号都认
+  const now = (id: string) => [id, ...(m.packages?.[id] ? [m.packages[id]] : [])];
+  return {
+    ...base, by: base.by && all.some((s) => s.by === "user") ? "user" : base.by, undone: all.some((s) => s.undone), lost: all.some((s) => s.lost),
+    packages: new Map(all.flatMap((s) => [...s.packages].flatMap(([id, stage]) => now(id).map((x) => [x, stage] as const)))),
+    shared: new Set(all.flatMap((s) => [...s.shared].flatMap(now))),
+  };
+}
+
+const log = (db: AppDb, orderId: string, action: string, actor: string, summary: string, diff: CancelDiff, createdAt = new Date()) =>
+  db.insert(auditLogs).values({ actor, action, objectType: "order", objectId: orderId, summary, diff, createdAt });
 
 async function linkedPackages(db: AppDb, orderId: string) {
   return db.select({ id: packages.id, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(orderPackages.packageId, packages.id)).where(eq(orderPackages.orderId, orderId));
@@ -141,8 +202,7 @@ async function typedByUser(db: AppDb, orderId: string): Promise<boolean> {
  *   连分段都没有：回到「待发货」。不动的话整单还是已取消，等于没恢复；写成更后面的又退不回来，待发货的查一次物流就跟上。
  * - 人点了恢复，包裹却一个都回不来（都是单独取消的）：也回到「待发货」，不然还是已取消。
  */
-async function comeBack(db: AppDb, orderId: string, state: CancelState, person: boolean): Promise<[id: string, stage: PackageStage][]> {
-  const boxes = await linkedPackages(db, orderId);
+async function comeBack(db: AppDb, boxes: readonly { id: string; stage: string | null }[], state: CancelState, person: boolean): Promise<[id: string, stage: PackageStage][]> {
   const off = boxes.filter((p) => p.stage === "cancelled").map((p) => p.id);
   const legs = state.lost && off.length ? await db.select({ id: packageLegs.packageId, stage: packageLegs.stage }).from(packageLegs).where(inArray(packageLegs.packageId, off)).orderBy(asc(packageLegs.seq)) : [];
   const last = new Map(legs.map((l) => [l.id, l.stage]));
@@ -157,10 +217,11 @@ async function comeBack(db: AppDb, orderId: string, state: CancelState, person: 
 async function bringBack(db: AppDb, orderId: string, state: CancelState, itemIds?: string[], person = false) {
   const off = and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, true), itemIds && inArray(orderItems.id, itemIds));
   const back = await db.update(orderItems).set({ cancelled: false }).where(off).returning({ id: orderItems.id });
-  for (const [id, stage] of await comeBack(db, orderId, state, person)) await setStage(db, id, stage, "订单没有取消，恢复");
+  const revived = await comeBack(db, await linkedPackages(db, orderId), state, person);
+  for (const [id, stage] of revived) await setStage(db, id, stage, "订单没有取消，恢复");
   // 没有商品明细的单，取消只记在状态上
   await db.update(orders).set({ status: "待发货" }).where(and(eq(orders.id, orderId), eq(orders.status, CANCELLED)));
-  return back.map((r) => r.id);
+  return { itemIds: back.map((r) => r.id), packages: revived.map(([id, stage]) => ({ id, stage })) };
 }
 
 /**
@@ -178,7 +239,7 @@ export async function backByShipMail(db: AppDb, order: { id: string; status: str
   const hit = [...countLines(foldOff(mine), lines, false).values()].flatMap((c) => rowIds(c?.rows ?? []));
   const whole = !hit.length && order.status === CANCELLED && (!lines.length || (mail.unmatched ?? "same") === "same");
   if (!hit.length && !whole) return false;
-  const itemIds = await bringBack(db, order.id, state, whole ? undefined : hit);
+  const { itemIds } = await bringBack(db, order.id, state, whole ? undefined : hit);
   await log(db, order.id, "order.mail_uncancel", "mail_job", "又来了发货信，恢复", whole ? {} : { itemIds });
   return true;
 }
@@ -189,18 +250,141 @@ export async function backByPackage(db: AppDb, orderId: string, moving: readonly
   const state = await cancelState(db, orderId);
   // 取消时就和别的单共用的包裹，动了不代表这一单发货了
   if (state.by !== "mail" || moving.every((id) => state.shared.has(id))) return false;
-  await bringBack(db, orderId, state);
-  await log(db, orderId, "order.mail_uncancel", currentActor(), "单上有了在路上的包裹，恢复", {});
+  const { packages: revived } = await bringBack(db, orderId, state);
+  await log(db, orderId, "order.mail_uncancel", currentActor(), "单上有了在路上的包裹，恢复", { byPackage: true, packages: revived });
   return true;
 }
 
-/** 恢复以后，最新动态还写着「已取消」「『某样』已取消」的，改成现在的样子：还有取消着的写是哪几样，没有就写状态。写的是别的事、人锁了这一栏的，不动。 */
-export async function settleSummary(db: AppDb, orderId: string, status: string) {
+/**
+ * 恢复以后，最新动态还写着「已取消」「『某样』已取消」的，改成现在的样子：还有取消着的写是哪几样，没有就写状态。写的是别的事、人锁了这一栏的，不动。
+ * turned：恢复合掉的单时，这一张的取消刚照实改过：有取消着的，原来写的什么都改。
+ */
+export async function settleSummary(db: AppDb, orderId: string, status: string, turned = false) {
   const [order] = await db.select({ said: orders.latestSummary, locks: orders.fieldLocks }).from(orders).where(eq(orders.id, orderId));
-  if (!order?.said || !/^(「.*」)?已取消$/s.test(order.said) || asFieldLocks(order.locks).latestSummary?.locked) return;
+  if (!order || asFieldLocks(order.locks).latestSummary?.locked) return;
+  const stale = /^(「.*」)?已取消$/s.test(order.said ?? "");
+  if (!stale && !turned) return;
   const off = await db.select({ name: orderItems.name }).from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, true))).orderBy(orderItems.id);
+  if (!stale && status !== CANCELLED && !off.length) return;
   const latestSummary = status === CANCELLED || !off.length ? status : `${[...new Set(off.map((i) => `「${i.name.slice(0, 40)}」`))].join("")}${CANCELLED}`;
   if (latestSummary !== order.said) await db.update(orders).set({ latestSummary }).where(eq(orders.id, orderId));
+}
+
+type Split = {
+  keepId: string;
+  dropId: string;
+  /** 合并时编号换成了哪个 */
+  swap: ReadonlyMap<string, string | null>;
+  /** 合并前就取消了的商品行；v3.7.0 合的没记 */
+  off?: readonly string[];
+  /** 合着时存在最近删除里、这次放回来的商品行和包裹：合着时改的它们没跟上 */
+  stored: ReadonlySet<string>;
+};
+type Since = { action: string; actor: string; summary: string; at: Date; d: CancelDiff };
+type Told = (d: CancelDiff, rows: readonly { id: string; name: string }[]) => { hit: ReadonlySet<string>; names: string[] };
+
+/**
+ * 恢复合掉的单、东西都放回去以后：合着时取消、恢复的，两张都照做一遍，各记下现在是什么样，以后各自恢复得了。
+ * 只因为包裹在路上才自动恢复的不算：退回去，重算状态时看各自的包裹。
+ * reopened：保留的单整单恢复过，不再算已取消；turned：取消改过的是哪几张。
+ */
+export async function splitCancels(db: AppDb, p: Split): Promise<{ reopened: boolean; turned: Set<string> }> {
+  const none = { reopened: false, turned: new Set<string>() };
+  const [merge] = await db.select({ at: auditLogs.createdAt }).from(auditLogs)
+    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, p.keepId), eq(auditLogs.action, MERGE), sql`${auditLogs.diff}->'dropIds' @> to_jsonb(${p.dropId}::text)`)).orderBy(desc(auditLogs.createdAt)).limit(1);
+  if (!merge) return none;
+  const since: Since[] = (await cancelLogs(db, p.keepId)).filter((l) => l.action !== MERGE && l.action !== SPLIT && l.at >= merge.at).map((l) => ({ ...l, d: (l.diff ?? {}) as CancelDiff }));
+  if (!since.length) return none;
+  const ids = [...new Set(since.flatMap((l) => [...(l.d.itemIds ?? [])]))];
+  const nameOf = new Map(ids.length ? (await db.select({ id: orderItems.id, name: orderItems.name }).from(orderItems).where(inArray(orderItems.id, ids))).map((i) => [i.id, nameKey(i.name)]) : []);
+  // 合着时单上的那几行
+  const seen = (await db.select({ id: orderItems.id, name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, [p.keepId, p.dropId]))).filter((i) => !p.stored.has(i.id));
+  /** 说的是这一张的哪几行：先按名字找，没有同名的才按合并时对上的（名字是自己起的）。同名的只动了其中一行，就只算和它对上的那行 */
+  const told: Told = (d, rows) => {
+    const hit = new Set<string>();
+    const add = (list: readonly { id: string }[]) => list.forEach((r) => hit.add(r.id));
+    for (const id of d.itemIds ?? []) {
+      const [same, pair] = [rows.filter((r) => r.id === id), rows.filter((r) => p.swap.get(r.id) === id)];
+      const named = rows.filter((r) => nameKey(r.name) === nameOf.get(id));
+      const part = seen.some((i) => nameKey(i.name) === nameOf.get(id) && !d.itemIds!.includes(i.id)) ? named.filter((r) => pair.includes(r)) : [];
+      add(same.length ? same : part.length ? part : named.length ? named : pair);
+    }
+    add(rows.filter((r) => d.names?.includes(nameKey(r.name))));
+    return { hit, names: [...new Set([...(d.names ?? []), ...(d.itemIds ?? []).flatMap((id) => nameOf.get(id) ?? [])])] };
+  };
+  for (const orderId of [p.dropId, p.keepId]) if (await replay(db, orderId, p, merge.at, since, told)) none.turned.add(orderId);
+  return { ...none, reopened: since.some((l) => /undo|uncancel/.test(l.action) && (!l.d.itemIds || l.d.whole) && !l.d.byPackage) };
+}
+
+/** 一张单从合并前的样子起，把合着时的取消、恢复照做一遍。返回改没改。 */
+async function replay(db: AppDb, orderId: string, p: Split, at: Date, since: readonly Since[], told: Told): Promise<boolean> {
+  const [order] = await db.select({ status: orders.status }).from(orders).where(eq(orders.id, orderId));
+  const rows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id);
+  const boxes = await linkedPackages(db, orderId);
+  const mine = orderId === p.dropId;
+  const auto = since.some((l) => l.d.byPackage);
+  // 一直在保留的单上的，已经是对的；自动恢复过才要退回去
+  if (!mine && !auto && !rows.some((r) => p.stored.has(r.id)) && !boxes.some((b) => p.stored.has(b.id))) return false;
+
+  let s = await cancelState(db, orderId, at);
+  const off = new Map(rows.map((r) => [r.id, p.stored.has(r.id) || !p.off || !(mine || auto) ? r.cancelled : p.off.includes(r.id)]));
+  const stages = new Map(boxes.map((b) => [b.id, b.stage ?? "unknown"]));
+  let status = order!.status;
+  for (const { action, actor, summary, d, at: when } of since) {
+    if (d.byPackage) continue;
+    const { hit, names } = told(d, rows);
+    const gone = rows.filter((r) => off.get(r.id));
+    const copy: CancelDiff = d.itemIds ? { names } : {};
+    if (action === "order.cancel" || action === "order.mail_cancel") {
+      const user = action === "order.cancel";
+      const all = user || Boolean(d.whole);
+      const more = rows.filter((r) => !off.get(r.id) && (all || hit.has(r.id)));
+      for (const r of more) off.set(r.id, true);
+      const stopped = boxes.flatMap((b) => {
+        const same = d.packages?.find((x) => x.id === b.id || x.id === p.swap.get(b.id));
+        const stage = same && same.id !== b.id ? stages.get(b.id)! : same?.stage;
+        return stage && stage !== "cancelled" ? [{ id: b.id, stage }] : [];
+      });
+      // 合着时一样都不剩，才连包裹一起取消的；这一张还有别的商品，包裹照旧
+      if (!all && rows.some((r) => !off.get(r.id))) for (const x of stopped.splice(0)) stages.set(x.id, x.stage);
+      for (const x of stopped) stages.set(x.id, "cancelled");
+      if (!rows.length) status = CANCELLED;
+      Object.assign(copy, { whole: all, itemIds: more.map((r) => r.id), packages: stopped, shared: d.shared }, user ? { before: gone.map((r) => r.id) } : {});
+      if (all || more.length) s = step(s, action, copy);
+    } else if (action !== "order.mail_uncancel" || s.by !== "user") {
+      // 这一张是人自己取消的，信不带回来。整单恢复：点取消之前就取消了的不动，全是之前取消的才都回来（同 undoCancel）
+      const whole = !d.itemIds || Boolean(d.whole);
+      const later = action === "order.cancel_undo" ? gone.filter((r) => !s.before?.itemIds.has(r.id)) : gone;
+      const back = whole ? (later.length ? later : gone) : gone.filter((r) => hit.has(r.id));
+      if (whole || back.length) {
+        for (const r of back) off.set(r.id, false);
+        for (const [id, stage] of await comeBack(db, boxes.map((b) => ({ id: b.id, stage: stages.get(b.id)! })), s, action === "order.cancel_undo")) stages.set(id, stage);
+        if (status === CANCELLED && whole) status = "待发货";
+        if (back.length < gone.length) copy.itemIds = back.map((r) => r.id);
+        s = step(s, action, copy);
+      } else copy.itemIds = [];
+      copy.whole = whole;
+    }
+    // 它里面还合着的单，恢复时要从这里接着看
+    if (mine) await log(db, orderId, action, actor, summary, copy, when);
+  }
+
+  // 自动恢复时跟着回来、之后没再动过的包裹，也退回已取消
+  const revived = new Map(since.flatMap((l) => (l.d.byPackage ? (l.d.packages ?? []) : [])).map((x) => [x.id, x.stage]));
+  if (s.by && rows.length && rows.every((r) => off.get(r.id))) for (const b of boxes) if (revived.get(b.id) === stages.get(b.id)) stages.set(b.id, "cancelled");
+
+  const flipped = rows.filter((r) => r.cancelled !== off.get(r.id));
+  for (const cancelled of [true, false]) {
+    const list = flipped.filter((r) => off.get(r.id) === cancelled).map((r) => r.id);
+    if (list.length) await db.update(orderItems).set({ cancelled }).where(inArray(orderItems.id, list));
+  }
+  if (status !== order!.status) await db.update(orders).set({ status }).where(eq(orders.id, orderId));
+  await log(db, orderId, SPLIT, currentActor(), "合并的单恢复了，取消到哪一步各自记", { state: save(s) });
+  // 先都改好再写动态：写动态会重算状态，改到一半会看错
+  const turned = boxes.filter((b) => stages.get(b.id) !== (b.stage ?? "unknown"));
+  for (const b of turned) await db.update(packages).set({ stage: stages.get(b.id) as PackageStage }).where(eq(packages.id, b.id));
+  for (const b of turned) await setStage(db, b.id, stages.get(b.id) as PackageStage, stages.get(b.id) !== "cancelled" ? "订单没有取消，恢复" : s.by === "user" ? "订单取消了" : "来信说订单取消了");
+  return flipped.length > 0 || status !== order!.status;
 }
 
 /** 人点「恢复」。恢复过的单，以后的取消信只提醒、不再动它。 */
@@ -212,8 +396,8 @@ export function undoCancel(db: AppDb, orderId: string, itemIds?: string[]) {
     const state = await cancelState(tx, orderId);
     // 整单恢复：点取消之前就取消了的不动。全是之前取消的，就是要它们回来
     const mine = off.map((i) => i.id).filter((id) => !state.before?.itemIds.has(id));
-    const back = await bringBack(tx, orderId, state, itemIds ?? (mine.length ? mine : undefined), true);
-    await log(tx, orderId, "order.cancel_undo", currentActor(), "没有取消，恢复", back.length < off.length ? { itemIds: back } : {});
+    const { itemIds: back } = await bringBack(tx, orderId, state, itemIds ?? (mine.length ? mine : undefined), true);
+    await log(tx, orderId, "order.cancel_undo", currentActor(), "没有取消，恢复", back.length < off.length ? { itemIds: back, whole: !itemIds } : {});
     const status = await refreshOrderStatus(tx, orderId);
     await settleSummary(tx, orderId, status);
     await enqueueNotionMirrorJob(tx, orderId);

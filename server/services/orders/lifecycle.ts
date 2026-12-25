@@ -9,7 +9,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import { withBoxes } from "./boxes.ts";
 import { withOrder } from "./lock.ts";
-import { backByPackage, CANCELLED, onTheWay, settleSummary } from "./mailCancel.ts";
+import { backByPackage, CANCELLED, onlyInStatus, onTheWay, settleSummary } from "./mailCancel.ts";
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
 
@@ -81,8 +81,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
 
   // Empty item rows = legacy "no manifesto" (omit), not quantityUnknown ([]).
   // 同名重复的几行只算一份，不然只买一件的单签收了还是「部分签收」
-  // 没有商品明细、也没有包裹的，取消只记在状态上，重算不能丢
-  const bareCancelled = order?.status === CANCELLED && !items.length && views.every((v) => v.stage === "cancelled");
+  const bareCancelled = onlyInStatus(order?.status, items, views.map((v) => v.stage));
   const status = bareCancelled ? CANCELLED : recomputeOrderStatus(forFinal, {
     items: items.length
       ? foldRepeats(await withBoxes(db, items)).map((it) => ({
@@ -134,6 +133,23 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
     .innerJoin(packages, eq(orderPackages.packageId, packages.id))
     .where(eq(orderPackages.orderId, orderId));
 
+  // 先记下是人取消的：下面每取消一个包裹都会重算状态，还有包裹在路上时，会当成信取消错了又恢复
+  await db.insert(auditLogs).values({
+    actor,
+    action: "order.cancel",
+    objectType: "order",
+    objectId: orderId,
+    summary: note,
+    diff: {
+      status: CANCELLED,
+      packagesCancelled: linked.length,
+      // 恢复时照这个放回去
+      itemIds: stopped.map((i) => i.id),
+      before: before.map((i) => i.id),
+      packages: linked.filter((l) => l.pkg.stage !== "cancelled").map((l) => ({ id: l.pkg.id, stage: l.pkg.stage })),
+    },
+  });
+
   for (const row of linked) {
     if (row.pkg.stage === "cancelled") continue;
     await db
@@ -153,22 +169,6 @@ async function cancel(db: AppDb, orderId: string, opts?: { actor?: string; note?
   }
 
   const status = await refreshOrderStatus(db, orderId);
-  await db.insert(auditLogs).values({
-    actor,
-    action: "order.cancel",
-    objectType: "order",
-    objectId: orderId,
-    summary: note,
-    diff: {
-      status,
-      packagesCancelled: linked.length,
-      // 恢复时照这个放回去
-      itemIds: stopped.map((i) => i.id),
-      before: before.map((i) => i.id),
-      packages: linked.filter((l) => l.pkg.stage !== "cancelled").map((l) => ({ id: l.pkg.id, stage: l.pkg.stage })),
-    },
-  });
-
   return { ok: true as const, status, orderId };
 }
 

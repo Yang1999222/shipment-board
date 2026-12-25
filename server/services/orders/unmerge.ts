@@ -5,6 +5,7 @@
 import { and, desc, eq, getTableColumns, gt, inArray, ne, or, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import type { OrderStatus } from "../../../src/domain/types.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
   auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
@@ -14,6 +15,7 @@ import { storedMails } from "../mailIngest/amounts.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { inTrash } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { CANCELLED, cancelState, settleSummary, splitCancels } from "./mailCancel.ts";
 import { amountTyped, moneyBeforeMails, type MoneyMove } from "./touched.ts";
 import { sameNumberOrders, trackingOwners, trackingText } from "./queries.ts";
 
@@ -52,6 +54,8 @@ export type MergeUndo = {
   later: string[];
   /** 保留的单合并前的状态（v3.7.1 起） */
   keepStatus?: string;
+  /** 合并前就取消了的商品行，几张单的都在（v3.7.1 起） */
+  off?: string[];
   /** 它带来的、合着时永久删除了的包裹，单号是什么（v3.7.1 起） */
   lost?: string[];
 };
@@ -123,8 +127,8 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   if (added.inbound.length) await tx.delete(packageInbound).where(inArray(packageInbound.packageId, added.inbound));
 }
 
-/** 原来的行放回去之后：搬走的东西搬回来。返回要告诉人的话。 */
-export async function afterUnmerge(tx: AppDb, u: MergeUndo, was: { status?: unknown } | undefined): Promise<string[]> {
+/** 原来的行放回去之后：搬走的东西搬回来。p = 放回去的行。返回要告诉人的话。 */
+export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Rows; packages?: Rows }): Promise<string[]> {
   const others = await stillMerged(tx, u);
   const all = [...others, ...(await sameTexts(tx, u))];
   await moveBack(tx, u, others);
@@ -146,26 +150,39 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo, was: { status?: unkn
   // 几张一起恢复时，后一张会改到前一张的包裹：合进过这一单的都重算
   const once = (await tx.select({ diff: auditLogs.diff }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, "order.merge"), eq(auditLogs.objectId, u.keepId)))).flatMap((r) => (r.diff as { dropIds?: string[] } | null)?.dropIds ?? []);
   const alive = (await tx.select({ id: orders.id }).from(orders).where(inArray(orders.id, [u.keepId, u.dropId, ...near, ...once])).orderBy(orders.id)).map((r) => r.id);
-  const dead = new Set([...(CANCELLED.test(String(was?.status)) ? [u.dropId] : []), ...(!others.length && (await keepWasCancelled(tx, u)) ? [u.keepId] : [])]);
+  const stored = new Set([...(p.orderItems ?? []), ...(p.packages ?? [])].map((r) => String(r.id)));
+  for (const m of u.moved) if (m.t === "orderItems") stored.delete(m.id);
+  const { reopened, turned } = await splitCancels(tx, { keepId: u.keepId, dropId: u.dropId, swap: new Map(u.swap), off: u.off, stored });
+  const dead = !others.length && !reopened && (await keepWasCancelled(tx, u));
+  await keepStatus(tx, u.keepId, dead);
   for (const id of alive) {
-    await refreshStatus(tx, id, dead.has(id));
+    const status = await refreshOrderStatus(tx, id);
+    if (id === u.dropId && turned.has(id)) await settleSummary(tx, id, status, true);
+    if (id === u.keepId) await settleKeep(tx, id, status, turned.has(id));
     await enqueueNotionMirrorJob(tx, id);
   }
   return others.length ? [] : shortOfWhole(tx, u);
 }
 
-const CANCELLED = /已取消|cancel/i;
-/** 重算状态。本来已取消、包裹又都不在看板上的（在最近删除里，或者永久删除了）：算出来是「待发货」，件会跟着多出来，还是已取消。 */
-async function refreshStatus(tx: AppDb, orderId: string, dead: boolean): Promise<void> {
-  const [box] = await tx.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, orderId)).limit(1);
+const PLAIN: readonly string[] = ["待发货", "运输中", "待取件", "待集运", "部分签收", "已签收"] satisfies OrderStatus[];
+/** 保留的单一直在看板上，最新动态只改写着状态、「已取消」的；写的是别的话，留着。 */
+async function settleKeep(tx: AppDb, orderId: string, status: string, turned: boolean): Promise<void> {
+  const [o] = await tx.select({ said: orders.latestSummary }).from(orders).where(eq(orders.id, orderId));
+  // 前一张恢复时写成了整单「已取消」、这张恢复完又不是了的，也要改
+  if (turned || (o!.said === CANCELLED && status !== CANCELLED)) await settleSummary(tx, orderId, status, turned && PLAIN.includes(o!.said ?? ""));
+}
+
+/** 重算之前：只记在状态上的取消（见 mailCancel.ts 的 onlyInStatus），保留的单合并前是就还是，不是就从头算。 */
+async function keepStatus(tx: AppDb, orderId: string, dead: boolean): Promise<void> {
   const [o] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, orderId));
-  if (box || !(dead || CANCELLED.test(o!.status))) await refreshOrderStatus(tx, orderId);
-  else if (!CANCELLED.test(o!.status)) await tx.update(orders).set({ status: "已取消", updatedAt: new Date() }).where(eq(orders.id, orderId));
+  const [item] = await tx.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
+  const off = dead || (!item && (await cancelState(tx, orderId)).by !== null);
+  if (off !== (o!.status === CANCELLED)) await tx.update(orders).set({ status: off ? CANCELLED : "待发货" }).where(eq(orders.id, orderId));
 }
 
 /** 保留的单合并前是不是已取消。v3.7.0 合的没记：看最近删除里它自己的包裹，都是已取消的就是。 */
 async function keepWasCancelled(tx: AppDb, u: MergeUndo): Promise<boolean> {
-  if (u.keepStatus != null) return CANCELLED.test(u.keepStatus);
+  if (u.keepStatus != null) return /已取消|cancel/i.test(u.keepStatus);
   const rows = await tx.select({ v: deletedShipments.payload }).from(deletedShipments).where(and(inTrash, eq(deletedShipments.orderId, u.keepId), eq(deletedShipments.orderDeleted, false)));
   const boxes = rows.flatMap((r) => (r.v as { packages?: Rows } | null)?.packages ?? []);
   return boxes.length > 0 && boxes.every((b) => b.stage === "cancelled");

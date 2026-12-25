@@ -49,7 +49,7 @@ import {
   tasks,
 } from "../db/schema.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
-import { broughtBy, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
+import { broughtBy, rememberLinks, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
 import { rememberLost, settleMerge } from "./orders/mergeSettle.ts";
 import { afterUnmerge, beforeUnmerge, type MergeUndo } from "./orders/unmerge.ts";
 import { boxesWanted, handOverBoxes, holderOf, inRestoreOrder, keyBeforeMerge, mergedLater, movedAway, undoOf, wasMerged, withoutKeep, type TrashRow } from "./trashNeeds.ts";
@@ -651,9 +651,20 @@ export async function restoreTrash(
         }
         const gone = await goneBoxes(tx, r, payload, given.boxes);
         if (payload.orderPackages?.some((l) => gone.has(String(l.packageId)))) said.push("包裹已经不在了，没有挂上");
+        if (!r.orderDeleted) await rememberLinks(tx as unknown as AppDb, r, payload);
         await insertPayload(tx, payload);
+        // 先记下「恢复了」：下面重算状态要看哪几张还合着
+        const diff = { trashId: r.id, orderId: r.orderId, packageId: r.packageId, ...(r.orderDeleted ? { heldKey } : {}) };
+        const [record] = await tx.insert(auditLogs).values({
+          actor: opts.actor,
+          action: "shipment.restore",
+          objectType: r.packageId ? "package" : "order",
+          objectId: r.packageId || r.orderId,
+          summary: `恢复运单「${r.title}」${r.trackingNo ? `（${r.trackingNo}）` : ""}`,
+          diff,
+        }).returning({ id: auditLogs.id });
         if (undo) {
-          said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload.orders?.[0])));
+          said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload)));
           const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");
           await insertPayload(tx, { stockUnits: undo.replaced, events: undo.lastEvents.filter((e) => e.objectType === "order" || boxes.has(String(e.objectId))) });
         }
@@ -664,14 +675,7 @@ export async function restoreTrash(
         }
         if (r.orderDeleted) await refillKeys(tx as unknown as AppDb, r.orderId, heldKey);
         await tx.delete(deletedShipments).where(eq(deletedShipments.id, r.id));
-        await tx.insert(auditLogs).values({
-          actor: opts.actor,
-          action: "shipment.restore",
-          objectType: r.packageId ? "package" : "order",
-          objectId: r.packageId || r.orderId,
-          summary: `恢复运单「${r.title}」${r.trackingNo ? `（${r.trackingNo}）` : ""}`,
-          diff: { trashId: r.id, orderId: r.orderId, packageId: r.packageId, ...(r.orderDeleted ? { heldKey } : {}), ...(said.length ? { notes: said } : {}) },
-        });
+        if (said.length) await tx.update(auditLogs).set({ diff: { ...diff, notes: said } }).where(eq(auditLogs.id, record!.id));
         return said;
       });
       restored.push(toEntry(r, now));

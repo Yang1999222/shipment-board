@@ -101,7 +101,8 @@ export function mergeFields(keep: Order, drops: readonly Order[], locksOf: (o: O
       if ((remark?.length ?? 0) > REMARK_MAX) notes.push("「我的备注」接起来太长，后面的截掉了；原文在最近删除里还能找到。");
       put("remark", remark?.slice(0, REMARK_MAX) ?? null);
     }
-    if (!cur.latestSummary && d.latestSummary && !locked("latestSummary")) put("latestSummary", d.latestSummary);
+    // 那张写的是「已取消」：说的是它自己，不补过来
+    if (!cur.latestSummary && d.latestSummary && !/^(「.*」)?已取消$/s.test(d.latestSummary) && !locked("latestSummary")) put("latestSummary", d.latestSummary);
     if (!cur.fulfillmentConfirmedAt && d.fulfillmentConfirmedAt) {
       put("fulfillmentConfirmedAt", d.fulfillmentConfirmedAt);
       put("fulfillmentConfirmedBy", d.fulfillmentConfirmedBy);

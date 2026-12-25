@@ -479,3 +479,22 @@ describe("6 合着时来过信、那个包裹又永久删除了，再恢复合�
     expect(last!.o).toBe(m.id);
   });
 });
+
+describe("7 包裹还在最近删除里，单子恢复过、又合进来了", () => {
+  it("两张合掉的单共用一个包裹：最后都恢复，包裹还挂着两张", async () => {
+    const h = await order([{ no: T2 }]);
+    const m = await order([{ no: T1 }], { alloc: true });
+    const c = await order([]);
+    await db.insert(orderPackages).values({ orderId: c.id, packageId: m.pkgs[0]! });
+    await refreshOrderStatus(db, c.id);
+    const before = await dump();
+    await merge(h, [m, c]);
+    await remove(h, m.pkgs[0]!);
+    expect(await back(m.id)).toEqual([expect.stringContaining("还在最近删除里")]);
+    await merge(h, [m]);
+    await back(m.pkgs[0]!);
+    await back(m.id);
+    await back(c.id);
+    expect(await dump()).toEqual(before);
+  });
+});

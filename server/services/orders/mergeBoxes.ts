@@ -180,6 +180,41 @@ export async function takeInBox(tx: AppDb, r: { id: string; orderId: string; pac
   return joinTwin(tx, r.orderId, x, home?.id, now);
 }
 
+/**
+ * 单独恢复一个包裹之前：它还挂着别的合掉的单（包裹在最近删除里的时候，那张恢复过、又合了进来）。
+ * 关联、分到这个包裹的件数记到那一张里，恢复它时再放回去；它的图片先挂在保留的单上，不然放不回来。
+ */
+export async function rememberLinks(tx: AppDb, r: { id: string; orderId: string }, payload: Payload): Promise<void> {
+  const keepId = r.orderId;
+  if (![...(payload.orderPackages ?? []), ...(payload.mediaImages ?? [])].some((x) => x.orderId !== keepId)) return;
+  for (const o of await stillMerged(tx, { keepId, dropId: keepId })) {
+    const { undo } = o;
+    const have = linksOf(o as Log, undo.dropId);
+    const links = (payload.orderPackages ?? []).filter((l) => l.orderId === undo.dropId && !have.includes(String(l.packageId)));
+    const pics = (payload.mediaImages ?? []).filter((m) => m.orderId === undo.dropId);
+    if (!links.length && !pics.length) continue;
+    put(o as Log, "orderPackages", links);
+    const items = new Set((o.payload.orderItems as Rows | undefined)?.map((i) => String(i.id)));
+    // 合并时换成了保留的单的商品编号的，换回来记
+    const swap = undo.trash.find((t) => t.id === r.id && !t.own)?.swap ?? [];
+    const was = swapAll(payload.orderItemAllocations ?? [], new Map(swap.map(([from, to]) => [to, from])));
+    for (const [i, a] of was.entries()) {
+      if (!items.has(String(a.orderItemId))) continue;
+      put(o as Log, "orderItemAllocations", [a]);
+      const now = payload.orderItemAllocations![i]!;
+      if (now.orderItemId !== a.orderItemId) undo.added.allocations.push([String(now.orderItemId), String(now.packageId)]);
+    }
+    if (swap.length) undo.trash = undo.trash.filter((t) => t.id !== r.id);
+    for (const m of pics) {
+      const item = (m.orderItemId ?? null) as string | null;
+      const to = { orderId: keepId, orderItemId: item && items.has(item) ? (new Map(undo.swap).get(item) ?? null) : item };
+      undo.moved.push({ t: "mediaImages", id: String(m.id), own: "orderId", from: { orderId: undo.dropId, orderItemId: item }, to });
+      Object.assign(m, to);
+    }
+    await saveLog(tx, o);
+  }
+}
+
 /** 单子上已经有同一个单号的包裹：并成一个。 */
 async function joinTwin(tx: AppDb, keepId: string, x: string, homeId: string | undefined, now: Date): Promise<string[]> {
   const boxes = (await tx.select({ p: packages }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, keepId))).map((b) => b.p);

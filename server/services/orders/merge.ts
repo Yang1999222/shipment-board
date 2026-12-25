@@ -27,6 +27,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
 import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { settleSummary } from "./mailCancel.ts";
 import { withBoxes } from "./boxes.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
@@ -139,7 +140,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     if (u.surplus) Object.assign(set, { surplus: true, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
     return { id: u.id, o: orderOf.get(u.orderItemId)!, set };
   });
-  for (const log of logs.values()) Object.assign(log.undo, { units, keepStatus: keep.status });
+  for (const log of logs.values()) Object.assign(log.undo, { units, keepStatus: keep.status, off: items.filter((i) => i.cancelled).map((i) => i.id) });
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
@@ -323,9 +324,21 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   if (separateIds.length) await markSeparate(tx, [keepId, ...separateIds], cleanOrderNo(keep.orderNo));
   // 并进的包裹还挂着别的单的，那几张的状态也要重算
   const near = gone.size ? (await tx.select({ id: orderPackages.orderId }).from(orderPackages).where(inArray(orderPackages.packageId, [...gone.values()]))).map((r) => r.id) : [];
+  // 件数照没取消的那张：状态从头算，不然没有包裹时会当成还是已取消
+  if (isDead(keepId) && !isDead(base)) await tx.update(orders).set({ status: "待发货" }).where(eq(orders.id, keepId));
+  const said = async () => (await tx.select({ v: orders.latestSummary }).from(orders).where(eq(orders.id, keepId)))[0]!.v;
+  const before = await said();
   for (const id of new Set([keepId, ...near])) {
-    await refreshOrderStatus(tx, id);
+    const status = await refreshOrderStatus(tx, id);
+    if (id === keepId) await settleSummary(tx, id, status);
     await enqueueNotionMirrorJob(tx, id);
+  }
+  // 最新动态写着「已取消」、合完不是了的，跟着改；恢复时退回去
+  const after = await said();
+  if (after !== before) {
+    const log = logs.get(base) ?? logs.get(dropIds.at(-1)!)!;
+    log.undo.filled.push({ f: "latestSummary", from: before, to: after });
+    await tx.update(deletedShipments).set({ payload: log.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, trashIds[drops.findIndex((d) => logs.get(d.id) === log)]!));
   }
   // 已取消的单不算库存，动过的件会没了：上面都绕开了，这里再守一道
   const [final] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, keepId));
