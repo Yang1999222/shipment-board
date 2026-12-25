@@ -276,7 +276,7 @@ export async function resolveOrderRef(
 > {
   const target = String(raw || "").trim();
   if (!target) {
-    return { ok: false, message: "缺少订单引用（内部 UUID 或订单号）" };
+    return { ok: false, message: "还没写是哪一单" };
   }
 
   if (ORDER_UUID_RE.test(target)) {
@@ -302,15 +302,13 @@ export async function resolveOrderRef(
   if (byNo.length > 1) {
     return {
       ok: false,
-      message: `订单号 ${target} 匹配到 ${byNo.length} 条内部订单，请改用内部订单 UUID`,
+      message: `订单号 ${target} 在看板里有 ${byNo.length} 张单，看不出是哪张`,
     };
   }
 
   return {
     ok: false,
-    message: ORDER_UUID_RE.test(target)
-      ? `找不到内部订单 ${target}`
-      : `找不到订单号 ${target}（也可粘贴详情里的内部订单 UUID）`,
+    message: ORDER_UUID_RE.test(target) ? "看板里已经没有这一单了，刷新看看" : `看板里没有订单号 ${target}`,
   };
 }
 

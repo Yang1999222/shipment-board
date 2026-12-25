@@ -134,3 +134,8 @@ export function normalizeReviewProposed(
 export function reviewProposedHasTracking(proposed: unknown): boolean {
   return Boolean(normalizeReviewProposed(proposed).trackingNo);
 }
+
+/** 是一封取消信：只有「是哪一单」和「收起」，不新建，也不替人选是哪张。 */
+export function reviewSaysCancelled(proposed: unknown): boolean {
+  return asRecord(proposed).status === "已取消";
+}

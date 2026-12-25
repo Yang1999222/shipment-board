@@ -8274,6 +8274,65 @@ button.track-watch-thumb:focus-visible {
   gap: 4px 10px;
 }
 
+/* 核实队列：是哪一单，一张一行 */
+.review-choices {
+  display: grid;
+  gap: 8px;
+}
+
+.review-choices > p {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.review-choices ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-choices li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.review-choices li > div {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.review-choices li > button {
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.review-choices small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.review-choice-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.review-choice-name .od-link {
+  padding: 0;
+  text-align: left;
+}
+
 .review-detail-subject {
   font-weight: 650;
   color: var(--muted);
@@ -10097,7 +10156,19 @@ span.recent-event-track {
   color: var(--accent);
   font-weight: 700;
 }
+.review-adopted {
+  scroll-margin-top: 110px; /* 手机上顶栏两行，别滚到它底下 */
+}
+.review-adopted[data-tone="warn"] {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+}
+.review-adopted[data-tone="warn"] .review-adopted-icon {
+  color: var(--warning);
+}
 .review-adopted-link {
+  flex: none;
+  white-space: nowrap;
   border: 0;
   background: none;
   padding: 0;

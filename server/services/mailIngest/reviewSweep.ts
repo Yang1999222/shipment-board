@@ -5,7 +5,7 @@
  * 这里回头对一遍，单号已经在看板里的并进去。每次拉完信、手动粘贴后、启动时都叫。
  */
 import { and, count, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
-import { normalizeReviewProposed } from "../../../src/lib/reviewProposed.ts";
+import { normalizeReviewProposed, reviewSaysCancelled } from "../../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, reviewItems, sourceRecords } from "../../db/schema.ts";
 import { trackingOwners, trackingText } from "../orders.ts";
@@ -22,7 +22,8 @@ export async function settleReviews(db: AppDb): Promise<number> {
     .from(reviewItems)
     .innerJoin(sourceRecords, eq(sourceRecords.id, reviewItems.sourceRecordId))
     .where(and(eq(reviewItems.status, "open"), inArray(reviewItems.reason, SETTLE)));
-  const todo = open.map((r) => ({ ...r, norm: normalizeReviewProposed(r.proposed) })).filter((r) => r.norm.trackingNo && !r.norm.orderNo && isTrustedSender(r.sender));
+  // 取消信不自动收：是哪一单要人点
+  const todo = open.map((r) => ({ ...r, norm: normalizeReviewProposed(r.proposed) })).filter((r) => r.norm.trackingNo && !r.norm.orderNo && !reviewSaysCancelled(r.proposed) && isTrustedSender(r.sender));
   if (!todo.length) return 0;
   const owners = await trackingOwners(db);
   let done = 0;
