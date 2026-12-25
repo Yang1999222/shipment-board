@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { UnpricedOrder } from "../../../shared/contracts/stock.ts";
+import { orderDayText, RATE_DAY_NOTE } from "../../../shared/domain/orderDayText.ts";
 import { applyPaste, isPicked, readAmount, readPaste, type PastedDay, type PasteSummary, type PriceDraft } from "../../../shared/domain/orderPaste.ts";
 import { fetchUnpriced, fillOrderCosts, fillOrderDays, UNPRICED_KEY } from "../../lib/stockApi.ts";
 import { dropPriceDrafts, readPriceDrafts, setPriceDrafts, usePriceDrafts } from "../../lib/priceDrafts.ts";
@@ -126,7 +127,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
         ) : null}
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
         {q.isLoading ? <p className="field-hint">正在找没有金额的订单…</p> : null}
-        {orders.length ? <p className="od-muted">填整单实际付的钱（含运费和预收的税），不是单价。会按下单那天的汇率折成人民币，再分到每一件。用了礼品卡或积分的单，页面上的合计可能已经减掉，要自己加回来。</p> : null}
+        {orders.length ? <p className="od-muted">填整单实际付的钱（含运费和预收的税），不是单价。会折成人民币（{RATE_DAY_NOTE}），再分到每一件。用了礼品卡或积分的单，页面上的合计可能已经减掉，要自己加回来。</p> : null}
         <ul ref={listRef} className="trade-picked" aria-label="没有金额的订单" onKeyDown={onEnter}>
           {orders.map((o) => (
             <PriceRow key={o.orderId} order={o} draft={draftOf(o)} wrong={checked && bad(draftOf(o))} busy={busy} onChange={(patch) => set(o, patch)} />
@@ -164,7 +165,7 @@ function PriceRow({ order: o, draft: d, wrong, busy, onChange }: { order: Unpric
       <span>
         <strong>{o.name}{o.kinds > 1 ? ` 等 ${o.kinds} 种` : ""}</strong>
         <small>{o.platform} · {o.orderNo ?? "没有单号"}</small>
-        <small>{[`${o.orderedDay} 下单`, o.pieces > 1 ? `共 ${o.pieces} 件，填整单的钱` : "", o.held ? "" : "已卖出"].filter(Boolean).join(" · ")}</small>
+        <small>{[orderDayText(o.orderedDay, o.dayRecorded), o.pieces > 1 ? `共 ${o.pieces} 件，填整单的钱` : "", o.held ? "" : "已卖出"].filter(Boolean).join(" · ")}</small>
       </span>
       <span className="trade-inline">
         <input
