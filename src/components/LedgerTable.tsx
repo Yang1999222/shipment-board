@@ -1,12 +1,14 @@
 import { useEffect, useRef, type MouseEvent } from "react";
 import type { Shipment } from "../types.ts";
-import { HOME_COLUMNS, homeColumnForShipment } from "../lib/homePipeline.ts";
 import { routeLine } from "../lib/routeLine.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
-import { packageStageLabel } from "../lib/syncHealth.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
+import { useNow } from "../lib/useNow.ts";
+import { NO_PACKAGE_LIGHT, staleText, type PackageLight } from "../../shared/domain/packageLight.ts";
 import { mdTime } from "../lib/detailTimes.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
+import { StatusLight } from "./StatusLight.tsx";
 import { TagChips } from "./TagChips.tsx";
 import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
 import { RouteChip } from "./RouteChip.tsx";
@@ -17,13 +19,9 @@ function productTitle(s: Shipment): string {
   return (s.item || s.name || "未命名运单").trim();
 }
 
-function stageChip(s: Shipment): string {
-  const col = homeColumnForShipment(s);
-  if (col) return HOME_COLUMNS.find((c) => c.id === col)?.title || String(s.status);
-  if (isShipmentDone(s)) return s.status === "已取消" ? "已取消" : "已签收";
-  const fromStage = packageStageLabel(s.packageStage);
-  if (fromStage && fromStage !== "未知阶段") return fromStage;
-  return String(s.status || "—");
+/** 还没有包裹的单等着发货；取消了的照旧。 */
+function rowLight(s: Shipment, nowMs: number): PackageLight {
+  return s.source === "server" && !s.serverPackageId && !isShipmentDone(s) ? NO_PACKAGE_LIGHT : shipmentLight(s, nowMs);
 }
 
 function TrackCell({
@@ -96,8 +94,8 @@ function HeadCheckbox({
 }
 
 /** 过期的那句长，只在逗号后面换行，不把日期拆开。 */
-function EtaCell({ shipment }: { shipment: Shipment }) {
-  const eta = arrivalLabel(shipment);
+function EtaCell({ shipment, nowMs }: { shipment: Shipment; nowMs: number }) {
+  const eta = arrivalLabel(shipment, nowMs);
   if (!eta) return <td className="ledger-col-eta">—</td>;
   const [first, rest] = eta.text.replace(/^预计 /, "").split("，");
   return (
@@ -144,6 +142,8 @@ export function LedgerTable({
   /** 每单的成本（进销存算的） */
   costs?: OrderCosts;
 }) {
+  // 停更几小时每分钟自己变；只重画这张表（一页几行），不动整个清单
+  const nowMs = useNow();
   const show = new Set(columns);
   const selectable = Boolean(selected && onToggleRow);
   const pageIds = shipments.map(anchorOf);
@@ -193,6 +193,7 @@ export function LedgerTable({
             const isOn = selected?.has(anchor) ?? false;
             const title = productTitle(shipment);
             const route = routeFor(shipment, forwarding);
+            const light = rowLight(shipment, nowMs);
             return (
               <tr
                 key={anchor}
@@ -219,7 +220,10 @@ export function LedgerTable({
                     title={[title, routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
                     onClick={() => onSelect?.(shipment)}
                   >
-                    <span className="summary-name">{title}</span>
+                    <span className="summary-name-line">
+                      <StatusLight light={light} speak />
+                      <span className="summary-name">{title}</span>
+                    </span>
                     <span className="summary-route">
                       {route ? <RouteChip view={route} /> : null}
                       {routeLine(shipment)}
@@ -243,7 +247,14 @@ export function LedgerTable({
                 ) : null}
                 {show.has("stage") ? (
                   <td className="ledger-col-stage">
-                    <span className="stage-chip">{stageChip(shipment)}</span>
+                    {light.staleHours == null ? (
+                      <span className="stage-chip">{light.label}</span>
+                    ) : (
+                      // 放不下时在「·」后面换行，不把表格撑宽
+                      <span className="stage-chip" data-tone="stale">
+                        <span>{light.label} ·</span> <span>{staleText(light.staleHours)}</span>
+                      </span>
+                    )}
                   </td>
                 ) : null}
                 {show.has("latest") ? (
@@ -255,7 +266,7 @@ export function LedgerTable({
                 {show.has("eventAt") ? (
                   <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
                 ) : null}
-                {show.has("eta") ? <EtaCell shipment={shipment} /> : null}
+                {show.has("eta") ? <EtaCell shipment={shipment} nowMs={nowMs} /> : null}
                 {show.has("remark") ? (
                   <td className="ledger-col-remark" title={shipment.remark || undefined}>
                     <span className="ledger-clip">{shipment.remark || "—"}</span>

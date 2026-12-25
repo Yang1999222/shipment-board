@@ -8,6 +8,8 @@ import { HOME_COLUMNS, isStaleShipment } from "./homePipeline.ts";
 import { formatRelativeZh } from "./relativeTime.ts";
 import { shanghaiMinute } from "./shanghaiTime.ts";
 import { isShipmentDone } from "./shipmentDone.ts";
+import { lightPackageOf } from "./shipmentLight.ts";
+import { quietSince } from "../../shared/domain/packageLight.ts";
 
 const DAY_MS = 86_400_000;
 const SHANGHAI_MS = 8 * 3_600_000;
@@ -63,11 +65,13 @@ export function weekArrivals(shipments: Shipment[], nowMs = Date.now()): Shipmen
   return hits.map((h) => h.s);
 }
 
-/** 主界面上停更的运单（停更最久的在前）。 */
+/** 主界面上停更的运单（停更最久的在前；换过单号的从换的那一刻算）。 */
 export function staleShipments(shipments: Shipment[], nowMs = Date.now()): Shipment[] {
   return shipments
     .filter((s) => isStaleShipment(s, nowMs))
-    .sort((a, b) => (Date.parse(a.eventAt) || 0) - (Date.parse(b.eventAt) || 0));
+    .map((s) => ({ s, since: quietSince(lightPackageOf(s), nowMs) ?? 0 }))
+    .sort((a, b) => a.since - b.since)
+    .map((x) => x.s);
 }
 
 /* ---- 列的展开 / 收起（localStorage） ---- */
