@@ -155,6 +155,69 @@ describe("已取消的单再来确认信", () => {
   });
 });
 
+describe("恢复以后，最新动态和现在的样子对得上", () => {
+  const latest = async (id: string) => (await row(id)).latestSummary;
+  const undo = async (id: string, ...names: string[]) => {
+    const ids = (await db.select().from(orderItems).where(eq(orderItems.orderId, id))).filter((i) => names.includes(i.name)).map((i) => i.id);
+    expect(await undoCancel(db, id, names.length ? ids : undefined)).toMatchObject({ ok: true });
+  };
+
+  it.each([["还没发出", [], "待发货"], ["另一样在路上", ["in_transit"], "运输中"]] as const)("只取消了一样，恢复它（%s）：写现在的状态", async (_l, stages, status) => {
+    const id = await make([CUP, LAMP], [...stages]);
+    await mail(id, "已取消", [LAMP]);
+    expect(await latest(id)).toBe(`「${LAMP}」已取消`);
+    await undo(id, LAMP);
+    expect(await row(id)).toMatchObject({ status, latestSummary: status });
+  });
+
+  it("取消了两样，一样一样恢复：只写还取消着的那样，都恢复了写状态", async () => {
+    const id = await make([CUP, LAMP, BOX]);
+    await mail(id, "已取消", [LAMP, BOX]);
+    expect(await latest(id)).toBe(`「${LAMP}」「${BOX}」已取消`);
+    await undo(id, LAMP);
+    expect(await latest(id)).toBe(`「${BOX}」已取消`);
+    await undo(id, BOX);
+    expect(await latest(id)).toBe("待发货");
+  });
+
+  it("整单取消，只恢复一样：写还取消着的是哪样；全恢复了写状态", async () => {
+    const id = await make([CUP, LAMP]);
+    await mail(id, "已取消");
+    expect(await latest(id)).toBe("已取消");
+    await undo(id, CUP);
+    expect(await latest(id)).toBe(`「${LAMP}」已取消`);
+    await undo(id, LAMP);
+    expect(await latest(id)).toBe("待发货");
+  });
+
+  it("信先取消一样、人又取消整单，整单恢复：还写着那样已取消", async () => {
+    const id = await make([CUP, LAMP]);
+    await mail(id, "已取消", [LAMP]);
+    await cancelOrder(db, id, { actor: "user" });
+    await undo(id);
+    expect(await latest(id)).toBe(`「${LAMP}」已取消`);
+  });
+
+  it.each([["取消一样", [LAMP]], ["整单取消", []]] as const)("人锁了这一栏（%s）：不动", async (_l, names) => {
+    const id = await make([CUP, LAMP]);
+    await mail(id, "已取消", names);
+    const was = await latest(id);
+    await db.update(orders).set({ fieldLocks: { latestSummary: { locked: true, lockedAt: "", lockedBy: "user" } } }).where(eq(orders.id, id));
+    await undo(id, LAMP);
+    expect(await latest(id)).toBe(was);
+  });
+
+  it("写的是别的事：不动", async () => {
+    const id = await make([CUP, LAMP, "DEMO 茶壶 白色"]);
+    await mail(id, "已取消", [LAMP]);
+    await mail(id, "已取消", [BOX]);
+    const was = await latest(id);
+    expect(was).toContain("没有动");
+    await undo(id, LAMP);
+    expect(await latest(id)).toBe(was);
+  });
+});
+
 describe("启动时补算：信取消过，单上却有在路上、已签收的包裹", () => {
   it.each([["in_transit", "运输中"], ["delivered", "已签收"]])("包裹 %s：恢复并算进库存；第二次什么都不改", async (stage, status) => {
     const id = await make([CUP]);
