@@ -95,7 +95,6 @@ const PHASE_ON_MAP: Record<PackagePhase, MapPhase | null> = {
 
 /**
  * 阶段和灯照运单卡的走，和清单、详情一样；没有运单卡的照服务端的。
- * 只有一处不同：卡片是国际运输、服务端认出还没到转运仓的，字写「待入仓」（好筛），灯还是蓝的。
  */
 function phaseAndLight(p: MapPackage, s: Shipment | undefined, nowMs: number): { phase: MapPhase; light: PackageLight } {
   const light = s
@@ -103,7 +102,7 @@ function phaseAndLight(p: MapPackage, s: Shipment | undefined, nowMs: number): {
     : packageLight({ stage: p.stage, trackingNo: p.trackingNo, latest: p.lastSummary, lastEventAt: p.lastEventAt }, nowMs);
   if (light.phase === "delivered" || light.phase === "cancelled") return { phase: p.phase, light };
   const own = s ? PHASE_ON_MAP[light.phase] : null;
-  const phase = own && !(own === "intl" && p.phase === "inbound") ? own : p.phase;
+  const phase = own ?? p.phase;
   const label = MAP_PHASE_LABEL[phase];
   if (label === light.label) return { phase, light };
   const text = light.staleHours == null ? label : `${label} · ${staleText(light.staleHours)}`;

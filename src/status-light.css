@@ -81,7 +81,7 @@ html[data-theme="slate"] {
   background: transparent;
 }
 
-/* 光晕只动透明度和大小；只有屏幕里的灯（data-near，src/lib/lightBeat.ts）在动，--beat 让整页同一个节拍 */
+/* 光晕只动透明度和大小；只有屏幕里的灯（data-near，src/lib/lightBeat.ts）在动，整页同一个节拍 */
 .pk-light::before {
   content: "";
   position: absolute;
@@ -93,11 +93,11 @@ html[data-theme="slate"] {
 }
 
 .pk-light[data-near]:is([data-light="blue"], [data-light="yellow"])::before {
-  animation: pk-breathe 2.4s ease-in-out var(--beat, 0s) infinite;
+  animation: pk-breathe 2.4s ease-in-out infinite;
 }
 
 .pk-light[data-near][data-light="red"]::before {
-  animation: pk-breathe 1s ease-in-out var(--beat, 0s) infinite;
+  animation: pk-breathe 1s ease-in-out infinite;
 }
 
 @keyframes pk-breathe {

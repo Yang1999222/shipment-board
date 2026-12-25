@@ -53,17 +53,17 @@ function isWarehouseHold(s: Shipment): boolean {
   return shipmentPhase(s) === "at_warehouse";
 }
 
-const REPORT_TTL_MS = 60_000;
+const minuteOf = (ms: number) => Math.floor(ms / 60_000);
 const reportCache = new WeakMap<Shipment[], { at: number; report: TrackWatchReport }>();
 
 /**
  * Same report for the same shipments array: the sidebar count, 主界面 and
- * 物流动态检测 all ask for it after each refresh. Kept for a minute, because
- * 「停更」 depends on the clock.
+ * 物流动态检测 all ask for it after each refresh. Kept within the same clock minute
+ * (not "60 s since it was made"), so everyone who asks in one minute gets the same numbers.
  */
 export function trackWatchReportFor(shipments: Shipment[], nowMs = Date.now()): TrackWatchReport {
   const hit = reportCache.get(shipments);
-  if (hit && nowMs - hit.at < REPORT_TTL_MS) return hit.report;
+  if (hit && minuteOf(hit.at) === minuteOf(nowMs)) return hit.report;
   const report = buildTrackWatchReport(shipments, nowMs);
   reportCache.set(shipments, { at: nowMs, report });
   return report;

@@ -1,6 +1,7 @@
 import type { BoardViewId } from "./boardNav.ts";
 import type { Shipment, Tone } from "../types.ts";
 import { dateTimeFormat } from "./intlCache.ts";
+import { isStaleShipment, shipmentPhase } from "./shipmentLight.ts";
 
 export type RecentUpdateCta =
   | { kind: "shipment"; label: "查看运单" }
@@ -22,6 +23,8 @@ export type RecentUpdateItem = {
   /** Short title for the event row (falls back to latest). */
   title?: string;
   cta: RecentUpdateCta;
+  /** 这一条说的包裹：灯、停更每分钟照它重算 */
+  shipment: Shipment;
 };
 
 export type RecentUpdateDayGroup = {
@@ -66,15 +69,14 @@ export function formatEventClock(iso: string): string {
 }
 
 /** Pick CTA from status / tone — matches Stitch 查看运单 / 查看检测 / 去核实. */
-export function pickRecentUpdateCta(
-  s: Pick<Shipment, "status" | "tone" | "filterTag" | "latest">,
-): RecentUpdateCta {
+export function pickRecentUpdateCta(s: Shipment, nowMs = Date.now()): RecentUpdateCta {
   const status = s.status || "";
   const latest = s.latest || "";
   if (status.includes("核实") || latest.includes("核实")) {
     return { kind: "view", view: "review", label: "去核实" };
   }
   if (
+    isStaleShipment(s, nowMs) ||
     s.tone === "warning" ||
     s.tone === "danger" ||
     /停更|滞留|异常|超时/.test(latest) ||
@@ -98,6 +100,7 @@ function tailTag(trackingNo: string | undefined): string {
 export function pickRecentUpdates(
   shipments: Shipment[],
   limit = 8,
+  nowMs = Date.now(),
 ): RecentUpdateItem[] {
   const n = Math.max(0, limit);
   if (n === 0) return [];
@@ -109,37 +112,41 @@ export function pickRecentUpdates(
     .map((s) => ({ s, ms: eventMs(s.eventAt) }))
     .sort((a, b) => b.ms - a.ms || zh.compare(b.s.latest || "", a.s.latest || ""))
     .slice(0, n)
-    .map(({ s }) => ({
-      id: s.id,
-      pageId: s.pageId || s.id,
-      name: s.name,
-      platform: s.platform,
-      latest: s.latest || "—",
-      eventAt: s.eventAt,
-      status: s.status,
-      tone: s.tone,
-      filterTag: s.filterTag,
-      trackingNo: s.trackingNo,
-      serverOrderId: s.serverOrderId,
-      title: recentEventTitle(s),
-      cta: pickRecentUpdateCta(s),
-    }));
+    .map(({ s }) => recentUpdateItem(s, nowMs));
+}
+
+/** 一条动态：标题和按钮照「现在」算，过了 48 小时自己变成停更。 */
+export function recentUpdateItem(s: Shipment, nowMs: number): RecentUpdateItem {
+  return {
+    id: s.id,
+    pageId: s.pageId || s.id,
+    name: s.name,
+    platform: s.platform,
+    latest: s.latest || "—",
+    eventAt: s.eventAt,
+    status: s.status,
+    tone: s.tone,
+    filterTag: s.filterTag,
+    trackingNo: s.trackingNo,
+    serverOrderId: s.serverOrderId,
+    title: recentEventTitle(s, nowMs),
+    cta: pickRecentUpdateCta(s, nowMs),
+    shipment: s,
+  };
 }
 
 /** Stitch _8 headline per event type (falls back to latest / status). */
-export function recentEventTitle(
-  s: Pick<Shipment, "latest" | "status" | "item" | "name">,
-): string {
+export function recentEventTitle(s: Shipment, nowMs = Date.now()): string {
   const latest = String(s.latest || "").trim();
   const status = String(s.status || "").trim();
   const blob = `${latest} ${status}`;
-  if (/(?<!国内.*?)国内.*核实|单号已核实|已采用|回传/.test(blob)) {
+  if (/(?<!国内.*?)国内.*(?<!待)核实|单号已核实|已采用|(?<!待)回传/.test(latest)) {
     return "国内段单号已核实";
   }
-  if (/停更|未更新|小时/.test(latest) && /清关|海关|进口/.test(blob)) {
+  if (isStaleShipment(s, nowMs) && shipmentPhase(s) === "customs") {
     return "检测到清关轨迹停更超过 48 小时";
   }
-  if (/核实|运费|对账/.test(blob)) {
+  if (/核实|运费|对账/.test(latest)) {
     return "转运对账表导入产生待核实运费";
   }
   if (/入库|称重|入仓/.test(blob)) {

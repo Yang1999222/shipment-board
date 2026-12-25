@@ -74,15 +74,13 @@ describe("view-model caches keep unchanged rows identical", () => {
     expect(apiOrderToShipmentsCached({ ...o })).not.toBe(apiOrderToShipmentsCached(o));
   });
 
-  it("withStaleWatch reuses the decorated row while the day count is the same", () => {
+  it("withStaleWatch reuses the decorated row while the order row is the same", () => {
     const rows = apiOrderToShipmentsCached(order("y", ["py"]));
     const quiet = rows.map((r) => ({ ...r, eventAt: "2026-10-01T00:00:00.000Z" }));
     const now = Date.parse("2026-12-05T00:00:00.000Z");
     const first = withStaleWatch(quiet, now);
     expect(first[0]!.filterTag).toBe("watch");
     expect(withStaleWatch(quiet, now + 60_000)[0]).toBe(first[0]);
-    const nextDay = withStaleWatch(quiet, now + 86_400_000)[0]!;
-    expect(nextDay).not.toBe(first[0]);
-    expect(nextDay.latest).toMatch(/未更新/);
+    expect(withStaleWatch(quiet, now + 86_400_000)[0]).toBe(first[0]);
   });
 });

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { combineLights, inCustoms, packageLight, packagePhase, staleHours, type LightPackage } from "../shared/domain/packageLight.ts";
 import { homeColumnForShipment } from "../src/lib/homePipeline.ts";
 import { shipmentLight } from "../src/lib/shipmentLight.ts";
+import type { ApiOrder } from "../src/lib/ordersApi.ts";
+import { apiOrderToShipments } from "../src/lib/serverOrders.ts";
 import type { Shipment } from "../src/types.ts";
 
 const NOW = Date.parse("2026-12-25T04:00:00Z");
@@ -59,12 +61,12 @@ describe("认清关", () => {
   it.each([
     "进口清关处理中", "已到达目的口岸", "海关查验", "等待放行", "清关未放行", "离开始发口岸，已提交清关",
     "Held by customs", "Customs clearance in progress", "Package not yet released by customs",
-    "Sendung befindet sich in der Zollabfertigung", "通関手続き中", "税関検査のため保留",
+    "Sendung befindet sich in der Zollabfertigung", "通関手続き中", "税関検査のため保留", "出口清关完成，进口清关中",
   ])("算：%s", (t) => expect(inCustoms(t)).toBe(true));
 
   it.each([
     "清关完成", "已清关，交付国内快递", "海关已放行", "离开始发口岸", "安检放行，等待装机", "Released by customs", "Cleared customs",
-    "Customs clearance completed", "Verzollung abgeschlossen", "Sendung verzollt", "通関手続きが完了しました", "輸入許可", "离开转运中心", "", null,
+    "Customs clearance completed", "Verzollung abgeschlossen", "Sendung verzollt", "通関手続きが完了しました", "輸入許可", "Handed over to export customs", "出口清关中", "出口海关放行", "离开转运中心", "", null,
   ])("不算：%s", (t) => expect(inCustoms(t)).toBe(false));
 
   it("已入仓、待取件的先判，不会因为轨迹里有「清关」变成清关中", () => {
@@ -117,6 +119,15 @@ describe("运单卡", () => {
   it("部分签收的单里还在路上的那个包裹照自己的阶段亮", () => {
     expect(shipmentLight(ship({ status: "部分签收" as Shipment["status"], packageLatest: "派送中" }), NOW)).toMatchObject({ color: "blue", label: "国内派送" });
     expect(shipmentLight(ship({ status: "部分签收" as Shipment["status"], packageStage: "delivered" }), NOW).color).toBe("green");
+  });
+
+  it("还没有包裹的单：灰灯、待入仓，不照整张订单的动态认", () => {
+    const order = { id: "o1", platform: "Amazon.co.jp", orderNo: "DEMO-1", status: "待发货", latestSummary: "进口清关处理中", items: [], packages: [] } as unknown as ApiOrder;
+    const [s] = apiOrderToShipments(order);
+    expect(homeColumnForShipment(s!)).toBe("awaiting_inbound");
+    expect(shipmentLight(s!, NOW)).toMatchObject({ color: "gray", text: "待入仓", title: "还没有包裹" });
+    const [gone] = apiOrderToShipments({ ...order, status: "已取消" });
+    expect(shipmentLight(gone!, NOW).label).toBe("已取消");
   });
 
   it("待取件归在国内派送那一列，灯是黄的", () => {

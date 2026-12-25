@@ -34,7 +34,8 @@ describe("withStaleWatch", () => {
     const oldIso = new Date(now - STALE_WATCH_MS - 60_000).toISOString();
     const [got] = withStaleWatch([row({ id: "old", eventAt: oldIso })], now);
     expect(got?.filterTag).toBe("watch");
-    expect(got?.latest).toMatch(/未更新/);
+    // 停更多久写在状态灯的标签上，不加在最新动态后面
+    expect(got?.latest).toBe(row({ id: "old", eventAt: oldIso }).latest);
   });
 
   it("leaves recent and done packages alone", () => {
@@ -72,7 +73,6 @@ describe("withStaleWatch", () => {
       now,
     );
     expect(got?.filterTag).toBe("active");
-    expect(got?.latest).not.toMatch(/未更新/);
   });
 
   it("skips triage when eventAt is empty (no logistics clock yet)", () => {

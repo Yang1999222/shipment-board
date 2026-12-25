@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchServerOrderDetail, refreshServerPackage } from "../lib/ordersApi.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
@@ -94,6 +95,7 @@ export function ShipmentDetailPage({
   );
   /** 这个包裹自己的轨迹 */
   const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
+  const queryClient = useQueryClient();
   /** 包裹还没轨迹时整张订单的记录（下单、发货邮件…）：单独列出来，不当成包裹的轨迹 */
   const [orderEvents, setOrderEvents] = useState<ApiTimelineEvent[]>([]);
   // v2.40.0 时间概览：「首条轨迹」= 时间线里最早的一条
@@ -129,7 +131,8 @@ export function ShipmentDetailPage({
   const orderId = shipment?.serverOrderId || "";
   const packageId = shipment?.serverPackageId || "";
   const pageKey = shipment?.pageId || shipment?.id || "";
-  const latestKey = shipment?.latest || "";
+  // 新轨迹的字和上一条一样时，时间、换单号、阶段变了也要重读
+  const latestKey = [shipment?.latest, shipment?.eventAt, shipment?.trackingSince, shipment?.packageStage].join("|");
   const statusKey = shipment?.status || "";
   const fulfillKey = shipment?.fulfillmentConfirmedAt || "";
   const lockKey = JSON.stringify(shipment?.fieldLocks || null);
@@ -170,6 +173,7 @@ export function ShipmentDetailPage({
         setDisplay(next.display);
         setEvents(next.events);
         setOrderEvents(next.orderEvents);
+        void queryClient.invalidateQueries({ queryKey: ["track-meta", shipment.serverPackageId] });
         const failed = loadError.current;
         loadError.current = "";
         if (failed) setMsg((m) => (m === failed ? "" : m));
@@ -230,6 +234,7 @@ export function ShipmentDetailPage({
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));
     } finally {
+      void queryClient.invalidateQueries({ queryKey: ["track-meta", packageId] });
       setSyncing(false);
     }
   };
@@ -239,6 +244,8 @@ export function ShipmentDetailPage({
   const light = display ? shipmentLight(display, nowMs) : null;
   // 只看这个包裹：订单「部分签收」时，还没签收的那个照样能标
   const delivered = display?.packageStage === "delivered";
+  // 包裹还没轨迹时，导出整张订单的记录
+  const exported = events.length ? events : orderEvents;
   const menuItems: MoreMenuItem[] = display
     ? [
         ...(canEdit ? [{ label: "编辑运单信息", icon: "edit" as const, onSelect: () => setEditing(true) }] : []),
@@ -259,13 +266,13 @@ export function ShipmentDetailPage({
         {
           label: "导出轨迹",
           icon: "download",
-          disabled: !events.length,
+          disabled: !exported.length,
           onSelect: () => {
             downloadText(
               trackFileName(display.trackingNo),
-              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrier }, events),
+              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrier }, exported),
             );
-            onNotify?.(`已导出 ${events.length} 条轨迹`);
+            onNotify?.(`已导出 ${exported.length} 条${events.length ? "轨迹" : "订单记录"}`);
           },
         },
         ...(onDelete && canEdit ? [{ label: "删除运单", icon: "trash" as const, danger: true, separated: true, onSelect: onDelete }] : []),

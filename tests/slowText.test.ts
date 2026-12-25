@@ -191,16 +191,17 @@ const TEXTS: string[] = [
 
 const context = vm.createContext({ go: null });
 const script = new vm.Script("go()");
-/** 跑一次要多久；太慢的到时间就停，不会挂在那里。 */
+/** 跑一次用掉多少 CPU（毫秒）：不量钟表时间，几份测试一起跑、别的程序在抢机器时才不会误报。太慢的到时间就停。 */
 function timed(fn: (s: string) => unknown, s: string): number {
   context.go = () => void quiet(() => fn(s));
-  const start = performance.now();
+  const start = process.cpuUsage();
   try {
-    script.runInContext(context, { timeout: 1000 });
-  } catch {
-    /* 超时：下面的用时会说明 */
+    script.runInContext(context, { timeout: 5000 });
+  } catch (err) {
+    if ((err as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return Infinity;
   }
-  return performance.now() - start;
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
 }
 
 describe("长文字也不慢", () => {

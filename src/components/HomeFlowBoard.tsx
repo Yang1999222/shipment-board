@@ -23,10 +23,12 @@ import {
   type HomeColumnId,
 } from "../lib/homePipeline.ts";
 import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
-import { quietHoursSince } from "../lib/relativeTime.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
 import type { ApiTask } from "../lib/tasksApi.ts";
 import type { Shipment } from "../types.ts";
+import { staleText } from "../../shared/domain/packageLight.ts";
+import { StatusLight } from "./StatusLight.tsx";
 import { TagChips, TagDot } from "./TagChips.tsx";
 import { groupByTopCategory, type CategoryGroup, type CategoryLike } from "../domain/categories.ts";
 import { useNow } from "../lib/useNow.ts";
@@ -38,6 +40,8 @@ const HOME_COL_MORE = 20;
 const SUMMARY_LIST = 5;
 
 type SummaryId = "stale" | "review" | "tasks" | "week";
+/** 停更没有图标：红色和字就够了，灯只放在包裹旁边 */
+const SUMMARY_ICON: Record<SummaryId, string> = { stale: "", review: "☑", tasks: "✓", week: "▦" };
 
 const STALE_ONLY_KEY = "wuliu-home-stale-only-v1";
 /** v2.49.0 「按分类分组」记在本机（localStorage，关掉浏览器也记得） */
@@ -49,11 +53,6 @@ function readGroupCat(): boolean {
   } catch {
     return false;
   }
-}
-
-function staleLabel(hours: number | null): string {
-  if (hours == null) return "停更";
-  return hours < 96 ? `停更 ${hours} 小时` : `停更 ${Math.floor(hours / 24)} 天`;
 }
 
 function nameOf(s: Shipment) {
@@ -171,7 +170,7 @@ export function HomeFlowBoard({
   }
 
   const summary: { id: SummaryId; label: string; tone?: string }[] = [
-    { id: "stale", label: `轨迹停更 ${stale.length} 票`, tone: stale.length ? "amber" : undefined },
+    { id: "stale", label: `轨迹停更 ${stale.length} 票`, tone: stale.length ? "stale" : undefined },
     { id: "review", label: `待核实 ${counts.review ?? reviewItems.length} 条`, tone: "review" },
     { id: "tasks", label: `待办 ${counts.tasks ?? tasks.length} 项`, tone: "tasks" },
     { id: "week", label: `本周预计到达 ${week.length} 票`, tone: "week" },
@@ -195,7 +194,11 @@ export function HomeFlowBoard({
             aria-controls="home-focus-panel"
             onClick={() => setOpen((cur) => (cur === it.id ? null : it.id))}
           >
-            <SummaryIcon id={it.id} />
+            {SUMMARY_ICON[it.id] ? (
+              <span className="home-focus-pill-icon" aria-hidden="true">
+                {SUMMARY_ICON[it.id]}
+              </span>
+            ) : null}
             <span className="home-focus-pill-label">{it.label}</span>
             <span className="home-focus-pill-chevron" aria-hidden="true">
               ⌄
@@ -233,11 +236,11 @@ export function HomeFlowBoard({
           <button
             type="button"
             className="home-focus-tool"
-            data-tone="amber"
+            data-tone="stale"
             aria-pressed={staleOnly}
             onClick={toggleStaleOnly}
           >
-            ⚠ 只看停更
+            只看停更
           </button>
           {canGroup ? (
             <button
@@ -309,15 +312,6 @@ export function HomeFlowBoard({
   );
 }
 
-function SummaryIcon({ id }: { id: SummaryId }) {
-  const glyph = id === "stale" ? "⚠" : id === "review" ? "☑" : id === "tasks" ? "✓" : "▦";
-  return (
-    <span className="home-focus-pill-icon" aria-hidden="true">
-      {glyph}
-    </span>
-  );
-}
-
 function SummaryPanel({
   id,
   stale,
@@ -348,13 +342,15 @@ function SummaryPanel({
         <ul className="home-focus-stale">
           {stale.slice(0, SUMMARY_LIST).map((s) => {
             const pageId = s.pageId || s.id;
+            const light = shipmentLight(s, nowMs);
             return (
               <li key={pageId}>
                 <span className="home-focus-stale-name">
+                  <StatusLight light={light} />
                   <b>{nameOf(s)}</b>
                   <code>{s.trackingNo || "—"}</code>
                 </span>
-                <span className="home-kanban-stale-badge">{staleLabel(quietHoursSince(s.eventAt, nowMs))}</span>
+                <span className="home-kanban-stale-badge">{light.text}</span>
                 <span className="home-focus-stale-event" title={s.latest}>
                   {s.latest || "暂无最近事件"}
                 </span>
@@ -482,7 +478,7 @@ function HomeColumn({
 
   function renderCard(s: Shipment) {
     const pageId = s.pageId || s.id;
-    const isStale = isStaleShipment(s, nowMs);
+    const light = shipmentLight(s, nowMs);
     const thumb = thumbOf(s);
     const eta = arrivalLabel(s, nowMs);
     return (
@@ -490,7 +486,7 @@ function HomeColumn({
         <button
           type="button"
           className="home-kanban-card"
-          data-stale={isStale ? "true" : undefined}
+          data-stale={light.staleHours != null ? "true" : undefined}
           data-active={activeId === pageId ? "true" : undefined}
           data-page-id={pageId}
           onClick={() => onOpen(s)}
@@ -499,6 +495,7 @@ function HomeColumn({
             <span className="home-kanban-thumb" aria-hidden="true">
               {thumb ? <img src={imageUrl(thumb, "thumb")} alt="" loading="lazy" /> : "▣"}
             </span>
+            <StatusLight light={light} speak />
             <span className="home-kanban-card-title" title={nameOf(s)}>
               {nameOf(s)}
             </span>
@@ -510,8 +507,11 @@ function HomeColumn({
             {s.latest || "暂无最近事件"}
           </span>
           <TagChips tags={s.tags} max={2} category={s.category} />
-          {isStale ? (
-            <span className="home-kanban-stale-badge">◷ {staleLabel(quietHoursSince(s.eventAt, nowMs))}</span>
+          {light.staleHours != null || light.label !== title ? (
+            <span className="home-kanban-stale-badge" data-tone={light.staleHours != null ? undefined : "phase"}>
+              {/* 列名已经写了阶段；待取件和派送在同一列，要写出来 */}
+              {light.label !== title ? light.text : staleText(light.staleHours!)}
+            </span>
           ) : null}
           <span className="home-kanban-card-foot">
             <TrackClock eventAt={s.eventAt} nowMs={nowMs} />
@@ -546,7 +546,7 @@ function HomeColumn({
     <section className="home-kanban-col" data-col={id} aria-labelledby={`home-col-${id}`}>
       <header className="home-kanban-col-head">
         <h3 id={`home-col-${id}`}>{title}</h3>
-        <span className="home-kanban-col-count tabular-nums" data-tone={staleHere ? "amber" : undefined}>
+        <span className="home-kanban-col-count tabular-nums" data-tone={staleHere ? "stale" : undefined}>
           {items.length}
         </span>
         <button
@@ -628,7 +628,8 @@ function HomeQuickDrawer({
   });
   const [copied, setCopied] = useState("");
   const pageId = s.pageId || s.id;
-  const isStale = isStaleShipment(s, nowMs);
+  const light = shipmentLight(s, nowMs);
+  const isStale = light.staleHours != null;
   const eta = arrivalLabel(s, nowMs);
 
   useEffect(() => {
@@ -660,7 +661,10 @@ function HomeQuickDrawer({
             {thumbId ? <img src={imageUrl(thumbId, "thumb")} alt="" /> : "▣"}
           </span>
           <div className="home-qd-title-wrap">
-            <h2 id="home-qd-title">{nameOf(s)}</h2>
+            <div className="home-qd-title-line">
+              <StatusLight light={light} />
+              <h2 id="home-qd-title">{nameOf(s)}</h2>
+            </div>
             <p>
               {s.platform || "—"}
               {s.orderId ? ` · ${s.orderId}` : ""}
@@ -673,12 +677,14 @@ function HomeQuickDrawer({
 
         <div className="home-qd-body">
           <div className="home-qd-status">
-            <span className="home-qd-chip">{s.status || "—"}</span>
-            {isStale ? <span className="home-kanban-stale-badge">◷ {staleLabel(quietHoursSince(s.eventAt, nowMs))}</span> : null}
+            <span className="home-qd-chip" data-tone={isStale ? "stale" : undefined}>
+              {light.text}
+            </span>
+            {["部分签收", "待核实"].includes(s.status) ? <span className="home-qd-chip">订单{s.status}</span> : null}
             <TagChips tags={s.tags} max={4} category={s.category} />
           </div>
 
-          <section className="home-qd-block" data-tone={isStale ? "amber" : undefined}>
+          <section className="home-qd-block" data-tone={isStale ? "stale" : undefined}>
             <h3>最新事件</h3>
             <p className="home-qd-event">{s.latest || "暂无最近事件"}</p>
             <p className="home-qd-sub tabular-nums">{lastTrackLine(s.eventAt, nowMs)}</p>

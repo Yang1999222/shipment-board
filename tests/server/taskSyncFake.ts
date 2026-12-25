@@ -133,6 +133,8 @@ export async function startFakes() {
       : google(req.method!, url, auth, text && JSON.parse(text));
     res.writeHead(out[0] as number, { "content-type": "application/json", ...(out[0] === 429 ? { "retry-after": "5" } : {}) }).end(JSON.stringify(out[1]));
   });
+  // 默认闲 5 秒就断开；机器忙时建库卡住不止 5 秒，下一次请求正好撞上断掉的连接
+  server.keepAliveTimeout = 120_000;
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { f, base, close: () => new Promise((r) => server.close(r)) };
