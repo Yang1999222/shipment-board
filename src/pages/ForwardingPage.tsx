@@ -41,6 +41,7 @@ import { shippingConflicts } from "../domain/shippingTags.ts";
 import { copyText } from "../lib/aboutApi.ts";
 import { pageWindow } from "../lib/pageWindow.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { allWordsMatch, normNumber, normText, typoMatches, typoNumberMatches } from "../lib/fuzzyMatch.ts";
 import { pinyinMatches, usePinyinVersion } from "../lib/pinyinMatch.ts";
 import { TAG_FILTER_ALL, TAG_FILTER_NONE, matchesTagFilter, tagOptions, tagText } from "../lib/shipmentTags.ts";
@@ -791,12 +792,8 @@ export function ForwardingPage({
   );
 }
 
-/** 「12-17 10:20」 */
-function syncStamp(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+/** 「12-17 10:20」（北京时间） */
+const syncStamp = (ms: number): string => shanghaiMinute(ms).slice(5);
 
 function FwdRow({
   row,

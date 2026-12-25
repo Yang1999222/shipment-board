@@ -5,6 +5,7 @@ import type { ShippingRate } from "../domain/shippingRate.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import { freeDeadline } from "../domain/consolidationPreview.ts";
 import { markFreshPage } from "./freshPage.ts";
+import { shanghaiMinute } from "./shanghaiTime.ts";
 
 /** 转运仓库（v2.18.0）。和 server/services/warehouses.ts 对应。 */
 export type Warehouse = {
@@ -169,15 +170,12 @@ export function cnyText(n: number): string {
   return `CNY ${Math.round(n).toLocaleString("en-US")}`;
 }
 
-/** 「12-14 09:12」；只有日期的「12-14」。看不懂的原样。 */
+/** 「12-14 09:12」（北京时间）；只有日期的「12-14」。看不懂的原样。 */
 export function shortTime(iso: string | null | undefined): string {
   if (!iso) return "";
-  const t = Date.parse(iso.length === 10 ? `${iso}T00:00:00` : iso);
+  const t = Date.parse(iso);
   if (!Number.isFinite(t)) return iso;
-  const d = new Date(t);
-  const p = (n: number) => String(n).padStart(2, "0");
-  const day = `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-  return iso.length === 10 ? day : `${day} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return iso.length === 10 ? iso.slice(5) : shanghaiMinute(t).slice(5);
 }
 
 /**
