@@ -108,8 +108,10 @@ export async function handOverBoxes(tx: AppDb, r: TrashRow, undo: MergeUndo, pay
   const out = { boxes: new Map<string, string | null>(), rows: new Set<string>() };
   const mine = (id: unknown) => (payload.orderPackages ?? []).filter((l) => l.orderId === r.orderId && l.packageId === id);
   const brought = undo.added.packages.filter((id) => mine(id).length);
-  if (!brought.length) return out;
+  if (!undo.added.packages.length) return out;
   const others = await stillMerged(tx, undo);
+  await leaveKeep(tx, undo, undo.added.packages.filter((id) => !mine(id).length && !others.some((o) => o.undo.added.packages.includes(id))));
+  if (!brought.length) return out;
   for (const t of await tx.select().from(deletedShipments).where(and(inTrash, eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, false), inArray(deletedShipments.packageId, brought)))) {
     const box = t.packageId!;
     const p = payloadOf(t);
@@ -130,6 +132,19 @@ export async function handOverBoxes(tx: AppDb, r: TrashRow, undo: MergeUndo, pay
     for (const m of edits) out.rows.add(m.id);
   }
   return out;
+}
+
+/** 这几个包裹是它自己的并进去的那个，主人已经先恢复了、交接过；带来过它们的到这一张就都走了：最近删除里的不再挂回保留的单。 */
+async function leaveKeep(tx: AppDb, undo: MergeUndo, boxes: string[]): Promise<void> {
+  if (!boxes.length) return;
+  const added = new Set(undo.added.allocations.map((a) => a.join("|")));
+  for (const t of await tx.select().from(deletedShipments).where(and(inTrash, eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, false), inArray(deletedShipments.packageId, boxes)))) {
+    const p = payloadOf(t);
+    const links = (p.orderPackages ?? []).filter((l) => l.orderId !== undo.keepId);
+    if (!links.length) continue;
+    const next: Payload = { ...p, orderPackages: links, orderItemAllocations: (p.orderItemAllocations ?? []).filter((a) => !added.has(`${a.orderItemId}|${a.packageId}`)) };
+    await tx.update(deletedShipments).set({ orderId: String(links[0]!.orderId), payload: next as Record<string, unknown[]> }).where(eq(deletedShipments.id, t.id));
+  }
 }
 
 /**

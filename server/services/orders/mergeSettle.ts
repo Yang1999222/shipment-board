@@ -7,13 +7,25 @@
  * - 来信记录、核实项里它的编号换成保留的单。
  * 先合的那张要靠后合的恢复时（later），后合的不能单独永久删除，见 trash.ts 的 purgeTrash。
  */
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
-import { deletedShipments } from "../../db/schema.ts";
+import { deletedShipments, packages } from "../../db/schema.ts";
 import type { Payload } from "../trash.ts";
+import { trackingText } from "./queries.ts";
 import { stillMerged, swapIds, type MergeUndo, type Moved } from "./unmerge.ts";
 
 type Rows = Record<string, unknown>[];
+
+/** 合掉的单带来的包裹，合着时从保留的单上删掉、又永久删除了：把单号记在它的恢复资料里，恢复它时信才知道跟谁走。 */
+export async function rememberLost(tx: AppDb, keepId: string, packageId: string, payload: Payload, purging: ReadonlySet<string>): Promise<void> {
+  const nos = [...(payload.packages ?? []), ...(payload.packageLegs ?? [])].map((r) => trackingText(r.trackingNo)).filter(Boolean);
+  if (!nos.length) return;
+  for (const o of await stillMerged(tx, { keepId, dropId: keepId })) {
+    if (purging.has(o.id) || !o.undo.added.packages.includes(packageId)) continue;
+    o.undo.lost = [...new Set([...(o.undo.lost ?? []), ...nos])];
+    await tx.update(deletedShipments).set({ payload: o.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, o.id));
+  }
+}
 const OF_PACKAGE = ["packageLegs", "packageForwarding", "packageInbound"] as const;
 
 /** purging：这次一起永久删除的，不用管。 */
@@ -23,6 +35,7 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
     const rest = o.payload as Payload;
     const { undo } = o;
     settlePackages(gone, undo, rest);
+    await settleTwins(tx, gone, rest);
     undo.added.tags = undo.added.tags.filter((id) => !payload.orderTags?.some((t) => t.tagId === id));
     settleTexts(gone, undo);
     // 它的信也算保留的单自己的了，这张恢复时别当成合着时来的
@@ -70,6 +83,19 @@ function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
     if (m.t === "packages") return !stays.has(m.id);
     return !(m.t === "packageLegs" && m.from.packageId === m.to.packageId && stays.has(String(m.to.packageId)));
   });
+}
+
+/** 只从保留的单上摘下来的包裹（已取消、还挂着别的单）：它带来的同单号的那个归了保留的单，摘下来的就不再挂回来。 */
+async function settleTwins(tx: AppDb, gone: MergeUndo, rest: Payload): Promise<void> {
+  const own = (rest.orderPackages ?? []).filter((l) => l.orderId === gone.keepId).map((l) => String(l.packageId));
+  if (!own.length || !gone.added.packages.length) return;
+  const nos = new Map((await tx.select({ id: packages.id, no: packages.trackingNo }).from(packages).where(inArray(packages.id, [...own, ...gone.added.packages]))).map((p) => [p.id, trackingText(p.no)]));
+  const theirs = new Set(gone.added.packages.flatMap((id) => nos.get(id) || []));
+  const stale = new Set(own.filter((id) => theirs.has(nos.get(id) ?? "")));
+  if (!stale.size) return;
+  const mine = new Set((rest.orderItems ?? []).flatMap((i) => (i.orderId === gone.keepId ? [] : [i.id])));
+  rest.orderPackages = rest.orderPackages!.filter((l) => l.orderId !== gone.keepId || !stale.has(String(l.packageId)));
+  rest.orderItemAllocations = rest.orderItemAllocations?.filter((a) => !stale.has(String(a.packageId)) || mine.has(a.orderItemId));
 }
 
 function settleTexts(gone: MergeUndo, undo: MergeUndo): void {
