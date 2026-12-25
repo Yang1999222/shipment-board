@@ -12,6 +12,8 @@ import { carrierSite } from "../lib/carrierSite.ts";
 import { etaCountdown, mdTime, toMs, weekdayOfDay } from "../lib/detailTimes.ts";
 import { CUSTOMS_PORTS_KEY, dayZh, etaKey, fetchCustomsPorts, fetchPackageEta, shanghaiToday, warehouseText } from "../lib/etaApi.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
+import { FUTURE_GRACE_MS, quietSince, type PackagePhase } from "../../shared/domain/packageLight.ts";
+import { lightPackageOf } from "../lib/shipmentLight.ts";
 import { FORWARDING_KEY, fetchForwarding, forwardingFor, presetForwardingSearch } from "../lib/forwardingApi.ts";
 import { fetchPackageTrackMeta } from "../lib/ordersApi.ts";
 import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
@@ -21,7 +23,7 @@ import type { Shipment } from "../types.ts";
 export function DetailFocusCard({
   shipment,
   events,
-  stageLabel,
+  phase,
   nowMs,
   providerHint,
   onOpenCalendar,
@@ -29,7 +31,7 @@ export function DetailFocusCard({
 }: {
   shipment: Shipment;
   events: ApiTimelineEvent[];
-  stageLabel: string;
+  phase: PackagePhase;
   nowMs: number;
   providerHint?: string | null;
   onOpenCalendar?: () => void;
@@ -37,7 +39,7 @@ export function DetailFocusCard({
 }) {
   const packageId = shipment.serverPackageId || "";
   const server = shipment.source === "server" && Boolean(packageId);
-  const delivered = shipment.packageStage === "delivered";
+  const delivered = phase === "delivered" || phase === "cancelled";
   const ports = useQuery({ queryKey: CUSTOMS_PORTS_KEY, queryFn: fetchCustomsPorts, enabled: server && !delivered, staleTime: 5 * 60_000 });
   const eta = useQuery({ queryKey: [...etaKey(packageId), "focus", shipment.eta, shipment.rowVersion ?? 0], queryFn: () => fetchPackageEta(packageId), enabled: server && !delivered });
   const meta = useQuery({ queryKey: ["track-meta", packageId], queryFn: () => fetchPackageTrackMeta(packageId), enabled: server, staleTime: 30_000 });
@@ -54,12 +56,13 @@ export function DetailFocusCard({
     [events, ports.data],
   );
   const focus = useMemo(
-    () => detailFocus({ events: evs, delivered, stageLabel, nowMs, portStats: ports.data?.ports }),
-    [evs, delivered, stageLabel, nowMs, ports.data],
+    () => detailFocus({ events: evs, phase, quietSince: quietSince(lightPackageOf(shipment), nowMs), nowMs, portStats: ports.data?.ports }),
+    [evs, phase, shipment, nowMs, ports.data],
   );
   if (!focus) return null;
 
-  const last = [...evs].sort((a, b) => b.at - a.at)[0]!;
+  // 比现在晚的不算最新（focus 不是 null，一定有一条不晚的）
+  const last = evs.filter((e) => e.at <= nowMs + FUTURE_GRACE_MS).sort((a, b) => b.at - a.at)[0]!;
   const lastPlace = eventPlace(last.summary, last.raw);
   const lastIso = new Date(last.at).toISOString();
   const syncedAt = meta.data?.lastTrackedAt || null;

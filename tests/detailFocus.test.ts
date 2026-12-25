@@ -63,7 +63,7 @@ describe("durationZh", () => {
 });
 
 describe("detailFocus", () => {
-  const base = { delivered: false, stageLabel: "清关中" };
+  const base = { phase: "customs", quietSince: T0 + 44 * H } as const;
 
   it("customs, slower than the port and quiet for 72 hours → contact the carrier", () => {
     const f = detailFocus({ ...base, events: inCustoms, nowMs: T0 + 116 * H, portStats: ports(30, [24, 48, 48, 60]) })!;
@@ -71,7 +71,13 @@ describe("detailFocus", () => {
     expect(f.headline).toBe("宁波进口清关处理中");
     expect(f.detail).toBe("清关已 3 天，已停更 3 天，高于宁波口岸近 30 票清关中位数（2 天）。");
     expect(f.next.action).toBe("contact");
-    expect(f.tone).toBe("warn");
+    expect(f.tone).toBe("stale");
+  });
+
+  it("清关比平常久但没停更是黄的，停更了才是红的", () => {
+    const portStats = ports(30, [6, 8, 8, 10]);
+    expect(detailFocus({ ...base, events: inCustoms, nowMs: T0 + 80 * H, portStats })!.tone).toBe("warn");
+    expect(detailFocus({ ...base, events: inCustoms, nowMs: T0 + 92 * H, portStats })!.tone).toBe("stale");
   });
 
   it("customs within the usual time → wait", () => {
@@ -88,7 +94,7 @@ describe("detailFocus", () => {
   });
 
   it("not in customs and quiet for 3+ days → contact", () => {
-    const f = detailFocus({ ...base, stageLabel: "国际运输", events: inCustoms.slice(0, 2), nowMs: T0 + 100 * H, portStats: null })!;
+    const f = detailFocus({ phase: "intl_transit", quietSince: T0 + 20 * H, events: inCustoms.slice(0, 2), nowMs: T0 + 100 * H, portStats: null })!;
     expect(f.kind).toBe("quiet");
     expect(f.headline).toBe("纽约 · 国际运输");
     expect(f.detail).toBe("已停更 3.5 天，最后一条在纽约。");
@@ -96,14 +102,37 @@ describe("detailFocus", () => {
   });
 
   it("moving normally has no next step", () => {
-    const f = detailFocus({ ...base, stageLabel: "国际运输", events: inCustoms.slice(0, 2), nowMs: T0 + 25 * H, portStats: null })!;
+    const f = detailFocus({ phase: "intl_transit", quietSince: T0 + 20 * H, events: inCustoms.slice(0, 2), nowMs: T0 + 25 * H, portStats: null })!;
     expect(f.kind).toBe("moving");
     expect(f.detail).toBe("最新轨迹在 5 小时前。");
     expect(f.next.action).toBe("none");
   });
 
+  it("在转运仓等合箱：放多久都不说停更，也不叫人联系承运商", () => {
+    const f = detailFocus({ phase: "at_warehouse", quietSince: T0, events: inCustoms.slice(0, 1), nowMs: T0 + 24 * 5 * H, portStats: null })!;
+    expect(f.kind).toBe("moving");
+    expect(f.headline).toContain("已入仓");
+    expect(f.detail).toBe("最新轨迹在 5 天前。");
+    expect(f.tone).toBe("normal");
+    expect(f.next.action).toBe("none");
+    // 以前的轨迹提过清关，也照记下的阶段
+    const g = detailFocus({ phase: "at_warehouse", quietSince: T0, events: inCustoms, nowMs: T0 + 24 * 9 * H, portStats: null })!;
+    expect(g.headline).toContain("已入仓");
+    expect(g.next.action).toBe("none");
+  });
+
+  it("换了新单号从换的那刻算；没单号的不算停更；比现在晚的不算最新", () => {
+    const events = inCustoms.slice(0, 2);
+    const at = { phase: "intl_transit", events, nowMs: T0 + 100 * H, portStats: null } as const;
+    expect(detailFocus({ ...at, quietSince: T0 + 90 * H })!.next.action).toBe("none");
+    expect(detailFocus({ ...at, quietSince: null })!.next.action).toBe("none");
+    const future = detailFocus({ ...at, quietSince: T0 + 20 * H, events: [...events, ev(200, "Tokyo 预计派送")] })!;
+    expect(future.headline).toBe("纽约 · 国际运输");
+    expect(future.next.action).toBe("contact");
+  });
+
   it("delivered or no events → no card", () => {
-    expect(detailFocus({ ...base, delivered: true, events: inCustoms, nowMs: T0, portStats: null })).toBeNull();
+    expect(detailFocus({ ...base, phase: "delivered", events: inCustoms, nowMs: T0, portStats: null })).toBeNull();
     expect(detailFocus({ ...base, events: [], nowMs: T0, portStats: null })).toBeNull();
   });
 });

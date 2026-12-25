@@ -5,6 +5,8 @@ import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { SALE_STATUS_LABEL, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { overdueText } from "../../../shared/domain/arrival.ts";
 import { dialogOpen } from "../../lib/dialogOpen.ts";
+import { stockLight } from "../../lib/stockLight.ts";
+import { StatusLight } from "../StatusLight.tsx";
 
 const fmt = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** 人民币金额；null = 不知道，写「—」不写 0。 */
@@ -58,6 +60,18 @@ export function StatusChip({ unit }: { unit: Pick<StockUnitView, "status" | "nee
       {unit.needsCheck ? <span className="trade-chip" data-tone="warn">需验货</span> : null}
       {unit.unsold ? <span className="trade-chip" data-tone="warn">压货 {unit.listedDays} 天</span> : null}
       {unit.surplus ? <span className="trade-chip" data-tone="danger" title="订单已取消，或商品数量改少了，但这件已经上架、卖出过，或单独记过费用">订单里没有了</span> : null}
+    </span>
+  );
+}
+
+/** 物流状态：灯 + 走到哪一步 + 停更。停更时整个标签是红的。 */
+export function LogisticsState({ unit, now }: { unit: StockUnitView; now: number }) {
+  const light = stockLight(unit, now);
+  const tone = light.color === "red" ? "danger" : light.color === "yellow" ? "warn" : undefined;
+  return (
+    <span className="pk-state">
+      <StatusLight light={light} />
+      <span className="trade-chip" data-tone={tone}>{light.text}</span>
     </span>
   );
 }

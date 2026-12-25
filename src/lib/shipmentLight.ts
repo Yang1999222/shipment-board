@@ -1,5 +1,6 @@
 /** 运单卡 → 状态灯（判断在 shared/domain/packageLight.ts）。 */
 import {
+  NO_PACKAGE_LIGHT,
   packageLight,
   packagePhase,
   STALE_AFTER_MS,
@@ -41,7 +42,10 @@ export function shipmentPhase(s: Shipment): PackagePhase {
   return phase;
 }
 
-export const shipmentLight = (s: Shipment, nowMs: number): PackageLight => packageLight(lightPackageOf(s), nowMs);
+export function shipmentLight(s: Shipment, nowMs: number): PackageLight {
+  if (s.source === "server" && !s.serverPackageId && !isShipmentDone(s)) return NO_PACKAGE_LIGHT;
+  return packageLight(lightPackageOf(s), nowMs);
+}
 
 /** 停更了多少小时；没停更 null。 */
 export const shipmentStaleHours = (s: Shipment, nowMs = Date.now(), afterMs = STALE_AFTER_MS): number | null =>

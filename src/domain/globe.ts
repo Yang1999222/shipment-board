@@ -5,6 +5,8 @@
  * 镜头 = 地球正中对着的经纬度（lat0, lon0）+ 缩放（1 = 整个地球放得下）。
  */
 
+import type { LightColor } from "../../shared/domain/packageLight.ts";
+
 export type Camera = { lat: number; lon: number; zoom: number };
 
 export const DEG = Math.PI / 180;
@@ -13,14 +15,18 @@ export const ZOOM_MIN = 0.8;
 export const ZOOM_MAX = 3.2;
 export const LAT_LIMIT = 80;
 
-/** 地球上的状态色（3d_5.md；深色底上国际用亮一点的青绿）。CSS 里 .tm-map[data-dim="globe"] 用同一组。 */
-export const GLOBE_TONE: Record<string, string> = {
-  inbound: "#94a3b8",
-  warehouse: "#a5b4fc",
-  intl: "#2dd4bf",
-  customs: "#f59e0b",
-  domestic: "#38bdf8",
+/** 地球上的状态灯颜色。底色一直是深的，所以各套配色都用夜间那组（src/status-light.css 的 ink；图例在 index.css）。 */
+export const GLOBE_TONE: Record<LightColor, string> = {
+  gray: "#96a3b1",
+  blue: "#4aa8ff",
+  purple: "#c08bff",
+  yellow: "#f5c237",
+  red: "#ff766a",
+  green: "#7ccb3c",
+  none: "#96a3b1",
 };
+/** 单包裹路线上已经走过的站（不是状态） */
+export const GLOBE_PASSED = "#2dd4bf";
 
 export const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 export const clampLat = (lat: number) => Math.min(LAT_LIMIT, Math.max(-LAT_LIMIT, lat));

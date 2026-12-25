@@ -1,14 +1,14 @@
 import { boardFetch } from "./boardFetch.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import { shanghaiToday } from "./etaApi.ts";
-import { staleHours } from "../../shared/domain/packageLight.ts";
-import { isStaleShipment } from "./shipmentLight.ts";
+import { packageLight, staleText, type PackageLight, type PackagePhase } from "../../shared/domain/packageLight.ts";
+import { shipmentLight } from "./shipmentLight.ts";
 import { placeByKey, setCustomPlaces, type CustomPlace, type Place } from "../domain/places.ts";
 import { project } from "../domain/worldMap.ts";
 import type { Shipment } from "../types.ts";
 
-/** v2.22.0 运输地图。和 server/services/transitMap.ts 对应。 */
-export type MapPhase = "inbound" | "warehouse" | "intl" | "customs" | "domestic";
+/** v2.22.0 运输地图。和 server/services/transitMap.ts 对应；pickup（待取件）只有运单卡认得出，服务端不给。 */
+export type MapPhase = "inbound" | "warehouse" | "intl" | "customs" | "domestic" | "pickup";
 
 export const MAP_PHASES: { key: MapPhase; label: string }[] = [
   { key: "inbound", label: "待入仓" },
@@ -16,6 +16,7 @@ export const MAP_PHASES: { key: MapPhase; label: string }[] = [
   { key: "intl", label: "国际运输" },
   { key: "customs", label: "清关中" },
   { key: "domestic", label: "国内派送" },
+  { key: "pickup", label: "待取件" },
 ];
 export const MAP_PHASE_LABEL = Object.fromEntries(MAP_PHASES.map((p) => [p.key, p.label])) as Record<MapPhase, string>;
 
@@ -63,12 +64,14 @@ export async function fetchTransitMap(): Promise<TransitMapView> {
   return data;
 }
 
-/** 地图上的一票：服务端的位置 + 看板里的名字、停更。 */
+/** 地图上的一票：服务端的位置 + 看板里的名字、阶段、状态灯。 */
 export type MapRow = MapPackage & {
   pageId: string | null;
   name: string;
   tail: string;
   stale: boolean;
+  /** 状态灯；线和标记也用它的颜色，标签用它的字 */
+  light: PackageLight;
   /** 地图上的目的地（运输段上的，或者「收货城市」） */
   dest: string | null;
 };
@@ -78,6 +81,35 @@ const tail4 = (s: string | null | undefined) => {
   return t.length > 4 ? t.slice(-4) : t;
 };
 
+/** 运单卡的阶段在地图上叫什么；签收、取消了的不在地图上（列表比地图先刷新时会碰到） */
+const PHASE_ON_MAP: Record<PackagePhase, MapPhase | null> = {
+  awaiting_inbound: "inbound",
+  at_warehouse: "warehouse",
+  intl_transit: "intl",
+  customs: "customs",
+  domestic: "domestic",
+  awaiting_pickup: "pickup",
+  delivered: null,
+  cancelled: null,
+};
+
+/**
+ * 阶段和灯照运单卡的走，和清单、详情一样；没有运单卡的照服务端的。
+ * 只有一处不同：卡片是国际运输、服务端认出还没到转运仓的，字写「待入仓」（好筛），灯还是蓝的。
+ */
+function phaseAndLight(p: MapPackage, s: Shipment | undefined, nowMs: number): { phase: MapPhase; light: PackageLight } {
+  const light = s
+    ? shipmentLight(s, nowMs)
+    : packageLight({ stage: p.stage, trackingNo: p.trackingNo, latest: p.lastSummary, lastEventAt: p.lastEventAt }, nowMs);
+  if (light.phase === "delivered" || light.phase === "cancelled") return { phase: p.phase, light };
+  const own = s ? PHASE_ON_MAP[light.phase] : null;
+  const phase = own && !(own === "intl" && p.phase === "inbound") ? own : p.phase;
+  const label = MAP_PHASE_LABEL[phase];
+  if (label === light.label) return { phase, light };
+  const text = light.staleHours == null ? label : `${label} · ${staleText(light.staleHours)}`;
+  return { phase, light: { ...light, label, text, title: text } };
+}
+
 export function joinRows(view: TransitMapView | undefined, shipments: Shipment[], fallbackDest: string | null, nowMs = Date.now()): MapRow[] {
   if (!view) return [];
   // 用户加的新地点要先装进地名表，placeByKey 才认得 custom-… 的 key
@@ -86,13 +118,15 @@ export function joinRows(view: TransitMapView | undefined, shipments: Shipment[]
   for (const s of shipments) if (s.serverPackageId && !byPkg.has(s.serverPackageId)) byPkg.set(s.serverPackageId, s);
   return view.packages.map((p) => {
     const s = byPkg.get(p.packageId);
-    const stale = s ? isStaleShipment(s, nowMs) : staleHours(p, nowMs) != null;
+    const { phase, light } = phaseAndLight(p, s, nowMs);
     return {
       ...p,
+      phase,
+      light,
       pageId: s ? s.pageId || s.id : null,
       name: (s?.name || s?.item || p.trackingNo || "未命名包裹").trim(),
       tail: tail4(p.trackingNo || s?.trackingNo),
-      stale,
+      stale: light.staleHours != null,
       dest: p.destination || fallbackDest,
     };
   });
