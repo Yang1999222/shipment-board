@@ -7382,10 +7382,6 @@ button.track-watch-thumb:focus-visible {
   background: var(--surface);
 }
 
-.detail-stitch-leg[data-pending="true"] {
-  opacity: 0.85;
-}
-
 .detail-stitch-leg-head {
   display: flex;
   align-items: center;
@@ -22297,6 +22293,11 @@ html[data-theme="ink"] .tm-page {
   margin-left: auto;
   color: var(--faint);
   font-size: 0.75rem;
+}
+
+/* 停更那条底色是红的，--faint 在上面太淡 */
+.detail-tl-row[data-stale="true"] .detail-tl-rel {
+  color: var(--muted);
 }
 
 .detail-tl-place {
