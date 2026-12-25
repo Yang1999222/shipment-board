@@ -4,7 +4,7 @@ import { routeLine } from "../lib/routeLine.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import { useNow } from "../lib/useNow.ts";
-import { NO_PACKAGE_LIGHT, staleText, type PackageLight } from "../../shared/domain/packageLight.ts";
+import { staleText } from "../../shared/domain/packageLight.ts";
 import { mdTime } from "../lib/detailTimes.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
@@ -17,11 +17,6 @@ import { yuan } from "./stock/parts.tsx";
 
 function productTitle(s: Shipment): string {
   return (s.item || s.name || "未命名运单").trim();
-}
-
-/** 还没有包裹的单等着发货；取消了的照旧。 */
-function rowLight(s: Shipment, nowMs: number): PackageLight {
-  return s.source === "server" && !s.serverPackageId && !isShipmentDone(s) ? NO_PACKAGE_LIGHT : shipmentLight(s, nowMs);
 }
 
 function TrackCell({
@@ -193,7 +188,7 @@ export function LedgerTable({
             const isOn = selected?.has(anchor) ?? false;
             const title = productTitle(shipment);
             const route = routeFor(shipment, forwarding);
-            const light = rowLight(shipment, nowMs);
+            const light = shipmentLight(shipment, nowMs);
             return (
               <tr
                 key={anchor}
