@@ -17,7 +17,7 @@ type Cell = {
 
 /**
  * v2.40.0 运单详情头部「时间概览」5 格（Stitch v1.7.1 `78.md`）：
- * 下单 / 首条轨迹 / 最后轨迹 / 最近同步 / 预计送达，大字 MM-DD HH:mm，小字相对时间，
+ * 下单（没有下单日期的写录入）/ 首条轨迹 / 最后轨迹 / 最近同步 / 预计送达，大字 MM-DD HH:mm，小字相对时间，
  * 最后轨迹停更 ≥ 48 小时变琥珀色，手动设定的预计送达标「手动」。全部北京时间。
  * 最近同步、最后轨迹以包裹的查件记录为准（取不到时用列表里的 eventAt）。
  */
@@ -62,7 +62,9 @@ export function DetailTimeOverview({
   const rel = (iso: string | null) => (toMs(iso) === null ? "" : formatRelativeZh(iso, nowMs));
 
   const cells: Cell[] = [
-    { id: "ordered", label: "下单", value: mdTime(shipment.orderedAt) || "—", sub: rel(shipment.orderedAt) || "没有下单时间" },
+    shipment.orderedAt || !shipment.recordedAt
+      ? { id: "ordered", label: "下单", value: mdTime(shipment.orderedAt) || "—", sub: rel(shipment.orderedAt) || "没有下单时间" }
+      : { id: "ordered", label: "录入", value: mdTime(shipment.recordedAt) || "—", sub: "没有下单日期" },
     { id: "first", label: "首条轨迹", value: mdTime(firstEventAt) || "—", sub: rel(firstEventAt) || "还没有轨迹" },
     {
       id: "last",

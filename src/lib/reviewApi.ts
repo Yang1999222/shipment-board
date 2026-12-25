@@ -29,7 +29,7 @@ export type ApiReviewItem = {
   choices?: ReviewChoice[];
 };
 
-export type ReviewChoice = { orderId: string; name: string; status: string; orderedAt: string | null; /** 「保温杯 ×1」 */ goods: string[] };
+export type ReviewChoice = { orderId: string; name: string; status: string; day: string; /** 没有下单日期，这一天是录入的日子 */ dayRecorded?: true; /** 「保温杯 ×1」 */ goods: string[] };
 
 /** 最近 30 天系统自己收好的信。 */
 export type ReviewAuto = {

@@ -623,9 +623,9 @@ export function FxPage({
           <p className="fx-lock-note">
             {lockBlock
               ? lockBlock
-              : `写入的是汇率：账单按这单原金额 ${linked.currency} ${trimAmount(linked.order.amount)} × ${lockValue} 折算，之后汇率怎么变这单都不变；点「清除锁定」恢复按下单日自动折算。`}
+              : `写入的是汇率：账单按这单原金额 ${linked.currency} ${trimAmount(linked.order.amount)} × ${lockValue} 折算，之后汇率怎么变这单都不变；点「清除锁定」恢复按${linked.order.orderedAt ? "下单" : "录入"}那天的汇率自动折算。`}
             {linked.order.amountCny && linked.order.amountCny.rateSource !== "manual"
-              ? ` 现在账单按下单日汇率折合 CNY ${formatMoney(roundTo(linked.order.amountCny.cny, 2), 2, { minimumFractionDigits: 2 })}。`
+              ? ` 现在账单按${linked.order.orderedAt ? "下单" : "录入"}那天的汇率折合 CNY ${formatMoney(roundTo(linked.order.amountCny.cny, 2), 2, { minimumFractionDigits: 2 })}。`
               : ""}
           </p>
         ) : null}

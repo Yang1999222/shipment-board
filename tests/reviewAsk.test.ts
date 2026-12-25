@@ -7,13 +7,16 @@ import { createAgainText, reviewAsk } from "../src/lib/reviewAsk.ts";
 import type { ApiReviewItem, ReviewChoice } from "../src/lib/reviewApi.ts";
 
 const NO = "250-9600021-1000021";
-const choice = (name: string, status = "待发货"): ReviewChoice => ({ orderId: `id${name}`, name, status, orderedAt: "2026-12-05T00:00:00.000Z", goods: ["DEMO 保温杯 ×1"] });
+const choice = (name: string, status = "待发货"): ReviewChoice => ({ orderId: `id${name}`, name, status, day: "2026-12-05", goods: ["DEMO 保温杯 ×1"] });
 const item = (reason: string, status: string, choices: ReviewChoice[], more: object = {}): ApiReviewItem => ({ id: "r", reason, candidates: null, proposed: { status, orderNo: NO }, sourceRecordId: null, status: "open", resolution: null, resolvedBy: null, resolvedAt: null, createdAt: "", choices, ...more });
 const html = (i: ApiReviewItem) => renderToStaticMarkup(createElement(ReviewChoices, { ask: reviewAsk(i), busy: false, onPick: () => {}, onOpenOrder: () => {} }));
 const buttons = (i: ApiReviewItem) => [...html(i).matchAll(/btn-secondary[^>]*>([^<]*)</g)].map((m) => m[1]);
 const two = [choice(NO), choice(`${NO}-2`, "已取消")];
 
 describe("是哪一单", () => {
+  it("没有下单日期的写录入", () => {
+    expect(html(item("same_order_unclear", "已取消", [two[0]!, { ...two[1]!, dayRecorded: true }]))).toMatch(/2026-12-05 下单.*2026-12-05 录入/);
+  });
   it.each(["same_order_unclear", "split_parts_only", "untrusted_sender"])("取消信（%s）：每张一个「是这一单」，取消了的也列；不能新建", (reason) => {
     const i = item(reason, "已取消", two);
     expect(reviewAsk(i)).toMatchObject({ picking: true, cancelling: true, split: false, dismiss: "都不是，收起" });

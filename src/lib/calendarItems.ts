@@ -261,7 +261,7 @@ export function buildCalendarIndex(input: {
     });
   }
 
-  // 费用：订单金额记在下单日
+  // 费用：订单金额记在下单日，没有下单日期的记在录入那天
   for (const o of input.orders) {
     if (o.amount == null || o.amount === "" || /取消/.test(o.status || "")) continue;
     const at = parseMs(o.orderedAt || o.createdAt);
@@ -276,7 +276,7 @@ export function buildCalendarIndex(input: {
       day: shanghaiDayOf(at),
       time: "全天",
       tag: "费用",
-      title: `${clip(name, 40)} · ${amount}${cny}`,
+      title: `${clip(name, 40)} · ${amount}${cny}${o.orderedAt ? "" : " · 录入那天"}`,
       cell: `${amount} · ${tail(o.orderNo) || clip(name, 4)}`,
       refName: name,
       refNo: o.orderNo || undefined,

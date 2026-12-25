@@ -6,6 +6,7 @@ import { findSameOrders } from "../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders } from "../db/schema.ts";
+import { orderDay } from "./fxRates.ts";
 import { listMatchCandidates, trackingOwners, trackingText } from "./orders.ts";
 import { withBoxes } from "./orders/boxes.ts";
 import { splitPieces } from "./orders/splitOrders.ts";
@@ -16,7 +17,9 @@ export type ReviewChoice = {
   /** 人认得的叫法：订单号，没有就写商品名 */
   name: string;
   status: string;
-  orderedAt: string | null;
+  day: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   /** 商品和件数；取消了的单写的是取消了的那几样 */
   goods: string[];
 };
@@ -46,13 +49,13 @@ export async function choiceIds(db: AppDb, item: Item): Promise<string[]> {
 
 export async function describeChoices(db: AppDb, ids: readonly string[]): Promise<Map<string, ReviewChoice>> {
   if (!ids.length) return new Map();
-  const heads = await db.select({ id: orders.id, no: orders.orderNo, notes: orders.notes, status: orders.status, orderedAt: orders.orderedAt }).from(orders).where(inArray(orders.id, [...ids]));
+  const heads = await db.select({ id: orders.id, no: orders.orderNo, notes: orders.notes, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt }).from(orders).where(inArray(orders.id, [...ids]));
   const rows = await withBoxes(db, await db.select().from(orderItems).where(inArray(orderItems.orderId, [...ids])).orderBy(orderItems.id));
   return new Map(heads.map((o) => {
     const own = rows.filter((r) => r.orderId === o.id);
     const live = own.filter((r) => !r.cancelled);
     const goods = foldRepeats(live.length ? live : own.map((r) => ({ ...r, cancelled: false }))).map((i) => `${i.name} ×${i.quantity}`);
-    return [o.id, { orderId: o.id, name: o.no || own[0]?.name || o.notes || "没有名字的单", status: o.status, orderedAt: o.orderedAt?.toISOString() ?? null, goods }];
+    return [o.id, { orderId: o.id, name: o.no || own[0]?.name || o.notes || "没有名字的单", status: o.status, day: orderDay(o), ...(o.orderedAt ? {} : { dayRecorded: true as const }), goods }];
   }));
 }
 

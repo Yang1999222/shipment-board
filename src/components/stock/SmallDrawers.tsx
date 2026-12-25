@@ -1,6 +1,7 @@
 /** 手动出库、补填采购金额。 */
 import { useState } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
+import { orderDayText, RATE_DAY_NOTE } from "../../../shared/domain/orderDayText.ts";
 import { groupBy, WRITE_OFF_REASONS } from "../../../shared/domain/stock.ts";
 import { fillOrderCosts, writeOffUnits } from "../../lib/stockApi.ts";
 import { CurrencySelect } from "../CostForm.tsx";
@@ -55,12 +56,12 @@ export function FillCostDrawer({ units, onClose, onDone }: { units: StockUnitVie
   return (
     <Drawer title="补填采购金额" onClose={onClose} busy={busy} foot={<button type="submit" form="trade-cost" className="btn-primary" disabled={busy}>保存</button>}>
       <form id="trade-cost" className="trade-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-        <p className="od-muted">填整单实际付的钱（含运费和预收的税），会按下单那天的汇率折成人民币，再分到每一件。不知道的先空着。</p>
+        <p className="od-muted">填整单实际付的钱（含运费和预收的税），会折成人民币（{RATE_DAY_NOTE}），再分到每一件。不知道的先空着。</p>
         <ul className="trade-picked" aria-label="没填金额的订单">
           {orders.map((g, i) => (
             <li key={g[0]!.orderId}>
               <Thumb src={g[0]!.thumb} name={g[0]!.name} />
-              <span><strong>{g[0]!.name}</strong><small>{[g[0]!.platform, g[0]!.orderNo, `${g[0]!.orderedDay} 下单`, g.length > 1 ? `${g.length} 件` : ""].filter(Boolean).join(" · ")}</small></span>
+              <span><strong>{g[0]!.name}</strong><small>{[g[0]!.platform, g[0]!.orderNo, orderDayText(g[0]!.orderedDay, g[0]!.dayRecorded), g.length > 1 ? `${g.length} 件` : ""].filter(Boolean).join(" · ")}</small></span>
               <span className="trade-inline">
                 <input aria-label={`${g[0]!.name} 整单实付`} inputMode="decimal" autoComplete="off" placeholder="整单实付" value={rows[i]!.amount} onChange={(e) => setRows(rows.map((r, k) => (k === i ? { ...r, amount: e.target.value } : r)))} />
                 <CurrencySelect value={rows[i]!.currency} onChange={(currency) => setRows(rows.map((r, k) => (k === i ? { ...r, currency } : r)))} />

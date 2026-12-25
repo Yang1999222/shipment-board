@@ -21,6 +21,8 @@ export type BillOrder = {
   title: string;
   status: string;
   day: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   currency: string | null;
   amount: string | null;
   cny: CnyValue | null;
@@ -144,6 +146,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
       title: String(title).slice(0, 120),
       status: o.status,
       day,
+      ...(o.orderedAt ? {} : { dayRecorded: true as const }),
       currency,
       amount,
       cny,

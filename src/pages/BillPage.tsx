@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { orderDayText, RATE_DAY_NOTE } from "../../shared/domain/orderDayText.ts";
 import { CNY_2DP, SKIP_LABEL, billToCsv, fetchBill, formatCny, rateLabel, type Bill, type BillOrder } from "../lib/fxApi.ts";
 import { formatIn } from "../lib/fxCalc.ts";
 import { useQuery } from "@tanstack/react-query";
@@ -198,7 +199,7 @@ export function BillPage({
       : "",
     t.uncounted ? `${t.uncounted} 单没算进去（缺金额或币种认不出，见下方列表）` : "",
     t.cancelledExcluded ? `已取消的 ${t.cancelledExcluded} 单不计` : "",
-    t.approximate ? `${t.approximate} 单下单当天没有汇率（周末 / 节假日），用的是最近一天的` : "",
+    t.approximate ? `${t.approximate} 单当天没有汇率（周末 / 节假日），用的是最近一天的` : "",
     t.builtin ? `${t.builtin} 单用的是内置汇率（还没联网取到历史汇率）` : "",
   ].filter(Boolean);
 
@@ -236,7 +237,7 @@ export function BillPage({
           </strong>
           <div className="bill-month-summary-meta">
             <span>费用笔数 · {monthSummary.count} 笔</span>
-            {sampleRateHint ? <span>折算汇率 · {sampleRateHint.text}</span> : <span>折算汇率 · 按下单日汇率</span>}
+            {sampleRateHint ? <span>折算汇率 · {sampleRateHint.text}</span> : <span>折算汇率 · {RATE_DAY_NOTE}</span>}
           </div>
         </div>
         {onOpenFx ? (
@@ -275,7 +276,7 @@ export function BillPage({
                     <td>
                       <span className="bill-fee-title">{o.title || "物流费用"}</span>
                       <small>
-                        {o.day}
+                        {o.dayRecorded ? orderDayText(o.day, true) : o.day}
                         {o.platform ? ` · ${o.platform}` : ""}
                       </small>
                     </td>
@@ -360,7 +361,7 @@ export function BillPage({
           <span className="bill-hero-label">{bill.year} 年合计（折合人民币）</span>
           <strong className="bill-hero-value">{formatCny(t.cny)}</strong>
           <span className="field-hint">
-            {t.counted} 单 · 每单按下单当天的汇率折算
+            {t.counted} 单 · {RATE_DAY_NOTE}
           </span>
           {notes.length ? (
             <ul className="bill-notes">
@@ -514,7 +515,7 @@ export function BillPage({
                   const code = normalizeCurrency(o.currency);
                   return (
                     <tr key={o.id} data-skipped={o.skipped ? "1" : undefined}>
-                      <td>{o.day.slice(5)}</td>
+                      <td>{o.dayRecorded ? orderDayText(o.day.slice(5), true) : o.day.slice(5)}</td>
                       <td>
                         {o.deleted ? (
                           <span className="bill-fee-title">

@@ -9932,19 +9932,28 @@ span.recent-event-track {
 /* 手机宽度（v2.0.0 修正）：顶栏分两行（第一行页面标题，第二行搜索 + 配色），
    同步条不再被撑高；主区不会被顶栏撑出横向滚动。 */
 @media (max-width: 560px) {
+  /* 屏幕小：只让顶栏贴着，下面的同步条跟着页面滚走 */
   .app-main-top.stitch-main-top {
-    padding: 0 12px;
-    grid-template-columns: minmax(0, 1fr);
+    display: contents;
   }
 
   .app-main-top.stitch-main-top .daily-sync-compact {
-    margin: 0 -12px;
+    position: relative;
+    z-index: 4;
+    margin: 0;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .stitch-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
     flex-wrap: wrap;
     row-gap: 8px;
-    padding: 8px 0;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
   }
 
   .stitch-topbar .board-topbar-left {
@@ -27576,6 +27585,17 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   display: flex;
   flex: none;
   gap: 6px;
+}
+
+@media (max-width: 560px) {
+  /* 金额框放不下就换到下一行，不把商品名挤成一窄条 */
+  .trade-picked > li:has(> .trade-inline) {
+    flex-wrap: wrap;
+  }
+
+  .trade-picked > li:has(> .trade-inline) > span:not(.trade-thumb, .trade-inline) {
+    flex-basis: 200px;
+  }
 }
 
 .trade-inline input {
