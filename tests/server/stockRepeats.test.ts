@@ -4,7 +4,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { costEntries, orderItems, orderPackages, orders, packages, salesChannels, sourceRecords, stockUnits } from "../../server/db/schema.ts";
+import { costEntries, orderItemAllocations, orderItems, orderPackages, orders, packages, salesChannels, sourceRecords, stockUnits } from "../../server/db/schema.ts";
 import { replaceOrderAllocations } from "../../server/services/allocations.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
@@ -165,6 +165,48 @@ describe("表格导入两行同名、各自分到不同包裹：分开买的，�
       await act(what, (await units(id)).find((u) => u.itemId === rows[i]!.orderItemId)!.id);
       expect((await units(id)).map((u) => [u.itemId, u.surplus]).sort()).toEqual(rows.map((r) => [r.orderItemId, false]).sort());
     }
+  });
+
+  it("以前并成一份、件都挂在一行下面，卖出过：件跟着包裹分回各行，卖出的不会变成多出来的", async () => {
+    const { id, rows } = await imported(["100", null]);
+    const [one, two] = rows as [(typeof rows)[number], (typeof rows)[number]];
+    await db.update(orderItems).set({ quantity: 2 }).where(eq(orderItems.id, two.orderItemId));
+    await db.update(orderItemAllocations).set({ quantity: 2 }).where(eq(orderItemAllocations.orderItemId, two.orderItemId));
+    // 旧版本留下的样子：按多的那行算 2 件，都在第一行下面
+    const [first, sold] = await db.insert(stockUnits).values([
+      { orderItemId: one.orderItemId, seq: 1, packageId: one.packageId, place: "transit" },
+      { orderItemId: one.orderItemId, seq: 2, packageId: two.packageId, place: "transit", saleState: "listed", needsCheck: true },
+    ]).returning();
+    const got = await units(id);
+    expect(got.map((u) => [u.itemId, u.packageId, u.surplus]).sort()).toEqual([one, two, two].map((r) => [r.orderItemId, r.packageId, false]).sort());
+    expect(got.find((u) => u.id === first!.id)).toMatchObject({ itemId: one.orderItemId, packageId: one.packageId });
+    expect(got.find((u) => u.id === sold!.id)).toMatchObject({ itemId: two.orderItemId, packageId: two.packageId });
+    expect(got.reduce((sum, u) => sum + Number(u.item), 0)).toBeCloseTo(1000, 5);
+    expect((await db.select().from(stockUnits).where(eq(stockUnits.id, sold!.id)))[0]).toMatchObject({ saleState: "listed", needsCheck: true });
+    expect(await ensureStock(db)).toBeFalsy();
+  });
+
+  it("卖出以后才去分配：卖出的那件挂在没分配的行下面，也归到分配了的行，不会变成多出来的", async () => {
+    const id = await order([{ name: CUP, quantity: 1, unitPrice: "1000" }, { name: CUP, quantity: 1 }, { name: CUP, quantity: 1 }]);
+    const [a, b, c] = (await db.select().from(orderItems).where(eq(orderItems.orderId, id))).sort((x, y) => Number(y.unitPrice ?? 0) - Number(x.unitPrice ?? 0));
+    const [sold] = await units(id);
+    expect(sold!.itemId).toBe(a!.id);
+    await act("sell", sold!.id);
+    const [p1, p2] = [await box(id, "in_transit"), await box(id, "in_transit")];
+    await db.insert(orderItemAllocations).values([{ orderItemId: b!.id, packageId: p1, quantity: 1 }, { orderItemId: c!.id, packageId: p2, quantity: 1 }]);
+    const got = await units(id);
+    expect(got.map((u) => [u.itemId, u.surplus]).sort()).toEqual([[b!.id, false], [c!.id, false]].sort());
+    expect(got.map((u) => u.id)).toContain(sold!.id);
+  });
+
+  it("两行各有标价的是两样：一行多出来的卖出件，不挪到另一行去", async () => {
+    const { id, rows } = await imported(["100", "200"], [BOX1, BOX2], 2);
+    for (const u of (await units(id)).filter((x) => x.itemId === rows[0]!.orderItemId)) await act("sell", u.id);
+    await db.update(orderItems).set({ quantity: 1 }).where(eq(orderItems.id, rows[0]!.orderItemId));
+    await db.update(orderItems).set({ quantity: 3 }).where(eq(orderItems.id, rows[1]!.orderItemId));
+    const got = await units(id);
+    expect(got.filter((u) => u.itemId === rows[0]!.orderItemId).map((u) => u.surplus).sort()).toEqual([false, true]);
+    expect(got.filter((u) => u.itemId === rows[1]!.orderItemId)).toHaveLength(3);
   });
 
   it("三行同名，两行在同一个包裹、一行在另一个：3 件", async () => {
