@@ -4,6 +4,7 @@
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DuplicateGroup, DuplicateOrder, OrderSource } from "../../../shared/contracts/duplicates.ts";
+import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose, realAccount, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
@@ -14,6 +15,7 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { seesMoney } from "../stock/redact.ts";
+import { withBoxes } from "./boxes.ts";
 import { byWorth, isSeparate, type Side } from "./mergeDefaults.ts";
 import { trackingText } from "./queries.ts";
 import { unitsOfItems } from "./usedUnits.ts";
@@ -68,6 +70,7 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
   const rows = new Map((await db.select().from(orders).where(inArray(orders.id, ids))).map((o) => [o.id, o]));
   const { sides, sources, items, parcels } = await sidesOf(db, [...rows.values()]);
   const { used } = await unitsOfItems(db, items.map((i) => i.id));
+  const counted = groupMap((await withBoxes(db, items)).filter((i) => !i.cancelled), (i) => i.orderId);
   const orderOfItem = new Map(items.map((i) => [i.id, i.orderId]));
 
   const out: { newest: number; group: DuplicateGroup }[] = [];
@@ -81,7 +84,7 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
       const boxes = parcels(o.id);
       return {
         id: o.id, orderNo: o.orderNo, platform: o.platform, status: o.status, name: (live[0] ?? own[0])?.name ?? noted(o),
-        quantity: foldRepeats(live).reduce((n, i) => n + i.quantity, 0), amount: o.amount, currency: o.currency,
+        quantity: foldRepeats(counted.get(o.id) ?? []).reduce((n, i) => n + i.quantity, 0), amount: o.amount, currency: o.currency,
         packages: boxes.length, trackingNos: boxes.flatMap((b) => b.no?.trim() || []), createdDay: shanghaiDay(o.createdAt), source: sources.get(o.id)!,
         traded: used.filter((u) => u.traded && orderOfItem.get(u.unit.orderItemId) === o.id).length, recommended: o.id === best.id, separate: isSeparate(sides.get(o.id)!, best),
       };

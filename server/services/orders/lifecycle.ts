@@ -7,6 +7,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { eq, inArray } from "drizzle-orm";
+import { withBoxes } from "./boxes.ts";
 import { withOrder } from "./lock.ts";
 import { backByPackage, CANCELLED, onTheWay } from "./mailCancel.ts";
 import { appendPackageEvent } from "./packageOps.ts";
@@ -83,7 +84,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
   const bareCancelled = order?.status === CANCELLED && !items.length && views.every((v) => v.stage === "cancelled");
   const status = bareCancelled ? CANCELLED : recomputeOrderStatus(forFinal, {
     items: items.length
-      ? foldRepeats(items).map((it) => ({
+      ? foldRepeats(await withBoxes(db, items)).map((it) => ({
           quantity: it.quantity,
           cancelled: Boolean(it.cancelled),
         }))

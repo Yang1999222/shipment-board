@@ -5,6 +5,7 @@ import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { orderItems, reviewItems } from "../../db/schema.ts";
 import { trackingOwners, trackingText, type TrackingOwner } from "../orders.ts";
+import { withBoxes } from "../orders/boxes.ts";
 
 /** owners = 按快递单号认出来的（几张单共用一个包裹时有几条）；没有 = 按商品名认出来的。 */
 export type Picked = { orderId: string; owners?: TrackingOwner[] };
@@ -21,7 +22,7 @@ export async function pickSameOrder(db: AppDb, orderIds: string[], mail: { track
 
 /** 确认信里的商品，这几张单加起来都记着、一件不少。 */
 export async function listedIn(db: AppDb, orderIds: string[], lines: readonly { name: string; quantity: number }[]): Promise<boolean> {
-  const rows = await db.select().from(orderItems).where(and(inArray(orderItems.orderId, orderIds), eq(orderItems.cancelled, false)));
+  const rows = await withBoxes(db, await db.select().from(orderItems).where(and(inArray(orderItems.orderId, orderIds), eq(orderItems.cancelled, false))));
   const items = orderIds.flatMap((id) => foldRepeats(rows.filter((r) => r.orderId === id)));
   const pieces = (list: readonly { quantity: number }[]) => list.reduce((n, i) => n + i.quantity, 0);
   return lines.length > 0 && pieces(items) >= pieces(lines) && lines.every((l) => pieces(items.filter((i) => sameItem(i.name, l.name))) >= l.quantity);

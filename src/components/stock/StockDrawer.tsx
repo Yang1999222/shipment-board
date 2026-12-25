@@ -50,7 +50,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
         </dl>
       </section>
 
-      {u.surplus ? <p className="form-msg form-msg-warn">订单已取消，或商品数量改少了，但这件已经上架或卖出过，所以留着没删。核对后可以「手动出库」，或把订单改回来。</p> : null}
+      {u.surplus ? <p className="form-msg form-msg-warn">订单已取消，或商品数量改少了，但这件已经上架、卖出过，或单独记过费用，所以留着没删。核对后可以「手动出库」，或把订单改回来。</p> : null}
 
       <section className="od-section">
         <div className="od-section-head"><h3>物流</h3><span>{ROUTE_LABEL[u.route]}{u.forwarder ? ` · ${u.forwarder}` : ""}</span></div>
@@ -65,7 +65,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
           <ul className="trade-lines">
             {q.data.costLines.map((l, i) => <li key={i}><span><strong>{l.label}</strong><small>{l.detail}</small></span><b>{l.cny == null ? "" : yuan(l.cny)}</b></li>)}
           </ul>
-          {u.cost?.approx ? <p className="od-note">标「约」：旧货按登记的采购金额算，或有笔费用那天没有汇率。</p> : null}
+          {u.cost?.approx ? <p className="od-note">标「约」：旧货按登记的采购金额算，有笔费用那天没有汇率，或这件没写价、按同名那件的标价算。</p> : null}
           {u.cost?.total == null ? <button type="button" className="btn-secondary btn-sm trade-left" onClick={() => trade.open({ kind: "cost", units: [u] })}>补填采购金额</button> : null}
         </section>
       ) : null}
