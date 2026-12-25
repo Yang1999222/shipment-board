@@ -309,7 +309,8 @@ function fromHeuristic({ subject, body }: MailParts): PartialExtract {
     amount: money?.amount,
     currency: money?.currency ?? c.currency,
     statusHint: c.statusHint,
-    orderedAt: c.orderedAt,
+    // 没写明是下单日期的（送达、付款的日期）不算
+    orderedAt: c.fieldStatus.orderedAt === "ok" ? c.orderedAt : undefined,
     merchant: "generic",
   };
 }

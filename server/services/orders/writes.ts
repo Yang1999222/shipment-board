@@ -1,5 +1,5 @@
 /** orders · writes (split from server/services/orders.ts). */
-import { parseOrderedAt } from "../../../src/domain/orderInput.ts";
+import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import { lockFields, mergeFieldsWithLocks, unlockFields } from "../../../src/domain/fields.ts";
@@ -21,6 +21,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { withBoxes } from "./boxes.ts";
+import { dropMailDay } from "./fillDays.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
@@ -90,6 +91,9 @@ export type CreateOrderInput = {
  */
 function readableDate(v: unknown): Date | undefined {
   if (v == null || v === "") return undefined;
+  // 只写了哪一天的（「2026/12/01」），存写的那天：直接 new Date 会按电脑的时区算，差一天
+  const day = /^\s*\d{4}\s*\D\s*\d{1,2}\s*\D\s*\d{1,2}\s*日?\s*$/.test(String(v)) ? parseLooseDay(String(v)) : null;
+  if (day) return new Date(`${day}T00:00:00Z`);
   const d = v instanceof Date ? v : new Date(String(v));
   if (Number.isFinite(d.getTime())) return d;
   const iso = parseOrderedAt(String(v));
@@ -286,7 +290,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       latestSummary: stillOff
         ? (existing.latestSummary && existing.latestSummary !== "待发货" ? undefined : CANCELLED)
         : input.latestSummary || (input.notes ? fullerNotes : undefined),
-      orderedAt: input.orderedAt,
+      // 信的正文里写的下单日期只填空着的
+      orderedAt: byMail && existing.orderedAt ? undefined : input.orderedAt,
     },
     held,
   );
@@ -570,6 +575,8 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
     patch.orderedAt = d;
     lockedNow.push("orderedAt");
   }
+  // 信记的日期说的是旧号那一单
+  else if (has("orderNo") && existing.orderedAt && !locks.orderedAt?.locked && (await dropMailDay(db, orderId, existing.orderedAt, patch.orderNo as string | null))) patch.orderedAt = null;
   const itemName = has("itemName") ? String(input.itemName ?? "").trim() : null;
   if (has("itemName") && !itemName) {
     return { ok: false as const, code: "invalid_field" as const, field: "itemName", message: "商品名称不能为空" };
