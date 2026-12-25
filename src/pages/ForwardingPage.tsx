@@ -834,6 +834,8 @@ function FwdRow({
   const { s, f, stale } = row;
   const st = stageOf(s);
   const chip = stageChipFor(s, nowMs);
+  // 停更几天已经写在状态标签上，这里只写包裹自己的轨迹
+  const latest = s.packageLatest || s.latest || "暂无物流";
   const name = s.item || s.name || "（未命名商品）";
   const fName = FORWARDER_TABS.find((t) => t.id === f.forwarder)?.name || "其他";
   const unknown = f.forwarder === "other" && f.how !== "manual";
@@ -860,7 +862,10 @@ function FwdRow({
             </span>
           )}
           <span className="fwd-cell2">
-            <strong title={name}>{name}</strong>
+            <span className="fwd-name-line">
+              <StatusLight light={chip.light} speak className="on-phone" />
+              <strong title={name}>{name}</strong>
+            </span>
             <small>{s.platform || "—"}</small>
             <TagChips tags={s.tags} max={2} category={s.category} />
           </span>
@@ -913,7 +918,7 @@ function FwdRow({
       </td>
       <td data-label="状态">
         <span className="pk-state">
-          <StatusLight light={chip.light} />
+          <StatusLight light={chip.light} className="on-wide" />
           <span className="fwd-chip" data-tone={chip.tone}>
             {chip.text}
           </span>
@@ -921,13 +926,13 @@ function FwdRow({
       </td>
       <td data-label="最新物流">
         <span className="fwd-cell2">
-          <span className="fwd-latest" title={s.latest}>
-            {s.latest || "暂无物流"}
+          <span className="fwd-latest" title={latest}>
+            {latest}
           </span>
           <small>{s.carrier || ""}</small>
         </span>
       </td>
-      <td data-label="更新" className={stale ? "fwd-when fwd-warn" : "fwd-when"}>{formatRelativeZh(s.eventAt, nowMs)}</td>
+      <td data-label="更新" className="fwd-when">{formatRelativeZh(s.eventAt, nowMs)}</td>
       <td className="fwd-act">
         <span className="fwd-act-row">
           <button type="button" className="fwd-link" onClick={onOpen}>

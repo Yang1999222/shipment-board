@@ -7154,24 +7154,58 @@ button.track-watch-thumb:focus-visible {
   font-size: 0.75rem;
   background: var(--surface-2);
   color: var(--ink);
+  white-space: nowrap;
 }
 
-.track-watch-stage[data-stage="清关中"] {
-  background: color-mix(in srgb, #575c82 16%, var(--surface));
-  color: #54597f;
+.track-watch-stage[data-stale] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* 灯：宽屏在阶段前面，手机上在商品名前面，一行只看得见一盏 */
+.track-watch-name-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.track-watch-table .pk-light.on-phone {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .track-watch-name-line {
+    padding-left: 4px;
+  }
+
+  .track-watch-table .pk-light.on-phone {
+    display: inline-block;
+  }
+
+  .track-watch-table .pk-light.on-wide {
+    display: none;
+  }
+
+  .track-watch-table .pk-state {
+    padding-left: 0;
+  }
 }
 
 .track-watch-kind-chip {
   display: inline-block;
-  margin-top: 4px;
+  margin: 4px 0 0 8px;
   font-size: 0.6875rem;
   font-weight: 650;
   color: var(--warning);
 }
 
-.track-watch-tr[data-kind="stale"] .track-watch-kind-chip,
+.track-watch-when {
+  white-space: nowrap;
+}
+
 .track-watch-stale-time {
-  color: #5f4100;
+  color: var(--danger);
   font-weight: 650;
 }
 
@@ -8703,21 +8737,6 @@ button.track-watch-thumb:focus-visible {
 .track-watch-provider-hint {
   font-size: 0.75rem;
   color: var(--muted);
-}
-
-.track-watch-stale-time {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: #ffeed9;
-  color: #5f4100;
-  font-size: 0.8125rem;
-}
-
-.track-watch-stale-icon {
-  font-size: 0.75rem;
 }
 
 .providers-workflow {
@@ -12800,7 +12819,7 @@ html[data-theme="slate"] .nt-tasks {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--warning);
+  color: var(--danger);
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
@@ -12868,11 +12887,28 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .fwd-table tr[data-stale] td {
-  background: var(--warning-bg);
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
 }
 
 .fwd-table tr[data-stale] td:first-child {
-  box-shadow: inset 3px 0 0 var(--warning);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.fwd-table tr[data-stale] .fwd-when {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+/* 灯：宽屏在状态标签前面，手机上在商品名前面 */
+.fwd-name-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fwd-table .pk-light.on-phone {
+  display: none;
 }
 
 .fwd-act {
@@ -13294,7 +13330,7 @@ button.od-no:hover {
   text-decoration: underline;
 }
 
-.od-chip {
+.od-state {
   margin-left: auto;
 }
 
@@ -13397,8 +13433,19 @@ button.od-no:hover {
     padding-left: 16px;
   }
 
-  .od-chip {
+  .od-state {
     margin-left: 0;
+  }
+
+  /* 收紧间距，「转运商 + 单号 + 灯 + 阶段」仍在一行 */
+  .od-pkgs li {
+    gap: 8px 6px;
+    padding-inline: 10px;
+  }
+
+  .od-pkgs .pk-state {
+    gap: 8px;
+    padding-left: 0;
   }
 }
 
@@ -15255,14 +15302,19 @@ button.od-thumb {
 .wh-pkg-stage {
   padding: 1px 8px;
   border-radius: 4px;
-  background: var(--warning-bg);
-  color: var(--warning);
+  background: var(--surface);
+  color: var(--ink);
   font-weight: 650;
 }
 
 .wh-pkg-stage[data-stage="at_warehouse"] {
   background: var(--accent-bg);
   color: var(--accent);
+}
+
+.wh-pkg-stage[data-stale] {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 /* v2.65.0 在仓包裹明细（来自我的转运 · 自动同步） */
@@ -15358,6 +15410,12 @@ img.wh-pkg-thumb {
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
+}
+
+/* 这一栏窄，收紧间距，「灯 + 待入仓 · 停更 + 查看物流」仍在一行 */
+.wh-pkg-line1 .pk-state {
+  gap: 8px;
+  padding-left: 0;
 }
 
 .wh-pkg-line1 strong {
@@ -15490,6 +15548,31 @@ img.wh-pkg-thumb {
 .wh-events li {
   display: flex;
   gap: 8px;
+}
+
+.wh-events .pk-light {
+  --d: 10px;
+  margin: 0 1px 0 4px;
+}
+
+.wh-events li {
+  align-items: center;
+}
+
+/* 更早的轨迹：不动的灰点；时间比现在晚的画空心 */
+.wh-event-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 0 6px;
+  border-radius: 50%;
+  background: var(--light-gray);
+}
+
+.wh-event-dot[data-future] {
+  border: 1.5px solid var(--light-gray);
+  background: transparent;
 }
 
 .wh-events time {
@@ -18065,8 +18148,24 @@ html[data-theme="ink"] .tm-page {
   }
 
   .fwd-table tr[data-stale] {
-    border-color: var(--warning);
-    background: var(--warning-bg);
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger-bg) 35%, var(--surface));
+  }
+
+  .fwd-name-line {
+    padding-left: 4px;
+  }
+
+  .fwd-table .pk-light.on-phone {
+    display: inline-block;
+  }
+
+  .fwd-table .pk-light.on-wide {
+    display: none;
+  }
+
+  .fwd-table .pk-state {
+    padding-left: 0;
   }
 
   .fwd-table td,
@@ -19690,6 +19789,7 @@ html[data-theme="ink"] .tm-page {
 }
 .del-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   max-height: 260px;
   margin: 14px 0 0;
@@ -19736,7 +19836,16 @@ html[data-theme="ink"] .tm-page {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
+
+/* 手机上去掉首字方块，省下的地方给灯，标签不换行、弹窗不会比屏幕宽 */
+@media (max-width: 430px) {
+  .del-thumb {
+    display: none;
+  }
+}
+
 .del-more {
   color: var(--muted);
   font-size: 0.8rem;
@@ -22812,12 +22921,6 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 
 .fwd-reset {
   align-self: flex-end;
-}
-
-.fwd-chips {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 /* 勾选后的操作条浮在底部（深藏青），合箱条件写在已选数下面 */
@@ -26925,6 +27028,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .box-state[data-tone="warn"] {
   background: var(--warning-bg);
   color: var(--warning);
+}
+
+.box-state[data-tone="danger"] {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .box-date {

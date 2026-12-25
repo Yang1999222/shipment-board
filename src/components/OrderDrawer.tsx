@@ -272,9 +272,9 @@ export function OrderDrawer({
                             <span className="od-muted">还没有单号</span>
                           )}
                           {chip ? (
-                            <span className="pk-state">
+                            <span className="pk-state od-state">
                               <StatusLight light={chip.light} />
-                              <span className="fwd-chip od-chip" data-tone={chip.tone}>
+                              <span className="fwd-chip" data-tone={chip.tone}>
                                 {chip.text}
                               </span>
                             </span>
