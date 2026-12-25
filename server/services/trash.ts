@@ -617,7 +617,7 @@ export async function restoreTrash(
             for (const no of given.boxes.values()) said.push(`它的包裹${no ? `（${no}）` : ""}还在最近删除里，恢复那一条就挂回来`);
             await checkUnmerge(tx, r, undo, given.rows);
             await settleBoxes(tx as unknown as AppDb, payload, undo);
-            await beforeUnmerge(tx as unknown as AppDb, undo, payload.orders?.[0]);
+            await beforeUnmerge(tx as unknown as AppDb, undo);
           }
           else if (undo) {
             const [into] = await tx.select({ title: deletedShipments.title }).from(deletedShipments).where(and(eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, true), inTrash));

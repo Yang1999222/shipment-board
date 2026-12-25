@@ -99,13 +99,13 @@ export async function sameTexts(tx: AppDb, u: MergeUndo): Promise<Other[]> {
   return rows.map((r) => ({ id: r.id, payload: r.v as Record<string, unknown>, undo: (r.v as unknown as { merged: MergeUndo[] }).merged[0]!, dirty: false }));
 }
 
-/** 放回原来的行之前：保留的单补上的字段、新加的关联先退掉。was = 要恢复的那张合并前的样子。 */
-export async function beforeUnmerge(tx: AppDb, u: MergeUndo, was: { amount?: unknown } | undefined): Promise<void> {
+/** 放回原来的行之前：保留的单补上的字段、新加的关联先退掉。 */
+export async function beforeUnmerge(tx: AppDb, u: MergeUndo): Promise<void> {
   const [keep] = await tx.select().from(orders).where(eq(orders.id, u.keepId)).for("update");
   if (!keep) return;
   const cols = getTableColumns(orders) as Record<string, PgColumn>;
-  // 合着时来的信把金额改成了整单的：先退掉，再退合并时补的。恢复的那张本来就没金额的不退：退了，整单的钱就少了
-  const back: Record<string, unknown> = { ...(was?.amount == null ? null : await moneyBeforeMails(tx, keep, u.dropId)) };
+  // 合着时来的信把金额改成了整单的：先退掉，再退合并时补的。留着的话，这一张的货会担着整单的钱；退完少多少，shortOfWhole 会说
+  const back: Record<string, unknown> = { ...(await moneyBeforeMails(tx, keep, u.dropId)) };
   const now: Record<string, unknown> = { ...keep, ...back };
   for (const { f, from, to } of u.filled) if (cols[f] && plain(now[f]) === plain(to)) back[f] = asColumn(cols[f], from);
   await tx.update(orders).set({ ...back, rowVersion: keep.rowVersion + 1, updatedAt: new Date() }).where(eq(orders.id, u.keepId));
@@ -185,7 +185,8 @@ async function shortOfWhole(tx: AppDb, u: MergeUndo): Promise<string[]> {
   if (list.some((o) => o.currency !== currency)) return [];
   const [whole, sum] = [Number(amount), Number(list.reduce((n, o) => n + Number(o.amount), 0).toFixed(4))];
   if (sum >= whole) return [];
-  return [`合着时来的确认信，整单是 ${whole} ${currency}；现在同一个订单号的几张加起来是 ${sum} ${currency}，少 ${Number((whole - sum).toFixed(4))} ${currency}，请核对金额`];
+  const now = list.length ? `现在同一个订单号的几张加起来是 ${sum} ${currency}，少 ${Number((whole - sum).toFixed(4))} ${currency}，请核对金额` : "现在同一个订单号的几张都没有金额，请分别填上";
+  return [`合着时来的确认信，整单是 ${whole} ${currency}；${now}`];
 }
 
 /** 每一处只在还是合并时改成的样子才退回去；后面别的单又改过的，把「原来是什么」交给它，等它恢复时再退。 */

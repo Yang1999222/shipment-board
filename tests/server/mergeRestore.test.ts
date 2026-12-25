@@ -432,7 +432,7 @@ async function mail(kind: "确认" | "发货", quantity: number, o: { track?: st
 }
 const amounts = async (...list: Made[]) => (await Promise.all(list.map(row))).map((o) => (o.amount == null ? null : Number(o.amount)));
 
-describe("5 合着时来了整单的确认信，再恢复：几张加起来不比整单少", () => {
+describe("5 合着时来了整单的确认信，再恢复：各回各的，比整单少的说一声", () => {
   const typed = (o: Made) => db.insert(auditLogs).values({ actor: "mail_job", action: "order.create", objectType: "order", objectId: o.id, summary: "建单" });
   const pair = async (h: string | null, m: string | null) => {
     const list = [await order([{ no: T1, bare: true }], { amount: h }), await order([{ no: T2, bare: true }], { amount: m })] as const;
@@ -442,12 +442,12 @@ describe("5 合着时来了整单的确认信，再恢复：几张加起来不�
     expect(await amounts(list[0])).toEqual([2000]);
     return list;
   };
-  it.each([["1000", "留的 1000"], [null, "两张都空着"]])("%s：恢复回来的那张本来没金额，留的那张不退回旧金额，不用提示", async (was) => {
-    const [h, m] = await pair(was, null);
-    expect(await back(m.id)).toEqual([]);
-    expect(await amounts(h, m)).toEqual([2000, null]);
+  it("两张本来都空着：退回空着，提示整单是多少", async () => {
+    const [h, m] = await pair(null, null);
+    expect(await back(m.id)).toEqual(["合着时来的确认信，整单是 2000 JPY；现在同一个订单号的几张都没有金额，请分别填上"]);
+    expect(await amounts(h, m)).toEqual([null, null]);
   });
-  it.each([["1000", "600", [1000, 600], "1600"], [null, "1000", [null, 1000], "1000"]] as const)("留的 %s、合掉的 %s：各退各的，加起来比整单少，恢复时说一声", async (a, b, want, sum) => {
+  it.each([["1000", "600", [1000, 600], "1600"], ["1000", null, [1000, null], "1000"], [null, "1000", [null, 1000], "1000"]] as const)("留的 %s、合掉的 %s：各退各的，加起来比整单少，恢复时说一声", async (a, b, want, sum) => {
     const [h, m] = await pair(a, b);
     expect(await back(m.id)).toEqual([`合着时来的确认信，整单是 2000 JPY；现在同一个订单号的几张加起来是 ${sum} JPY，少 ${2000 - Number(sum)} JPY，请核对金额`]);
     expect(await amounts(h, m)).toEqual(want);
