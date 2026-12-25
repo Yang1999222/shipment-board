@@ -2,6 +2,9 @@
 import { matchLines, sameItem, type MailLine } from "./mailItems.ts";
 import { nameKey, type Folded, type RepeatRow } from "./stock.ts";
 
+/** 这几行，连同并进来的 */
+export const rowIds = (rows: readonly Folded<RepeatRow>[]): string[] => rows.flatMap((r) => [r.id, ...r.repeats]);
+
 type Line = Pick<MailLine, "name" | "quantity" | "unitPrice">;
 /** row：对上的那行；rows：信里这一行说的几行（含 row）；had：它们一共几件。 */
 export type Counted<T> = { row: T; rows: T[]; had: number };
@@ -40,6 +43,6 @@ export type CountFix = { besides?: number; repeats?: string[]; priceRows: string
 export function countFix<T extends Folded<RepeatRow>>({ row, rows, had }: Counted<T>, l: Line): CountFix {
   const others = rows.filter((r) => r !== row);
   const apart = rows.filter((r) => r.unitPrice != null || r.sku || l.unitPrice != null).length > 1;
-  const repeats = [...row.repeats, ...(apart ? [] : others.flatMap((r) => [r.id, ...r.repeats]))];
+  const repeats = [...row.repeats, ...(apart ? [] : rowIds(others))];
   return { ...(apart && others.length ? { besides: had - row.quantity } : {}), ...(repeats.length ? { repeats } : {}), priceRows: rows.map((r) => r.priceRow) };
 }

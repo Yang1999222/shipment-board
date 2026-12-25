@@ -7,7 +7,7 @@ import type { FieldLocks } from "../../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { mapOrderStatusToStage, stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
-import { countFix, countLines } from "../../../shared/domain/mailCounts.ts";
+import { countFix, countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
 import type { OrderLine } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
@@ -23,6 +23,7 @@ import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
+import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED } from "./mailCancel.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
 import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
@@ -141,6 +142,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
       })
       .returning();
 
+    const dead = input.status === CANCELLED;
     if (input.items?.length) {
       await dbTx.insert(orderItems).values(
         input.items.map((it) => ({
@@ -150,6 +152,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
           unitPrice:
             it.unitPrice !== undefined ? String(it.unitPrice) : undefined,
           sku: it.sku,
+          cancelled: dead,
         })),
       );
     }
@@ -165,7 +168,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
           carrier,
           trackingNo,
           carrierTrackingKey: carrierTrackingKey ?? undefined,
-          stage: input.package.stage || "pending_ship",
+          stage: dead ? "cancelled" : input.package.stage || "pending_ship",
         })
         .returning();
       pkg = createdPkg;
@@ -187,6 +190,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
       diff: { input },
     });
 
+    if (dead) await bornCancelled(dbTx, order!.id, input.actor || currentActor());
     await refreshOrderStatus(dbTx, order!.id);
     await enqueueNotionMirrorJob(dbTx, order!.id);
     const full = await getOrder(dbTx, order!.id);
@@ -241,6 +245,9 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     return { ok: false as const, message: "订单不存在" };
   }
 
+  if (input.status === CANCELLED) return applyCancelMail(db, existing, input);
+  const back = await backByShipMail(db, existing, input);
+
   const keepAmount = Boolean(input.amountIfEmpty) && existing.amount != null;
   // 人填过、改过的金额（没锁的旧单也算），信不能改；信里写的不一样，记在下面的操作记录里
   const byMail = (input.actor ?? "mail_job") === "mail_job";
@@ -285,7 +292,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
   await db
     .update(orders)
     .set({
-      status: (merged.status as string) || existing.status,
+      // 取消了的，只有真的发货了才变
+      status: existing.status === CANCELLED && !back ? CANCELLED : (merged.status as string) || existing.status,
       notes: (merged.notes as string | null) ?? existing.notes,
       currency: (merged.currency as string | null) ?? existing.currency,
       amount: (merged.amount as string | null) ?? existing.amount,
@@ -310,6 +318,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
     const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
     const hits = countLines(foldRepeats(await withBoxes(db, currentItems)), lines, unmatched === "same");
+    // 整单取消以后才补上的商品，也是取消的
+    const allOff = existing.status === CANCELLED && !back && (await cancelState(db, orderId)).whole;
     for (const it of lines) {
       const said = hits.get(it);
       if (said) {
@@ -320,14 +330,14 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
         const blank = said.rows.filter((r) => r.unitPrice == null).map((r) => r.priceRow);
         if (blank.length && it.unitPrice != null) await db.update(orderItems).set({ unitPrice: String(it.unitPrice) }).where(inArray(orderItems.id, blank));
         // 同名的几行一起改名：只改一行，库存会当成两样各算一份
-        if (fuller !== hit.name) await db.update(orderItems).set({ name: fuller }).where(inArray(orderItems.id, said.rows.flatMap((r) => [r.id, ...r.repeats])));
+        if (fuller !== hit.name) await db.update(orderItems).set({ name: fuller }).where(inArray(orderItems.id, rowIds(said.rows)));
         continue;
       }
       // 有几行都像、分不清的，和不是这一张的，不加
       if (said === null || unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
-      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice) });
+      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice), cancelled: allOff });
     }
   }
 
@@ -402,6 +412,20 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     conflicts: mergeResult.conflicts,
     skippedLocked: mergeResult.skippedLocked,
   };
+}
+
+/** 取消信只管取消哪几样；金额、商品名、包裹、到货日都不看它的。只有快递单号对上的，说的多半是取件、配送，不算。 */
+async function applyCancelMail(db: AppDb, order: typeof orders.$inferSelect, input: MailExtractUpdateInput) {
+  const done = { ok: true as const, packageId: undefined, conflicts: [], skippedLocked: [] };
+  if (input.matchReason === "tracking_fallback") return done;
+  const { summary } = await cancelByMail(db, order.id, input.items ?? [], input.actor || "mail_job");
+  await db.update(orders).set({
+    // 没有商品明细的单，取消只能记在状态上
+    ...(summary === CANCELLED ? { status: CANCELLED } : {}),
+    ...(asFieldLocks(order.fieldLocks).latestSummary?.locked ? {} : { latestSummary: summary }), updatedAt: new Date(),
+  }).where(eq(orders.id, order.id));
+  await refreshOrderStatus(db, order.id);
+  return done;
 }
 
 /**

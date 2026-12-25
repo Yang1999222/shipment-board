@@ -1,3 +1,4 @@
+import { isCancelMail } from "../../shared/domain/mailItems.ts";
 import type { MailClassification } from "./types.ts";
 
 export interface ClassifyInput {
@@ -197,6 +198,9 @@ export function classifyMail(input: ClassifyInput): MailClassification {
   const from = String(input.from || "");
   const body = String(input.bodyText || "").slice(0, 8000);
   const full = [subject, from, body].filter(Boolean).join("\n");
+
+  // 德文、日文的取消信，下面的规则认不出
+  if (isCancelMail(subject) && /订单|注文|bestell|\border\b/i.test(full)) return "order";
 
   const subjectLogistics = firstMatch(subject, LOGISTICS_RULES);
   if (

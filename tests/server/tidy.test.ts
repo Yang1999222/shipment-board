@@ -1,5 +1,5 @@
 /** v3.7 数据整理：只数个数，各项和各自的窗口对得上（全是编的数据）。 */
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -9,6 +9,13 @@ import { CATEGORY_FILTER_TODO, categoryOptions, matchesShipmentCategory, type Ca
 import type { ApiOrder } from "../../src/lib/ordersApi.ts";
 import { apiOrderToShipments } from "../../src/lib/serverOrders.ts";
 import { call } from "./googleFake.ts";
+
+/** 只让「转运费用」这一项出错；几张表是几项共用的，弄坏表会连累别的 */
+const broken = vi.hoisted(() => ({ fee: false }));
+vi.mock("../../server/services/forwarderFees.ts", async (load) => {
+  const real = await load<typeof import("../../server/services/forwarderFees.ts")>();
+  return { ...real, forwarderFees: (...a: Parameters<typeof real.forwarderFees>) => (broken.fee ? Promise.reject(new Error("demo")) : real.forwarderFees(...a)) };
+});
 
 let db: AppDb;
 let client: PGlite;
@@ -92,4 +99,17 @@ it("没有分类：数出来的个数，和点「去分类」在清单里看到�
   // 原来设成未分类的，后来又归了类：不再列在名单里
   await call(db, "POST", "/api/categories/apply", { orderIds: [a], categoryId: leaf });
   expect((await check([])).leftOut).toEqual([]);
+});
+
+it("有一项数不出来：说清楚是哪一项，别的照常；好了以后马上数得出", async () => {
+  const [o] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: "DEMO-000009", amount: "1", currency: "CNY" }).returning();
+  await db.insert(orderItems).values({ orderId: o!.id, name: "DEMO 杯子", quantity: 1 });
+  await db.insert(reviewItems).values({ reason: "missing_keys", proposed: {} } as never);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  broken.fee = true;
+  expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }, { kind: "review", total: 1 }], missed: ["fee"] });
+  expect(log.mock.calls.flat().join()).toContain("fee 没数出来");
+  broken.fee = false;
+  log.mockRestore();
+  expect((await call(db, "GET", "/api/tidy")).json).toEqual({ ok: true, items: [{ kind: "category", total: 1 }, { kind: "review", total: 1 }], missed: [] });
 });

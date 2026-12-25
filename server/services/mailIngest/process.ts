@@ -11,7 +11,7 @@ import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
-import { splitOfMail, splitOrders, type SplitOrders } from "../orders/splitOrders.ts";
+import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { fillFromMail, keptOrders, MAIL_KEEP, storedMails } from "./amounts.ts";
@@ -417,10 +417,13 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     return { ok: true as const, action: "review_enqueued" as const, reviewItemId, matchReason: reason };
   };
 
-  if (several.length > 1 || held) {
+  // 取消信要先认准是哪张：「号」和「号-2」都在的，不能默认是整号那张
+  const cancelling = extracted.statusHint === "已取消";
+  const pieces = cancelling && several.length ? [...new Set([...several, ...splitPieces(ref, matchExisting).map((o) => o.id)])] : several;
+  if (pieces.length > 1 || held) {
     if (confirmed) return knownAll(several);
-    const picked = held ?? await pickSameOrder(db, several, { trackingNo: extracted.trackingNo, names: (proposed.items ?? []).map((i) => i.name) });
-    if (!picked) return askWhich("same_order_unclear", several);
+    const picked = held ?? await pickSameOrder(db, pieces, { trackingNo: extracted.trackingNo, names: (proposed.items ?? []).map((i) => i.name), cancelling });
+    if (!picked) return askWhich("same_order_unclear", pieces);
     // 只更新物流、状态和到货日。金额、商品、件数是整单的还是这一张的，信里看不出来
     const orderId = picked.orderId;
     const matchReason = picked.owners ? "tracking_fallback" : "same_order_no";
@@ -428,6 +431,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
       ? await applyKnownTracking(db, picked.owners, { extracted: { eta: extracted.eta, statusHint: extracted.statusHint }, receivedAt: row.receivedAt })
       : await applyMailExtractUpdate(db, orderId, {
           status: extracted.statusHint,
+          // 取消信要看是哪一样
+          items: cancelling ? proposed.items : undefined,
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
           package: proposed.package,

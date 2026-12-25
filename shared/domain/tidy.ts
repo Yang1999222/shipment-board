@@ -7,6 +7,9 @@ export type TidyKind = (typeof TIDY_KINDS)[number];
 /** extra：mail = 多记（正）或少记（负）了几件；dup = 多出来几张单（分开买的不算） */
 export type TidyItem = { kind: TidyKind; total: number; extra?: number };
 
+/** 没数出来的时候，拿什么称呼这一项；和点开的窗口同名 */
+export const TIDY_NAME: Record<TidyKind, string> = { mail: "按邮件核对", dup: "重复的订单", names: "统一写法", price: "补价格", fee: "转运商邮件里的费用", category: "没有分类的单", review: "核实队列" };
+
 export type TidyText = { title: string; why: string; action: string };
 
 export function tidyText({ kind, total, extra = 0 }: TidyItem): TidyText {

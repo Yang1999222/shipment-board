@@ -73,7 +73,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
           id: `${order.id}-none`,
           carrier: null,
           trackingNo: null,
-          stage: "pending_ship",
+          stage: order.status === "已取消" ? "cancelled" : "pending_ship",
           latestSummary: order.latestSummary,
           expectedDeliveryDate: order.expectedDeliveryDate,
         },

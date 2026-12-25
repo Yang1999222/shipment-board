@@ -142,10 +142,14 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
   const ids = wanted.map((o) => o.id);
   const [mails, split, items] = await Promise.all([readMails(db, ids, heads), splitOrders(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id).then((l) => withBoxes(db, l))]);
   const itemsOf = groupMap(items.filter((i) => !i.cancelled), (i) => i.orderId);
+  const droppedOf = groupMap(items.filter((i) => i.cancelled), (i) => i.orderId);
   const looked = wanted.map((o) => {
     const reads = mails.get(o.id) ?? [];
-    const listed = wholeOrder(split.countable(o.id, reads));
     const own = foldRepeats(itemsOf.get(o.id) ?? []);
+    const all = wholeOrder(split.countable(o.id, reads));
+    // 已经取消的那几样，确认信里还列着，不是漏记
+    const [live, dropped] = [own, foldRepeats((droppedOf.get(o.id) ?? []).map((i) => ({ ...i, cancelled: false })))].map((rows) => countLines(rows, all, false));
+    const listed = all.filter((l) => live!.get(l) || !dropped!.get(l));
     const { lines, amount, more } = may.get(o.id)!;
     // 旧版本自动建的单，有的只记了商品价，漏了税和运费
     const asks = !asFieldLocks(o.locks).amount?.locked && ((amount && (o.amount == null || cents(Number(o.amount)) === goodsTotal(reads))) || (more && boxed(reads)));
