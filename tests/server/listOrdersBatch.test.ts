@@ -96,7 +96,7 @@ describe("listOrders batching", () => {
       "fulfillmentConfirmedAt", "fulfillmentConfirmedBy", "fxRate", "id", "items", "latestSummary", "mergeKey", "notes",
       "orderNo", "orderedAt", "packages", "platform", "remark", "rowVersion", "status", "tagIds", "updatedAt",
     ];
-    const PACKAGE_KEYS = ["carrier", "expectedDeliveryDate", "id", "lastEventAt", "latestSummary", "stage", "trackingNo"];
+    const PACKAGE_KEYS = ["carrier", "expectedDeliveryDate", "id", "lastEventAt", "latestSummary", "stage", "trackingNo", "trackingSince"];
     for (let i = 0; i < full.length; i++) {
       const b = board[i] as Record<string, unknown>;
       const f = full[i] as Record<string, unknown>;
