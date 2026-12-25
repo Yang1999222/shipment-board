@@ -10,10 +10,11 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { events, orderItems, orderPackages, orders, packages } from "../../server/db/schema.ts";
 import { runAs } from "../../server/identity.ts";
 import { purchaseSummary } from "../../server/services/ai/analysis.ts";
-import { runTool, type ChatRef } from "../../server/services/ai/chat.ts";
+import { ANALYSIS_TOOL, CHAT_TOOLS, runTool, type ChatRef } from "../../server/services/ai/chat.ts";
 import { buildFacts } from "../../server/services/ai/summary.ts";
 import { getOrder, listOrders } from "../../server/services/orders.ts";
 import { addFollowupLeg, listPackageLegs, removeLastPackageLeg } from "../../server/services/packageLegs.ts";
+import { STALE_AFTER_MS } from "../../shared/domain/packageLight.ts";
 import { stockLight } from "../../src/lib/stockLight.ts";
 import { call } from "./googleFake.ts";
 
@@ -185,6 +186,19 @@ describe("AI 用同一个判断", () => {
     const open = await list({ filter: "open" });
     expect(open.refs.find((x) => x.trackingNo === "LIGHTSTORED0")!.staleHours).toBeNull();
     expect(open.refs.find((x) => x.trackingNo === "LIGHTMOVED1")!.staleHours).toBeNull();
+  });
+
+  it("没说几小时就按停更的判断；说了几小时照说的算；工具说明里写的是同一个数", async () => {
+    const asked = await list({ filter: "stale", hours: 48 });
+    const plain = await list({ filter: "stale" });
+    expect(plain.nos).toEqual(asked.nos);
+    expect(plain.nos).toContain("LIGHTQUIET0"); // 停了 50 小时
+    expect((await list({ filter: "stale", hours: 72 })).nos).not.toContain("LIGHTQUIET0");
+    const hours = STALE_AFTER_MS / HOUR;
+    const tool = JSON.stringify(CHAT_TOOLS.find((t) => t.name === "list_shipments"));
+    expect(tool).toContain(`超过 hours 小时（默认 ${hours}）没有新轨迹`);
+    expect(tool).toContain(`多少小时没更新算停更，默认 ${hours}`);
+    expect(ANALYSIS_TOOL.description).toContain(`超过 ${hours} 小时没新轨迹`);
   });
 
   it("购买与物流汇总里要跟进的包裹：超过 48 小时就算", async () => {

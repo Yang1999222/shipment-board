@@ -10,7 +10,7 @@
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { carrierName, platformName } from "../../../shared/domain/names.ts";
-import { FUTURE_GRACE_MS, packagePhase, staleHours } from "../../../shared/domain/packageLight.ts";
+import { FUTURE_GRACE_MS, packagePhase, STALE_AFTER_MS, staleHours } from "../../../shared/domain/packageLight.ts";
 import type { AppDb } from "../../db/client.ts";
 import { packages } from "../../db/schema.ts";
 import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
@@ -53,12 +53,12 @@ export const CHAT_TOOLS: AiTool[] = [
   {
     name: "list_shipments",
     description:
-      "按状态列出包裹。filter：open=未签收的全部；stale=超过 hours 小时（默认 72）没有新轨迹；customs=清关中；exception=有异常标记；due_soon=3 天内预计送达（走转运的是预计到转运仓，看 expectedAtForwarderWarehouse）；delivered_recent=最近 7 天签收。",
+      "按状态列出包裹。filter：open=未签收的全部；stale=超过 hours 小时（默认 48）没有新轨迹；customs=清关中；exception=有异常标记；due_soon=3 天内预计送达（走转运的是预计到转运仓，看 expectedAtForwarderWarehouse）；delivered_recent=最近 7 天签收。",
     parameters: {
       type: "object",
       properties: {
         filter: { type: "string", enum: ["open", "stale", "customs", "exception", "due_soon", "delivered_recent"] },
-        hours: { type: "integer", description: "filter=stale 时多少小时没更新算停更，默认 72" },
+        hours: { type: "integer", description: "filter=stale 时多少小时没更新算停更，默认 48" },
         limit: { type: "integer", description: `最多返回几票，默认 ${LIST_LIMIT}` },
       },
       required: ["filter"],
@@ -110,7 +110,7 @@ export const CHAT_TOOLS: AiTool[] = [
 export const ANALYSIS_TOOL: AiTool = {
   name: "purchase_summary",
   description:
-    "购买与物流汇总（只读）：最近 days 天（7–365，默认 30）下的单，按 groupBy（forwarder=转运商，platform=平台，carrier=承运商）分组的单数、包裹数、金额（人民币，按下单那天的汇率，没有下单日期的按录入那天），按周（56 天以内）或按月的趋势，以及超过 72 小时没新轨迹、要跟进的包裹。统计类问题先用它，不要自己加总。",
+    "购买与物流汇总（只读）：最近 days 天（7–365，默认 30）下的单，按 groupBy（forwarder=转运商，platform=平台，carrier=承运商）分组的单数、包裹数、金额（人民币，按下单那天的汇率，没有下单日期的按录入那天），按周（56 天以内）或按月的趋势，以及超过 48 小时没新轨迹、要跟进的包裹。统计类问题先用它，不要自己加总。",
   parameters: {
     type: "object",
     properties: {
@@ -368,7 +368,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
     case "list_shipments": {
       const f = String(input.filter ?? "open");
       const limit = clampLimit(input.limit, LIST_LIMIT);
-      const staleH = Math.min(720, Math.max(24, Math.floor(Number(input.hours) || 72)));
+      const staleH = Math.min(720, Math.max(24, Math.floor(Number(input.hours) || STALE_AFTER_MS / 3_600_000)));
       const open = sql`p.stage NOT IN ('delivered', 'cancelled')`;
       const picked =
         f === "stale"
