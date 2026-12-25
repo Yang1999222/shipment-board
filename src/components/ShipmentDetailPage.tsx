@@ -2,14 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchServerOrderDetail, refreshServerPackage } from "../lib/ordersApi.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
 import { formatProviderFailure } from "../lib/providerErrors.ts";
-import {
-  enrichShipmentWithOrderDetail,
-  type ApiTimelineEvent,
-} from "../lib/orderTimeline.ts";
-import { isStaleShipment } from "../lib/homePipeline.ts";
-import { quietHoursSince } from "../lib/relativeTime.ts";
+import { splitDetail } from "../lib/detailLight.ts";
+import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
 import type { Shipment } from "../types.ts";
-import { DetailStitchBody, stageBadge } from "./DetailStitchBody.tsx";
+import { DetailStitchBody } from "./DetailStitchBody.tsx";
+import { StatusLight } from "./StatusLight.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { DetailTimeOverview } from "./DetailTimeOverview.tsx";
 import { DetailFocusCard } from "./DetailFocusCard.tsx";
@@ -94,7 +92,10 @@ export function ShipmentDetailPage({
     () => (loaded && shipment && loaded.pageId === shipment.pageId ? { ...loaded, eta: shipment.eta, etaAt: shipment.etaAt } : loaded),
     [loaded, shipment],
   );
+  /** 这个包裹自己的轨迹 */
   const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
+  /** 包裹还没轨迹时整张订单的记录（下单、发货邮件…）：单独列出来，不当成包裹的轨迹 */
+  const [orderEvents, setOrderEvents] = useState<ApiTimelineEvent[]>([]);
   // v2.40.0 时间概览：「首条轨迹」= 时间线里最早的一条
   const nowMs = useNow();
   const firstEventAt = useMemo(() => {
@@ -149,6 +150,7 @@ export function ShipmentDetailPage({
     if (!again) {
       setDisplay(shipment);
       setEvents([]);
+      setOrderEvents([]);
     }
     if (shownPackage.current !== packageKey) {
       shownPackage.current = packageKey;
@@ -164,14 +166,10 @@ export function ShipmentDetailPage({
       try {
         const detail = await fetchServerOrderDetail(shipment.serverOrderId!);
         if (cancelled) return;
-        const next = enrichShipmentWithOrderDetail(shipment, detail);
-        setDisplay(next);
-        const pkgId = shipment.serverPackageId;
-        const group = detail?.packageEvents?.find((g) => g.packageId === pkgId);
-        const list = group?.events?.length
-          ? group.events
-          : detail?.timeline || [];
-        setEvents(list);
+        const next = splitDetail(shipment, detail);
+        setDisplay(next.display);
+        setEvents(next.events);
+        setOrderEvents(next.orderEvents);
         const failed = loadError.current;
         loadError.current = "";
         if (failed) setMsg((m) => (m === failed ? "" : m));
@@ -238,9 +236,9 @@ export function ShipmentDetailPage({
   const site = display ? carrierSite(display.carrier, display.trackingNo) : null;
 
   const canEdit = Boolean(display?.source === "server" && display.serverOrderId);
-  const stale = display ? isStaleShipment(display) : false;
-  const quietH = display ? quietHoursSince(display.eventAt) : null;
-  const delivered = display ? display.packageStage === "delivered" || /签收/.test(display.status || "") : false;
+  const light = display ? shipmentLight(display, nowMs) : null;
+  // 只看这个包裹：订单「部分签收」时，还没签收的那个照样能标
+  const delivered = display?.packageStage === "delivered";
   const menuItems: MoreMenuItem[] = display
     ? [
         ...(canEdit ? [{ label: "编辑运单信息", icon: "edit" as const, onSelect: () => setEditing(true) }] : []),
@@ -329,7 +327,7 @@ export function ShipmentDetailPage({
         ) : null}
       </div>
 
-      {display ? (
+      {display && light ? (
         <header className="detail-stitch-hero detail-stitch-hero-v2">
           <div className="detail-stitch-hero-main">
             <div className="detail-stitch-title-row">
@@ -355,12 +353,12 @@ export function ShipmentDetailPage({
                 {display.trackingNo || "待回传"}
               </code>
               {display.trackingNo ? <CopyButton text={display.trackingNo} /> : null}
-              <span className="detail-stitch-stage-pill">{stageBadge(display)}</span>
-              {stale && quietH != null ? (
-                <span className="home-kanban-stale-badge">
-                  停更 {quietH < 96 ? `${quietH} 小时` : `${Math.floor(quietH / 24)} 天`}
+              <span className="pk-state">
+                <StatusLight light={light} />
+                <span className="detail-stitch-stage-pill" data-stale={light.staleHours != null ? "true" : undefined}>
+                  {light.text}
                 </span>
-              ) : null}
+              </span>
             </div>
           </div>
           <DetailTimeOverview
@@ -414,6 +412,7 @@ export function ShipmentDetailPage({
               const pageId = sib.pageId || sib.id;
               const active =
                 pageId === (display?.pageId || display?.id || pageKey);
+              const sibLight = shipmentLight(active && display ? display : sib, nowMs);
               const label =
                 sib.trackingNo ||
                 (sib.serverPackageId
@@ -429,9 +428,12 @@ export function ShipmentDetailPage({
                   onClick={() => onSelectSibling(pageId)}
                   title={sib.carrier || label}
                 >
+                  <StatusLight light={sibLight} />
                   <span className="detail-sibling-index">#{index + 1}</span>
                   <span className="detail-sibling-track">{label}</span>
-                  <span className="detail-sibling-status">{sib.status}</span>
+                  <span className="detail-sibling-status" data-stale={sibLight.staleHours != null ? "true" : undefined}>
+                    {sibLight.text}
+                  </span>
                 </button>
               );
             })}
@@ -476,7 +478,7 @@ export function ShipmentDetailPage({
         </div>
       ) : null}
 
-      {!display ? (
+      {!display || !light ? (
         <p className="empty">
           这条动态对应的运单不在当前列表里。返回看板后试试搜索运单号。
         </p>
@@ -492,13 +494,13 @@ export function ShipmentDetailPage({
             key={`focus-${display.serverPackageId || display.pageId || display.id}`}
             shipment={display}
             events={events}
-            stageLabel={stageBadge(display)}
+            phase={light.phase}
             nowMs={nowMs}
             providerHint={trackProviderName}
             onOpenCalendar={onOpenCalendar}
             onOpenForwarding={onOpenForwarding}
           />
-          <DetailStitchBody shipment={display} events={events} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} />
+          <DetailStitchBody shipment={display} light={light} nowMs={nowMs} events={events} orderEvents={orderEvents} loading={loading} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} />
           <details
             className="detail-ops-fold"
             open={opsOpen}

@@ -1,7 +1,7 @@
+import { combineLights, type LightColor, type PackageLight } from "../../shared/domain/packageLight.ts";
 import { GLOBE_TONE } from "../domain/globe.ts";
+import { placeByKey } from "../domain/places.ts";
 import { overviewPath, type MapRow } from "./transitMapApi.ts";
-
-const toneOf = (r: MapRow) => (r.stale ? "customs" : r.phase);
 
 /*
  * v2.60.2 全部包裹的画法：很多包裹走同一条线（同起运地、同目的地）。同一条线叠画 n 遍（透明度 a）
@@ -12,7 +12,7 @@ const toneOf = (r: MapRow) => (r.stale ? "customs" : r.phase);
 export type GeoPt = { lat: number; lon: number };
 export type PlanSeg = { a: GeoPt; b: GeoPt; color: string; width: number; alpha: number; dashed: boolean; n: number; pts: [number, number][] };
 export type PlanFlow = { segs: PlanSeg[]; color: string; alpha: number; n: number };
-export type OverviewPlan = { list: MapRow[]; sel: string | null; segs: PlanSeg[]; lines: { row: MapRow; segs: PlanSeg[] }[]; flows: PlanFlow[] };
+export type OverviewPlan = { list: MapRow[]; sel: string | null; segs: PlanSeg[]; lines: { row: MapRow; segs: PlanSeg[] }[]; flows: PlanFlow[]; /** 每个当前位置的标记是什么颜色：几票里最急的 */ tones: Map<string, LightColor> };
 
 export function buildOverviewPlan(list: MapRow[], sel: string | null): OverviewPlan {
   const ordered = sel ? [...list.filter((r) => r.packageId !== sel), ...list.filter((r) => r.packageId === sel)] : list;
@@ -31,7 +31,7 @@ export function buildOverviewPlan(list: MapRow[], sel: string | null): OverviewP
     const isSel = r.packageId === sel;
     const alpha = sel && !isSel ? 0.25 : 0.9;
     const width = isSel ? 3.2 : 2;
-    const color = GLOBE_TONE[toneOf(r)] || GLOBE_TONE.intl!;
+    const color = GLOBE_TONE[r.light.color];
     const walked: PlanSeg[] = [];
     for (let i = 1; i < path.done.length; i++) walked.push(segOf(path.done[i - 1]!, path.done[i]!, color, width, alpha, false));
     const all = [...walked];
@@ -48,7 +48,16 @@ export function buildOverviewPlan(list: MapRow[], sel: string | null): OverviewP
   }
   // 光点只给走的票最多的 MAX_FLOWS 条线（选中那票的线排最前，一定有）；线本身全画
   const flowList = [...flows.values()].sort((a, b) => b.alpha - a.alpha || b.n - a.n).slice(0, MAX_FLOWS);
-  return { list, sel, segs: [...segs.values()], lines, flows: flowList };
+  const at = new Map<string, PackageLight[]>();
+  for (const r of list) {
+    const p = placeByKey(r.current);
+    if (!p) continue;
+    const g = at.get(p.key);
+    if (g) g.push(r.light);
+    else at.set(p.key, [r.light]);
+  }
+  const tones = new Map([...at].map(([key, lights]) => [key, combineLights(lights).color] as const));
+  return { list, sel, segs: [...segs.values()], lines, flows: flowList, tones };
 }
 
 /** 全部包裹时最多给几条线画流动光点 */

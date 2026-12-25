@@ -18,10 +18,12 @@ import {
   type ViewBox,
 } from "../domain/worldMap.ts";
 import { leaveFullscreen } from "../lib/pageHidden.ts";
-import { formatRelativeZh, quietHoursSince } from "../lib/relativeTime.ts";
+import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { combineLights, staleText } from "../../shared/domain/packageLight.ts";
+import { useNow } from "../lib/useNow.ts";
+import { StatusLight } from "../components/StatusLight.tsx";
 import {
   MAP_PHASES,
-  MAP_PHASE_LABEL,
   NO_FILTERS,
   etaText,
   fetchTransitMap,
@@ -72,8 +74,8 @@ const LAYERS: { key: Layer; label: string }[] = [
   { key: "dest", label: "目的地" },
 ];
 
-/** 线和标记的颜色：停更的按「清关中 / 停更」的琥珀色。 */
-const tone = (r: MapRow) => (r.stale ? "customs" : r.phase);
+/** 线和标记的颜色：这票状态灯的颜色（停更红）。地图上的不闪。 */
+const tone = (r: MapRow) => r.light.color;
 
 const pt = (key: string | null) => {
   const p = placeByKey(key);
@@ -133,7 +135,9 @@ export function TransitMapPage({
   });
 
   const fallbackDest = prefs.destination || q.data?.usualDestination || null;
-  const rows = useMemo(() => joinRows(q.data, shipments, fallbackDest), [q.data, shipments, fallbackDest]);
+  // 停更跟着时间走：数据没变也每分钟重算一次
+  const minute = useNow();
+  const rows = useMemo(() => joinRows(q.data, shipments, fallbackDest, minute), [q.data, shipments, fallbackDest, minute]);
   const shown = useMemo(() => filterRows(rows, filters), [rows, filters]);
   const opts = useMemo(() => filterOptions(rows), [rows]);
   const singleRow = single ? rows.find((r) => r.packageId === single) || null : null;
@@ -376,11 +380,13 @@ export function TransitMapPage({
                 {picking.rows.map((r) => (
                   <li key={r.packageId}>
                     <button type="button" onClick={() => (setSelected(r.packageId), setPicking(null))}>
-                      <span className="tm-dot" data-tone={tone(r)} />
+                      <StatusLight light={r.light} />
                       <span className="tm-pick-name">
                         {r.name} <code>{r.tail}</code>
                       </span>
-                      <span className="tm-pick-phase">{r.stale ? "停更" : MAP_PHASE_LABEL[r.phase]}</span>
+                      <span className="tm-pick-phase" data-stale={r.stale ? "true" : undefined}>
+                        {r.light.text}
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -395,7 +401,7 @@ export function TransitMapPage({
                   <span className="tm-leg-num">1</span>已经过
                 </span>
                 <span>
-                  <span className="tm-leg-num" data-state="current">
+                  <span className="tm-leg-num" data-state="current" data-tone={singleRow ? tone(singleRow) : "gray"}>
                     {stops.find((s) => s.state === "current")?.n || "·"}
                   </span>
                   当前位置{singleRow?.stale ? "（停更）" : ""}
@@ -416,20 +422,24 @@ export function TransitMapPage({
                   目的地
                 </span>
                 <span>
-                  <span className="tm-leg-line" data-tone="intl" />
-                  国际运输
+                  <span className="tm-leg-line" data-tone="gray" />
+                  待入仓
                 </span>
                 <span>
-                  <span className="tm-leg-line" data-tone="customs" />
-                  清关中 / 停更
+                  <span className="tm-leg-line" data-tone="purple" />
+                  已入仓
                 </span>
                 <span>
-                  <span className="tm-leg-line" data-tone="domestic" />
-                  国内派送
+                  <span className="tm-leg-line" data-tone="blue" />
+                  国际运输、国内派送
                 </span>
                 <span>
-                  <span className="tm-leg-line" data-tone="warehouse" />
-                  在转运仓
+                  <span className="tm-leg-line" data-tone="yellow" />
+                  清关中、待取件
+                </span>
+                <span>
+                  <span className="tm-leg-line" data-tone="red" />
+                  停更
                 </span>
                 <span>
                   <span className="tm-leg-line" data-dashed="true" />
@@ -456,7 +466,7 @@ export function TransitMapPage({
         </section>
 
         {single ? (
-          <SingleAside row={singleRow} stops={stops} now={now} onBack={backToAll} onOpen={onOpenShipment} />
+          <SingleAside row={singleRow} stops={stops} onBack={backToAll} onOpen={onOpenShipment} />
         ) : (
           <OverviewAside
             rows={shown}
@@ -615,7 +625,8 @@ function OverviewLayers({
 }) {
   const origins = useMemo(() => groupByPlace(rows, "origin"), [rows]);
   const dests = useMemo(() => groupByPlace(rows, "dest"), [rows]);
-  const currents = useMemo(() => groupByPlace(rows, "current"), [rows]);
+  // 几票在同一个地方：标记照最急的那票亮
+  const currents = useMemo(() => groupByPlace(rows, "current").map((g) => ({ ...g, tone: combineLights(g.rows.map((r) => r.light)).color })), [rows]);
   const { origin: showOrigin, current: showCurrent, dest: showDest } = layers;
   const labels = useMemo(() => {
     const reqs: (LabelReq & { text: string })[] = [];
@@ -688,13 +699,12 @@ function OverviewLayers({
           {currents.map((g) => {
             const stale = g.rows.some((r) => r.stale);
             const sel = g.rows.some((r) => r.packageId === selected);
-            const t = g.rows.length === 1 ? tone(g.rows[0]!) : stale ? "customs" : g.rows[0]!.phase;
             const names = g.rows.map((r) => `${r.name}${r.tail ? ` ${r.tail}` : ""}`).join("、");
             return (
               <g
                 key={g.key}
                 className="tm-marker"
-                data-tone={t}
+                data-tone={g.tone}
                 data-selected={sel ? "true" : undefined}
                 role="button"
                 tabIndex={0}
@@ -764,7 +774,7 @@ function RouteLayer({ stops, row, u }: { stops: RouteStop[]; row: MapRow | null;
               key={s.n}
               d={arcPath(a, s)}
               className="tm-route"
-              data-tone={s.state === "todo" ? tone(row) : into ? tone(row) : "intl"}
+              data-tone={s.state === "todo" || into ? tone(row) : undefined}
               data-dashed={s.state === "todo" ? "true" : undefined}
               data-strong="true"
               vectorEffect="non-scaling-stroke"
@@ -801,6 +811,18 @@ function Avatar({ name }: { name: string }) {
   );
 }
 
+/** 灯 + 「清关中 · 停更 72 小时」 */
+function StateTag({ row }: { row: MapRow }) {
+  return (
+    <span className="pk-state">
+      <StatusLight light={row.light} />
+      <span className="tm-badge" data-tone={tone(row)}>
+        {row.light.text}
+      </span>
+    </span>
+  );
+}
+
 function PackageCard({
   row,
   side,
@@ -829,15 +851,12 @@ function PackageCard({
             <span>{place?.label || "位置未知"}</span>
           </div>
         </div>
-        <span className="tm-badge" data-tone={tone(row)}>
-          {MAP_PHASE_LABEL[row.phase]}
-        </span>
         <button type="button" className="tm-x" aria-label="关闭" onClick={onClose}>
           ×
         </button>
       </div>
-      <p className="tm-pop-last" data-stale={row.stale ? "true" : undefined}>
-        {row.stale ? "停更 · " : ""}
+      <StateTag row={row} />
+      <p className="tm-pop-last">
         {row.lastSummary || "还没有物流"}
         {row.lastEventAt ? ` · ${formatRelativeZh(row.lastEventAt, now)}` : ""}
       </p>
@@ -909,13 +928,13 @@ function OverviewAside({
           <>
             <div className="tm-stack" role="img" aria-label={dist.map((d) => `${d.label} ${d.n}`).join("、")}>
               {dist.map((d) => (
-                <div key={d.key} data-tone={d.key} style={{ width: `${d.pct}%` }} />
+                <div key={d.key} data-phase={d.key} style={{ width: `${d.pct}%` }} />
               ))}
             </div>
             <div className="tm-stack-legend">
               {dist.map((d) => (
                 <span key={d.key}>
-                  <span className="tm-dot" data-tone={d.key} />
+                  <span className="tm-dot" data-phase={d.key} />
                   {d.label} {d.n}
                 </span>
               ))}
@@ -985,13 +1004,11 @@ function OverviewAside({
 function SingleAside({
   row,
   stops,
-  now,
   onBack,
   onOpen,
 }: {
   row: MapRow | null;
   stops: RouteStop[];
-  now: number;
   onBack: () => void;
   onOpen?: (pageId: string) => void;
 }) {
@@ -1008,7 +1025,6 @@ function SingleAside({
       </aside>
     );
   }
-  const quiet = quietHoursSince(row.lastEventAt, now);
   return (
     <aside className="tm-aside" aria-label="单包裹轨迹时间线">
       <div className="tm-card-head">
@@ -1023,9 +1039,7 @@ function SingleAside({
             <span>{etaText(row)}</span>
           </div>
         </div>
-        <span className="tm-badge" data-tone={tone(row)}>
-          {row.stale && quiet != null ? `停更 ${quiet} 小时` : MAP_PHASE_LABEL[row.phase]}
-        </span>
+        <StateTag row={row} />
       </div>
       <section className="tm-card">
         <div className="tm-card-head">
@@ -1051,7 +1065,7 @@ function SingleAside({
                         ? "运输段上写的目的地"
                         : "收货城市（可以在总览上方改）"
                       : s.summary || (s.n === 1 && row.originName ? `${row.originName}（起运仓）` : "")}
-                    {s.state === "current" && row.stale && quiet != null ? `（${quiet} 小时没有更新）` : ""}
+                    {s.state === "current" && row.light.staleHours != null ? `（${staleText(row.light.staleHours)}）` : ""}
                   </span>
                 </div>
               </li>
