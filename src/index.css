@@ -22791,8 +22791,8 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   }
 
   .ledger-table .ledger-col-name {
-    min-width: 165px;
-    max-width: 190px;
+    min-width: 150px;
+    max-width: 170px;
   }
 
   .ledger-table-wrap {
