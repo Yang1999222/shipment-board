@@ -13,7 +13,7 @@ import { profitBy, unsoldConclusion } from "../../../shared/domain/stockInsights
 import type { AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import type { AppDb } from "../../db/client.ts";
 import { aiCalls, aiSummaries } from "../../db/schema.ts";
-import { boardToday, loadStock, matchesTodo } from "../stock/view.ts";
+import { boardToday, loadStock, stalePackages } from "../stock/view.ts";
 import { isWriteFrozen } from "../writeFreeze.ts";
 import { readAiSettings } from "./aiSettings.ts";
 import { wrapUntrustedData } from "./explain.ts";
@@ -58,11 +58,10 @@ export async function buildFacts(db: AppDb, slot: SummarySlot, now = Date.now())
   const range = profitBy(data, "brand", slot);
   const p = range.total;
   const unsold = prices.unsold();
-  const stale = new Map<string, SummaryFacts["logistics"]["top"][number]>();
-  for (const u of stock.units) {
-    if (!u.packageId || stale.has(u.packageId) || !matchesTodo(u, "stale", stock, now)) continue;
-    stale.set(u.packageId, { packageId: u.packageId, orderId: u.orderId, title: scrubName(u.name, 40), days: Math.floor((now - stock.lastEvent.get(u.packageId)!) / DAY) });
-  }
+  const stale = stalePackages(stock, now).map(({ pkg, hours, units }): SummaryFacts["logistics"]["top"][number] => {
+    const u = units.find((x) => x.packageId) ?? units[0]!;
+    return { packageId: pkg.id, orderId: u.orderId, title: scrubName(u.name, 40), days: Math.floor(hours / 24) };
+  });
   const month = board.profitMonth!;
   return {
     v: 1, kind: slot.kind, period: slot.period, day: slot.day, from: slot.from, to: slot.to,
@@ -76,7 +75,7 @@ export async function buildFacts(db: AppDb, slot: SummarySlot, now = Date.now())
       count: unsold.reduce((a, u) => a + u.unitIds.length, 0),
       top: unsold.slice(0, 5).map((u) => ({ unitId: u.unitIds[0]!, title: scrubName(u.name, 40), pieces: u.unitIds.length, days: u.listedDays, limit: u.limit, action: u.action, target: centsText(u.target), listPrice: centsText(u.listPrice), ref: centsText(u.ref), loss: centsText(u.loss), conclusion: u.conclusion })),
     },
-    logistics: { stale: stale.size, flagged: Number((flaggedRow as unknown as { rows: { n: number }[] }).rows[0]?.n ?? 0), top: [...stale.values()].sort((a, b) => b.days - a.days).slice(0, 5) },
+    logistics: { stale: stale.length, flagged: Number((flaggedRow as unknown as { rows: { n: number }[] }).rows[0]?.n ?? 0), top: stale.slice(0, 5) },
     topBrands: range.rows.filter((r) => (r.profit ?? 0) > 0 && r.key !== "none").slice(0, 3).map((r) => ({ name: scrubName(r.name, 40), profit: centsText(r.profit)!, pieces: r.pieces })),
   };
 }

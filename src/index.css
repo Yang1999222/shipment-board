@@ -27444,10 +27444,31 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .trade-latest {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 170px;
+  max-width: 210px;
+}
+
+.trade-latest .trade-sub {
+  margin-top: 4px;
   white-space: nowrap;
+}
+
+.trade-card-state {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.trade-card-state small {
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+/* 手机上字长（清关中 · 停更 72 小时 · 1/2 已签收）时在标签里换行，不撑宽 */
+.trade-card-state .trade-chip,
+.trade-latest-full .trade-chip {
+  white-space: normal;
 }
 
 .trade-dates .trade-date {
@@ -27765,6 +27786,9 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 .trade-latest-full {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
   margin: 0;
   font-size: 0.875rem;
 }
