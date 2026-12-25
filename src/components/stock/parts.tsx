@@ -18,8 +18,8 @@ export function Profit({ value }: { value: string | null | undefined }) {
   return <span className="trade-profit" data-tone={!Number(value) ? undefined : Number(value) < 0 ? "loss" : "gain"}>{yuan(value)}</span>;
 }
 
-/** 买入价（原币）。 */
-export const paidText = (u: StockUnitView) => (u.paid ? `${Number(u.paid.amount).toLocaleString("zh-CN")} ${u.paid.currency}` : null);
+/** 买入价（原币）。日元、韩元没有小数：整单的钱分到每一件会除出零头，四舍五入。 */
+export const paidText = (u: StockUnitView) => (u.paid ? `${Number(u.paid.amount).toLocaleString("zh-CN", { maximumFractionDigits: ["JPY", "KRW"].includes(u.paid.currency) ? 0 : 2 })} ${u.paid.currency}` : null);
 
 /** 这一件的成本；没填写「未填」，不写 0。帮手的数据里没有这一项，什么都不显示。 */
 export function Cost({ u }: { u: StockUnitView }) {

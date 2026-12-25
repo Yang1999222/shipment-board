@@ -7911,8 +7911,8 @@ button.track-watch-thumb:focus-visible {
   margin: 0;
 }
 
-.ledger-stitch .ledger-board-search-slot:not(:focus-within) .board-search-row,
-.ledger-stitch .ledger-board-search-slot:not(:focus-within) .board-search-meta {
+.ledger-stitch .ledger-board-search-slot:not(:focus-within, [data-active]) .board-search-row,
+.ledger-stitch .ledger-board-search-slot:not(:focus-within, [data-active]) .board-search-meta {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -8510,6 +8510,12 @@ button.track-watch-thumb:focus-visible {
   align-items: flex-start;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
+}
+
+/* 标题长的时候别把「打开邮箱」挤成两行 */
+.review-detail-head > .btn-ghost {
+  flex: none;
+  white-space: nowrap;
 }
 
 .review-detail-head h3 {
@@ -13468,14 +13474,18 @@ button.od-thumb {
 }
 
 .od-strip {
-  display: grid;
-  grid-template-columns: repeat(6, 52px);
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 342px; /* 一排最多 6 张；手机上放不下就换行，不把抽屉撑宽 */
   margin: 2px 0 0;
   padding: 0;
   list-style: none;
 }
 
+.od-strip > li {
+  width: 52px;
+}
 .od-strip .img-main-badge {
   top: 2px;
   left: 2px;
@@ -19704,6 +19714,7 @@ html[data-theme="ink"] .tm-page {
 }
 .trash-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 商品名不换行，不限住的话手机上「恢复」会被挤到屏幕外 */
   gap: 12px;
   min-width: 0;
 }
@@ -19712,6 +19723,10 @@ html[data-theme="ink"] .tm-page {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+.trash-head > button {
+  flex: none;
+  white-space: nowrap;
 }
 .trash-head h4 {
   margin: 0;
@@ -19823,6 +19838,10 @@ html[data-theme="ink"] .tm-page {
   }
 }
 @media (max-width: 640px) {
+  /* 手机上是一张张卡片，不留表格的最小宽度 */
+  .trash-table {
+    min-width: 0;
+  }
   .fwd-table tr {
     position: relative;
   }

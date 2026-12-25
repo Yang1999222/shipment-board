@@ -143,11 +143,11 @@ function reswap(x: string, from: Log, to: Log, all: readonly Log[]): void {
 }
 
 /** 单独恢复一个包裹之前：它是合掉的哪张单更早删掉的。不是的是 undefined。 */
-export async function broughtBy(tx: AppDb, trashId: string, keepId: string): Promise<(Other & { title: string }) | undefined> {
+export async function broughtBy(tx: AppDb, trashId: string, keepId: string): Promise<(Other & { title: string; trackingNo: string | null }) | undefined> {
   const hit = (await stillMerged(tx, { keepId, dropId: keepId })).find((o) => o.undo.trash.some((t) => t.id === trashId && t.own));
   if (!hit) return undefined;
-  const [r] = await tx.select({ title: deletedShipments.title }).from(deletedShipments).where(eq(deletedShipments.id, hit.id));
-  return { ...hit, title: r!.title };
+  const [r] = await tx.select({ title: deletedShipments.title, trackingNo: deletedShipments.trackingNo }).from(deletedShipments).where(eq(deletedShipments.id, hit.id));
+  return { ...hit, ...r! };
 }
 
 /** 包裹刚放回去（payload 是放回去的行）。返回要告诉人的话。 */

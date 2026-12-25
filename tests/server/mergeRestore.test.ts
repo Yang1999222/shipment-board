@@ -303,10 +303,11 @@ describe("2 合并前就删掉的包裹，合着的时候单独恢复", () => {
     const h = await order([], { quantity: 2 });
     const m = await order([{ no: T2, stage: "cancelled", bare: true }, { no: T3, stage: "cancelled", bare: true }]);
     const before = await dump();
+    const { orderNo } = await row(m);
     await remove(m, m.pkgs[0]!);
     await merge(h, [m]);
     const r = await restore(m.pkgs[0]!);
-    expect(r.failed.map((f) => f.reason)).toEqual([`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张「${CUP}」，再恢复它`]);
+    expect(r.failed.map((f) => f.reason)).toEqual([`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张「${CUP}」（${orderNo}），再恢复它`]);
     expect([(await row(h)).status, (await unitsOf(h)).length]).toEqual(["待发货", 2]);
     await back(m.id, m.pkgs[0]!);
     expect(await dump()).toEqual(before);

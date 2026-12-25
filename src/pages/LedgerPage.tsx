@@ -274,8 +274,8 @@ export function LedgerPage({
         ) : null}
       </details>
 
-      {/* Topbar search focuses #board-search-input; keep mounted, hide chrome. */}
-      <div className="ledger-board-search-slot">
+      {/* 顶栏搜索会把光标放进来，所以一直挂着，平时收起。有搜索词就不收：收起来表会往上跳，正要点的那一下就点空了 */}
+      <div className="ledger-board-search-slot" data-active={view.query ? "true" : undefined}>
         <BoardSearch
           value={view.query}
           onChange={view.setQuery}

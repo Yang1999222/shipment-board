@@ -286,7 +286,7 @@ export function OrderDrawer({
                 <div className="od-section-head">
                   <h3>订单商品</h3>
                   <span>
-                    共 {liveItems.length} 个商品行
+                    {allOff && items.length ? `${items.length} 个商品行都已取消` : `共 ${liveItems.length} 个商品行`}
                     {lineTotal ? ` · ${pointsLabelled ? "抵扣前合计" : "合计"} ${lineTotal}` : ""}
                   </span>
                 </div>

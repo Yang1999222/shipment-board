@@ -59,6 +59,26 @@ export async function restoreTrash(ids: string[]): Promise<RestoreReply> {
   return json<RestoreReply>(res, "恢复");
 }
 
+/** 恢复完的提示条怎么写；toRead：里面有要人看完再去核对的。 */
+export function restoreText(r: Pick<RestoreReply, "restored" | "failed" | "notes">): { text: string; toRead: boolean } {
+  const MAX = 3;
+  // 商品名可能很长，别把后面要看的话挤到老远
+  const short = (title: string) => (title.length > 24 ? `${title.slice(0, 24)}…` : title);
+  const { restored, failed, notes } = r;
+  const why = failed[0] ? `${short(failed[0].title)}：${failed[0].reason}` : "";
+  if (!restored.length) return { text: `没有恢复。${why}`, toRead: true };
+  const head = restored.length === 1 ? `已恢复 ${short(restored[0]!.title)}` : `已恢复 ${restored.length} 个运单`;
+  if (!failed.length && !notes.length) return { text: `${head}，已重新开始物流跟踪`, toRead: false };
+  const more = notes.slice(MAX);
+  const said = [
+    head,
+    ...(why ? [`${failed.length} 个没有恢复，${why}`] : []),
+    ...notes.slice(0, MAX).map((n) => (restored.length === 1 ? n.note : `${short(n.title)}：${n.note}`)),
+    ...(more.length ? [`还有 ${more.length} 处也要核对：${[...new Set(more.map((n) => short(n.title)))].slice(0, MAX).join("、")}`] : []),
+  ];
+  return { text: `${said.join("。")}。`, toRead: true };
+}
+
 export async function purgeTrash(ids: string[] | "all"): Promise<{ ok: true; purged: number }> {
   const res = await boardFetch("/api/trash/purge", {
     method: "POST",
