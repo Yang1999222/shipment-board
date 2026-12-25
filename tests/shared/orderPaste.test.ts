@@ -45,6 +45,26 @@ describe("订单详情页", () => {
   });
 });
 
+describe("打印页连着贴几张：单号写在下单日期前面，各归各的", () => {
+  const print = (no: string, day: string, total: string) => `Final Details for Order #${no}\nOrder Placed: ${day}\nAmazon.com order number: ${no}\nOrder Total: $${total}\nDEMO item`;
+  it("英文、日文、德文", () => {
+    const en = `${print(US, "December 1, 2026", "10.00")}\n${print(US2, "November 1, 2026", "20.00")}`;
+    expect(read(en)).toEqual({ [US]: ["10 USD"], [US2]: ["20 USD"] });
+    expect(readOrderDays(en)).toEqual([{ orderNo: US, day: "2026-12-01" }, { orderNo: US2, day: "2026-11-01" }]);
+    const jp = `注文番号 ${JP} の領収書\n注文日: 2026年12月1日\n注文合計: ￥1,000\n注文番号 ${JP2} の領収書\n注文日: 2026年11月1日\n注文合計: ￥2,000`;
+    expect(read(jp)).toEqual({ [JP]: ["1000 JPY"], [JP2]: ["2000 JPY"] });
+    expect(read(`Bestellnr. ${DE}\nBestellung aufgegeben am 1. Dezember 2026\nGesamtsumme: 9,00 €\nBestellnr. 302-9999999-9999999\nBestellung aufgegeben am 2. Dezember 2026\nGesamtsumme: 8,00 €`)).toEqual({ [DE]: ["9 EUR"], "302-9999999-9999999": ["8 EUR"] });
+  });
+  it("列表页从半张卡开始复制，还是按列表页认", () => {
+    const list = `Order # ${US}\nView order details\nDEMO\nOrder placed\nNovember 1, 2026\nTotal\n$20.00\nOrder # ${US2}\nView order details`;
+    expect(read(list)).toEqual({ [US]: [], [US2]: ["20 USD"] });
+    expect(readOrderDays(list)).toEqual([{ orderNo: US2, day: "2026-11-01" }]);
+  });
+  it("最后一张只复制到合计：不借给前面那单", () => {
+    expect(read(`Order placed\nDecember 1, 2026\nOrder # ${US}\nCancelled\nView order details\nOrder placed\nNovember 1, 2026\nTotal\n$20.00`)).toEqual({ [US]: [] });
+  });
+});
+
 it("同一单号金额不一样：都给出来；一样的只算一个", () => {
   const card = (n: string) => `注文日 2026年12月1日\n合計 ￥${n}\n注文番号 ${JP}\n`;
   expect(read(card("5,000") + card("4,800"))).toEqual({ [JP]: ["5000 JPY", "4800 JPY"] });
@@ -66,6 +86,11 @@ describe("下单日期", () => {
     expect(days(`注文日 不明\n配達 2026年12月5日\n注文番号 ${JP}`)).toEqual({});
     expect(days(`注文日 2026年12月1日 注文番号 ${JP} 注文番号 ${JP2}`)).toEqual({});
     expect(days(`2026年12月1日 注文番号 ${JP}`)).toEqual({});
+  });
+  it("退货、换货、上次购买的日期不是下单日", () => {
+    for (const t of ["Return placed on", "Replacement ordered on", "Last ordered on", "Exchange placed on"]) expect(days(`Order # ${US}\n${t} December 20, 2026`)).toEqual({});
+    expect(days(`Zuletzt bestellt am 20. Dezember 2026 Bestellnr. ${DE}`)).toEqual({});
+    expect(days(`前回の注文日 2026年12月20日 注文番号 ${JP}`)).toEqual({});
   });
   it("同一单写了两个日期：说不准，不要；写了两遍一样的照认", () => {
     expect(days(`注文日 2026年12月1日 注文番号 ${JP}\n注文日 2026年12月2日 注文番号 ${JP}`)).toEqual({});

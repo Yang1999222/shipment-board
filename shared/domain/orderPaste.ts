@@ -39,6 +39,8 @@ export function defaultCurrency(platform: string, registered: string | null): st
 }
 
 const ORDER_NO = /(?<![\dA-Z-])(?:\d{3}|D\d{2})-\d{7}-\d{7}(?![\d-])/g;
+/** 前面是这些字的，说的是退货、换货或上次购买，不是这一单的下单日 */
+const NOT_PLACED = /(?:return|replacement|exchange|refund|last|previously|zuletzt|前回の?|上次|上一次)\s*$/i;
 const PLACED = /Order placed|Ordered on|Placed on|Bestellung aufgegeben|Bestellt am|Aufgegeben am|注文日|注文確定日|下单日期|下單日期|下单时间|订购日期|訂購日期|订单日期|訂單日期|已下单|已下單/gi;
 const LABELS: [number, string][] = [
   [3, "Grand Total|Endbetrag(?: inkl\\. (?:USt|MwSt)\\.?)?|Gesamtsumme|ご請求額|請求額|实付款|实付金额|應付總額|应付总额"],
@@ -96,8 +98,15 @@ function best(totals: readonly Total[]): PastedAmount[] {
 function readCards(raw: string): Card[] {
   const text = clean(raw);
   const numbers = [...text.matchAll(ORDER_NO)].map((m) => ({ no: m[0], at: m.index, end: m.index + m[0].length }));
-  const placed = [...text.matchAll(PLACED)];
-  const starts = [0, ...placed.map((m) => m.index)];
+  const placed = [...text.matchAll(PLACED)].filter((m) => !NOT_PLACED.test(text.slice(Math.max(0, m.index - 16), m.index)));
+  // 打印页：单号紧挨着写在「下单日期」前面，一张接一张。列表页的单号在日期后面，后面还跟着商品
+  const heads = placed.map((m) => {
+    const n = numbers.findLast((x) => x.end <= m.index);
+    return n && m.index - n.end < 60 && text.slice(n.end, m.index).replace(/[\s\p{P}\p{S}]/gu, "").length <= 6 ? n : undefined;
+  });
+  const last = placed.at(-1);
+  const numberFirst = Boolean(last) && heads.every(Boolean) && numbers.every((n) => n.at < last!.index || n.no === heads.at(-1)!.no);
+  const starts = [0, ...(numberFirst ? heads.map((h) => h!.at) : placed.map((m) => m.index))];
   const days = [undefined, ...placed.map((m) => dayAfter(text.slice(m.index + m[0].length, m.index + m[0].length + 80)))];
   const totals: Total[] = [];
   for (const { rank, re } of TOTALS)
@@ -116,12 +125,7 @@ function readCards(raw: string): Card[] {
     const end = starts[i + 1] ?? Infinity;
     const inside = <T extends { at: number }>(list: T[]) => list.filter((x) => x.at >= start && x.at < end);
     const card: Card = { numbers: inside(numbers), totals: inside(totals), day: days[i] };
-    const prev = cards.at(-1);
-    // 单号写在「下单日期」前面的版式：这一段没有单号，紧挨着的上一段有单号没合计，是同一单
-    if (!card.numbers.length && prev && !prev.totals.length && new Set(prev.numbers.map((n) => n.no)).size === 1 && start - prev.numbers.at(-1)!.end < 160) {
-      prev.totals.push(...card.totals);
-      prev.day ??= card.day;
-    } else cards.push(card);
+    cards.push(card);
   });
   return cards;
 }

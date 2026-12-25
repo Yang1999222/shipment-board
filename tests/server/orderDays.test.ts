@@ -4,7 +4,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { and, eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orders, sourceRecords } from "../../server/db/schema.ts";
+import { auditLogs, fxRates, orders, sourceRecords } from "../../server/db/schema.ts";
 import { fillOrderDays } from "../../server/services/mailIngest/orderDays.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
@@ -22,6 +22,7 @@ beforeEach(async () => {
 }, 60_000);
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   return client.close();
 });
 
@@ -64,10 +65,48 @@ describe("补旧单", () => {
     await old({ day: "2026-12-04", subject: "已发货：“DEMO 杯子”", from: "shipment-tracking@amazon.co.jp" });
     await old({ day: "2026-12-04", subject: "Fwd: 已订购：“DEMO 杯子”" });
     await old({ day: "2026-12-04", subject: "转发：已订购：“DEMO 杯子”" });
+    await old({ day: "2026-12-04", subject: "Re: Fwd: 已订购：“DEMO 杯子”" });
     await old({ day: "2026-12-04", source: "manual" });
     await old({ day: "2026-12-04", from: "someone@example.com" });
     expect(await fillOrderDays(db)).toBe(0);
     expect(await dayOf(id)).toBeNull();
+  });
+  it("延误、付款没成、换货这类信，标题像确认信也不算", async () => {
+    const id = await order(A);
+    for (const subject of ["Delivery estimate update for your Amazon.co.uk order of “DEMO cup”", "Payment declined for your order of “DEMO cup”", "Replacement ordered: “DEMO cup”", "Return for your order of “DEMO cup”", "【重要】ご注文の確認 お支払い方法の変更のお願い", "Verzögerung: Ihre Bestellung"]) await old({ day: "2026-12-04", subject });
+    expect(await fillOrderDays(db)).toBe(0);
+    expect(await dayOf(id)).toBeNull();
+  });
+  it("商品名里有这些字的照认", async () => {
+    const id = await order(A);
+    await old({ day: "2026-12-04", subject: "Ordered: “DEMO Payment Terminal Replacement Strap”" });
+    expect(await fillOrderDays(db)).toBe(1);
+    expect(await dayOf(id)).toBe("2026-12-04");
+  });
+  it("信比录入这一单还晚的，说的不是这次下单，不记", async () => {
+    const [a, b] = [await order(A), await order(B)];
+    await db.update(orders).set({ createdAt: at("2026-12-04") });
+    await old({ day: "2026-12-18", body: `感谢您的订购\n订单编号 ${A}\n* DEMO 杯子\n数量: 1\n1200 JPY\n` });
+    await old({ day: "2026-12-04", no: B });
+    expect(await fillOrderDays(db)).toBe(1);
+    expect([await dayOf(a), await dayOf(b)]).toEqual([null, "2026-12-04"]);
+  });
+  it("补拉到更早的确认信，往前改；人改过的、粘贴来的不动", async () => {
+    const [a, b, c] = [await order(A), await order(B), await order("250-0000003-0000003")];
+    for (const no of [A, B]) await old({ day: "2026-12-20", no });
+    await fillOrderDays(db);
+    expect(await fillOrderDaysByNo(db, [{ orderNo: "250-0000003-0000003", day: "2026-12-10" }])).toMatchObject({ changed: 1 });
+    const v = (await db.select({ v: orders.rowVersion }).from(orders).where(eq(orders.id, b)))[0]!.v;
+    expect((await patchOrderFields(db, b, { orderedAt: "2026-12-20", rowVersion: v } as never)).ok).toBe(true);
+    for (const no of [A, B, "250-0000003-0000003"]) await old({ day: "2026-12-03", no });
+    expect(await fillOrderDays(db)).toBe(1);
+    expect([await dayOf(a), await dayOf(b), await dayOf(c)]).toEqual(["2026-12-03", "2026-12-20", "2026-12-10"]);
+  });
+  it("记的是北京的日期：半夜来的信，哪里看都是同一天", async () => {
+    const id = await order(A);
+    await db.insert(sourceRecords).values({ ...row({ day: "2026-12-03" }), receivedAt: new Date("2026-12-02T17:30:00Z"), dedupeKey: `m${n}`, processStatus: "processed", processResult: {} });
+    await fillOrderDays(db);
+    expect(await dayOf(id)).toBe("2026-12-03");
   });
   it("已经有日期的、人清空过的都不动", async () => {
     const has = await order(A, { orderedAt: at("2026-11-20") });
@@ -110,11 +149,24 @@ describe("粘贴订单页认出来的下单日期", () => {
     const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.objectId, a), eq(auditLogs.action, "order.fill_day")));
     expect(log!.summary).toBe("从粘贴的订单页记上下单日期 2026-12-01");
   });
-  it("日期不对、将来的日子、空的都拒绝，一单都不写", async () => {
+  it("日期不对、空的都拒绝，一单都不写；还没到的日子只跳过那一单", async () => {
     const a = await order(A);
-    for (const day of ["2026-13-01", "2026-02-30", "2999-01-01", "昨天", ""]) expect(await fillOrderDaysByNo(db, [{ orderNo: A, day }])).toMatchObject({ ok: false });
+    for (const day of ["2026-13-01", "2026-02-30", "昨天", ""]) expect(await fillOrderDaysByNo(db, [{ orderNo: A, day }])).toMatchObject({ ok: false });
     expect(await fillOrderDaysByNo(db, [])).toMatchObject({ ok: false });
     expect(await dayOf(a)).toBeNull();
+    const b = await order(B);
+    expect(await fillOrderDaysByNo(db, [{ orderNo: A, day: "2099-01-01" }, { orderNo: B, day: "2026-12-01" }])).toMatchObject({ ok: true, changed: 1 });
+    expect([await dayOf(a), await dayOf(b)]).toEqual([null, "2026-12-01"]);
+  });
+  it("记上以后，在后台去取那天的汇率", async () => {
+    const id = await order(A);
+    await db.update(orders).set({ amount: "1000", currency: "JPY" }).where(eq(orders.id, id));
+    const asked: string[] = [];
+    vi.stubEnv("FX_REFRESH", "1");
+    vi.stubGlobal("fetch", async (url: string) => (asked.push(String(url)), new Response(JSON.stringify({ rates: { "2026-10-05": { CNY: 7, JPY: 140 } } }), { headers: { "Content-Type": "application/json" } })));
+    expect((await call(db, "POST", "/api/stock/order-days", { items: [{ orderNo: A, day: "2026-10-05" }] })).json).toMatchObject({ changed: 1 });
+    await vi.waitFor(async () => expect((await db.select().from(fxRates)).map((r) => r.day)).toContain("2026-10-05"), 5000);
+    expect(asked[0]).toMatch(/2026-(09|10)-\d\d\.\./);
   });
   it("走接口也一样；帮手不能记", async () => {
     const a = await order(A);

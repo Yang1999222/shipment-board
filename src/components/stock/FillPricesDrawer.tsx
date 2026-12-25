@@ -114,10 +114,11 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
               {daysSaved ? <p className="price-result">{daysSaved}。</p> : null}
             </div>
             {days.length ? (
-              <span className="price-days">
-                <small>还认出 {days.length} 单的下单日期，折人民币要用</small>
+              <div className="price-days">
+                <small>还认出 {days.length} 单的下单日期，折人民币要用。看一眼对不对，再记到空着的单上</small>
+                <ul>{days.map((d) => <li key={d.orderNo}>{d.orderNo} · {d.day}</li>)}</ul>
                 <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void saveDays()}>记到空着的单上</button>
-              </span>
+              </div>
             ) : null}
           </div>
         ) : null}
