@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { MailFix, StockPage } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orderItems, orders, packages } from "../../server/db/schema.ts";
+import { auditLogs, orderItems, orders, packages, reviewItems } from "../../server/db/schema.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { createOrder, refreshOrderStatus } from "../../server/services/orders.ts";
@@ -155,6 +155,43 @@ describe("只取消其中一样", () => {
     await cancelSome([CUP, 1]);
     expect(await off()).toEqual([CUP]);
     expect((await db.select().from(orders)).map((o) => o.status)).not.toContain("已取消");
+  });
+});
+
+describe("一个订单拆成「号」和「号-2」两张记", () => {
+  const second = async (...lines: Line[]) => ((await createOrder(db, { platform: "Amazon.co.jp", orderNo: `${NO}-2`, items: lines.map(([name, quantity]) => ({ name, quantity })), actor: "user" })).order as { id: string }).id;
+  const states = async () => Object.fromEntries((await db.select().from(orders)).map((o) => [o.orderNo === NO ? "号" : "号-2", o.status]));
+  const pick = async (targetOrderId: string) => {
+    const [r] = await db.select().from(reviewItems).where(eq(reviewItems.status, "open"));
+    return call(db, "POST", `/api/review-items/${r!.id}/resolve`, { action: "link_existing", targetOrderId });
+  };
+
+  it("取消的只在「号-2」里：取消那张，整号那张照常", async () => {
+    await confirm([CUP, 1]);
+    await second([LAMP, 1]);
+    await cancelSome([LAMP, 1]);
+    expect(await states()).toEqual({ 号: "待发货", "号-2": "已取消" });
+  });
+
+  it("两张都有这一样：不猜，进核实队列；人选了哪张就取消哪张，同一封再来也不会取消另一张", async () => {
+    await confirm([CUP, 1]);
+    const id = await second([CUP, 1]);
+    expect((await cancelSome([CUP, 1])).action).toBe("review_enqueued");
+    expect(await states()).toEqual({ 号: "待发货", "号-2": "待发货" });
+    expect((await pick(id)).status).toBe(200);
+    expect(await states()).toEqual({ 号: "待发货", "号-2": "已取消" });
+    await cancelSome([CUP, 1]);
+    expect(await states()).toEqual({ 号: "待发货", "号-2": "已取消" });
+  });
+
+  it("没写是哪样：也进核实队列，选了哪张就整张取消", async () => {
+    await confirm([CUP, 1]);
+    const id = await second([LAMP, 1]);
+    expect((await cancelAll()).action).toBe("review_enqueued");
+    expect(await states()).toEqual({ 号: "待发货", "号-2": "待发货" });
+    expect((await pick(id)).status).toBe(200);
+    expect(await states()).toEqual({ 号: "待发货", "号-2": "已取消" });
+    expect(await off()).toEqual([LAMP]);
   });
 });
 

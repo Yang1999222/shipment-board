@@ -505,7 +505,11 @@ export async function resolveReviewItem(
     const pkg = (merged ? normalizeReviewProposed(proposed).package : proposed.package) as
       | { carrier?: string; trackingNo?: string; stage?: string }
       | undefined;
-    if (pkg?.trackingNo || pkg?.carrier) {
+    if (proposed.status === "已取消") {
+      // 取消信：人认了是这一单，就照信取消；信里的快递不往单上挂
+      await applyMailExtractUpdate(db, targetOrderId, { status: "已取消", items: proposed.items as { name: string; quantity?: number; unitPrice?: number }[] | undefined, actor });
+      sideEffect = { orderId: targetOrderId, orderNo: resolved.orderNo, note: "已照取消信处理这一单" };
+    } else if (pkg?.trackingNo || pkg?.carrier) {
       const linked = await linkPackage(db, targetOrderId, {
         carrier: pkg.carrier,
         trackingNo: pkg.trackingNo,

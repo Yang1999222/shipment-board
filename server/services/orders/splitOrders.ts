@@ -57,10 +57,14 @@ export async function splitOrders(db: AppDb, orderIds: string[], heads?: readonl
   return { parts, has, paid, holds, countable: (orderId, reads) => (!has(orderId) ? reads : reads.some((r) => r.confirmed) ? [] : reads.filter((r) => !holds(orderId, r.trackingNo))) };
 }
 
+/** 一封信写的订单号，看板里拆开记的那几张，取消了的也在内。 */
+export const splitPieces = <T extends OrderRef>(ref: OrderRef, near: readonly T[]): T[] =>
+  near.filter((o) => isSplitPair(ref, o) && isSameOrder(ref, { ...o, orderNo: wholeOrderNo(o.orderNo) || o.orderNo }));
+
 /** 一封信写的订单号，看板里有哪几张是拆开记的（「号-2」、拆分新建的）；整号那张不在也认得出。没有就是 null。 */
 export async function splitOfMail(db: AppDb, ref: OrderRef, near: readonly (OrderRef & { id: string })[]): Promise<{ parts: SplitPart[]; holds: (trackingNo?: string) => boolean } | null> {
   const mail = "mail";
-  const same = near.filter((o) => isSplitPair(ref, o) && isSameOrder(ref, { ...o, orderNo: wholeOrderNo(o.orderNo) || o.orderNo }));
+  const same = splitPieces(ref, near);
   if (!same.length) return null;
   const split = await splitOrders(db, [mail], [{ id: mail, orderNo: ref.orderNo ?? null, accountKey: null }, ...same.map((o) => ({ id: o.id, orderNo: o.orderNo ?? null, accountKey: o.accountKey ?? null }))]);
   return split.has(mail) ? { parts: split.parts(mail), holds: (no) => split.holds(mail, no) } : null;
