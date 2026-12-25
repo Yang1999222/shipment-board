@@ -134,7 +134,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
           ))}
         </ul>
         {q.data && !orders.length ? <p className="trade-empty">每单都有金额了。</p> : null}
-        {q.data?.noRate ? <p className="od-muted">另有 {q.data.noRate} 单已经有金额，只是下单那天没有汇率，折不成人民币，不用在这里补。</p> : null}
+        {q.data?.noRate ? <p className="od-muted">另有 {q.data.noRate} 单已经有金额，只是缺那天的汇率，折不成人民币（{RATE_DAY_NOTE}），不用在这里补。</p> : null}
         {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </div>
     </Drawer>
