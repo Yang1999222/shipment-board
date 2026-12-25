@@ -11,6 +11,7 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { consolidationPackages, deletedShipments, orderItemAllocations, orderPackages, packages } from "../../db/schema.ts";
 import { packRows, type Payload, type TableKey } from "../trash.ts";
+import { keepApart } from "./boxes.ts";
 import { absorb, TRACKING_MIN } from "./mergePackages.ts";
 import { trackingText } from "./queries.ts";
 import { type MergeUndo, type Other, plain, sameTexts, stillMerged, swapAll, swapIds, type TextSwap } from "./unmerge.ts";
@@ -202,6 +203,7 @@ async function joinTwin(tx: AppDb, keepId: string, x: string, homeId: string | u
   let n = now.getTime() * 1000;
   await absorb(tx, away, stay, [log], now, () => ++n);
   const [link] = await tx.delete(orderPackages).where(and(eq(orderPackages.orderId, keepId), eq(orderPackages.packageId, x))).returning();
+  await keepApart(tx, x);
   const seats = await tx.delete(orderItemAllocations).where(eq(orderItemAllocations.packageId, x)).returning();
   if (home) {
     // 它自己的联系、分配上面已经记过

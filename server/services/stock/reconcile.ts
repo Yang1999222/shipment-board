@@ -7,7 +7,8 @@
  * - 一行商品买几件就是几件；邮件重复识别出的同名行不重复算（shared/domain/stock.ts 的 foldRepeats）。
  * - 数量改少、订单取消：没动过的件去掉；已经上架、卖出、出库或卖过的留着，标 surplus 等人处理。
  * - 单独记过费用的件先留。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
- * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。
+ * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占。
+ * - 分不尽的几分钱按固定的先后给：单子建的时间、有没有标价、行编号、第几件。连着对两遍，第二遍什么都不改。
  * - 卖出的件成本变了，写一条 stock_moves，利润读的时候现算，跟着变。
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
@@ -15,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
-import { foldRepeats, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
+import { foldRepeats, isApart, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
   auditLogs, consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packages, saleLines, sales, stockMoves, stockSettings, stockUnits,
@@ -113,8 +114,8 @@ function seatApart(items: readonly Row[], folded: ReadonlyMap<string, Row>, unit
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;
   const [orderRows, itemRows, linkRows, allocRows, pkgRows, boxRows, costRows, unitRows, lineRows, settingRows] = await Promise.all([
-    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders),
-    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).orderBy(orderItems.id),
+    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders).orderBy(orders.createdAt, orders.id),
+    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled, raw: orderItems.raw }).from(orderItems).orderBy(orderItems.id),
     db.select({ orderId: orderPackages.orderId, packageId: orderPackages.packageId }).from(orderPackages),
     db.select({ itemId: orderItemAllocations.orderItemId, packageId: orderItemAllocations.packageId, quantity: orderItemAllocations.quantity }).from(orderItemAllocations).orderBy(orderItemAllocations.packageId),
     db.select({ id: packages.id, stage: packages.stage }).from(packages),
@@ -146,19 +147,19 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
   const patches = new Map<string, Partial<Unit>>();
   const moves: (typeof stockMoves.$inferInsert)[] = [];
   /** 这次对账后还在的件，按订单 / 包裹找，用来摊费用 */
-  type Live = { unit: Unit | null; draft: NewUnit | null; /** 换到这一行下面 */ at?: { orderItemId: string; seq: number }; orderId: string; packageId: string | null; item: number | null; approx: boolean; fees: number; byCount: boolean; surplus: boolean; place: StockPlace };
+  type Live = { /** 固定的先后：费用的零头照它给，见 items 的排法 */ n: number; unit: Unit | null; draft: NewUnit | null; /** 换到这一行下面 */ at?: { orderItemId: string; seq: number }; orderId: string; packageId: string | null; item: number | null; approx: boolean; fees: number; byCount: boolean; surplus: boolean; place: StockPlace };
   const live: Live[] = [];
   /** 件去掉了，它单独记的费用转到哪一件（按费用编号找） */
   const feeTo = new Map<string, { unitId: string; from: Unit; seq: number; name: string }>();
 
   for (const o of orderRows) {
-    // 编号是随机的，不能当先后：已经有件的行、有标价的行排前面，重复识别出来的行才不会反客为主
-    const rank = (it: (typeof itemRows)[number]) => (unitsOf.has(it.id) ? 2 : 0) + (it.unitPrice != null || it.sku ? 1 : 0);
+    // 有标价的行在前，再按行编号。分不尽的几分钱照这个先后给，不看哪行有没有件：看了，建完件再对一遍，零头又换人
+    const rank = (it: (typeof itemRows)[number]) => Number(it.unitPrice != null || Boolean(it.sku));
     const items = (itemsOf.get(o.id) ?? []).sort((a, b) => rank(b) - rank(a) || (a.id < b.id ? -1 : 1));
     if (!items.length) continue;
     const orderCancelled = /已取消|cancel/i.test(o.status);
     const day = orderDay(o);
-    const folded = new Map(orderCancelled ? [] : foldRepeats(items.map((it) => ({ ...it, boxes: allocOf.get(it.id) ?? [] })), (id) => stockedAs(unitsOf.get(id), soldBefore)).map((l) => [l.id, l]));
+    const folded = new Map(orderCancelled ? [] : foldRepeats(items.map((it) => ({ ...it, boxes: allocOf.get(it.id) ?? [], apart: isApart(it.raw) })), (id) => stockedAs(unitsOf.get(id), soldBefore)).map((l) => [l.id, l]));
     const wanted = new Map(items.map((it) => {
       const l = folded.get(it.id);
       return [it.id, l && !l.cancelled ? Math.min(999, Math.max(0, l.quantity)) : 0];
@@ -179,7 +180,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     const loosePkg = linked.length === 1 ? linked[0]! : null;
 
     const touched = (u: Unit) => u.saleState !== "unlisted" || soldBefore.has(u.id);
-    const spare = (u: Unit): Live => ({ unit: u, draft: null, orderId: o.id, packageId: u.packageId, item: toCents(u.itemCostCny), approx: u.costApprox, fees: 0, byCount: false, surplus: true, place: u.place as StockPlace });
+    const spare = (u: Unit): Live => ({ n: live.length, unit: u, draft: null, orderId: o.id, packageId: u.packageId, item: toCents(u.itemCostCny), approx: u.costApprox, fees: 0, byCount: false, surplus: true, place: u.place as StockPlace });
     /** 留下的件，按商品行 */
     const staying = new Map<string, Live[]>();
     const leaving: Unit[] = [];
@@ -197,30 +198,32 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
         else remove.push(u.id);
       }
       const used = new Set(own.map((u) => u.seq));
-      const slots: (Unit | null)[] = kept.sort((a, b) => a.seq - b.seq);
-      while (slots.length < want) slots.push(null);
+      let seq = 0;
+      const nextSeq = () => {
+        do seq++;
+        while (used.has(seq));
+        used.add(seq);
+        return seq;
+      };
+      const slots = [...kept.sort((a, b) => a.seq - b.seq), ...Array.from({ length: want - kept.length }, () => null)]
+        .map((u) => (u?.orderItemId === it.id ? { u, seq: u.seq } : { u, seq: nextSeq(), fresh: true }))
+        .sort((a, b) => a.seq - b.seq);
       // 分配表说每个包裹里有几件，按顺序装；没分配的看订单只有一个包裹没有。同名的几行，分配记在哪行都算
       const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
-      // 已经定在某个包裹里的件尽量不换包裹
-      const seats: (string | null)[] = slots.map((u) => {
+      // 已经定在某个包裹里的件先占回原来的包裹，动过的先占；剩下的位子再按序号补
+      const seats = new Map<Unit, string>();
+      for (const { u } of [...slots].sort((a, b) => Number(Boolean(b.u && touched(b.u))) - Number(Boolean(a.u && touched(a.u))))) {
         const i = u?.packageId ? boxes.indexOf(u.packageId) : -1;
-        return i >= 0 ? boxes.splice(i, 1)[0]! : null;
-      });
-      let seq = 0;
-      slots.forEach((u, i) => {
-        const packageId = seats[i] ?? boxes.shift() ?? loosePkg;
+        if (u && i >= 0) seats.set(u, boxes.splice(i, 1)[0]!);
+      }
+      slots.forEach(({ u, seq, fresh }, i) => {
+        const packageId = (u && seats.get(u)) ?? boxes.shift() ?? loosePkg;
         const place = packageId ? placeOfStage(stageOf.get(packageId)) : loosePlace;
         const item = costs.get(it.id)?.[i] ?? null;
         let draft: NewUnit | null = null;
-        let at: Live["at"];
-        if (u?.orderItemId !== it.id) {
-          do seq++;
-          while (used.has(seq));
-          used.add(seq);
-          at = { orderItemId: it.id, seq };
-          if (!u) create.push((draft = { ...at }));
-        }
-        const one: Live = { unit: u, draft, at, orderId: o.id, packageId, item, approx: approxOf(it.id), fees: 0, byCount: false, surplus: false, place };
+        const at: Live["at"] = fresh ? { orderItemId: it.id, seq } : undefined;
+        if (at && !u) create.push((draft = { ...at }));
+        const one: Live = { n: live.length, unit: u, draft, at, orderId: o.id, packageId, item, approx: approxOf(it.id), fees: 0, byCount: false, surplus: false, place };
         live.push(one);
         staying.set(it.id, [...(staying.get(it.id) ?? []), one]);
       });
@@ -250,8 +253,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
   for (const c of costRows) {
     const targets =
       c.scopeType === "unit" ? [byUnit.get(feeTo.get(c.id)?.unitId ?? c.scopeId)].filter((x): x is Live => Boolean(x))
-      : c.scopeType === "package" ? inPackage(c.scopeId)
-      : [...new Set((pkgsOfBox.get(c.scopeId) ?? []).flatMap((b) => inPackage(b.packageId)))];
+      : [...new Set(c.scopeType === "package" ? inPackage(c.scopeId) : (pkgsOfBox.get(c.scopeId) ?? []).flatMap((b) => inPackage(b.packageId)))].sort((a, b) => a.n - b.n);
     if (!targets.length) continue;
     const cents = toCents(amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate)?.cny);
     if (cents == null) {

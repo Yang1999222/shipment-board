@@ -57,8 +57,16 @@ export function nameKey(v: string): string {
 
 /** 一行里有几件装在这个包裹里 */
 export type BoxShare = { packageId: string; quantity: number };
-/** boxes：这一行分到了哪些包裹（服务端用 withBoxes 补上，没分配过是空的）。 */
-export type RepeatRow = { id: string; name: string; quantity: number; unitPrice: string | null; sku: string | null; cancelled?: boolean; boxes: readonly BoxShare[] };
+/**
+ * boxes：这一行分到了哪些包裹，没分配过是空的；apart：记过「分开买」（true）、「不是分开买」（false）的记号没有（isApart），没记过是 null。
+ * 两样都由服务端的 withBoxes 补上。
+ */
+export type RepeatRow = { id: string; name: string; quantity: number; unitPrice: string | null; sku: string | null; cancelled?: boolean; boxes: readonly BoxShare[]; apart: boolean | null };
+/** 「分开买」的记号存在 order_items.raw 里：包裹删掉、并掉以后分配没了，靠它才知道这几行不是重复读出来的。旧版不认，也不影响。 */
+export const isApart = (raw: unknown): boolean | null => {
+  const v = (raw as { apart?: unknown } | null)?.apart;
+  return typeof v === "boolean" ? v : null;
+};
 /**
  * 一样商品。repeats：并进来的那几行；priceRow：标价、SKU 记在哪一行（都没有时是它自己）。
  * lent：分开买的几行里这行没写价，算成本时先借同名那行的标价；没有可借的是空。只借来算，不写进这一行。
@@ -68,9 +76,12 @@ export type Folded<T> = T & { repeats: string[]; priceRow: string; lent: string 
 /**
  * 同名的几行里，各自分到包裹的那几行是分开买的吗：是就返回它们，不是返回空的。
  * 信里重复读出来的行没有分配。一份货拆成几个包裹、分配记在了几行上的，加起来不会比一份多，照旧是一份。
+ * 有两行以上记过「分开买」的，不再从分配推：有记号的和分到了包裹的都是。只剩一行有记号，说明不了什么。
+ * 记过「不是分开买」的，分到了包裹也不算。
  */
 function sentApart<T extends RepeatRow>(rows: readonly T[]): T[] {
-  const sent = rows.filter((r) => r.boxes.length);
+  const sent = rows.filter((r) => r.apart || (r.boxes.length && r.apart !== false));
+  if (rows.filter((r) => r.apart).length > 1) return sent;
   if (sent.length < 2) return [];
   const packed = sent.flatMap((r) => r.boxes).reduce((n, b) => n + b.quantity, 0);
   if (packed <= Math.max(...rows.map((r) => r.quantity))) return [];
@@ -78,24 +89,40 @@ function sentApart<T extends RepeatRow>(rows: readonly T[]): T[] {
   return sent.some((a) => sent.some((b) => !meet(a, b))) ? sent : [];
 }
 
+/** 同一样商品的几行放一起；取消了的、件数是 0 的各是各的。 */
+function sameNamed<T extends RepeatRow>(rows: readonly T[]): T[][] {
+  return groupBy(rows, (r) => (r.cancelled || r.quantity <= 0 ? r.id : nameKey(r.name)));
+}
+
+/** 一单里现在靠分配、记号认出是分开买的那几行。取消了的也看：以后可能改回来。 */
+function apartRows(rows: readonly RepeatRow[]): string[] {
+  return [...new Set([rows, rows.map((r) => ({ ...r, cancelled: false }))].flatMap((all) => sameNamed(all).flatMap((list) => sentApart(list).map((r) => r.id))))];
+}
+
+/**
+ * 分配要变成 `after` 那样了，不是人重新分的：是不是分开买的照现在的算，要给哪几行记上什么。
+ * 现在算分开买的都记上；现在不算、少了几个包裹反倒像分开买的，记上「不是」。
+ */
+export function apartMarks<T extends RepeatRow>(rows: readonly T[], after: (r: T) => readonly BoxShare[]): Map<string, boolean> {
+  const now = new Set(apartRows(rows));
+  const marked = rows.map((r) => ({ ...r, boxes: after(r), apart: now.has(r.id) || r.apart }));
+  const old = new Map(rows.map((r) => [r.id, r.apart]));
+  return new Map([...[...now].map((id) => [id, true] as const), ...apartRows(marked).filter((id) => !now.has(id)).map((id) => [id, false] as const)].filter(([id, v]) => old.get(id) !== v));
+}
+
 /**
  * 同一单里同名的几行，最多只有一行有标价或 SKU 的，是以前同一样商品从信里读出来几遍：只算一份，按多的那行。
  * 库存对账、合并订单、收信、按邮件核对都按这一条，不能各数各的。
  *
  * - 件挂在哪一行下面就用哪一行（`stocked` 大的），不看标价写在哪行：换了行，卖过的件会变成多出来的。
- * - 有两行以上各有标价的，是分开买的几样；分到了不同包裹、装进去的比一份还多的几行（sentApart）也是。
+ * - 有两行以上各有标价的，是分开买的几样；记过「分开买」的，或者分到了不同包裹、装进去的比一份还多的几行（sentApart）也是。
  *   剩下的归到编号最小的那行。这时不看件挂在哪行：看了，上架、卖出一件，件数就会跟着变。
  * - 取消了的、件数是 0 的不参加。
  */
 export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (id: string) => number = () => 0): Folded<T>[] {
   const known = (r: T) => r.unitPrice != null || Boolean(r.sku);
-  const groups = new Map<string, T[]>();
-  for (const r of rows) {
-    const key = r.cancelled || r.quantity <= 0 ? r.id : nameKey(r.name);
-    groups.set(key, [...(groups.get(key) ?? []), r]);
-  }
   const best = (list: T[]) => list.reduce((a, b) => (stocked(b.id) - stocked(a.id) || Number(known(b)) - Number(known(a)) || (b.id < a.id ? 1 : -1)) > 0 ? b : a);
-  return [...groups.values()].flatMap((list) => {
+  return sameNamed(rows).flatMap((list) => {
     if (list.length < 2) return list.map((r) => ({ ...r, repeats: [], priceRow: r.id, lent: null }));
     const priced = list.filter(known);
     const sent = sentApart(list);
@@ -111,9 +138,9 @@ export function foldRepeats<T extends RepeatRow>(rows: readonly T[], stocked: (i
   });
 }
 
-/** 和这一行一起改名的几行（含它自己）。不看分到了哪些包裹：是不是分开买的，都还是同一样商品。 */
-export function repeatsOf(rows: readonly Omit<RepeatRow, "boxes">[], id: string): string[] {
-  const one = foldRepeats(rows.map((r) => ({ ...r, boxes: [] }))).find((r) => r.id === id || r.repeats.includes(id));
+/** 和这一行一起改名的几行（含它自己）。不看分到了哪些包裹、有没有记号：是不是分开买的，都还是同一样商品。 */
+export function repeatsOf(rows: readonly Omit<RepeatRow, "boxes" | "apart">[], id: string): string[] {
+  const one = foldRepeats(rows.map((r) => ({ ...r, boxes: [], apart: null }))).find((r) => r.id === id || r.repeats.includes(id));
   return one ? [one.id, ...one.repeats] : [id];
 }
 

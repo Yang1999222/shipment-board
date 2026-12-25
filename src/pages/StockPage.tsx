@@ -21,7 +21,7 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
   apiOnline: boolean;
   notify: (text: string, tone?: "error") => void;
   onOrdersChanged?: () => void;
-  onOpenShipment?: (orderId: string, packageId: string) => void;
+  onOpenShipment?: (orderId: string, packageId?: string) => void;
   /** 打开清单并筛出未分类的 */
   onOpenUncategorized?: () => void;
   /** 帮手 = false：没有出库、补成本 */

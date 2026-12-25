@@ -66,3 +66,23 @@ export async function putOrderAllocations(
     };
   }
 }
+
+export type AllocItem = { id: string; name: string; quantity: number; /** 选单里显示的字：同名的几行要分得出来 */ label: string };
+export type AllocRow = { orderItemId: string; packageId: string; quantity: number };
+
+/** 同名的几行标上第几行，取消了的写出来。编号不变，先后就不变。 */
+export function itemOptions(list: readonly { id?: string; name?: string; quantity?: number; cancelled?: boolean }[]): AllocItem[] {
+  const all = list.map((it) => ({ id: String(it.id || ""), name: String(it.name || "未命名"), quantity: Number(it.quantity) || 1, off: Boolean(it.cancelled) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  return all.map(({ off, ...it }) => {
+    const same = all.filter((x) => x.name === it.name);
+    return { ...it, label: `${it.name} ×${it.quantity}${same.length > 1 ? `（第 ${same.findIndex((x) => x.id === it.id) + 1} 行）` : ""}${off ? "（已取消）" : ""}` };
+  });
+}
+
+/** 载入时的几行：带出已经存着的，按选单里的先后排；一行都没存过才给默认的。 */
+export function startRows(saved: readonly AllocRow[], items: readonly { id: string }[], pkgs: readonly { id: string }[]): AllocRow[] {
+  const at = (list: readonly { id: string }[], id: string) => list.findIndex((x) => x.id === id);
+  const known = saved.filter((a) => at(items, a.orderItemId) >= 0 && at(pkgs, a.packageId) >= 0).map(({ orderItemId, packageId, quantity }) => ({ orderItemId, packageId, quantity }));
+  if (known.length) return known.sort((a, b) => at(items, a.orderItemId) - at(items, b.orderItemId) || at(pkgs, a.packageId) - at(pkgs, b.packageId));
+  return items[0] && pkgs[0] ? [{ orderItemId: items[0].id, packageId: pkgs[0].id, quantity: 1 }] : [];
+}

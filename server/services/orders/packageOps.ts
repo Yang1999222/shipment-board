@@ -11,6 +11,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { and, desc, eq } from "drizzle-orm";
+import { keepApart } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { resolveOrderRef } from "./queries.ts";
@@ -177,6 +178,8 @@ export async function unlinkPackageFromOrder(
       .where(
         and(eq(events.objectType, "package"), eq(events.objectId, packageId)),
       );
+    // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
+    await keepApart(db, packageId);
     await db.delete(packages).where(eq(packages.id, packageId));
     packageDeleted = true;
   }

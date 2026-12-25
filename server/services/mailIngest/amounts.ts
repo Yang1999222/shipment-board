@@ -167,7 +167,7 @@ export async function mailAmounts(db: AppDb, list: OrderRow[], pieces: ReadonlyM
   const orderOf = new Map(mails.map((m) => [m.id, m.orderId]));
   const ids = list.map((o) => o.id);
   const [items, boxes, numbers] = await Promise.all([
-    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled }).from(orderItems).where(inArray(orderItems.orderId, ids)).then((l) => withBoxes(db, l)),
+    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled, raw: orderItems.raw }).from(orderItems).where(inArray(orderItems.orderId, ids)).then((l) => withBoxes(db, l)),
     db.select({ orderId: orderPackages.orderId, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)),
     db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey, amount: orders.amount, currency: orders.currency, gone: sql<boolean>`${orders.status} ~* '取消|cancel'` }).from(orders).where(isNotNull(orders.orderNo)),
   ]);

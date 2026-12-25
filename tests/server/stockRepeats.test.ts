@@ -263,7 +263,7 @@ describe("表格导入两行同名、各自分到不同包裹：分开买的，�
 });
 
 describe("foldRepeats", () => {
-  const row = (id: string, o: Partial<RepeatRow> = {}): RepeatRow => ({ id, name: CUP, quantity: 1, unitPrice: null, sku: null, boxes: [], ...o });
+  const row = (id: string, o: Partial<RepeatRow> = {}): RepeatRow => ({ id, name: CUP, quantity: 1, unitPrice: null, sku: null, boxes: [], apart: null, ...o });
   const short = (rows: RepeatRow[], stocked?: (id: string) => number) => foldRepeats(rows, stocked).map((l) => [l.id, l.quantity, l.unitPrice, l.repeats, l.priceRow]);
 
   it("最多一行有标价：一份，按多的那行；有件的那行为准，标价照样认", () => {

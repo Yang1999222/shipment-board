@@ -34,14 +34,14 @@ export type TradeActions = {
   changed: (message?: string) => void;
   /** 管理员、成员 = true；帮手没有出库、交易成功、补成本 */
   full: boolean;
-  onOpenShipment?: (orderId: string, packageId: string) => void;
+  onOpenShipment?: (orderId: string, packageId?: string) => void;
 };
 
 /** 库存、卖出、首页共用的一套抽屉和动作。 */
 export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionDone, full = true }: {
   notify: (text: string, tone?: "error") => void;
   onOrdersChanged?: () => void;
-  onOpenShipment?: (orderId: string, packageId: string) => void;
+  onOpenShipment?: (orderId: string, packageId?: string) => void;
   onSelectionDone?: () => void;
   full?: boolean;
 }): TradeActions & { panel: ReactNode } {
@@ -86,7 +86,7 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
   else if (panel?.kind === "cost") node = <FillCostDrawer units={panel.units} onClose={close} onDone={(n) => finish(`已补 ${n} 单的金额`)} />;
   else if (panel?.kind === "ship") node = <ShipDrawer sales={panel.sales} onClose={close} onDone={(n) => finish(n > 1 ? `已记 ${n} 笔发货` : "已记发货")} />;
   else if (panel?.kind === "sale") node = <SaleDrawer key={panel.sale.id} sale={panel.sale} trade={actions} onClose={close} />;
-  else if (panel?.kind === "mail") node = <MailCheckDrawer onClose={close} onDone={finish} />;
+  else if (panel?.kind === "mail") node = <MailCheckDrawer onClose={close} onDone={finish} onKept={() => changed()} onOpenOrder={onOpenShipment && ((id) => { close(); onOpenShipment(id); })} />;
   else if (panel?.kind === "prices" && full) node = <FillPricesDrawer onClose={close} onDone={finish} />;
   else if (panel?.kind === "names" && full) node = <NamesDrawer onClose={close} onDone={finish} />;
   else if (panel?.kind === "dups" && full) node = <DuplicateDrawer onClose={close} onDone={finish} />;

@@ -15,7 +15,7 @@
  * - v3.7 合并重复订单（orders/merge.ts）时，被合掉的那张也存在这里，payload.merged 记着搬走了什么；恢复时搬回来（orders/unmerge.ts）。
  * - 30 天到期（或「永久删除」）清掉 payload；keepBill 的订单那一行留着给账单用（state = purged）。
  */
-import { and, eq, getTableColumns, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { platformName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
@@ -48,12 +48,14 @@ import {
   taskLinks,
   tasks,
 } from "../db/schema.ts";
+import { keepApart } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
 import { broughtBy, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
 import { rememberLost, settleMerge } from "./orders/mergeSettle.ts";
 import { afterUnmerge, beforeUnmerge, type MergeUndo } from "./orders/unmerge.ts";
 import { boxesWanted, handOverBoxes, holderOf, inRestoreOrder, keyBeforeMerge, mergedLater, movedAway, undoOf, wasMerged, withoutKeep, type TrashRow } from "./trashNeeds.ts";
 import { refillKeys } from "./trashKeys.ts";
+import { ensureStock } from "./stock/reconcile.ts";
 import { inTrash } from "./trashState.ts";
 
 export const TRASH_DAYS = 30;
@@ -88,7 +90,13 @@ const TABLES = {
   mediaImages,
 } as const satisfies Record<string, PgTable>;
 export type TableKey = keyof typeof TABLES;
-export type Payload = Partial<Record<TableKey, Record<string, unknown>[]>> & { merged?: MergeUndo[] };
+/**
+ * 只删包裹时，装在里面的件和到手时间：件还在库存里，恢复时坐回去。
+ * 本来不知道在哪个包裹的件（packageId 空着），单上只剩一个包裹（`only`）时会算进那一个；恢复时要退出来，不然占了别的件的位子。
+ * 不叫 id：按 id 找「这一行存在哪一条里」时，件不算存在这里。
+ */
+type Seat = { unitId: string; packageId: string | null; receivedAt: string | null; only?: string };
+export type Payload = Partial<Record<TableKey, Record<string, unknown>[]>> & { merged?: MergeUndo[]; seats?: Seat[]; /** 删的时候分配就已经超过件数的商品：恢复时照原样放回，不裁 */ over?: string[] };
 
 /** 存：时间留 ISO 字符串（JSON 自己会转），bytea 转 base64。 */
 function pack(table: PgTable, rows: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -217,6 +225,42 @@ function usedMessage(list: UsedUnit[]): string {
   const names = list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${USED_TEXT[u.why][0]}）`);
   const todo = (Object.keys(USED_TEXT) as UsedUnit["why"][]).filter((w) => list.some((u) => u.why === w)).map((w) => USED_TEXT[w][1]);
   return `没有删除：${names.join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}还在库存里用着。${todo.join("；")}。`;
+}
+
+async function seatsIn(tx: Exec, orderId: string, packageId: string): Promise<Seat[]> {
+  const left = await tx.select({ id: orderPackages.packageId }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId))
+    .where(and(eq(orderPackages.orderId, orderId), ne(orderPackages.packageId, packageId), ne(packages.stage, "cancelled")));
+  const only = left.length === 1 ? left[0]!.id : null;
+  const rows = await tx.select({ unitId: stockUnits.id, packageId: stockUnits.packageId, receivedAt: stockUnits.receivedAt }).from(stockUnits).innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id))
+    .where(and(eq(orderItems.orderId, orderId), or(eq(stockUnits.packageId, packageId), only ? isNull(stockUnits.packageId) : undefined)));
+  return rows.map((r) => ({ unitId: r.unitId, packageId: r.packageId, receivedAt: r.receivedAt?.toISOString() ?? null, ...(r.packageId ? {} : { only: only! }) }));
+}
+
+/** 包裹回来了：件坐回去。这期间件没了、包裹没回来的不管；分配变过的，对账会再排。 */
+async function sitBack(tx: Exec, seats: readonly Seat[]): Promise<void> {
+  const boxes = await aliveIds(tx, packages, seats as unknown as Record<string, unknown>[], "packageId");
+  for (const s of seats) if (s.packageId ? boxes.has(s.packageId) : s.only) await tx.update(stockUnits).set({ packageId: s.packageId, receivedAt: s.receivedAt ? new Date(s.receivedAt) : null }).where(and(eq(stockUnits.id, s.unitId), s.only ? eq(stockUnits.packageId, s.only) : undefined));
+}
+
+/** 这几样商品各分出去几件、一共有几件。 */
+async function spreadOf(tx: Exec, itemIds: string[]): Promise<Map<string, { quantity: number; packed: number }>> {
+  if (!itemIds.length) return new Map();
+  const rows = await tx.select({ id: orderItems.id, quantity: orderItems.quantity, packed: sql<number>`coalesce(sum(${orderItemAllocations.quantity}), 0)::int` }).from(orderItems)
+    .leftJoin(orderItemAllocations, eq(orderItemAllocations.orderItemId, orderItems.id)).where(inArray(orderItems.id, itemIds)).groupBy(orderItems.id, orderItems.quantity);
+  return new Map(rows.map((r) => [r.id, r]));
+}
+const itemsIn = (p: Payload) => [...new Set((p.orderItemAllocations ?? []).map((a) => String(a.orderItemId)))];
+
+/** 包裹删掉以后，货又分到别的包裹去了：放回来的分配只补剩下的，不然一样商品会分得比买的还多。 */
+async function fitAllocations(tx: Exec, p: Payload): Promise<Payload> {
+  if (!p.orderItemAllocations?.length || p.orderItems?.length) return p;
+  const now = await spreadOf(tx, itemsIn(p).filter((id) => !p.over?.includes(id)));
+  return { ...p, orderItemAllocations: p.orderItemAllocations.flatMap((a) => {
+    const s = now.get(String(a.orderItemId));
+    const quantity = s ? Math.min(Number(a.quantity), s.quantity - s.packed) : Number(a.quantity);
+    if (s) s.packed += Math.max(0, quantity);
+    return quantity > 0 ? [{ ...a, quantity }] : [];
+  }) };
 }
 
 /** 让整批删除回滚。 */
@@ -359,6 +403,8 @@ export async function deleteShipments(
   }
   const now = opts.now || new Date();
   const purgeAt = new Date(now.getTime() + TRASH_DAYS * DAY_MS);
+  // 件在哪个包裹先对齐，恢复时才坐得回去；对不上账不耽误删
+  await ensureStock(db).catch((err) => console.error("[删除运单] 删之前对账失败", err instanceof Error ? err.message : err));
   const deleted: TrashEntry[] = [];
   const missing: TrashTarget[] = [];
   const used: UsedUnit[] = [];
@@ -401,6 +447,14 @@ export async function deleteShipments(
       }
       const flags = { orderDeleted, packageShared };
       const payload = await snapshotRows(tx, t.orderId, packageId, flags);
+      if (packageId && !orderDeleted) {
+        const seats = await seatsIn(tx, t.orderId, packageId);
+        if (seats.length) payload.seats = seats;
+        const over = [...await spreadOf(tx, itemsIn(payload))].flatMap(([id, s]) => (s.packed > s.quantity ? [id] : []));
+        if (over.length) payload.over = over;
+        // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
+        await keepApart(tx, packageId, packageShared ? t.orderId : undefined);
+      }
       await removeRows(tx, payload, t.orderId, packageId, flags);
       const keepBill = orderDeleted ? !opts.withBill : true;
       const stageBefore = cleanLabel(t.stageLabel) || (pkg ? STAGE_NAMES[pkg.stage] || pkg.stage : "待发货");
@@ -651,7 +705,8 @@ export async function restoreTrash(
         }
         const gone = await goneBoxes(tx, r, payload, given.boxes);
         if (payload.orderPackages?.some((l) => gone.has(String(l.packageId)))) said.push("包裹已经不在了，没有挂上");
-        await insertPayload(tx, payload);
+        await insertPayload(tx, await fitAllocations(tx, payload));
+        await sitBack(tx, payload.seats ?? []);
         if (undo) {
           said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload.orders?.[0])));
           const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");

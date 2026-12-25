@@ -4,6 +4,7 @@
  *
  * - 件数、少记的商品：只查收邮件自动建的单；手动录入的件数以人填的为准。合并过的单，看件数照的是哪张。
  *   同名的几行是以前重复识别出来的（foldRepeats），当一行看，改就一起改；分开买的，加起来比（countLines）。
+ *   加起来比信里写的整单还多的，不知道该减哪行：只叫人看一眼（looks），不能点「改」。
  * - 金额空着的：拿得准的平时已经自动补了（mailIngest/amounts.ts），这里是剩下的。
  * - 金额少记的：邮件自动建的单，以前只记了商品价、漏了税和运费。没人碰过金额、登记的正好等于
  *   确认信里单价乘件数的合计、而信里写的实付更高，才列。人填的和信里不一样，不提示。
@@ -11,7 +12,7 @@
  * - 点过「不用改」的单不再列。同一个订单号分开留着几张单的也不列：信里写的是整单，不知道哪件是哪张的。
  */
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
-import type { MailFix, MailFixLine } from "../../../shared/contracts/stock.ts";
+import type { MailFix, MailFixLine, MailFixLook } from "../../../shared/contracts/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { countFix, countLines } from "../../../shared/domain/mailCounts.ts";
 import { orderLinesFromMails, type MailRead, type OrderLine } from "../../../shared/domain/mailItems.ts";
@@ -109,12 +110,20 @@ function linesOff(listed: OrderLine[], own: Folded<RepeatRow>[], locked: boolean
     const said = hits.get(l);
     if (said === null) continue; // 有几行都像，分不清是哪一行
     // 信里看不全的（没写单号，不知道是不是另一个包裹），记得比信里多不算错
-    // 分开买的几行加起来比信里多，不知道该减哪行，也不列
+    // 分开买的几行加起来比信里多，不知道该减哪行：不列在这里，另外叫人看一眼（looksOff）
     if (said ? said.had === l.quantity || (said.had > l.quantity && (!l.exact || said.rows.length > 1)) : locked) continue;
     lines.push({ itemId: said?.row.id ?? null, name: said?.row.name ?? l.name, from: said?.had ?? null, to: l.quantity, unitPrice: l.unitPrice == null ? null : String(l.unitPrice), ...(said ? countFix(said, l) : {}) });
   }
   return lines;
 }
+
+/** 信里写的是整单的件数，单上同名几行加起来还多：可能是同一样记重了，说不准，叫人看一眼。 */
+function looksOff(listed: OrderLine[], own: Folded<RepeatRow>[]): MailFixLook[] {
+  return [...countLines(own, listed)].flatMap(([l, c]) => (c && l.exact && c.rows.length > 1 && c.had > l.quantity ? [{ name: c.row.name, rows: c.rows.length, have: c.had, said: l.quantity }] : []));
+}
+
+/** 能点「改」的；别的只是叫人看一眼。 */
+const canFix = (f: MailFix) => f.lines.length > 0 || f.amount != null;
 
 /** 给了 `only` 就只看这几单。 */
 async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
@@ -153,13 +162,13 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
     const { lines, amount, more } = may.get(o.id)!;
     // 旧版本自动建的单，有的只记了商品价，漏了税和运费
     const asks = !asFieldLocks(o.locks).amount?.locked && ((amount && (o.amount == null || cents(Number(o.amount)) === goodsTotal(reads))) || (more && boxed(reads)));
-    return { o, listed, own, asks, more, lines: lines ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [] };
+    return { o, listed, own, asks, more, lines: lines ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [], looks: lines ? looksOff(listed, own) : [] };
   });
   // 金额按件数改好以后的样子看：只有发货信时，信里的件数够整单才当整单实付。不然改完件数，同一单又冒出来要再点一次
   const pieces = new Map(looked.filter((x) => x.lines.length).map(({ o, own, lines }) => [o.id, own.reduce((n, i) => n + i.quantity, 0) + lines.reduce((n, l) => n + l.to - (l.from ?? 0), 0)]));
   const paid = await mailAmounts(db, looked.filter((x) => x.asks).map((x) => x.o), pieces);
   const out: MailFix[] = [];
-  for (const { o, listed, own, lines, more } of looked) {
+  for (const { o, listed, own, lines, looks, more } of looked) {
     const said = paid.get(o.id);
     const sure = said?.paid;
     // 比登记的少，多半是用了优惠或积分，不是漏记
@@ -167,7 +176,7 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
     const from = o.amount == null ? null : String(Number(o.amount));
     const sum = more && said?.parcels && someOf(Number(o.amount), said.parcels) && said.maybe[0]!.currency === o.currency ? said.maybe[0]! : null;
     const amount = sure && (o.amount == null || short) ? { amount: String(sure.amount), currency: sure.currency, from } : sum && { amount: String(sum.amount), currency: sum.currency, from, what: sum.what };
-    if (lines.length || amount) out.push({ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: own[0]?.name ?? listed[0]?.name ?? "", lines, amount });
+    if (lines.length || amount || looks.length) out.push({ orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: (lines.length || amount ? own[0]?.name : looks[0]?.name) ?? listed[0]?.name ?? "", lines, ...(looks.length ? { looks } : {}), amount });
   }
   return out;
 }
@@ -178,7 +187,7 @@ const idList = (raw: unknown) => [...new Set(Array.isArray(raw) ? raw : [])].fil
 export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date()): Promise<Done | StockFail> {
   const ids = idList(rawIds);
   if (!ids.length) return fail(400, "没有选订单");
-  const listed = (await mailFixes(db)).filter((f) => ids.includes(f.orderId)).map((f) => f.orderId);
+  const listed = (await mailFixes(db)).filter((f) => ids.includes(f.orderId) && canFix(f)).map((f) => f.orderId);
   const gone = fail(409, "这几单已经改好了，刷新看看。");
   if (!listed.length) return gone;
   const actor = currentActor();
@@ -186,7 +195,7 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
     const tx = raw as unknown as AppDb;
     // 先锁住再核一遍：列出来以后别人改过、锁定了的，不能盖掉
     await tx.select({ id: orders.id }).from(orders).where(inArray(orders.id, listed)).for("update");
-    const fixes = await findFixes(tx, listed);
+    const fixes = (await findFixes(tx, listed)).filter(canFix);
     for (const f of fixes) {
       const [o] = await tx.select({ v: orders.rowVersion, currency: orders.currency }).from(orders).where(eq(orders.id, f.orderId));
       if (!o) continue;
@@ -208,7 +217,7 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
   return changed ? { ok: true, changed } : gone;
 }
 
-/** 「不用改」：以后不再提示这一单。 */
+/** 「不用改」「就是这样」：以后不再提示这一单。 */
 export async function keepAsIs(db: AppDb, rawIds: unknown): Promise<Done | StockFail> {
   const ids = idList(rawIds);
   const fixes = (await mailFixes(db)).filter((f) => ids.includes(f.orderId));

@@ -30,7 +30,7 @@ export const mergedLater = (undo: MergeUndo, r: Pick<TrashRow, "orderId" | "payl
 
 /** 这一条里存着哪些行。合掉的单自己的商品不算：搬到保留的单上了，这里只是留了一份底。 */
 function idsIn(p: Payload): Set<string> {
-  const { merged, ...tables } = p;
+  const { merged, seats: _seats, over: _over, ...tables } = p;
   const away = new Set(merged?.[0]?.moved.flatMap((m) => (m.t === "orderItems" ? [m.id] : [])));
   tables.orderItems = tables.orderItems?.filter((i) => !away.has(String(i.id)));
   return new Set(Object.values(tables).flatMap((rows) => (rows ?? []).flatMap((r) => (r.id ? [String(r.id)] : []))));
@@ -162,7 +162,7 @@ export function withoutKeep(p: Payload, keepId: string): Payload {
   lose(p.stockUnits, "orderItemId");
   // 包裹没了，件和图片还在：只是不在那个包裹里了，放回去时会空着
   const owners = ["id", "orderId", "stockUnitId", "objectId", "scopeId"];
-  const { merged, ...tables } = p;
+  const { merged, seats: _seats, over: _over, ...tables } = p;
   const out = Object.fromEntries(Object.entries(tables).map(([t, rows]) => {
     const cols = t === "mediaImages" ? owners : t === "stockUnits" ? [...owners, "orderItemId"] : [...owners, "orderItemId", "packageId"];
     return [t, (rows ?? []).filter((r) => !cols.some((c) => gone.has(String(r[c]))))];
