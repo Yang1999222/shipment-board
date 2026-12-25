@@ -12399,6 +12399,11 @@ html[data-theme="slate"] .nt-tasks {
   white-space: nowrap;
 }
 
+.nt-badge[data-tone="red"] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .nt-badge[data-tone="amber"] {
   border-color: var(--nt-amber-line);
   background: var(--nt-amber-bg);
@@ -12948,6 +12953,12 @@ img.fwd-thumb {
   border-color: var(--warning);
   background: var(--warning-bg);
   color: var(--warning);
+}
+
+.fwd-chip[data-tone="danger"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .fwd-chip[data-tone="accent"] {

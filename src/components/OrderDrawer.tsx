@@ -16,6 +16,7 @@ import { isPointsPlatform, itemsTotal, pointsView } from "../lib/orderPoints.ts"
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { useOrderImages } from "./useOrderImages.ts";
 import { RouteChip } from "./RouteChip.tsx";
+import { StatusLight } from "./StatusLight.tsx";
 import { useNow } from "../lib/useNow.ts";
 
 /** 一排缩略图（最多 5 张，多的写「+N」）+「添加图片」小格。 */
@@ -271,8 +272,11 @@ export function OrderDrawer({
                             <span className="od-muted">还没有单号</span>
                           )}
                           {chip ? (
-                            <span className="fwd-chip od-chip" data-tone={chip.tone}>
-                              <span aria-hidden="true">{chip.icon}</span> {chip.text}
+                            <span className="pk-state">
+                              <StatusLight light={chip.light} />
+                              <span className="fwd-chip od-chip" data-tone={chip.tone}>
+                                {chip.text}
+                              </span>
                             </span>
                           ) : null}
                         </li>

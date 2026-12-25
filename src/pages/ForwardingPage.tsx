@@ -13,7 +13,6 @@ import { pollActiveTracks } from "../lib/dailySync.ts";
 import {
   FORWARDER_TABS,
   FORWARDING_KEY,
-  STAGE_CHIP,
   STAGE_TABS,
   stageChipFor,
   fetchForwarding,
@@ -27,7 +26,8 @@ import {
   type ForwardingData,
   type PackageForwarding,
 } from "../lib/forwardingApi.ts";
-import { isStaleShipment } from "../lib/homePipeline.ts";
+import { isStaleShipment, shipmentLight } from "../lib/shipmentLight.ts";
+import { StatusLight } from "../components/StatusLight.tsx";
 import {
   WAREHOUSES_KEY,
   fetchWarehouses,
@@ -326,7 +326,7 @@ export function ForwardingPage({
             warehouse: w ? { id: w.id, code: w.code, name: w.name, freeDays: w.freeDays } : null,
             warehouseText: r.f.warehouse,
             atWarehouse: st === "at_warehouse",
-            stageLabel: STAGE_CHIP[st]?.label || st,
+            stageLabel: shipmentLight(r.s, Date.now()).label,
           };
         }),
       ),
@@ -912,16 +912,11 @@ function FwdRow({
         </div>
       </td>
       <td data-label="状态">
-        {/* v2.43.0 阶段和「停更 N 小时」分成两个标签 */}
-        <span className="fwd-chips">
-          <span className="fwd-chip" data-tone={STAGE_CHIP[st]?.tone || "neutral"}>
-            <span aria-hidden="true">{STAGE_CHIP[st]?.icon || "✈"}</span> {chip.text.split(" · ")[0]}
+        <span className="pk-state">
+          <StatusLight light={chip.light} />
+          <span className="fwd-chip" data-tone={chip.tone}>
+            {chip.text}
           </span>
-          {chip.stale ? (
-            <span className="fwd-chip" data-tone="warning">
-              <span aria-hidden="true">⏱</span> {chip.text.split(" · ")[1] || "停更"}
-            </span>
-          ) : null}
         </span>
       </td>
       <td data-label="最新物流">

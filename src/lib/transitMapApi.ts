@@ -1,8 +1,8 @@
 import { boardFetch } from "./boardFetch.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import { shanghaiToday } from "./etaApi.ts";
-import { isStaleShipment } from "./homePipeline.ts";
-import { STALE_WATCH_MS } from "./staleWatch.ts";
+import { staleHours } from "../../shared/domain/packageLight.ts";
+import { isStaleShipment } from "./shipmentLight.ts";
 import { placeByKey, setCustomPlaces, type CustomPlace, type Place } from "../domain/places.ts";
 import { project } from "../domain/worldMap.ts";
 import type { Shipment } from "../types.ts";
@@ -86,10 +86,7 @@ export function joinRows(view: TransitMapView | undefined, shipments: Shipment[]
   for (const s of shipments) if (s.serverPackageId && !byPkg.has(s.serverPackageId)) byPkg.set(s.serverPackageId, s);
   return view.packages.map((p) => {
     const s = byPkg.get(p.packageId);
-    const last = p.lastEventAt ? Date.parse(p.lastEventAt) : NaN;
-    const stale = s
-      ? isStaleShipment(s, nowMs)
-      : p.phase !== "warehouse" && Number.isFinite(last) && nowMs - last >= STALE_WATCH_MS;
+    const stale = s ? isStaleShipment(s, nowMs) : staleHours(p, nowMs) != null;
     return {
       ...p,
       pageId: s ? s.pageId || s.id : null,

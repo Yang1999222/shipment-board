@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton.tsx";
-import { INBOUND_KEY, STAGE_CHIP, fetchInbound, type PackageInbound } from "../lib/forwardingApi.ts";
+import { INBOUND_KEY, fetchInbound, type PackageInbound } from "../lib/forwardingApi.ts";
 import { MAIN_THUMBS_KEY, fetchMainThumbs, imageUrl } from "../lib/imagesApi.ts";
 import { fetchServerOrderDetail } from "../lib/ordersApi.ts";
 import {
@@ -18,6 +18,7 @@ import {
   type WarehousePackage,
 } from "../lib/warehousesApi.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
 import { useNow } from "../lib/useNow.ts";
 
 /** 每组最多列几件，多的去我的转运看。 */
@@ -257,7 +258,7 @@ function PackageRow({
             <strong title={name}>{name}</strong>
             {qty ? <span className="wh-dim">× {qty}</span> : null}
             <span className="wh-pkg-stage" data-stage={stage}>
-              {STAGE_CHIP[stage]?.label || stage}
+              {shipmentLight(s, nowMs).label}
             </span>
             <button type="button" className="fwd-link wh-pkg-open" onClick={() => onOpenShipment(s.pageId || s.id)}>
               查看物流

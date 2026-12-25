@@ -61,7 +61,7 @@ describe("待办事情清单 · 标签", () => {
     ({ id: "s", pageId: "s", status: "运输中", trackingNo: "DEMO-1", eventAt, ...over }) as Shipment;
 
   it("stalled parcel first, then overdue, then type; manual has none", () => {
-    expect(taskBadge(task("a", null), "手动", ship("2026-12-07T04:00:00Z"), NOW)).toEqual({ text: "停更 72 小时", tone: "amber", icon: "clock" });
+    expect(taskBadge(task("a", null), "手动", ship("2026-12-07T04:00:00Z"), NOW)).toEqual({ text: "停更 72 小时", tone: "red", icon: "clock" });
     expect(taskBadge(task("a", null), "手动", ship("2026-12-07T04:00:00Z", { status: "已签收", filterTag: "done" }), NOW)).toBeNull();
     expect(taskBadge(task("a", "2026-12-09T00:00:00Z"), "手动", ship("2026-12-10T03:00:00Z"), NOW)).toEqual({ text: "已逾期", tone: "amber" });
     expect(taskBadge(task("a", null, { type: "pickup" }), "待取件", undefined, NOW)).toEqual({ text: "待取件", tone: "teal" });

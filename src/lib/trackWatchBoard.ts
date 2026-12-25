@@ -1,6 +1,7 @@
 import { STALE_WATCH_MS } from "./staleWatch.ts";
 import type { Shipment } from "../types.ts";
 import { isShipmentDone } from "./shipmentDone.ts";
+import { shipmentPhase, shipmentStaleHours } from "./shipmentLight.ts";
 
 /** One shared collator: localeCompare(x, "zh") builds a new one per call (v2.2.1). */
 const ZH = new Intl.Collator("zh");
@@ -49,7 +50,7 @@ function isTerminal(s: Shipment): boolean {
 }
 
 function isWarehouseHold(s: Shipment): boolean {
-  return s.status === "待集运" || s.packageStage === "at_warehouse";
+  return shipmentPhase(s) === "at_warehouse";
 }
 
 const REPORT_TTL_MS = 60_000;
@@ -132,9 +133,8 @@ export function buildTrackWatchReport(
       continue;
     }
 
-    const quiet = nowMs - t;
-    if (quiet >= staleAfterMs) {
-      const quietHours = Math.max(1, Math.floor(quiet / (60 * 60 * 1000)));
+    const quietHours = shipmentStaleHours(s, nowMs, staleAfterMs);
+    if (quietHours != null) {
       const quietDays = Math.max(1, Math.floor(quietHours / 24));
       const reason =
         quietHours < 96

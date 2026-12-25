@@ -2,9 +2,10 @@
  * 待办事情清单（v2.10.0，Stitch「待办事情清单」，Notion 风格）的纯逻辑：
  * 视图（全部 / 今天 / 待完成 / 已完成）、日期显示、状态标签。
  */
-import { isShipmentDone } from "./shipmentDone.ts";
 import { shanghaiDateKey, formatCompletedClock, type ApiTask } from "./tasksApi.ts";
 import type { Shipment } from "../types.ts";
+import { staleText } from "../../shared/domain/packageLight.ts";
+import { shipmentStaleHours } from "./shipmentLight.ts";
 
 export type TaskView = "all" | "today" | "pending" | "completed";
 
@@ -69,9 +70,7 @@ export function dueFromDate(date: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T23:59:00+08:00`).toISOString() : null;
 }
 
-export type TaskBadge = { text: string; tone: "amber" | "teal" | "neutral"; icon?: "clock" };
-
-const STALE_MS = 48 * 3_600_000;
+export type TaskBadge = { text: string; tone: "red" | "amber" | "teal" | "neutral"; icon?: "clock" };
 
 /** 标题后面的小标签：停更 > 逾期 > 类型。手动事项没有。 */
 export function taskBadge(
@@ -80,10 +79,8 @@ export function taskBadge(
   ship: Shipment | undefined,
   nowMs: number,
 ): TaskBadge | null {
-  const at = ship?.eventAt ? Date.parse(ship.eventAt) : NaN;
-  if (ship && !isShipmentDone(ship) && Number.isFinite(at) && nowMs - at >= STALE_MS) {
-    return { text: `停更 ${Math.floor((nowMs - at) / 3_600_000)} 小时`, tone: "amber", icon: "clock" };
-  }
+  const quiet = ship ? shipmentStaleHours(ship, nowMs) : null;
+  if (quiet != null) return { text: staleText(quiet), tone: "red", icon: "clock" };
   const due = task.dueAt ? Date.parse(task.dueAt) : NaN;
   if (Number.isFinite(due) && due < nowMs) return { text: "已逾期", tone: "amber" };
   if (task.type === "manual") return null;
