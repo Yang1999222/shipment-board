@@ -156,8 +156,8 @@ describe("currency text, CNY labels and CSV", () => {
     const csv = billToCsv(bill);
     expect(csv.startsWith("﻿下单日期,")).toBe(true);
     const lines = csv.trim().split("\r\n");
-    expect(lines[1]).toBe('2026-03-06,Amazon,A-1,"Mug, ""big""",运输中,JPY,14400,0.05,2026-03-06,720,');
-    expect(lines[2]).toMatch(/,没有金额$/);
+    expect(lines[1]).toBe('2026-03-06,Amazon,A-1,"Mug, ""big""",运输中,JPY,14400,0.05,2026-03-06,720,,');
+    expect(lines[2]).toMatch(/,没有金额,$/);
   });
 
   it("CSV: formula-looking text is neutralised, numbers are not", () => {
@@ -167,7 +167,8 @@ describe("currency text, CNY labels and CSV", () => {
     });
     const csv = billToCsv({ orders: [mk('=HYPERLINK("http://evil","点")', "@SUM(A1)"), mk("+cmd|' /C calc'!A0", "\tTab")] } as unknown as Bill);
     const [, a, b] = csv.trim().split("\r\n");
-    expect(a).toBe(`2026-03-06,'@SUM(A1),-12,"'=HYPERLINK(""http://evil"",""点"")",运输中,JPY,100,0.05,2026-03-06,5,`);
+    expect(a).toBe(`2026-03-06,'@SUM(A1),-12,"'=HYPERLINK(""http://evil"",""点"")",运输中,JPY,100,0.05,2026-03-06,5,,`);
+    expect(billToCsv({ orders: [{ ...mk("DEMO", "Amazon"), dayRecorded: true }] } as unknown as Bill).trim().endsWith(",没有下单日期，这是录入那天")).toBe(true);
     expect(b!.startsWith("2026-03-06,'\tTab,-12,'+cmd|' /C calc'!A0,")).toBe(true);
   });
 });

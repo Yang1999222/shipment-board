@@ -27,6 +27,9 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
 import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { settleSummary } from "./mailCancel.ts";
+import { apartMarks } from "../../../shared/domain/stock.ts";
+import { markApart, withBoxes } from "./boxes.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
 import type { MergeDiff } from "./mergedInto.ts";
@@ -108,7 +111,8 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const orderOf = new Map(items.map((i) => [i.id, i.orderId]));
   const unitsAt = groupMap([...used.map((u) => u.unit), ...idle], (u) => u.orderItemId);
   // 刚对过账：没标多出来的件都在同一行下面，不用再看卖没卖过
-  const counted = asCounted(items, (id) => stockedAs(unitsAt.get(id)));
+  const boxed = await withBoxes(tx, items);
+  const counted = asCounted(boxed, (id) => stockedAs(unitsAt.get(id)));
   let base = itemsFrom;
   if (!items.some((i) => i.orderId === base)) base = [keepId, ...dropIds].find((id) => items.some((i) => i.orderId === id)) ?? keepId;
   const isDead = (id: string) => CANCELLED.test(rows.get(id)!.status);
@@ -138,7 +142,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     if (u.surplus) Object.assign(set, { surplus: true, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
     return { id: u.id, o: orderOf.get(u.orderItemId)!, set };
   });
-  for (const log of logs.values()) log.undo.units = units;
+  for (const log of logs.values()) Object.assign(log.undo, { units, keepStatus: keep.status, off: items.filter((i) => i.cancelled).map((i) => i.id) });
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
@@ -174,7 +178,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     undo.moved.push({ t: "stockUnits", id: m.unit.id, own: "orderItemId", from: { orderItemId: m.unit.orderItemId, seq: m.unit.seq }, to });
   }
   await moveImages(tx, keepId, ids, (id) => (orderOf.get(id) === base ? id : (match.get(id) ?? null)), logOf);
-  await moveAllocations(tx, items, counted, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId), logOf, orderOf, save);
+  const moved = await moveAllocations(tx, items, counted, base, match, stays, (a) => mine.has(stays(a.packageId)) || (base === keepId && orderOf.get(a.orderItemId) === keepId && !behind.has(a.packageId)), logOf, orderOf, save);
 
   const losers = items.filter((i) => i.orderId !== base);
   const swapped = new Set(plan.moves.map((m) => m.replaces));
@@ -190,6 +194,16 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   // 保留的单在旧版里被永久删除时，商品跟着没了：合掉的这张自己留一份
   if (base !== keepId) save(logs.get(base)!, "orderItems", items.filter((i) => i.orderId === base));
   await fixItems(tx, { items: counted, base, keep, rows, match, logs });
+  // 分配换了包裹、跟着包裹没了：分开买的几行先记下来，不然件数会变少。排在 fixItems 后面，恢复时先退
+  if (moved) {
+    const was = new Map(boxed.filter((i) => i.orderId === base).map((i) => [i.id, i]));
+    const after = new Map((await withBoxes(tx, [...was.values()])).map((i) => [i.id, i.boxes]));
+    const marks = apartMarks([...was.values()], (i) => after.get(i.id)!);
+    await markApart(tx, marks);
+    for (const { id, raw } of await tx.select({ id: orderItems.id, raw: orderItems.raw }).from(orderItems).where(inArray(orderItems.id, [...marks.keys()]))) {
+      anchor.undo.moved.push({ t: "orderItems", id, own: "orderId", from: { orderId: keepId, raw: was.get(id)!.raw as Plain }, to: { orderId: keepId, raw: raw as Plain } });
+    }
+  }
   if (losers.length) await tx.delete(orderItems).where(inArray(orderItems.id, losers.map((i) => i.id)));
 
   // —— 只挂在订单上的 ——
@@ -322,9 +336,21 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   if (separateIds.length) await markSeparate(tx, [keepId, ...separateIds], cleanOrderNo(keep.orderNo));
   // 并进的包裹还挂着别的单的，那几张的状态也要重算
   const near = gone.size ? (await tx.select({ id: orderPackages.orderId }).from(orderPackages).where(inArray(orderPackages.packageId, [...gone.values()]))).map((r) => r.id) : [];
+  // 件数照没取消的那张：状态从头算，不然没有包裹时会当成还是已取消
+  if (isDead(keepId) && !isDead(base)) await tx.update(orders).set({ status: "待发货" }).where(eq(orders.id, keepId));
+  const said = async () => (await tx.select({ v: orders.latestSummary }).from(orders).where(eq(orders.id, keepId)))[0]!.v;
+  const before = await said();
   for (const id of new Set([keepId, ...near])) {
-    await refreshOrderStatus(tx, id);
+    const status = await refreshOrderStatus(tx, id);
+    if (id === keepId) await settleSummary(tx, id, status);
     await enqueueNotionMirrorJob(tx, id);
+  }
+  // 最新动态写着「已取消」、合完不是了的，跟着改；恢复时退回去
+  const after = await said();
+  if (after !== before) {
+    const log = logs.get(base) ?? logs.get(dropIds.at(-1)!)!;
+    log.undo.filled.push({ f: "latestSummary", from: before, to: after });
+    await tx.update(deletedShipments).set({ payload: log.payload as Record<string, unknown[]> }).where(eq(deletedShipments.id, trashIds[drops.findIndex((d) => logs.get(d.id) === log)]!));
   }
   // 已取消的单不算库存，动过的件会没了：上面都绕开了，这里再守一道
   const [final] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, keepId));
@@ -368,12 +394,12 @@ async function moveImages(tx: AppDb, keepId: string, ids: string[], itemFor: (id
   }
 }
 
-/** 哪个包裹里有几件：为准那张单的照旧，别的单的对到同一件商品上，不超过它的件数。为准那张把这样商品记成几行的，几行合起来算分完没有。 */
+/** 哪个包裹里有几件：为准那张单的照旧，别的单的对到同一件商品上，不超过它的件数。为准那张把这样商品记成几行的，几行合起来算分完没有。返回为准那张自己的分配变没变。 */
 async function moveAllocations(
   tx: AppDb, items: readonly (typeof orderItems.$inferSelect)[], counted: readonly Counted[], base: string, match: ReadonlyMap<string, string>, stays: (id: string) => string, /** 包裹还在留下的单上 */ stay: (a: { orderItemId: string; packageId: string }) => boolean,
   logOf: LogOf, orderOf: ReadonlyMap<string, string>, save: (log: MergeLog, table: TableKey, list: Record<string, unknown>[]) => void,
 ) {
-  if (!items.length) return;
+  if (!items.length) return false;
   const before = await tx.select().from(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, items.map((i) => i.id))).orderBy(orderItemAllocations.orderItemId, orderItemAllocations.packageId);
   const isBase = (a: { orderItemId: string }) => orderOf.get(a.orderItemId) === base;
   const spot = (itemId: string, packageId: string) => `${itemId}|${packageId}`;
@@ -404,6 +430,7 @@ async function moveAllocations(
     const added = await tx.insert(orderItemAllocations).values(a).onConflictDoNothing().returning({ id: orderItemAllocations.orderItemId });
     if (added.length) logOf([from]).undo.added.allocations.push([a.orderItemId, a.packageId]);
   }
+  return before.some((a) => isBase(a) && !(stay(a) && stays(a.packageId) === a.packageId));
 }
 
 /** 为准那张单的商品行：挂到保留的单上；缺的标价、SKU 从别的单补；人改过并锁住的商品名留着。 */

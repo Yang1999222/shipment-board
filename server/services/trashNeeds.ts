@@ -10,9 +10,9 @@
  * - 合掉的单更早删过的包裹，排在它后面：合并时换了主人，它回来了才知道还给谁；
  * - 合并把保留的单改成了同一个合并键的，等合掉的单把它还回去。
  */
-import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
-import { auditLogs, deletedShipments } from "../db/schema.ts";
+import { auditLogs, deletedShipments, orderPackages } from "../db/schema.ts";
 import { stillMerged, type MergeUndo } from "./orders/unmerge.ts";
 import type { Payload } from "./trash.ts";
 import { inTrash } from "./trashState.ts";
@@ -30,7 +30,7 @@ export const mergedLater = (undo: MergeUndo, r: Pick<TrashRow, "orderId" | "payl
 
 /** 这一条里存着哪些行。合掉的单自己的商品不算：搬到保留的单上了，这里只是留了一份底。 */
 function idsIn(p: Payload): Set<string> {
-  const { merged, ...tables } = p;
+  const { merged, seats: _seats, over: _over, ...tables } = p;
   const away = new Set(merged?.[0]?.moved.flatMap((m) => (m.t === "orderItems" ? [m.id] : [])));
   tables.orderItems = tables.orderItems?.filter((i) => !away.has(String(i.id)));
   return new Set(Object.values(tables).flatMap((rows) => (rows ?? []).flatMap((r) => (r.id ? [String(r.id)] : []))));
@@ -102,15 +102,17 @@ export async function holderOf(tx: Exec, ids: readonly string[], besides: string
 
 /**
  * 合掉的单带来的包裹，合并后从保留的单上删掉了、还在最近删除里：那一条从此归合掉的单，以后恢复挂回它，不挂到保留的单上。
- * 里面还有合并时并进去的别的东西（费用、轨迹）的不交，要先恢复那一条。返回交接了哪些包裹，和里面从它这里搬走的行。
+ * 合并前就从保留的单上拿走的，是保留的单自己的，不交。里面还有合并时并进去的别的东西（费用、轨迹）的不交，要先恢复那一条。返回交接了哪些包裹，和里面从它这里搬走的行。
  */
 export async function handOverBoxes(tx: AppDb, r: TrashRow, undo: MergeUndo, payload: Payload): Promise<{ boxes: Map<string, string | null>; rows: Set<string> }> {
   const out = { boxes: new Map<string, string | null>(), rows: new Set<string>() };
   const mine = (id: unknown) => (payload.orderPackages ?? []).filter((l) => l.orderId === r.orderId && l.packageId === id);
   const brought = undo.added.packages.filter((id) => mine(id).length);
-  if (!brought.length) return out;
+  if (!undo.added.packages.length) return out;
   const others = await stillMerged(tx, undo);
-  for (const t of await tx.select().from(deletedShipments).where(and(inTrash, eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, false), inArray(deletedShipments.packageId, brought)))) {
+  await leaveKeep(tx, r, undo, undo.added.packages.filter((id) => !mine(id).length && !others.some((o) => o.undo.added.packages.includes(id))));
+  if (!brought.length) return out;
+  for (const t of await tx.select().from(deletedShipments).where(and(inTrash, eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, false), inArray(deletedShipments.packageId, brought), gte(deletedShipments.deletedAt, r.deletedAt)))) {
     const box = t.packageId!;
     const p = payloadOf(t);
     const held = idsIn(p);
@@ -132,6 +134,19 @@ export async function handOverBoxes(tx: AppDb, r: TrashRow, undo: MergeUndo, pay
   return out;
 }
 
+/** 这几个包裹是它自己的并进去的那个，主人已经先恢复了、交接过；带来过它们的到这一张就都走了：最近删除里的不再挂回保留的单。 */
+async function leaveKeep(tx: AppDb, r: TrashRow, undo: MergeUndo, boxes: string[]): Promise<void> {
+  if (!boxes.length) return;
+  const added = new Set(undo.added.allocations.map((a) => a.join("|")));
+  for (const t of await tx.select().from(deletedShipments).where(and(inTrash, eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, false), inArray(deletedShipments.packageId, boxes)))) {
+    const p = payloadOf(t);
+    const links = (p.orderPackages ?? []).filter((l) => l.orderId !== undo.keepId);
+    if (!links.length) continue;
+    const next: Payload = { ...p, orderPackages: links, orderItemAllocations: (p.orderItemAllocations ?? []).filter((a) => t.deletedAt < r.deletedAt || !added.has(`${a.orderItemId}|${a.packageId}`)) };
+    await tx.update(deletedShipments).set({ orderId: String(links[0]!.orderId), payload: next as Record<string, unknown[]> }).where(eq(deletedShipments.id, t.id));
+  }
+}
+
 /**
  * 保留的单已经没了（退回旧版时在那边永久删除的）：恢复资料里它自己的商品、件、包裹没有主人了，不放回去。
  * 商品没了，它的件、件的流水、分配也跟着去掉；包裹没有单子要了，它的段、轨迹、费用也一样。
@@ -147,7 +162,7 @@ export function withoutKeep(p: Payload, keepId: string): Payload {
   lose(p.stockUnits, "orderItemId");
   // 包裹没了，件和图片还在：只是不在那个包裹里了，放回去时会空着
   const owners = ["id", "orderId", "stockUnitId", "objectId", "scopeId"];
-  const { merged, ...tables } = p;
+  const { merged, seats: _seats, over: _over, ...tables } = p;
   const out = Object.fromEntries(Object.entries(tables).map(([t, rows]) => {
     const cols = t === "mediaImages" ? owners : t === "stockUnits" ? [...owners, "orderItemId"] : [...owners, "orderItemId", "packageId"];
     return [t, (rows ?? []).filter((r) => !cols.some((c) => gone.has(String(r[c]))))];
@@ -161,6 +176,13 @@ export async function wasMerged(tx: Exec, orderId: string): Promise<boolean> {
     .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, "order.merge"), or(eq(auditLogs.objectId, orderId), sql`${auditLogs.diff}->'dropIds' ? ${orderId}`)))
     .limit(1);
   return Boolean(hit);
+}
+
+/** 它的包裹里有哪个也装着合并过的单：合并、拆开时跟着重算过状态。 */
+export async function sharesMerged(tx: Exec, orderId: string): Promise<boolean> {
+  const mine = tx.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, orderId));
+  for (const o of await tx.select({ id: orderPackages.orderId }).from(orderPackages).where(inArray(orderPackages.packageId, mine)).groupBy(orderPackages.orderId)) if (await wasMerged(tx, o.id)) return true;
+  return false;
 }
 
 /** 合并把它的合并键改成了 `key`：原来是什么（原来没有是 null）。没改过的是 undefined。 */

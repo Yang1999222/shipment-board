@@ -33,6 +33,8 @@ export type BillOrder = {
   title: string;
   status: string;
   day: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   currency: string | null;
   amount: string | null;
   cny: CnyValue | null;
@@ -125,7 +127,7 @@ export function billToCsv(bill: Bill): string {
     if (/^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t)) t = `'${t}`;
     return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
-  const head = ["下单日期", "平台", "订单号", "商品", "状态", "币种", "金额", "汇率(人民币/1单位)", "汇率日期", "折合人民币", "未计入原因"];
+  const head = ["下单日期", "平台", "订单号", "商品", "状态", "币种", "金额", "汇率(人民币/1单位)", "汇率日期", "折合人民币", "未计入原因", "日期说明"];
   const lines = bill.orders.map((o) =>
     [
       o.day,
@@ -139,6 +141,7 @@ export function billToCsv(bill: Bill): string {
       o.cny && o.cny.rateSource !== "same" ? (o.cny.rateSource === "manual" ? "手动" : o.cny.rateDay) : "",
       o.cny?.cny || "",
       o.skipped ? SKIP_LABEL[o.skipped] : "",
+      o.dayRecorded ? "没有下单日期，这是录入那天" : "",
     ]
       .map(esc)
       .join(","),

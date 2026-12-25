@@ -1,0 +1,57 @@
+/**
+ * 每行商品分到了哪些包裹（「商品分配」和表格导入写的），记没记过「分开买」。foldRepeats 靠它分出同名的几行是记重复了，还是分开买的。
+ *
+ * 记号（order_items.raw 的 apart，是、不是）只在分配要跟着包裹没了的时候写：包裹从单上删掉、解绑、合并时并掉。
+ * 包裹恢复回来、分配又看得出来了，就去掉；人在「商品分配」里改过再保存，也按保存的那份重新算，记号去掉。没记过的照旧从分配推，升级时一行都不改。
+ */
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { apartMarks, isApart, spareMarks, type BoxShare } from "../../../shared/domain/stock.ts";
+import { groupMap } from "../../../shared/domain/groupMap.ts";
+import type { AppDb } from "../../db/client.ts";
+import { orderItemAllocations, orderItems } from "../../db/schema.ts";
+
+/** 行多时整张表一起读，比列几千个编号快 */
+const MANY = 500;
+
+/** 给商品行补上 boxes（没分配过的是空的）和 apart。 */
+export async function withBoxes<T extends { id: string; raw: unknown }>(db: Pick<AppDb, "select">, rows: readonly T[]): Promise<(T & { boxes: BoxShare[]; apart: boolean | null })[]> {
+  if (!rows.length) return [];
+  const found = await db
+    .select({ itemId: orderItemAllocations.orderItemId, packageId: orderItemAllocations.packageId, quantity: orderItemAllocations.quantity })
+    .from(orderItemAllocations)
+    .where(rows.length > MANY ? undefined : inArray(orderItemAllocations.orderItemId, rows.map((r) => r.id)));
+  const of = groupMap(found, (a) => a.itemId);
+  return rows.map((r) => ({ ...r, boxes: of.get(r.id) ?? [], apart: isApart(r.raw) }));
+}
+
+/** 记上是不是分开买的；raw 里别的东西留着。 */
+export async function markApart(db: Pick<AppDb, "update">, marks: ReadonlyMap<string, boolean>): Promise<void> {
+  for (const apart of [true, false]) {
+    const ids = [...marks].flatMap(([id, v]) => (v === apart ? [id] : []));
+    if (ids.length) await db.update(orderItems).set({ raw: sql`(CASE WHEN jsonb_typeof(${orderItems.raw}) = 'object' THEN ${orderItems.raw} ELSE '{}'::jsonb END) || jsonb_build_object('apart', ${apart}::boolean)` }).where(inArray(orderItems.id, ids));
+  }
+}
+
+/** 去掉这一单的记号；给了 itemIds 就只去掉这几行的。 */
+export async function clearApart(db: Pick<AppDb, "update">, orderId: string, itemIds?: string[]): Promise<void> {
+  await db.update(orderItems).set({ raw: sql`nullif(${orderItems.raw} - 'apart', '{}'::jsonb)` }).where(and(eq(orderItems.orderId, orderId), itemIds && inArray(orderItems.id, itemIds), sql`${orderItems.raw}->'apart' IS NOT NULL`));
+}
+
+/** 包裹恢复回来以后：分配看得出来了的，记号去掉，和删之前一样。 */
+export async function dropSpareMarks(db: Pick<AppDb, "select" | "update">, orderIds: readonly string[]): Promise<void> {
+  const rows = await db.select().from(orderItems).where(and(inArray(orderItems.orderId, [...orderIds]), sql`${orderItems.orderId} IN (SELECT ${orderItems.orderId} FROM ${orderItems} WHERE ${orderItems.raw}->'apart' IS NOT NULL)`));
+  for (const [orderId, list] of groupMap(await withBoxes(db, rows), (r) => r.orderId)) {
+    const spare = spareMarks(list);
+    if (spare.length) await clearApart(db, orderId, spare);
+  }
+}
+
+/** 这个包裹要从单上拿走了，趁分配还在：装着它的几单里，是不是分开买的照现在的记下来。`orderId`：只看这一单。 */
+export async function keepApart(db: Pick<AppDb, "select" | "selectDistinct" | "update">, packageId: string, orderId?: string): Promise<void> {
+  const owners = await db.selectDistinct({ id: orderItems.orderId }).from(orderItemAllocations).innerJoin(orderItems, eq(orderItems.id, orderItemAllocations.orderItemId))
+    .where(and(eq(orderItemAllocations.packageId, packageId), orderId ? eq(orderItems.orderId, orderId) : undefined));
+  for (const o of owners) {
+    const rows = await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, o.id)));
+    await markApart(db, apartMarks(rows, (r) => r.boxes.filter((b) => b.packageId !== packageId)));
+  }
+}

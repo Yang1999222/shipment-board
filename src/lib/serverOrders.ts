@@ -73,7 +73,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
           id: `${order.id}-none`,
           carrier: null,
           trackingNo: null,
-          stage: "pending_ship",
+          stage: order.status === "已取消" ? "cancelled" : "pending_ship",
           latestSummary: order.latestSummary,
           expectedDeliveryDate: order.expectedDeliveryDate,
         },
@@ -130,6 +130,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       amountCny: describeCny(order.amountCny),
       amountCnyValue: order.amountCny && Number.isFinite(Number(order.amountCny.cny)) ? Number(order.amountCny.cny) : null,
       orderedAt: asIso(order.orderedAt),
+      recordedAt: asIso(order.createdAt),
       // Keep full notes (incl. long product titles); do not run title sanitizer.
       note: String(order.notes || "").trim(),
       remark: String(order.remark || "").trim(),

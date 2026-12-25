@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   REVIEW_REASON_LABEL,
-  candidateIds,
   cleanupNonLogisticsReviews,
   confirmTrackingReviews,
   describeReviewTrack,
@@ -9,9 +8,11 @@ import {
   type ApiReviewItem,
 } from "../lib/reviewApi.ts";
 import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
-import { reviewProposedHasTracking } from "../lib/reviewProposed.ts";
+import { createAgainText, mailGoods, reviewAsk } from "../lib/reviewAsk.ts";
+import { reviewProposedHasTracking, reviewSaysCancelled } from "../lib/reviewProposed.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { ReviewAutoPanel } from "./ReviewAutoPanel.tsx";
+import { ReviewChoices } from "./ReviewChoices.tsx";
 import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
 
 const PAGE_SIZE = 12;
@@ -40,6 +41,8 @@ export function ReviewQueue({
   const [cleaning, setCleaning] = useState(false);
   const [confirmingTrack, setConfirmingTrack] = useState(false);
   const [msg, setMsg] = useState("");
+  /** 这一条没办成的原因，写在按钮下面 */
+  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const [sitePick, setSitePick] = useState<Record<string, string>>({});
   const [linkTarget, setLinkTarget] = useState<Record<string, string>>({});
   const [reasonFilter, setReasonFilter] = useState("all");
@@ -57,10 +60,18 @@ export function ReviewQueue({
   >([]);
   // 采用后顶部的提示条（v2.2.0）：留在核实队列继续处理，需要时再去看运单。
   const [adopted, setAdopted] = useState<{
-    value: string;
+    text: string;
+    /** 点了但单子没有动（包裹已经发出之类） */
+    untouched: boolean;
     orderId?: string;
     packageId?: string;
   } | null>(null);
+
+  // 提示条在最上面，按钮在下面：手机上要滚过去才看得到做了什么
+  const adoptedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (adopted) adoptedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [adopted]);
 
   const reasonCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -96,6 +107,7 @@ export function ReviewQueue({
           i.status === "open" &&
           (i.reason === "missing_keys" || i.reason === "extract_fail") &&
           !i.sameTracking &&
+          !reviewSaysCancelled(i.proposed) &&
           reviewProposedHasTracking(i.proposed),
       ).length,
     [items],
@@ -159,94 +171,56 @@ export function ReviewQueue({
   const createBlocked = (needsSite && !pickedSite) || Boolean(active && !active.card.trackingNo && !active.card.orderNo);
   const known = active?.item.known ?? [];
   const same = Boolean(active?.item.sameTracking && known.length);
-  const mentioned = known.length > 0 && !same;
+  const ask = active ? reviewAsk(active.item) : null;
+  const picking = Boolean(ask?.picking);
+  const mentioned = known.length > 0 && !same && !picking;
+  const goods = active ? mailGoods(active.item.proposed) : [];
+
+  /** 看板里已经有这个订单号的单，再建一单要先说清楚会重复算 */
+  function createAgain(id: string, action: "confirm_create" | "split") {
+    if (ask?.choices.length && !window.confirm(createAgainText(active?.card.orderNo ?? "", ask.choices))) return;
+    void run(id, action);
+  }
 
   async function run(
     id: string,
     action: "ignore" | "link_existing" | "confirm_create" | "split",
+    pickedOrderId?: string,
   ) {
-    setBusyId(id);
     setMsg("");
+    setProblem(null);
+    const targetOrderId = action === "link_existing" ? pickedOrderId || linkTarget[id]?.trim() : undefined;
+    if (action === "link_existing" && !targetOrderId) {
+      setProblem({ id, text: "先填订单号，或者点上面列出来的那一单" });
+      return;
+    }
+    setBusyId(id);
     try {
-      const targetOrderId = linkTarget[id]?.trim() || undefined;
-      if (action === "link_existing" && !targetOrderId) {
-        const ids = candidateIds(items.find((i) => i.id === id)?.candidates);
-        if (!ids[0]) {
-          setMsg("请先填写要关联的订单号（或内部订单 UUID）");
-          return;
-        }
-      }
       const result = await resolveReviewItem(id, {
         action,
         platform: action === "confirm_create" || action === "split" ? sitePick[id] : undefined,
-        targetOrderId:
-          action === "link_existing"
-            ? targetOrderId ||
-              candidateIds(items.find((i) => i.id === id)?.candidates)[0]
-            : undefined,
+        targetOrderId,
       });
       if (!result.ok) {
-        setMsg(result.message || "处理失败");
+        setProblem({ id, text: result.message || "处理失败" });
         return;
       }
       const doneItem = items.find((i) => i.id === id);
-      const doneCard = doneItem ? buildReviewCard(doneItem) : null;
-      const doneValue =
-        doneCard?.trackingNo || doneCard?.orderNo || doneCard?.product || "";
-      const done =
-        action === "ignore"
-          ? "已忽略该核实项。"
-          : action === "link_existing"
-            ? "已关联到已有订单。"
-            : action === "split"
-              ? "已按拆分强制创建新订单。"
-              : result.merged
-                ? "单号已经在看板里，并进了那一单。"
-                : "已确认创建新订单。";
-      const trackLine = describeReviewTrack(result.track);
-      setMsg(trackLine ? `${done}${trackLine}` : done);
-      const side = result.sideEffect as
-        | {
-            orderId?: string;
-            packageId?: string;
-            linkedPackageId?: string;
-          }
-        | undefined;
+      const title = (doneItem && buildReviewCard(doneItem).title) || "核实项";
+      const ignored = action === "ignore";
+      const said = result.said || "处理好了";
+      const side = result.sideEffect as { orderId?: string; packageId?: string; linkedPackageId?: string; untouched?: boolean } | undefined;
       setRecentDone((prev) =>
         [
-          {
-            id,
-            title: doneCard?.title || "核实项",
-            status: (action === "ignore" ? "ignored" : "resolved") as "resolved" | "ignored",
-            note:
-              action === "ignore"
-                ? ""
-                : action === "link_existing" || result.merged
-                  ? "已关联到已有订单"
-                  : doneValue
-                    ? `已写入 ${doneValue}`
-                    : "已写入清单",
-          },
+          { id, title, status: (ignored ? "ignored" : "resolved") as "resolved" | "ignored", note: ignored ? "" : said },
           ...prev.filter((d) => d.id !== id),
         ].slice(0, 5),
       );
-      setAdopted(
-        action === "ignore"
-          ? null
-          : {
-              value: doneValue,
-              orderId: side?.orderId,
-              packageId: side?.packageId || side?.linkedPackageId,
-            },
-      );
-      if (action !== "ignore") setMsg(trackLine || "");
-      await onChanged(
-        action === "ignore"
-          ? { ordersUnchanged: true }
-          : { orderId: side?.orderId },
-      );
+      setAdopted(ignored ? null : { text: said, untouched: Boolean(side?.untouched), orderId: side?.orderId, packageId: side?.packageId || side?.linkedPackageId });
+      setMsg(ignored ? "已收起，看板没有改动。" : describeReviewTrack(result.track));
+      await onChanged(ignored ? { ordersUnchanged: true } : { orderId: side?.orderId });
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      setProblem({ id, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyId(null);
     }
@@ -280,19 +254,9 @@ export function ReviewQueue({
       </div>
 
       {adopted ? (
-        <div className="review-adopted" role="status">
-          <span className="review-adopted-icon" aria-hidden="true">
-            ✓
-          </span>
-          <span>
-            {adopted.value ? (
-              <>
-                已将 <code className="mono">{adopted.value}</code> 写入清单
-              </>
-            ) : (
-              "已写入清单"
-            )}
-          </span>
+        <div ref={adoptedRef} className="review-adopted" role="status" data-tone={adopted.untouched ? "warn" : undefined}>
+          <span className="review-adopted-icon" aria-hidden="true">{adopted.untouched ? "!" : "✓"}</span>
+          <span>{adopted.text}</span>
           {adopted.orderId && onOpenOrder ? (
             <button
               type="button"
@@ -510,11 +474,11 @@ export function ReviewQueue({
                         {row.status === "ignored"
                           ? "已忽略"
                           : row.status === "resolved"
-                            ? "✓ 已采用"
+                            ? "✓ 已处理"
                             : "已处理"}
                       </span>
                       {row.note ? (
-                        <span className="review-rail-processed-note mono">{row.note}</span>
+                        <span className="review-rail-processed-note">{row.note}</span>
                       ) : null}
                     </li>
                   ))}
@@ -559,20 +523,26 @@ export function ReviewQueue({
                   <div className="review-compare-card">
                     <span className="review-compare-label">当前台账值</span>
                     <p className="review-compare-value mono">
-                      {same
+                      {ask?.choices.length
+                        ? `看板里有 ${ask.choices.length} 张单`
+                        : ask?.cancelling
+                        ? "看板里没找到"
+                        : same
                         ? "看板里已经有这个单号"
                         : mentioned
                         ? `看板里已有 ${known.length} 单`
                         : active.card.missing.length
                         ? "待回传"
-                        : active.card.orderNo || "已有候选，待确认关联"}
+                        : active.card.orderNo || "—"}
                     </p>
                     <p className="field-hint">
-                      {known.length ? <KnownOrders known={known} same={same} onOpenOrder={onOpenOrder} /> : active.card.missing.length
+                      {ask?.choices.length
+                        ? ask.split ? "拆开记的，没有整单那张" : picking ? "是哪一单，在下面点" : `可能是 ${ask.choices.map((c) => c.name).join("、")}`
+                        : ask?.cancelling
+                          ? "可能还没记，或者订单号写法不一样"
+                        : known.length ? <KnownOrders known={known} lead={same ? "在这一单上：" : "信里提到看板里的："} onOpenOrder={onOpenOrder} /> : active.card.missing.length
                         ? `待补：${active.card.missing.join("、")}`
-                        : candidateIds(active.item.candidates).length
-                          ? `候选订单 ${candidateIds(active.item.candidates).length} 个`
-                          : "无直接候选订单时，可确认新建或填写订单号关联"}
+                        : "看板里还没有这一单，可以新建，也可以填订单号关联"}
                     </p>
                   </div>
                   <div className="review-compare-card" data-tone="candidate">
@@ -595,7 +565,9 @@ export function ReviewQueue({
                       ) : null}
                     </div>
                     <p className="field-hint">
-                      {active.card.snippet
+                      {ask?.cancelling
+                        ? `来信说取消了：${goods.join("、") || "没写是哪样，按整单算"}`
+                        : active.card.snippet
                         ? active.card.snippet
                         : [
                             active.card.platform && `平台 ${active.card.platform}`,
@@ -607,7 +579,9 @@ export function ReviewQueue({
                   </div>
                 </div>
 
-                {needsSite ? (
+                {ask && picking ? <ReviewChoices ask={ask} busy={busyId === active.item.id} onPick={(orderId) => void run(active.item.id, "link_existing", orderId)} onOpenOrder={onOpenOrder} /> : null}
+
+                {needsSite && !ask?.cancelling ? (
                   <div className="review-site-pick" role="group" aria-label="亚马逊站点">
                     <span className="field-hint">这封邮件认不出是哪个亚马逊站，建单前请选：</span>
                     {AMAZON_SITE_LIST.map((site) => (
@@ -628,29 +602,29 @@ export function ReviewQueue({
                 <div className="review-detail-actions review-detail-actions-stitch">
                   <button
                     type="button"
-                    className={mentioned ? "btn-primary" : "btn-ghost"}
+                    className={ask?.split || mentioned ? "btn-primary" : picking ? "btn-secondary" : "btn-ghost"}
                     disabled={busyId === active.item.id}
                     onClick={() => void run(active.item.id, "ignore")}
                   >
-                    {mentioned ? "看过了，收起" : "暂不采用"}
+                    {picking ? ask!.dismiss : mentioned ? "看过了，收起" : "暂不采用"}
                   </button>
-                  <button
-                    type="button"
-                    className={mentioned ? "btn-secondary" : "btn-primary"}
-                    disabled={busyId === active.item.id || (createBlocked && !same)}
-                    onClick={() => void run(active.item.id, "confirm_create")}
-                  >
-                    {same ? "并进这一单 ✓" : mentioned ? "还是新建一单" : "确认采用该值 ✓"}
-                  </button>
-                  <details className="review-detail-more">
-                    <summary>关联与拆分</summary>
+                  {picking && !ask?.split ? null : (
+                    <button
+                      type="button"
+                      className={ask?.split || mentioned ? "btn-secondary" : "btn-primary"}
+                      disabled={busyId === active.item.id || (createBlocked && !same)}
+                      onClick={() => (ask?.split ? createAgain(active.item.id, "confirm_create") : void run(active.item.id, "confirm_create"))}
+                    >
+                      {same ? "并进这一单 ✓" : ask?.split || mentioned ? "还是新建一单" : "确认采用该值 ✓"}
+                    </button>
+                  )}
+                  <details key={active.item.id} className="review-detail-more">
+                    <summary>{ask?.cancelling ? "填订单号" : "关联与拆分"}</summary>
                     <div className="review-detail-more-body">
                       <label className="field inline">
-                        <span className="visually-hidden">关联订单号或内部 UUID</span>
+                        <span className="visually-hidden">看板里的订单号</span>
                         <input
-                          placeholder={
-                            candidateIds(active.item.candidates)[0] || "订单号或内部 UUID"
-                          }
+                          placeholder="看板里的订单号"
                           value={linkTarget[active.item.id] || ""}
                           disabled={busyId === active.item.id}
                           onChange={(e) =>
@@ -665,25 +639,30 @@ export function ReviewQueue({
                         <button
                           type="button"
                           className="btn-secondary btn-sm"
-                          disabled={busyId === active.item.id}
+                          disabled={busyId === active.item.id || !linkTarget[active.item.id]?.trim()}
                           onClick={() => void run(active.item.id, "link_existing")}
                         >
-                          关联已有
+                          {ask?.cancelling ? "取消这个订单号的单" : "关联已有"}
                         </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          disabled={busyId === active.item.id || createBlocked}
-                          onClick={() => void run(active.item.id, "split")}
-                        >
-                          拆分新建
-                        </button>
+                        {ask?.cancelling ? null : (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            disabled={busyId === active.item.id || createBlocked}
+                            onClick={() => createAgain(active.item.id, "split")}
+                          >
+                            拆分新建
+                          </button>
+                        )}
                       </div>
                     </div>
                   </details>
                 </div>
+                {problem?.id === active.item.id ? <p className="form-msg form-msg-warn" role="alert">{problem.text}</p> : null}
                 <p className="field-hint review-adopt-hint">
-                  {same
+                  {picking
+                    ? ask!.hint
+                    : same
                     ? "并进去不会再建一单；真要另建一单，点「关联与拆分 → 拆分新建」。"
                     : mentioned
                       ? "这封信说的是看板里已有的包裹，一般看过收起就行。"
@@ -707,10 +686,10 @@ export function ReviewQueue({
   );
 }
 
-function KnownOrders({ known, same, onOpenOrder }: { known: NonNullable<ApiReviewItem["known"]>; same: boolean; onOpenOrder?: (info: { orderId: string; packageId?: string }) => void }) {
+function KnownOrders({ known, lead, onOpenOrder }: { known: NonNullable<ApiReviewItem["known"]>; lead: string; onOpenOrder?: (info: { orderId: string; packageId?: string }) => void }) {
   return (
     <span className="review-known">
-      {same ? "在这一单上：" : "信里提到看板里的："}
+      {lead}
       {known.map((k) => onOpenOrder
         ? <button key={k.orderId} type="button" className="od-link" onClick={() => onOpenOrder({ orderId: k.orderId, packageId: k.packageId })}>{k.name || "没有名字的单"}</button>
         : <span key={k.orderId}>{k.name || "没有名字的单"}</span>)}

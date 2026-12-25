@@ -1,11 +1,12 @@
 import { OrderCategoryPicker } from "./OrderCategoryPicker.tsx";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import { fetchOrderAllocations } from "../lib/allocationsApi.ts";
 import { FORWARDER_TABS, FORWARDING_KEY, fetchForwarding, stageChipFor } from "../lib/forwardingApi.ts";
 import { itemParcels, money, orderDay, type DrawerItem } from "../lib/orderDrawer.ts";
-import { fetchServerOrderDetail } from "../lib/ordersApi.ts";
+import { fetchServerOrderDetail, undoCancelOrder } from "../lib/ordersApi.ts";
+import { TRADE_KEY } from "../lib/stockApi.ts";
 import { imagesFor, imageUrl, kindLabel, type ImageKind, type OrderImage } from "../lib/imagesApi.ts";
 import type { Shipment } from "../types.ts";
 import { AddImagesDialog } from "./AddImagesDialog.tsx";
@@ -121,6 +122,21 @@ export function OrderDrawer({
     };
   }, [onClose]);
 
+  // v3.7.1 来信说取消了、其实没有：恢复整单或其中一样
+  const client = useQueryClient();
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMsg, setRestoreMsg] = useState("");
+  const restore = async (itemIds?: string[]) => {
+    if (!window.confirm(`确定没有取消？\n\n恢复后重新算进库存和账单。这一单以后再来取消信，只提醒，不会自动改。`)) return;
+    setRestoring(true);
+    const r = await undoCancelOrder(orderId, itemIds);
+    setRestoring(false);
+    setRestoreMsg(!r.ok ? r.message || "没有恢复成功，稍后再试" : r.status === "已取消" ? "商品恢复了，包裹还是已取消。到「打开运单详情」里把包裹状态改回来。" : "");
+    void detail.refetch();
+    void client.invalidateQueries({ queryKey: TRADE_KEY });
+    await onOrderChanged?.();
+  };
+
   const order = detail.data;
   const rowByPackage = useMemo(() => {
     const map = new Map<string, Shipment>();
@@ -135,6 +151,7 @@ export function OrderDrawer({
     [items, pkgs, alloc.data],
   );
   const liveItems = items.filter((i) => !i.cancelled);
+  const allOff = order?.status === "已取消" && !liveItems.length;
   const total = money(order?.amount, order?.currency);
   const lineTotal = order ? itemsTotal(items, order.currency) : "";
   const pointsLabelled = order ? pointsView(order).hasPoints || isPointsPlatform(order.platform) : false;
@@ -168,7 +185,7 @@ export function OrderDrawer({
             </button>
           </div>
           <div className="od-head-meta">
-            <span>下单日期：{orderDay(order?.orderedAt) || "—"}</span>
+            <span>{order && !order.orderedAt ? `录入：${orderDay(order.createdAt)}（没有下单日期）` : `下单日期：${orderDay(order?.orderedAt) || "—"}`}</span>
             <span className="od-total">
               实付金额：<strong>{total || "—"}</strong>
               {cny ? <small>{cny}</small> : null}
@@ -201,6 +218,16 @@ export function OrderDrawer({
 
           {order ? (
             <>
+              {allOff ? (
+                <p className="form-msg form-msg-warn">
+                  这一单已取消，不算进库存和账单。{" "}
+                  <button type="button" className="od-link" disabled={restoring} onClick={() => void restore()}>没有取消，恢复</button>
+                </p>
+              ) : null}
+              {order.status === "已取消" && liveItems.length && pkgs.length && !restoreMsg ? (
+                <p className="form-msg form-msg-warn">包裹已取消，这一单不算进库存和账单。没有取消的话，到「打开运单详情」里把包裹状态改回来。</p>
+              ) : null}
+              {restoreMsg ? <p className="form-msg form-msg-error" role="status">{restoreMsg}</p> : null}
               <OrderPointsCard
                 key={pointsKey}
                 order={order}
@@ -262,7 +289,7 @@ export function OrderDrawer({
                 <div className="od-section-head">
                   <h3>订单商品</h3>
                   <span>
-                    共 {liveItems.length} 个商品行
+                    {allOff && items.length ? `${items.length} 个商品行都已取消` : `共 ${liveItems.length} 个商品行`}
                     {lineTotal ? ` · ${pointsLabelled ? "抵扣前合计" : "合计"} ${lineTotal}` : ""}
                   </span>
                 </div>
@@ -289,6 +316,7 @@ export function OrderDrawer({
                               <strong>{it.name}</strong>
                               <span className="od-qty">×{it.quantity}</span>
                               {it.cancelled ? <span className="od-cancelled">已取消</span> : null}
+                              {it.cancelled && items.length > 1 ? <button type="button" className="od-link" disabled={restoring} aria-label={`恢复 ${it.name}`} onClick={() => void restore([it.id])}>恢复</button> : null}
                             </div>
                             <div className="od-item-meta">
                               {price ? <span>单价 {price}</span> : <span className="od-muted">单价未知</span>}

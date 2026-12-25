@@ -15,7 +15,7 @@ const SIZE = 50;
 export function SalesPage({ apiOnline, notify, onOpenShipment, onOrdersChanged, importButton, full = true }: {
   apiOnline: boolean;
   notify: (text: string, tone?: "error") => void;
-  onOpenShipment?: (orderId: string, packageId: string) => void;
+  onOpenShipment?: (orderId: string, packageId?: string) => void;
   onOrdersChanged?: () => void;
   /** 「导入平台表格」的按钮和弹窗 */
   importButton?: ReactNode;

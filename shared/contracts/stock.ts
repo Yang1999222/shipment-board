@@ -16,7 +16,7 @@ export const PROFIT_KEYS = ["profit", "profitMonth", "byBrand", "byChannel", "mo
 export type DateSource = "manual" | "mail" | "track" | "estimate";
 export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean; /** 过了这天还没到，过了几天；没过就没有这一项 */ overdue?: number };
 
-export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货，或有费用没汇率 */ approx: boolean; feesByCount: boolean };
+export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货、有费用没汇率，或标价是借同名那件的 */ approx: boolean; feesByCount: boolean };
 
 export type StockUnitView = {
   id: string;
@@ -28,6 +28,8 @@ export type StockUnitView = {
   seq: number;
   of: number;
   orderedDay: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   /** 商品图缩略图地址，没有是 null */
   thumb: string | null;
   brand: { id: string; name: string; source: "auto" | "manual" } | null;
@@ -109,8 +111,10 @@ export type CostLine = { label: string; /** 原币写法和汇率，如 "¥12,80
 export type StockMove = { at: string; from: string | null; to: string; reason: string; note: string | null; actor: string };
 
 /** 件数、商品、金额和邮件里写的对不上的一单。 */
-export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; unitPrice: string | null; /** 同名重复的行，改的时候一起改；priceRow = 标价记在哪一行 */ repeats?: string[]; priceRow?: string };
-export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string; /** 原来登记的；null = 空着 */ from: string | null } | null };
+export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; /** 分开买的同名另外几行一共几件：from、to 里算了，改的时候不动 */ besides?: number; unitPrice: string | null; /** 改成一样件数的同名几行 */ repeats?: string[]; /** 单价补到哪几行 */ priceRows?: string[] };
+/** 信里写的比单上同名几行加起来少：可能是同一样记重了，也可能真是分开买的。不自动改，只叫人看一眼。 */
+export type MailFixLook = { name: string; /** 单上几行、一共几件 */ rows: number; have: number; /** 信里几件 */ said: number };
+export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; /** 只叫人看一眼的；lines 是空的、amount 也没有，就是只有这个，不能点「改」 */ looks?: MailFixLook[]; amount: { amount: string; currency: string; /** 原来登记的；null = 空着 */ from: string | null; /** 这个数怎么来的，如「2 封发货信加起来」 */ what?: string } | null };
 
 /** 没登记金额、算不出成本的一单（补价格窗口的一行）。只有能看成本的角色拿得到。 */
 export type UnpricedOrder = {
@@ -118,6 +122,8 @@ export type UnpricedOrder = {
   /** 商品有几种、整单一共几件 */
   kinds: number; pieces: number;
   thumb: string | null; orderedDay: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   /** 站点默认币种；不是亚马逊的用登记的 */
   currency: string;
   /** 里面有没卖出的件，补了会算进占用资金；false = 都卖出了，补了只影响利润 */

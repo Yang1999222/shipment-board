@@ -108,7 +108,7 @@ export const CHAT_TOOLS: AiTool[] = [
 export const ANALYSIS_TOOL: AiTool = {
   name: "purchase_summary",
   description:
-    "购买与物流汇总（只读）：最近 days 天（7–365，默认 30）下的单，按 groupBy（forwarder=转运商，platform=平台，carrier=承运商）分组的单数、包裹数、金额（人民币，按下单日汇率），按周（56 天以内）或按月的趋势，以及超过 72 小时没新轨迹、要跟进的包裹。统计类问题先用它，不要自己加总。",
+    "购买与物流汇总（只读）：最近 days 天（7–365，默认 30）下的单，按 groupBy（forwarder=转运商，platform=平台，carrier=承运商）分组的单数、包裹数、金额（人民币，按下单那天的汇率，没有下单日期的按录入那天），按周（56 天以内）或按月的趋势，以及超过 72 小时没新轨迹、要跟进的包裹。统计类问题先用它，不要自己加总。",
   parameters: {
     type: "object",
     properties: {

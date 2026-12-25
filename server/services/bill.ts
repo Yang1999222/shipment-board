@@ -21,6 +21,8 @@ export type BillOrder = {
   title: string;
   status: string;
   day: string;
+  /** 没有下单日期，这一天是录入的日子 */
+  dayRecorded?: true;
   currency: string | null;
   amount: string | null;
   cny: CnyValue | null;
@@ -37,11 +39,26 @@ function bump<K>(map: Map<K, Sum>, key: K, cny: string) {
   map.set(key, { cny: add(cur.cny, cny), count: cur.count + 1 });
 }
 
+type RateFill = Awaited<ReturnType<typeof ensureHistory>>;
+/** 后台补汇率：正在取的，和等着接下去的那一次 */
+const filling = new WeakMap<object, { now: Promise<RateFill>; next?: Promise<RateFill> }>();
+
 /**
  * Backfill order-date rates for every foreign-currency order (startup, daily
- * sync). One history request covers the whole missing range. Never throws.
+ * sync, after a price or an order date was filled in). One history request
+ * covers the whole missing range. Never throws.
+ * 连着点几次：正在取的那次可能没看到刚存的单，所以再排一次，后来的都并进这一次。
  */
-export async function backfillOrderRates(db: AppDb) {
+export function backfillOrderRates(db: AppDb): Promise<RateFill> {
+  const cur = filling.get(db);
+  if (cur) return (cur.next ??= cur.now.then(() => (filling.delete(db), backfillOrderRates(db))));
+  const lane: { now: Promise<RateFill>; next?: Promise<RateFill> } = { now: fillRates(db) };
+  filling.set(db, lane);
+  void lane.now.then(() => void (lane.next || filling.delete(db)));
+  return lane.now;
+}
+
+async function fillRates(db: AppDb): Promise<RateFill> {
   try {
     const rows = await db
       .select({
@@ -71,6 +88,7 @@ function isCancelled(status: string | null | undefined) {
 /**
  * The bill for one calendar year (Asia/Shanghai). `fetchHistory` backfills
  * missing order-date rates first (one request); off in tests via FX_REFRESH=0.
+ * 后台正在补的时候不等它，先用已有的汇率算。
  */
 export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?: boolean } = {}) {
   // Only what the bill needs: no packages, tracking events or per-order CNY
@@ -118,7 +136,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
   }));
   const platformOf = nameLabels("platform", all.map((o) => o.platform));
   const live = all.filter((o) => !isCancelled(o.status));
-  if (opts.fetchHistory !== false) {
+  if (opts.fetchHistory !== false && !filling.has(db)) {
     await ensureHistory(
       db,
       live.filter((o) => o.amount != null && normalizeCurrency(o.currency) !== "CNY").map((o) => o.day),
@@ -144,6 +162,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
       title: String(title).slice(0, 120),
       status: o.status,
       day,
+      ...(o.orderedAt ? {} : { dayRecorded: true as const }),
       currency,
       amount,
       cny,

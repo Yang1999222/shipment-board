@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { asc, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { fxRates } from "../db/schema.ts";
+import { isWriteFrozen } from "./writeFreeze.ts";
 import { cnyPerUnit, fromCnyBase, type RateSnapshot } from "../../src/fx/core/fx/index.ts";
 import { isValidDecimal, mul, roundTo } from "../../src/fx/core/money/index.ts";
 import { normalizeCurrency } from "../../src/fx/currencyCode.ts";
@@ -182,6 +183,8 @@ export async function refreshLatestRates(db: AppDb) {
   if (refreshing) return refreshing as Promise<{ day: string; fetchedAt: Date; upstream: string }>;
   const job = (async () => {
     const { rates, fetchedAt, upstream } = await fetchLatestUsd();
+    // 取的时候开始停写的，不写进库
+    if (isWriteFrozen()) throw new Error("停写中，汇率没有更新");
     const day = shanghaiDay();
     await saveLiveRates(db, rates, fetchedAt, day);
     return { day, fetchedAt, upstream };
@@ -197,6 +200,7 @@ export async function refreshLatestRates(db: AppDb) {
 /** Refresh in the background when today's quote is missing or old. Never throws. */
 export async function refreshIfStale(db: AppDb, opts?: { force?: boolean }) {
   if (!fxFetchEnabled() && !opts?.force) return { refreshed: false, reason: "disabled" as const };
+  if (isWriteFrozen()) return { refreshed: false, reason: "frozen" as const };
   const rows = await loadFxIndex(db);
   const today = shanghaiDay();
   const live = [...rows].reverse().find((r) => r.source === "live");
@@ -214,6 +218,9 @@ export async function refreshIfStale(db: AppDb, opts?: { force?: boolean }) {
 
 /** Days already tried for history this process (weekends have no ECB rate). */
 const historyTried = new Set<string>();
+/** 没取到的，隔这么久再试：连不上时每次都要等到超时 */
+const RETRY_AFTER_MS = 5 * 60 * 1000;
+const historyFailedAt = new WeakMap<object, number>();
 
 /**
  * Make sure past order dates have a stored rate: fetch the missing range from
@@ -233,6 +240,8 @@ let historyQueue: Promise<unknown> = Promise.resolve();
 
 async function ensureHistoryNow(db: AppDb, days: string[]) {
   if (!fxFetchEnabled()) return { inserted: 0, skipped: "disabled" as const };
+  if (isWriteFrozen()) return { inserted: 0, skipped: "frozen" as const };
+  if (Date.now() - (historyFailedAt.get(db) ?? -Infinity) < RETRY_AFTER_MS) return { inserted: 0, skipped: "failed_lately" as const };
   const today = shanghaiDay();
   const stored = new Set((await loadFxIndex(db)).map((r) => r.day));
   const missing = [...new Set(days)]
@@ -245,21 +254,18 @@ async function ensureHistoryNow(db: AppDb, days: string[]) {
   const to = missing[missing.length - 1]!;
   try {
     const got = await fetchHistoryUsd(from, to);
+    if (isWriteFrozen()) return { inserted: 0, skipped: "frozen" as const };
+    const fresh = [...got].filter(([day]) => !stored.has(day)).map(([day, rates]) => ({ day, source: "history", rates, fetchedAt: new Date(`${day}T16:00:00Z`) }));
     let inserted = 0;
-    for (const [day, rates] of got) {
-      if (stored.has(day)) continue;
-      const res = await db
-        .insert(fxRates)
-        .values({ day, source: "history", rates, fetchedAt: new Date(`${day}T16:00:00Z`) })
-        .onConflictDoNothing()
-        .returning({ day: fxRates.day });
-      inserted += res.length;
-    }
+    for (let i = 0; i < fresh.length; i += 500)
+      inserted += (await db.insert(fxRates).values(fresh.slice(i, i + 500)).onConflictDoNothing().returning({ day: fxRates.day })).length;
     for (const d of missing) historyTried.add(d);
+    historyFailedAt.delete(db);
     if (inserted) invalidateFxIndex();
     return { inserted };
   } catch (err) {
-    console.error("[fx] history backfill failed", err instanceof Error ? err.message : err);
+    historyFailedAt.set(db, Date.now());
+    console.error("[fx] history backfill failed", err instanceof Error ? err.message.slice(0, 200) : err);
     return { inserted: 0, failed: true as const };
   }
 }

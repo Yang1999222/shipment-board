@@ -644,3 +644,14 @@ export async function setServerOrderFxRate(
   }
   return { ok: true, fxRate: data.fxRate ?? null };
 }
+
+/** v3.7.1 没有取消，恢复整单或其中几样。 */
+export async function undoCancelOrder(orderId: string, itemIds?: string[]): Promise<{ ok: boolean; message?: string; status?: string }> {
+  const res = await boardFetch(`/api/orders/${encodeURIComponent(orderId)}/cancel/undo`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(itemIds ? { itemIds } : {}),
+  }).catch(() => null);
+  const data = (await res?.json().catch(() => ({}))) as { ok?: boolean; message?: string; status?: string } | undefined;
+  return { ok: Boolean(res?.ok && data?.ok), message: data?.message, status: data?.status };
+}

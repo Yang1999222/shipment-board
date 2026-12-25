@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
+import { orderDayText } from "../../../shared/domain/orderDayText.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
 import { checkUnits, fetchUnit, receivePackages, restoreUnits, unitKey, unlistUnits } from "../../lib/stockApi.ts";
@@ -11,6 +12,9 @@ import { DateTag, Drawer, Profit, StatusChip, Thumb, yuan } from "./parts.tsx";
 
 const MOVE_LABEL: Record<string, string> = { ...STOCK_STATUS_LABEL, unlisted: "未上架", check: "需验货", checked: "验好了" };
 const when = (iso: string) => new Date(iso).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+/** 卖出后成本又变了：前后值就是成本（server/services/stock/reconcile.ts 写的），帮手的数据里没有这种记录 */
+const COST_MOVE = "成本变动";
+const costOf = (v: string | null) => (v == null || !Number.isFinite(Number(v)) ? "未填" : yuan(v));
 
 /** 一件货的详情：现在在哪、成本怎么来的、卖了多少、发生过什么；能做的操作都在底部。 */
 export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeActions; onClose: () => void }) {
@@ -33,7 +37,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
   return (
     <Drawer
       title={u.name}
-      sub={<><span>{[u.platform, u.orderNo, `${u.orderedDay} 下单`].filter(Boolean).join(" · ")}</span><StatusChip unit={u} /></>}
+      sub={<><span>{[u.platform, u.orderNo, orderDayText(u.orderedDay, u.dayRecorded)].filter(Boolean).join(" · ")}</span><StatusChip unit={u} /></>}
       onClose={onClose}
       busy={busy}
       foot={<UnitActions u={u} busy={busy} sellable={sellable} trade={trade} act={act} />}
@@ -41,7 +45,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
       <section className="trade-hero">
         <Thumb src={u.thumb} name={u.name} />
         <dl className="trade-facts">
-          <div><dt>第几件</dt><dd>{u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "只有一件"}</dd></div>
+          <div><dt>第几件</dt><dd>{u.surplus ? `第 ${u.seq} 件` : u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "只有一件"}</dd></div>
           <div><dt>品牌</dt><dd>{trade.full ? <BrandPicker unitIds={[u.id]} brand={u.brand} onSaved={trade.changed} /> : (u.brand?.name ?? "没认出来")}</dd></div>
           <div><dt>分类</dt><dd>{u.category ? [u.category.parentName, u.category.name].filter(Boolean).join(" › ") : "没分类"}</dd></div>
           <div><dt>商家编码</dt><dd>{u.sku ? <code>{u.sku}</code> : "上架时生成"}</dd></div>
@@ -50,7 +54,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
         </dl>
       </section>
 
-      {u.surplus ? <p className="form-msg form-msg-warn">订单已取消，或商品数量改少了，但这件已经上架或卖出过，所以留着没删。核对后可以「手动出库」，或把订单改回来。</p> : null}
+      {u.surplus ? <p className="form-msg form-msg-warn">订单已取消，或商品数量改少了，但这件已经上架、卖出过，或单独记过费用，所以留着没删。{u.saleState === "sold" ? "卖出记录照旧；订单其实没取消的，把订单改回来。" : "核对后可以「手动出库」，或把订单改回来。"}</p> : null}
 
       <section className="od-section">
         <div className="od-section-head"><h3>物流</h3><span>{ROUTE_LABEL[u.route]}{u.forwarder ? ` · ${u.forwarder}` : ""}</span></div>
@@ -65,7 +69,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
           <ul className="trade-lines">
             {q.data.costLines.map((l, i) => <li key={i}><span><strong>{l.label}</strong><small>{l.detail}</small></span><b>{l.cny == null ? "" : yuan(l.cny)}</b></li>)}
           </ul>
-          {u.cost?.approx ? <p className="od-note">标「约」：旧货按登记的采购金额算，或有笔费用那天没有汇率。</p> : null}
+          {u.cost?.approx ? <p className="od-note">标「约」：旧货按登记的采购金额算，有笔费用那天没有汇率，或这件没写价、按同名那件的标价算。</p> : null}
           {u.cost?.total == null ? <button type="button" className="btn-secondary btn-sm trade-left" onClick={() => trade.open({ kind: "cost", units: [u] })}>补填采购金额</button> : null}
         </section>
       ) : null}
@@ -90,7 +94,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
         <details className="trade-more">
           <summary>发生过什么（{q.data.moves.length}）</summary>
           <ul className="trade-lines">
-            {q.data.moves.map((m, i) => <li key={i}><span><strong>{m.reason}</strong><small>{[when(m.at), m.actor, MOVE_LABEL[m.to] ?? "", m.note].filter(Boolean).join(" · ")}</small></span></li>)}
+            {q.data.moves.map((m, i) => <li key={i}><span><strong>{m.reason}</strong><small>{[when(m.at), m.actor, m.reason === COST_MOVE ? `${costOf(m.from)} → ${costOf(m.to)}` : (MOVE_LABEL[m.to] ?? ""), m.note].filter(Boolean).join(" · ")}</small></span></li>)}
           </ul>
         </details>
       ) : null}

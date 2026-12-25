@@ -31,7 +31,7 @@ export async function unpricedOrders(db: AppDb, data: StockData): Promise<Unpric
     const u = missing[0]!;
     list.push({
       orderId, orderNo: u.orderNo, platform: u.platform, name: u.name, kinds: new Set(units.map((x) => x.name)).size, pieces: units.length,
-      thumb: u.thumb, orderedDay: u.orderedDay, currency: defaultCurrency(u.platform, normalizeCurrency(o.currency)), held: missing.some(holdsMoney),
+      thumb: u.thumb, orderedDay: u.orderedDay, dayRecorded: u.dayRecorded, currency: defaultCurrency(u.platform, normalizeCurrency(o.currency)), held: missing.some(holdsMoney),
     });
   }
   const [mailed, kept] = await Promise.all([mailAmounts(db, list.map((o) => rows.get(o.orderId)!)), keptOrders(db)]);

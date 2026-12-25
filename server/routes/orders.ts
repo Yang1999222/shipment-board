@@ -1,6 +1,8 @@
 /** orders routes (moved verbatim from the old server/index.ts if-chain). */
 import { autoClassifyOrders } from "../services/categories.ts";
 import { autoTagOrders } from "../services/tags.ts";
+import { backfillOrderRates } from "../services/bill.ts";
+import { fillOrderDays } from "../services/mailIngest/orderDays.ts";
 import { setOrderPoints } from "../services/orderPoints.ts";
 import { checkOrderFields } from "../../src/domain/orderInput.ts";
 import { currentActor } from "../identity.ts";
@@ -15,6 +17,7 @@ import {
 } from "../services/allocations.ts";
 import {
   cancelOrder,
+  undoCancel,
   confirmOrderFulfillment,
   createOrder,
   getOrder,
@@ -28,6 +31,7 @@ import {
   unlinkPackageFromOrder,
   type OrderListView,
 } from "../services/orders.ts";
+import { isUuid } from "../services/trash.ts";
 import type { AppDb } from "../db/client.ts";
 import { noteBoardListRead } from "../http/orderListWarmer.ts";
 import {
@@ -265,6 +269,20 @@ export const ordersRoutes: Route[] = [
     },
   },
   {
+    // v3.7.1：没有取消，恢复。body { itemIds?: string[] }，不给就是全部
+    method: "POST",
+    pattern: /^\/api\/orders\/([^/]+)\/cancel\/undo$/,
+    handle: async ({ req, res, db, match }) => {
+      const { itemIds } = (await readBody(req)) as Record<string, unknown>;
+      if (itemIds !== undefined && !(Array.isArray(itemIds) && itemIds.length && itemIds.every((id) => typeof id === "string" && isUuid(id)))) {
+        send(res, 400, { ok: false, message: "商品编号不对" });
+        return;
+      }
+      const result = await undoCancel(db, match[1]!, itemIds as string[] | undefined);
+      send(res, result.ok ? 200 : 409, result);
+    },
+  },
+  {
     // v2.3.0：锁定 / 清除订单汇率。body { rate: "7.1234" | null }
     method: "PUT",
     pattern: /^\/api\/orders\/([^/]+)\/fx-rate$/,
@@ -367,6 +385,11 @@ export const ordersRoutes: Route[] = [
         patch.reason = body.reason;
       }
       const result = await patchOrderFields(db, orderPatchMatch[1]!, patch);
+      // 换了订单号、下单日期空着的：按新号的确认信记上
+      if (result.ok && patch.orderNo && !result.order?.orderedAt && (await fillOrderDays(db).catch(() => 0))) {
+        result.order = await getOrder(db, orderPatchMatch[1]!);
+        void backfillOrderRates(db);
+      }
       const code = result.ok
         ? 200
         : "conflict" in result && result.conflict

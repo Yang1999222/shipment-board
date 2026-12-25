@@ -17,7 +17,7 @@ import { subjectFrame } from "../shared/domain/mailSubject.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
 import { carrierName, platformName } from "../shared/domain/names.ts";
 import { cleanOrderNo } from "../shared/domain/orderNo.ts";
-import { readAmount, readOrderPaste } from "../shared/domain/orderPaste.ts";
+import { readAmount, readOrderDays, readOrderPaste } from "../shared/domain/orderPaste.ts";
 import { isCarrierFacilityText } from "../shared/domain/packageRoute.ts";
 import * as sales from "../shared/domain/salesImport.ts";
 import { stripTags } from "../shared/domain/stripTags.ts";
@@ -107,6 +107,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   粘贴找单号: (s) => [collectOrderNos(s), collectTrackingNos(s), detectCurrency(s), findUspsImpb(s)],
   粘贴去隐私: (s) => redactForModel(s),
   粘贴补价格: (s) => readOrderPaste(s),
+  粘贴认下单日期: (s) => readOrderDays(s),
   读金额: (s) => [readAmount(s, "EUR"), readAmount(s, "JPY")],
   手填金额: (s) => parseAmountText(s),
   手填日期: (s) => [parseLooseDay(s), parseOrderedAt(s)],

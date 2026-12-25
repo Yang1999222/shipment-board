@@ -18,14 +18,14 @@ export function Profit({ value }: { value: string | null | undefined }) {
   return <span className="trade-profit" data-tone={!Number(value) ? undefined : Number(value) < 0 ? "loss" : "gain"}>{yuan(value)}</span>;
 }
 
-/** 买入价（原币）。 */
-export const paidText = (u: StockUnitView) => (u.paid ? `${Number(u.paid.amount).toLocaleString("zh-CN")} ${u.paid.currency}` : null);
+/** 买入价（原币）。日元、韩元没有小数：整单的钱分到每一件会除出零头，四舍五入。 */
+export const paidText = (u: StockUnitView) => (u.paid ? `${Number(u.paid.amount).toLocaleString("zh-CN", { maximumFractionDigits: ["JPY", "KRW"].includes(u.paid.currency) ? 0 : 2 })} ${u.paid.currency}` : null);
 
 /** 这一件的成本；没填写「未填」，不写 0。帮手的数据里没有这一项，什么都不显示。 */
 export function Cost({ u }: { u: StockUnitView }) {
   if (!u.cost) return null;
   if (u.cost.total == null) return <span className="trade-missing">未填</span>;
-  return <span title={u.cost.approx ? "旧货按登记的采购金额算，或有笔费用当天没有汇率" : undefined}>{u.cost.approx ? "约 " : ""}{yuan(u.cost.total)}</span>;
+  return <span title={u.cost.approx ? "旧货按登记的采购金额算，有笔费用当天没有汇率，或没写价、按同名那件的标价算" : undefined}>{u.cost.approx ? "约 " : ""}{yuan(u.cost.total)}</span>;
 }
 const SOURCE: Record<string, [string, string]> = {
   manual: ["手", "你手动定的"],
@@ -57,7 +57,7 @@ export function StatusChip({ unit }: { unit: Pick<StockUnitView, "status" | "nee
       <span className="trade-chip" data-status={unit.status}>{STOCK_STATUS_LABEL[unit.status]}</span>
       {unit.needsCheck ? <span className="trade-chip" data-tone="warn">需验货</span> : null}
       {unit.unsold ? <span className="trade-chip" data-tone="warn">压货 {unit.listedDays} 天</span> : null}
-      {unit.surplus ? <span className="trade-chip" data-tone="danger" title="订单已取消，或商品数量改少了，但这件已经上架或卖出">订单里没有了</span> : null}
+      {unit.surplus ? <span className="trade-chip" data-tone="danger" title="订单已取消，或商品数量改少了，但这件已经上架、卖出过，或单独记过费用">订单里没有了</span> : null}
     </span>
   );
 }

@@ -14,7 +14,8 @@
  * PUT    /api/orders/:id/category        { categoryId | null } → { ok, changed }
  */
 import type { Route } from "../http/router.ts";
-import { readBody, send } from "../http/respond.ts";
+import { cachedRead } from "../http/readCache.ts";
+import { readBody, send, sendPrepared } from "../http/respond.ts";
 import {
   addCategoryPresets,
   applyCategory,
@@ -37,7 +38,8 @@ export const categoryRoutes: Route[] = [
     method: "GET",
     pattern: "/api/categories",
     handle: async ({ res, db }) => {
-      send(res, 200, await listCategories(db));
+      // 清单每次打开都要；数「还剩几单没分类」得把没分类的单都过一遍，没改过数据就用上次的
+      await sendPrepared(res, 200, await cachedRead(db, "categories", () => listCategories(db)));
     },
   },
   {

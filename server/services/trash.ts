@@ -15,7 +15,7 @@
  * - v3.7 合并重复订单（orders/merge.ts）时，被合掉的那张也存在这里，payload.merged 记着搬走了什么；恢复时搬回来（orders/unmerge.ts）。
  * - 30 天到期（或「永久删除」）清掉 payload；keepBill 的订单那一行留着给账单用（state = purged）。
  */
-import { and, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { platformName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
@@ -48,10 +48,15 @@ import {
   taskLinks,
   tasks,
 } from "../db/schema.ts";
+import { dropSpareMarks, keepApart } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
-import { settleMerge } from "./orders/mergeSettle.ts";
-import { afterUnmerge, beforeUnmerge, type MergeUndo } from "./orders/unmerge.ts";
-import { boxesWanted, handOverBoxes, holderOf, inRestoreOrder, keyBeforeMerge, mergedLater, movedAway, undoOf, wasMerged, withoutKeep, type TrashRow } from "./trashNeeds.ts";
+import { knowTwins, reviveShared } from "./orders/mailCancel.ts";
+import { broughtBy, rememberLinks, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
+import { rememberLost, settleMerge } from "./orders/mergeSettle.ts";
+import { afterUnmerge, beforeUnmerge, keepResaved, stillMerged, type MergeUndo } from "./orders/unmerge.ts";
+import { boxesWanted, handOverBoxes, holderOf, inRestoreOrder, keyBeforeMerge, mergedLater, movedAway, sharesMerged, undoOf, wasMerged, withoutKeep, type TrashRow } from "./trashNeeds.ts";
+import { refillKeys } from "./trashKeys.ts";
+import { ensureStock } from "./stock/reconcile.ts";
 import { inTrash } from "./trashState.ts";
 
 export const TRASH_DAYS = 30;
@@ -86,7 +91,13 @@ const TABLES = {
   mediaImages,
 } as const satisfies Record<string, PgTable>;
 export type TableKey = keyof typeof TABLES;
-export type Payload = Partial<Record<TableKey, Record<string, unknown>[]>> & { merged?: MergeUndo[] };
+/**
+ * 只删包裹时，装在里面的件和到手时间：件还在库存里，恢复时坐回去。
+ * 本来不知道在哪个包裹的件（packageId 空着），单上只剩一个包裹（`only`）时会算进那一个；恢复时要退出来，不然占了别的件的位子。
+ * 不叫 id：按 id 找「这一行存在哪一条里」时，件不算存在这里。
+ */
+type Seat = { unitId: string; packageId: string | null; receivedAt: string | null; only?: string };
+export type Payload = Partial<Record<TableKey, Record<string, unknown>[]>> & { merged?: MergeUndo[]; seats?: Seat[]; /** 删的时候分配就已经超过件数的商品：恢复时照原样放回，不裁 */ over?: string[] };
 
 /** 存：时间留 ISO 字符串（JSON 自己会转），bytea 转 base64。 */
 function pack(table: PgTable, rows: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -215,6 +226,80 @@ function usedMessage(list: UsedUnit[]): string {
   const names = list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${USED_TEXT[u.why][0]}）`);
   const todo = (Object.keys(USED_TEXT) as UsedUnit["why"][]).filter((w) => list.some((u) => u.why === w)).map((w) => USED_TEXT[w][1]);
   return `没有删除：${names.join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}还在库存里用着。${todo.join("；")}。`;
+}
+
+async function seatsIn(tx: Exec, orderId: string, packageId: string): Promise<Seat[]> {
+  const left = await tx.select({ id: orderPackages.packageId }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId))
+    .where(and(eq(orderPackages.orderId, orderId), ne(orderPackages.packageId, packageId), ne(packages.stage, "cancelled")));
+  const only = left.length === 1 ? left[0]!.id : null;
+  const rows = await tx.select({ unitId: stockUnits.id, packageId: stockUnits.packageId, receivedAt: stockUnits.receivedAt }).from(stockUnits).innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id))
+    .where(and(eq(orderItems.orderId, orderId), or(eq(stockUnits.packageId, packageId), only ? isNull(stockUnits.packageId) : undefined)));
+  return rows.map((r) => ({ unitId: r.unitId, packageId: r.packageId, receivedAt: r.receivedAt?.toISOString() ?? null, ...(r.packageId ? {} : { only: only! }) }));
+}
+
+/** 包裹回来了：件坐回去。这期间件没了、包裹没回来的不管；分配变过的，对账会再排。 */
+async function sitBack(tx: Exec, seats: readonly Seat[]): Promise<void> {
+  const boxes = await aliveIds(tx, packages, seats as unknown as Record<string, unknown>[], "packageId");
+  for (const s of seats) if (s.packageId ? boxes.has(s.packageId) : s.only) await tx.update(stockUnits).set({ packageId: s.packageId, receivedAt: s.receivedAt ? new Date(s.receivedAt) : null }).where(and(eq(stockUnits.id, s.unitId), s.only ? eq(stockUnits.packageId, s.only) : undefined));
+}
+
+/** 这几样商品各分出去几件、一共有几件。 */
+async function spreadOf(tx: Exec, itemIds: string[]): Promise<Map<string, { quantity: number; packed: number }>> {
+  if (!itemIds.length) return new Map();
+  const rows = await tx.select({ id: orderItems.id, quantity: orderItems.quantity, packed: sql<number>`coalesce(sum(${orderItemAllocations.quantity}), 0)::int` }).from(orderItems)
+    .leftJoin(orderItemAllocations, eq(orderItemAllocations.orderItemId, orderItems.id)).where(inArray(orderItems.id, itemIds)).groupBy(orderItems.id, orderItems.quantity);
+  return new Map(rows.map((r) => [r.id, r]));
+}
+const itemsIn = (p: Payload) => [...new Set((p.orderItemAllocations ?? []).map((a) => String(a.orderItemId)))];
+
+/**
+ * 包裹删掉以后，货又分到别的包裹去了：放回来的分配只补剩下的，不然一样商品会分得比买的还多。
+ * 占着位子的是合进来的单带来的，就让它们让开：拆开时它们会去掉，自己的裁了就补不回来了。
+ */
+async function fitAllocations(tx: Exec, r: TrashRow, p: Payload): Promise<Payload> {
+  if (!p.orderItemAllocations?.length || p.orderItems?.length) return p;
+  const mine = itemsIn(p).filter((id) => !p.over?.includes(id));
+  const db = tx as unknown as AppDb;
+  if (!(await broughtBy(db, r.id, r.orderId))) await makeRoom(tx, p.orderItemAllocations.filter((a) => mine.includes(String(a.orderItemId))), (await stillMerged(db, { keepId: r.orderId, dropId: r.orderId })).flatMap((o) => o.undo.added.allocations));
+  const now = await spreadOf(tx, mine);
+  return { ...p, orderItemAllocations: p.orderItemAllocations.flatMap((a) => {
+    const s = now.get(String(a.orderItemId));
+    const quantity = s ? Math.min(Number(a.quantity), s.quantity - s.packed) : Number(a.quantity);
+    if (s) s.packed += Math.max(0, quantity);
+    return quantity > 0 ? [{ ...a, quantity }] : [];
+  }) };
+}
+
+/** 这一单现在写的状态，就是照现在的包裹算出来的那个吗。只算一次比一比，什么都不改。 */
+async function isSettled(tx: AppDb, orderId: string): Promise<boolean> {
+  const [was] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, orderId));
+  let now: string | undefined;
+  class JustLooking extends Error {}
+  await tx.transaction(async (look) => {
+    now = await refreshOrderStatus(look as unknown as AppDb, orderId);
+    throw new JustLooking();
+  }).catch((err: unknown) => {
+    if (!(err instanceof JustLooking)) throw err;
+  });
+  return now === was?.status;
+}
+
+/** `back` 要放回来，坐不下的，从 `guests`（合进来的单带来的分配）里让出来。 */
+async function makeRoom(tx: Exec, back: readonly Record<string, unknown>[], guests: readonly (readonly [string, string])[]): Promise<void> {
+  const guest = new Set(guests.map((g) => g.join("|")));
+  if (!guest.size) return;
+  const own = back.filter((a) => !guest.has(`${a.orderItemId}|${a.packageId}`));
+  for (const [id, s] of await spreadOf(tx, [...new Set(own.map((a) => String(a.orderItemId)))])) {
+    let short = s.packed + own.reduce((n, a) => n + (a.orderItemId === id ? Number(a.quantity) : 0), 0) - s.quantity;
+    const rows = await tx.select().from(orderItemAllocations).where(eq(orderItemAllocations.orderItemId, id)).orderBy(orderItemAllocations.packageId);
+    for (const a of rows.filter((x) => guest.has(`${x.orderItemId}|${x.packageId}`))) {
+      const give = Math.min(short, a.quantity);
+      if (give <= 0) break;
+      const at = and(eq(orderItemAllocations.orderItemId, id), eq(orderItemAllocations.packageId, a.packageId));
+      await (give < a.quantity ? tx.update(orderItemAllocations).set({ quantity: a.quantity - give }).where(at) : tx.delete(orderItemAllocations).where(at));
+      short -= give;
+    }
+  }
 }
 
 /** 让整批删除回滚。 */
@@ -357,6 +442,8 @@ export async function deleteShipments(
   }
   const now = opts.now || new Date();
   const purgeAt = new Date(now.getTime() + TRASH_DAYS * DAY_MS);
+  // 件在哪个包裹先对齐，恢复时才坐得回去；对不上账不耽误删
+  await ensureStock(db).catch((err) => console.error("[删除运单] 删之前对账失败", err instanceof Error ? err.message : err));
   const deleted: TrashEntry[] = [];
   const missing: TrashTarget[] = [];
   const used: UsedUnit[] = [];
@@ -399,6 +486,14 @@ export async function deleteShipments(
       }
       const flags = { orderDeleted, packageShared };
       const payload = await snapshotRows(tx, t.orderId, packageId, flags);
+      if (packageId && !orderDeleted) {
+        const seats = await seatsIn(tx, t.orderId, packageId);
+        if (seats.length) payload.seats = seats;
+        const over = [...await spreadOf(tx, itemsIn(payload))].flatMap(([id, s]) => (s.packed > s.quantity ? [id] : []));
+        if (over.length) payload.over = over;
+        // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
+        await keepApart(tx, packageId, packageShared ? t.orderId : undefined);
+      }
       await removeRows(tx, payload, t.orderId, packageId, flags);
       const keepBill = orderDeleted ? !opts.withBill : true;
       const stageBefore = cleanLabel(t.stageLabel) || (pkg ? STAGE_NAMES[pkg.stage] || pkg.stage : "待发货");
@@ -543,6 +638,17 @@ async function goneBoxes(tx: Exec, r: TrashRow, payload: Payload, given: Readonl
   return new Set(missing);
 }
 
+/** 合掉的单更早删掉的、已取消的包裹，单独恢复会挂到保留的单上：那张单没有还在走的包裹时，整单会跟着变成已取消。 */
+async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Promise<void> {
+  if (payload.packages?.find((p) => p.id === r.packageId)?.stage !== "cancelled") return;
+  const from = await broughtBy(tx, r.id, r.orderId);
+  if (!from) return;
+  const [keep] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, r.orderId));
+  if (!keep || /已取消|cancel/i.test(keep.status)) return;
+  const live = await tx.select({ id: packages.id }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(and(eq(orderPackages.orderId, r.orderId), ne(packages.stage, "cancelled"))).limit(1);
+  if (!live.length) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张${named(from)}，再恢复它`);
+}
+
 /** 合掉的单搬回来之前：后来又合进同一单的、拿着它东西的，都要先回来。 */
 async function checkUnmerge(tx: Exec, r: TrashRow, undo: MergeUndo, given: ReadonlySet<string>): Promise<void> {
   const inside = undo.later.length ? await tx.select().from(deletedShipments).where(and(inTrash, inArray(deletedShipments.orderId, undo.later))) : [];
@@ -587,6 +693,8 @@ export async function restoreTrash(
     try {
       const said = await db.transaction(async (tx) => {
         const said: string[] = [];
+        /** 本来的合并键，被别的单占着时先空着，记下来 */
+        let heldKey: string | null = null;
         let given: Awaited<ReturnType<typeof handOverBoxes>> = { boxes: new Map(), rows: new Set() };
         // 前面恢复的那几张可能改过这一条（合并过的单要交接），重新读
         const [fresh] = await tx.select({ v: deletedShipments.payload, orderId: deletedShipments.orderId }).from(deletedShipments).where(eq(deletedShipments.id, r.id)).for("update");
@@ -601,7 +709,8 @@ export async function restoreTrash(
             given = await handOverBoxes(tx as unknown as AppDb, r, undo, payload);
             for (const no of given.boxes.values()) said.push(`它的包裹${no ? `（${no}）` : ""}还在最近删除里，恢复那一条就挂回来`);
             await checkUnmerge(tx, r, undo, given.rows);
-            await beforeUnmerge(tx as unknown as AppDb, undo);
+            await settleBoxes(tx as unknown as AppDb, payload, undo);
+            await beforeUnmerge(tx as unknown as AppDb, undo, r.deletedAt);
           }
           else if (undo) {
             const [into] = await tx.select({ title: deletedShipments.title }).from(deletedShipments).where(and(eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, true), inTrash));
@@ -610,6 +719,7 @@ export async function restoreTrash(
             undo = undefined;
           }
           const mergeKey = payload.orders?.[0]?.mergeKey;
+          heldKey = typeof mergeKey === "string" ? mergeKey : null;
           if (typeof mergeKey === "string" && mergeKey) {
             const [dupe] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.mergeKey, mergeKey));
             // 合并后保留的那张占着这个合并键、又改过了：恢复的这张先不带，单子照样回来
@@ -630,26 +740,43 @@ export async function restoreTrash(
         if (r.packageId && payload.packages?.length) {
           const [pkg] = await tx.select({ id: packages.id }).from(packages).where(eq(packages.id, r.packageId));
           if (pkg) throw new NotYet("这个包裹已经在看板上了");
+          if (!r.orderDeleted) await checkCancelledBox(tx as unknown as AppDb, r, payload);
         }
         const gone = await goneBoxes(tx, r, payload, given.boxes);
         if (payload.orderPackages?.some((l) => gone.has(String(l.packageId)))) said.push("包裹已经不在了，没有挂上");
-        await insertPayload(tx, payload);
-        if (undo) {
-          await afterUnmerge(tx as unknown as AppDb, undo);
-          const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");
-          await insertPayload(tx, { stockUnits: undo.replaced, events: undo.lastEvents.filter((e) => e.objectType === "order" || boxes.has(String(e.objectId))) });
-        }
-        // 拆合并时按当时在的包裹重算过状态：包裹后回来的，再算一次
-        if (!r.orderDeleted && (await wasMerged(tx, r.orderId))) await refreshOrderStatus(tx as unknown as AppDb, r.orderId);
-        await tx.delete(deletedShipments).where(eq(deletedShipments.id, r.id));
-        await tx.insert(auditLogs).values({
+        const before = r.orderDeleted ? payload : await rememberLinks(tx as unknown as AppDb, r, payload);
+        // 包裹在最近删除里的时候，这一单重算过状态的（和现在算出来的一样），包裹回来了再算一次；没算过的还是删之前的，不动
+        const settled = !r.orderDeleted && (await isSettled(tx as unknown as AppDb, r.orderId));
+        await knowTwins(tx as unknown as AppDb, r.orderId, r.id);
+        if (undo) payload = { ...payload, orderItemAllocations: await keepResaved(tx as unknown as AppDb, undo, payload, r.deletedAt) };
+        await insertPayload(tx, await fitAllocations(tx, r, payload));
+        await sitBack(tx, payload.seats ?? []);
+        // 先记下「恢复了」：下面重算状态要看哪几张还合着
+        const diff = { trashId: r.id, orderId: r.orderId, packageId: r.packageId, ...(r.orderDeleted ? { heldKey } : {}) };
+        const [record] = await tx.insert(auditLogs).values({
           actor: opts.actor,
           action: "shipment.restore",
           objectType: r.packageId ? "package" : "order",
           objectId: r.packageId || r.orderId,
           summary: `恢复运单「${r.title}」${r.trackingNo ? `（${r.trackingNo}）` : ""}`,
-          diff: { trashId: r.id, orderId: r.orderId, packageId: r.packageId, ...(said.length ? { notes: said } : {}) },
-        });
+          diff,
+        }).returning({ id: auditLogs.id });
+        if (undo) {
+          said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload)));
+          const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");
+          await insertPayload(tx, { stockUnits: undo.replaced, events: undo.lastEvents.filter((e) => e.objectType === "order" || boxes.has(String(e.objectId))) });
+        }
+        // 拆合并时按当时在的包裹重算过状态：包裹后回来的，再算一次
+        const linked = [...new Set([r.orderId, ...(payload.orderPackages ?? []).map((l) => String(l.orderId))])];
+        if (!r.orderDeleted) {
+          if (r.packageId && (await wasMerged(tx, r.orderId))) said.push(...(await takeInBox(tx as unknown as AppDb, { id: r.id, orderId: r.orderId, packageId: r.packageId }, before, new Date())));
+          for (const id of linked) if ((settled && id === r.orderId) || (await wasMerged(tx, id)) || (await sharesMerged(tx, id))) await refreshOrderStatus(tx as unknown as AppDb, id);
+        }
+        for (const id of undo ? [...linked, undo.keepId] : linked) await reviveShared(tx as unknown as AppDb, id);
+        await dropSpareMarks(tx, undo ? [...linked, undo.keepId] : linked);
+        if (r.orderDeleted) await refillKeys(tx as unknown as AppDb, r.orderId, heldKey);
+        await tx.delete(deletedShipments).where(eq(deletedShipments.id, r.id));
+        if (said.length) await tx.update(auditLogs).set({ diff: { ...diff, notes: said } }).where(eq(auditLogs.id, record!.id));
         return said;
       });
       restored.push(toEntry(r, now));
@@ -724,6 +851,7 @@ export async function purgeTrash(
     for (const r of rows) {
       const payload = (r.payload ?? {}) as Payload;
       if (payload.merged?.[0]) await settleMerge(tx as unknown as AppDb, payload.merged[0], payload, purging);
+      else if (!r.orderDeleted && r.packageId) await rememberLost(tx as unknown as AppDb, r.orderId, r.packageId, payload, purging);
     }
     const keep = rows.filter((r) => r.orderDeleted && r.keepBill && r.bill).map((r) => r.id);
     const drop = rows.filter((r) => !keep.includes(r.id)).map((r) => r.id);

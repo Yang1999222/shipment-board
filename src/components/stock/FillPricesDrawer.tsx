@@ -1,19 +1,25 @@
 /** 补价格：列出所有没登记金额的单，一次填一批；可以粘贴亚马逊订单页的文字自动对上，或点邮件里写过的金额，看过再保存。 */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { UnpricedOrder } from "../../../shared/contracts/stock.ts";
-import { applyPaste, isPicked, readAmount, readOrderPaste, type PasteSummary, type PriceDraft } from "../../../shared/domain/orderPaste.ts";
-import { fetchUnpriced, fillOrderCosts, UNPRICED_KEY } from "../../lib/stockApi.ts";
+import { orderDayText, RATE_DAY_NOTE } from "../../../shared/domain/orderDayText.ts";
+import { applyPaste, isPicked, readAmount, readPaste, type PastedDay, type PasteSummary, type PriceDraft } from "../../../shared/domain/orderPaste.ts";
+import { fetchUnpriced, fillOrderCosts, fillOrderDays, UNPRICED_KEY } from "../../lib/stockApi.ts";
 import { dropPriceDrafts, readPriceDrafts, setPriceDrafts, usePriceDrafts } from "../../lib/priceDrafts.ts";
 import { CurrencySelect } from "../CostForm.tsx";
 import { Drawer, Thumb } from "./parts.tsx";
 
 const BATCH = 500;
+/** unsure：分不清金额、日期是哪一单的，有几张 */
+type Pasted = PasteSummary & { unsure: number };
 
 export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {
+  const queryClient = useQueryClient();
   const q = useQuery({ queryKey: UNPRICED_KEY, queryFn: fetchUnpriced });
   const drafts = usePriceDrafts();
-  const [pasted, setPasted] = useState<PasteSummary | "none" | null>(null);
+  const [pasted, setPasted] = useState<Pasted | "none" | null>(null);
+  const [days, setDays] = useState<PastedDay[]>([]);
+  const [daysSaved, setDaysSaved] = useState("");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,11 +34,26 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
 
   const takeText = (text: string) => {
     if (!text.trim()) return;
-    const found = readOrderPaste(text);
-    if (!found.length) return setPasted("none");
+    const { orders: found, days, unsure } = readPaste(text);
+    setDays(days);
+    setDaysSaved("");
+    if (!found.length && !unsure) return setPasted("none");
     const r = applyPaste(orders, readPriceDrafts(), found);
     setPriceDrafts(r.drafts);
-    setPasted(r.summary);
+    setPasted({ ...r.summary, unsure });
+  };
+  const saveDays = async () => {
+    setBusy(true);
+    try {
+      let changed = 0;
+      for (let i = 0; i < days.length; i += BATCH) changed += (await fillOrderDays(days.slice(i, i + BATCH))).changed;
+      setDays([]);
+      setDaysSaved(changed ? `记上了 ${changed} 单的下单日期，已经有日期的没动` : "这些单都已经有下单日期，或不在看板里，没有要记的");
+      if (changed) void queryClient.invalidateQueries();
+    } catch (e) {
+      setDaysSaved((e as Error).message);
+    }
+    setBusy(false);
   };
   const onEnter = (e: KeyboardEvent<HTMLUListElement>) => {
     if (e.key !== "Enter" || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
@@ -85,41 +106,52 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
         {orders.length ? (
           <div className="price-paste">
             <label htmlFor="price-paste">从亚马逊粘贴</label>
-            <small id="price-paste-hint">打开亚马逊「我的订单」，全选、复制，粘贴到这里，会按订单号填好金额。有几页就分几次粘贴。文字只在这台设备上认，不上传也不保存。</small>
+            <small id="price-paste-hint">打开亚马逊「我的订单」，全选、复制，粘贴到这里，会按订单号填好金额，也能认出下单日期。有几页就分几次粘贴。文字只在这台设备上认，不上传也不保存。</small>
             <textarea
               id="price-paste" rows={2} value="" aria-describedby="price-paste-hint" placeholder="在这里粘贴" disabled={busy} autoComplete="off" spellCheck={false}
               onPaste={(e) => { e.preventDefault(); takeText(e.clipboardData.getData("text/plain")); }}
               onChange={(e) => takeText(e.target.value)}
             />
-            <div role="status">{pasted ? <PasteResult result={pasted} odd={odd} /> : null}</div>
+            <div role="status">
+              {pasted ? <PasteResult result={pasted} odd={odd} /> : null}
+              {daysSaved ? <p className="price-result">{daysSaved}。</p> : null}
+            </div>
+            {days.length ? (
+              <div className="price-days">
+                <small>还认出 {days.length} 单的下单日期，折人民币要用。看一眼对不对，再记到空着的单上</small>
+                <ul>{days.map((d) => <li key={d.orderNo}>{d.orderNo} · {d.day}</li>)}</ul>
+                <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void saveDays()}>记到空着的单上</button>
+              </div>
+            ) : null}
           </div>
         ) : null}
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
         {q.isLoading ? <p className="field-hint">正在找没有金额的订单…</p> : null}
-        {orders.length ? <p className="od-muted">填整单实际付的钱（含运费和预收的税），不是单价。会按下单那天的汇率折成人民币，再分到每一件。用了礼品卡或积分的单，页面上的合计可能已经减掉，要自己加回来。</p> : null}
+        {orders.length ? <p className="od-muted">填整单实际付的钱（含运费和预收的税），不是单价。会折成人民币（{RATE_DAY_NOTE}），再分到每一件。用了礼品卡或积分的单，页面上的合计可能已经减掉，要自己加回来。</p> : null}
         <ul ref={listRef} className="trade-picked" aria-label="没有金额的订单" onKeyDown={onEnter}>
           {orders.map((o) => (
             <PriceRow key={o.orderId} order={o} draft={draftOf(o)} wrong={checked && bad(draftOf(o))} busy={busy} onChange={(patch) => set(o, patch)} />
           ))}
         </ul>
         {q.data && !orders.length ? <p className="trade-empty">每单都有金额了。</p> : null}
-        {q.data?.noRate ? <p className="od-muted">另有 {q.data.noRate} 单已经有金额，只是下单那天没有汇率，折不成人民币，不用在这里补。</p> : null}
+        {q.data?.noRate ? <p className="od-muted">另有 {q.data.noRate} 单已经有金额，只是缺那天的汇率，折不成人民币（{RATE_DAY_NOTE}），不用在这里补。</p> : null}
         {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </div>
     </Drawer>
   );
 }
 
-function PasteResult({ result: r, odd }: { result: PasteSummary | "none"; /** 填好了、但币种和站点默认不一样的单数 */ odd: number }) {
+function PasteResult({ result: r, odd }: { result: Pasted | "none"; /** 填好了、但币种和站点默认不一样的单数 */ odd: number }) {
   if (r === "none") return <p className="price-result" data-tone="warn">没认出订单号。请在「我的订单」页面全选后再复制。</p>;
   const lines = [
     r.filled ? `填好 ${r.filled} 单，看过再保存` : "",
     r.choose ? `${r.choose} 单要你选一个金额，下面标出来了` : "",
     odd ? `${odd} 单的币种和站点默认的不一样，确认一下` : "",
+    r.unsure ? `有 ${r.unsure} 张没认出来，请一张一张贴` : "",
     r.noAmount ? `${r.noAmount} 单有单号，没认出合计金额` : "",
     r.unknown ? `${r.unknown} 个单号不在下面这张表里（已经有金额，或看板里没有这单）` : "",
   ].filter(Boolean);
-  return <p className="price-result" data-tone={r.filled && !r.choose && !odd ? undefined : "warn"}>{lines.join("；")}。</p>;
+  return <p className="price-result" data-tone={r.filled && !r.choose && !r.unsure && !odd ? undefined : "warn"}>{lines.join("；")}。</p>;
 }
 
 function PriceRow({ order: o, draft: d, wrong, busy, onChange }: { order: UnpricedOrder; draft: PriceDraft; wrong: boolean; busy: boolean; onChange: (patch: Partial<PriceDraft>) => void }) {
@@ -133,7 +165,7 @@ function PriceRow({ order: o, draft: d, wrong, busy, onChange }: { order: Unpric
       <span>
         <strong>{o.name}{o.kinds > 1 ? ` 等 ${o.kinds} 种` : ""}</strong>
         <small>{o.platform} · {o.orderNo ?? "没有单号"}</small>
-        <small>{[`${o.orderedDay} 下单`, o.pieces > 1 ? `共 ${o.pieces} 件，填整单的钱` : "", o.held ? "" : "已卖出"].filter(Boolean).join(" · ")}</small>
+        <small>{[orderDayText(o.orderedDay, o.dayRecorded), o.pieces > 1 ? `共 ${o.pieces} 件，填整单的钱` : "", o.held ? "" : "已卖出"].filter(Boolean).join(" · ")}</small>
       </span>
       <span className="trade-inline">
         <input

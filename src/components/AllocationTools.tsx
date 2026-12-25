@@ -1,14 +1,12 @@
 import { useMemo, useState } from "react";
 import { SearchPick } from "./SearchPick.tsx";
-import { putOrderAllocations } from "../lib/allocationsApi.ts";
+import { fetchOrderAllocations, itemOptions, putOrderAllocations, startRows, type AllocItem, type AllocRow } from "../lib/allocationsApi.ts";
 import {
   fetchServerOrderDetail,
   type ApiOrder,
 } from "../lib/ordersApi.ts";
 
-type ItemOpt = { id: string; name: string; quantity: number };
 type PkgOpt = { id: string; label: string };
-type Row = { orderItemId: string; packageId: string; quantity: number };
 
 function orderLabel(o: ApiOrder): string {
   const no = o.orderNo || o.id.slice(0, 8);
@@ -17,7 +15,7 @@ function orderLabel(o: ApiOrder): string {
 }
 
 /**
- * Pick a server order, then assign item quantities to packages via dropdowns.
+ * 选一张单，把商品按件数分到包裹里。保存是整单替换：载入时先带出已经存着的，没存过才给一行默认的。
  */
 export function AllocationTools({
   apiOnline,
@@ -31,9 +29,9 @@ export function AllocationTools({
   onChanged?: () => void | Promise<void>;
 }) {
   const [orderId, setOrderId] = useState(preferredOrderId || "");
-  const [items, setItems] = useState<ItemOpt[]>([]);
+  const [items, setItems] = useState<AllocItem[]>([]);
   const [pkgs, setPkgs] = useState<PkgOpt[]>([]);
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<AllocRow[]>([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const orderOptions = useMemo(() => orders.map((o) => ({ id: o.id, label: orderLabel(o) })), [orders]);
@@ -42,7 +40,19 @@ export function AllocationTools({
   const [seenPreferred, setSeenPreferred] = useState(preferredOrderId);
   if (preferredOrderId !== seenPreferred) {
     setSeenPreferred(preferredOrderId);
-    if (preferredOrderId) setOrderId(preferredOrderId);
+    if (preferredOrderId) pick(preferredOrderId);
+  }
+
+  /** 换了单，上一单的行不能留着：保存会整单替换 */
+  function pick(id: string) {
+    setOrderId(id);
+    clear();
+    setMsg("");
+  }
+  function clear() {
+    setItems([]);
+    setPkgs([]);
+    setRows([]);
   }
 
   if (!apiOnline) return null;
@@ -55,41 +65,28 @@ export function AllocationTools({
     setBusy(true);
     setMsg("");
     try {
-      const detail = await fetchServerOrderDetail(id);
+      // 先清掉：没读全就不让保存，不然会把存着的分配换没了
+      clear();
+      const [detail, saved] = await Promise.all([fetchServerOrderDetail(id), fetchOrderAllocations(id)]);
       if (!detail) {
         setMsg("订单不存在或加载失败");
-        setItems([]);
-        setPkgs([]);
-        setRows([]);
         return;
       }
-      const nextItems: ItemOpt[] = (detail.items || []).map(
-        (it: { id?: string; name?: string; quantity?: number }) => ({
-          id: String(it.id || ""),
-          name: String(it.name || "未命名"),
-          quantity: Number(it.quantity) || 1,
-        }),
-      );
+      if (!saved.ok) {
+        setMsg("没读到已经保存的分配，再点一次「加载明细/包裹」。");
+        return;
+      }
+      const nextItems = itemOptions(detail.items || []);
       const nextPkgs: PkgOpt[] = (detail.packages || []).map((p) => ({
         id: p.id,
         label: `${p.trackingNo || "无单号"} · ${p.stage}`,
       }));
       setItems(nextItems);
       setPkgs(nextPkgs);
-      setRows(
-        nextItems[0] && nextPkgs[0]
-          ? [
-              {
-                orderItemId: nextItems[0].id,
-                packageId: nextPkgs[0].id,
-                quantity: 1,
-              },
-            ]
-          : [],
-      );
+      setRows(startRows(saved.allocations, nextItems, nextPkgs));
       setMsg(
         nextItems.length && nextPkgs.length
-          ? `已加载 ${nextItems.length} 明细 / ${nextPkgs.length} 包裹`
+          ? `已加载 ${nextItems.length} 明细 / ${nextPkgs.length} 包裹${saved.allocations.length ? "，已保存的分配都在下面" : "，还没存过分配"}`
           : "订单缺少明细或包裹，无法分配",
       );
     } catch (err) {
@@ -130,14 +127,14 @@ export function AllocationTools({
 
   return (
     <section className="audit-bar" aria-label="商品分配工具">
-      <p>商品 ↔ 包裹分配（§5.2）</p>
+      <p>商品分配：哪几件在哪个包裹</p>
       <div className="fulfillment-confirm">
         {orders.length ? (
           <SearchPick
             label="订单"
             options={orderOptions}
             selected={orderId ? [orderId] : []}
-            onChange={(ids) => setOrderId(ids[0] ?? "")}
+            onChange={(ids) => pick(ids[0] ?? "")}
             disabled={busy}
             placeholder="输入订单号、平台或商品搜索"
           />
@@ -147,7 +144,7 @@ export function AllocationTools({
           {(
             <input
               value={orderId}
-              onChange={(e) => setOrderId(e.target.value)}
+              onChange={(e) => pick(e.target.value)}
               disabled={busy}
               placeholder="uuid"
             />
@@ -177,7 +174,7 @@ export function AllocationTools({
               >
                 {items.map((it) => (
                   <option key={it.id} value={it.id}>
-                    {it.name} ×{it.quantity}
+                    {it.label}
                   </option>
                 ))}
               </select>

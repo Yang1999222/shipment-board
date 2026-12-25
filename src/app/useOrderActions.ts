@@ -13,7 +13,7 @@ import {
   undoConfirmServerOrderFulfillment,
 } from "../lib/ordersApi.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
-import { deleteShipments as apiDelete, restoreTrash as apiRestore } from "../lib/trashApi.ts";
+import { deleteShipments as apiDelete, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
 
 function errText(err: unknown): string {
@@ -56,20 +56,16 @@ export function useOrderActions({
     try {
       const r = await apiRestore(ids);
       await data.refreshAll();
-      if (r.failed.length && !r.restored.length) {
-        notify(`没有恢复：${r.failed[0]!.title}（${r.failed[0]!.reason}）`, "error");
-        return false;
-      }
+      const { text, toRead } = restoreText(r);
       const one = r.restored.length === 1 ? r.restored[0]! : null;
-      const head = one ? `已恢复 ${one.title}` : `已恢复 ${r.restored.length} 个运单`;
-      const note = r.notes[0] ? `；${one ? "" : `「${r.notes[0].title}」`}${r.notes[0].note}${r.notes.length > 1 ? `（一共 ${r.notes.length} 处）` : ""}` : "";
-      const tail = r.failed.length ? `；${r.failed.length} 个没有恢复：${r.failed[0]!.reason}${note}` : note || "，已重新开始物流跟踪";
       notify(
-        head + tail,
-        r.failed.length ? "error" : "ok",
+        text,
+        r.failed.length || !r.restored.length ? "error" : "ok",
         one && onView ? { label: "查看", run: () => onView(one.orderId, one.packageId) } : undefined,
+        // 要人看完再去核对的，默认的 3.5 秒读不完
+        toRead ? { durationMs: 15_000 } : undefined,
       );
-      return true;
+      return r.restored.length > 0;
     } catch (err) {
       notify(errText(err), "error");
       return false;

@@ -5,6 +5,7 @@ import { buildReviewTaskTitle } from "../../src/lib/reviewCard.ts";
 import {
   normalizeReviewProposed,
   reviewProposedHasTracking,
+  reviewSaysCancelled,
 } from "../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../db/client.ts";
 import { isDeadEnd } from "./mailIngest/deadEnd.ts";
@@ -29,7 +30,9 @@ import {
   trackingText,
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
+import { cancelledText, choiceIds, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
 import { createTask } from "./tasks.ts";
+import { isUuid } from "./trash.ts";
 
 function asProposedRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -89,7 +92,7 @@ async function seedLinkedPackageFromReview(
 export async function resolveTargetOrderId(db: AppDb, raw: string) {
   const resolved = await resolveOrderRef(db, raw);
   if (!resolved.ok && !String(raw || "").trim()) {
-    return { ok: false as const, message: "link_existing 需要 targetOrderId" };
+    return { ok: false as const, message: "还没选是哪一单" };
   }
   return resolved;
 }
@@ -198,18 +201,20 @@ export async function listReviewItems(
 }
 
 export type ReviewHints = {
-  /** 看板里已经有的单：自己的单号对上的，或者信里提到的包裹 */
+  /** 看板里已经有的单：自己的单号对上的，或者信里提到的包裹；整单那张不在时，是拆开记的那几张（packageId 空着） */
   known: { orderId: string; packageId: string; name: string }[];
   /** 是它自己的单号对上了（不只是信里提到） */
   sameTracking: boolean;
   /** 没单号、没订单号，也没说要办什么：留着建不了单、对不上单 */
   deadEnd: boolean;
+  /** 可能是看板里的哪几张，取消了的也在内。每张都要人自己点 */
+  choices: ReviewChoice[];
 };
 
 /** 每条待核实的旁边写明看板里有没有：有就并进去，不用人自己去找。 */
-async function withHints<T extends { status: string; proposed: unknown; sourceRecordId: string | null; sourceMail: { subject: string | null } | null }>(db: AppDb, rows: T[]): Promise<(T & ReviewHints)[]> {
+async function withHints<T extends { status: string; reason: string; candidates: unknown; proposed: unknown; sourceRecordId: string | null; sourceMail: { subject: string | null } | null }>(db: AppDb, rows: T[]): Promise<(T & ReviewHints)[]> {
   const open = rows.filter((r) => r.status === "open");
-  if (!open.length) return rows.map((r) => ({ ...r, known: [], sameTracking: false, deadEnd: false }));
+  if (!open.length) return rows.map((r) => ({ ...r, known: [], sameTracking: false, deadEnd: false, choices: [] }));
   const owners = await trackingOwners(db);
   const ids = open.map((r) => r.sourceRecordId).filter((x): x is string => Boolean(x));
   const texts = new Map(ids.length ? (await db.select({ id: sourceRecords.id, text: sourceRecords.rawText }).from(sourceRecords).where(inArray(sourceRecords.id, ids))).map((r) => [r.id, r.text]) : []);
@@ -226,9 +231,19 @@ async function withHints<T extends { status: string; proposed: unknown; sourceRe
     for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, o.notes || o.no || "没有名字的单");
     for (const i of await db.select({ id: orderItems.orderId, name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, orderIds))) names.set(i.id, i.name);
   }
+  // 只有拆开记的「号-2」：写出是哪几张，不然人点了新建，两边都算
+  const partIds = (r: T) => (r.reason === "split_parts_only" && Array.isArray(r.candidates) ? (r.candidates as { id?: unknown }[]).map((c) => String(c?.id ?? "")).filter(isUuid) : []);
+  const wanted = [...new Set(open.flatMap(partIds))];
+  const partNo = new Map(wanted.length ? (await db.select({ id: orders.id, no: orders.orderNo }).from(orders).where(inArray(orders.id, wanted))).map((o) => [o.id, o.no ?? ""]) : []);
+  const mayBe = new Map<T, string[]>();
+  for (const r of open) mayBe.set(r, await choiceIds(db, r));
+  const choice = await describeChoices(db, [...new Set([...mayBe.values()].flat())]);
   return rows.map((r) => {
+    const choices = (mayBe.get(r) ?? []).flatMap((id) => choice.get(id) ?? []);
     const f = found.get(r);
-    if (!f) return { ...r, known: [], sameTracking: false, deadEnd: false };
+    const parts = f ? partIds(r).filter((id) => partNo.has(id)) : [];
+    if (parts.length) return { ...r, known: parts.map((id) => ({ orderId: id, packageId: "", name: partNo.get(id)! })), sameTracking: false, deadEnd: false, choices };
+    if (!f) return { ...r, known: [], sameTracking: false, deadEnd: false, choices };
     const one = [...new Map(f.all.map((o) => [o.orderId, o])).values()];
     const norm = normalizeReviewProposed(r.proposed);
     const merchant = String(asProposedRecord(asProposedRecord(r.proposed).extract).merchant ?? "");
@@ -236,6 +251,7 @@ async function withHints<T extends { status: string; proposed: unknown; sourceRe
       ...r,
       known: one.map((o) => ({ orderId: o.orderId, packageId: o.packageId, name: names.get(o.orderId) ?? "" })),
       sameTracking: f.own.length > 0,
+      choices,
       deadEnd: r.sourceRecordId !== null && !norm.orderNo && !norm.trackingNo && !one.length && isDeadEnd({ merchant, subject: r.sourceMail?.subject }),
     };
   });
@@ -401,6 +417,8 @@ export async function confirmTrackingMissingKeyReviews(
     if (!reasons.has(item.reason)) continue;
     if (!reviewProposedHasTracking(item.proposed)) continue;
     if (reviewLooksNonLogistics(item.proposed)) continue;
+    // 取消信不新建，留着让人看
+    if (reviewSaysCancelled(item.proposed)) continue;
     const result = await resolveReviewItem(db, item.id, {
       action: "confirm_create",
       note: "批量确认：有运单缺订单键",
@@ -444,7 +462,7 @@ export async function resolveReviewItem(
   const item = await getReviewItem(db, id);
   if (!item) return { ok: false as const, message: "核实项不存在" };
   if (item.status !== "open") {
-    return { ok: true as const, item, already: true as const };
+    return { ok: true as const, item, already: true as const, said: "这一条已经处理过了，没有再改" };
   }
   if (
     input.expectedVersion != null &&
@@ -465,6 +483,14 @@ export async function resolveReviewItem(
   /** 已经在看板里的（单号对上，或订单号对上），「新建」改成并进去：再建一单就重复了。真要另建走「拆分新建」。 */
   let merged = false;
   let linkTo = input.action === "link_existing" ? input.targetOrderId : undefined;
+  /** 点完告诉人：做了什么、哪张单 */
+  let said = "已收起";
+  const cancelling = reviewSaysCancelled(proposed);
+  if (cancelling && input.action !== "ignore") {
+    // 取消信只能取消人点的那一张：新建没有意义，也不能替人选
+    const ask = await whichToCancel(db, item, linkTo);
+    if (ask) return { ok: false as const, message: ask };
+  }
 
   if (input.action === "confirm_create") {
     const norm = normalizeReviewProposed(proposed);
@@ -472,6 +498,7 @@ export async function resolveReviewItem(
     if (owner) {
       merged = true;
       sideEffect = { orderId: owner.orderId, packageId: owner.packageId };
+      said = `${norm.trackingNo} 已经在 ${await orderLabel(db, owner.orderId)} 上，没有新建`;
     } else {
       const ref = { platform: input.platform?.trim() || norm.platform, orderNo: norm.orderNo };
       const all = await sameNumberOrders(db, ref);
@@ -488,7 +515,7 @@ export async function resolveReviewItem(
     // no side effect
   } else if (input.action === "link_existing" || linkTo) {
     if (!linkTo) {
-      return { ok: false as const, message: "link_existing 需要 targetOrderId" };
+      return { ok: false as const, message: "还没选是哪一单" };
     }
     merged = input.action !== "link_existing";
     const resolved = await resolveTargetOrderId(db, linkTo);
@@ -505,7 +532,16 @@ export async function resolveReviewItem(
     const pkg = (merged ? normalizeReviewProposed(proposed).package : proposed.package) as
       | { carrier?: string; trackingNo?: string; stage?: string }
       | undefined;
-    if (pkg?.trackingNo || pkg?.carrier) {
+    const name = await orderLabel(db, targetOrderId);
+    if (cancelling) {
+      // 取消信：人认了是这一单，就照信取消；信里的快递不往单上挂
+      const was = await statusOf(db, targetOrderId);
+      const done = await applyMailExtractUpdate(db, targetOrderId, { status: "已取消", items: proposed.items as { name: string; quantity?: number; unitPrice?: number }[] | undefined, actor });
+      if (!done.ok) return { ok: false as const, message: done.message };
+      const after = cancelledText(name, was === "已取消", "cancelNote" in done ? String(done.cancelNote) : "已取消");
+      said = after.said;
+      sideEffect = { orderId: targetOrderId, orderNo: resolved.orderNo, note: said, untouched: after.untouched };
+    } else if (pkg?.trackingNo || pkg?.carrier) {
       const linked = await linkPackage(db, targetOrderId, {
         carrier: pkg.carrier,
         trackingNo: pkg.trackingNo,
@@ -523,6 +559,7 @@ export async function resolveReviewItem(
       if (linked?.id) {
         await seedLinkedPackageFromReview(db, linked.id, proposed);
       }
+      said = pkg.trackingNo ? `${pkg.trackingNo} 已记到 ${name}` : `已并进 ${name}`;
       sideEffect = {
         // packageId matches confirm_create so the UI can open 运单详情.
         packageId: linked?.id,
@@ -531,11 +568,8 @@ export async function resolveReviewItem(
         orderNo: resolved.orderNo,
       };
     } else {
-      sideEffect = {
-        orderId: targetOrderId,
-        orderNo: resolved.orderNo,
-        note: "已关联已有订单（无新运单可挂）",
-      };
+      said = merged ? `${name} 已经在看板里，并进去了，没有新建` : `这封信归到 ${name}，信里没有快递单号，单子没有改动`;
+      sideEffect = { orderId: targetOrderId, orderNo: resolved.orderNo, note: said };
     }
   } else if (input.action === "confirm_create" || input.action === "split") {
     const norm = normalizeReviewProposed(proposed);
@@ -604,6 +638,7 @@ export async function resolveReviewItem(
       orderId: created.order?.id,
       packageId: created.package?.id,
     };
+    said = `已新建 ${orderNo}`;
   } else {
     return { ok: false as const, message: `未知 action：${input.action}` };
   }
@@ -616,7 +651,7 @@ export async function resolveReviewItem(
     actor,
     resolvedBy,
   });
-  return { ok: true as const, item: updated, sideEffect, ...(merged ? { merged: true as const } : {}) };
+  return { ok: true as const, item: updated, sideEffect, said, ...(merged ? { merged: true as const } : {}) };
 }
 
 /** 收起一条核实项：改状态、记审计、关掉它的待办。 */

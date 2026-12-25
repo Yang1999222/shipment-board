@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SoldState } from "../../../shared/contracts/stock.ts";
+import { orderDayText } from "../../../shared/domain/orderDayText.ts";
 import { groupForSale, readSellLine, type SellField, type SellGroup, type SellLine, type SellRowDraft } from "../../../shared/domain/batchSell.ts";
 import { centsText } from "../../../shared/domain/costing.ts";
 import { PLACE_LABEL } from "../../../shared/domain/stock.ts";
@@ -190,7 +191,7 @@ function SellRow({ group: g, line, draft: d, all, shipped, checked, failed, busy
       <Thumb src={u.thumb} name={u.name} />
       <span>
         <strong>{u.name}</strong>
-        <small>{[u.platform, `${u.orderedDay} 下单`, n > 1 ? `${n} 件` : u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "", places.length ? `还${places.join("、")}` : "", u.listPrice ? `挂牌 ${yuan(u.listPrice)}` : ""].filter(Boolean).join(" · ")}</small>
+        <small>{[u.platform, orderDayText(u.orderedDay, u.dayRecorded), n > 1 ? `${n} 件` : u.of > 1 ? `第 ${u.seq} / ${u.of} 件` : "", places.length ? `还${places.join("、")}` : "", u.listPrice ? `挂牌 ${yuan(u.listPrice)}` : ""].filter(Boolean).join(" · ")}</small>
       </span>
       <span className="sell-boxes">
         {n > 1 ? box("count", `卖了几件`, d.count ?? (all ? String(n) : ""), `共 ${n}`) : null}

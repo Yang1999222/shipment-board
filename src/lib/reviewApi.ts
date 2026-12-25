@@ -19,13 +19,17 @@ export type ApiReviewItem = {
   createdAt: string;
   /** Joined from source_records when sourceRecordId is set. */
   sourceMail?: ApiReviewSourceMail | null;
-  /** 看板里已经有的单：自己的单号对上的，或信里提到的包裹（v3.6.0） */
+  /** 看板里已经有的单：自己的单号对上的，或信里提到的包裹（v3.6.0）；只有拆开记的「号-2」时是那几张（v3.7.1） */
   known?: { orderId: string; packageId: string; name: string }[];
   /** 是它自己的单号对上了，不只是信里提到 */
   sameTracking?: boolean;
   /** 没单号也没说要办什么：建不了单、对不上单 */
   deadEnd?: boolean;
+  /** 可能是看板里的哪几张，取消了的也在内 */
+  choices?: ReviewChoice[];
 };
+
+export type ReviewChoice = { orderId: string; name: string; status: string; day: string; /** 没有下单日期，这一天是录入的日子 */ dayRecorded?: true; /** 「保温杯 ×1」 */ goods: string[] };
 
 /** 最近 30 天系统自己收好的信。 */
 export type ReviewAuto = {
@@ -50,6 +54,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   duplicate_merge_key: "和已有的单重复",
   ambiguous_merge_key: "对上好几单",
   same_order_unclear: "这个订单号有几张单，认不出是哪张",
+  split_parts_only: "看板里只有拆开记的单，没有整单那张",
   ambiguous_tracking: "单号对上好几单",
   missing_keys: "没有订单号",
   untrusted_sender: "发件人不在白名单",
@@ -95,7 +100,7 @@ export async function resolveReviewItem(
     note?: string;
     platform?: string;
   },
-): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean }> {
+): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean; /** 做了什么、哪张单 */ said?: string }> {
   const res = await boardFetch(`/api/review-items/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -107,6 +112,7 @@ export async function resolveReviewItem(
     sideEffect?: unknown;
     track?: ReviewTrackResult;
     merged?: boolean;
+    said?: string;
   };
 }
 
@@ -185,16 +191,4 @@ export function summarizeProposed(proposed: unknown): string {
     flat["商品名称"] || p.notes,
   ].filter(Boolean);
   return bits.length ? bits.map(String).join(" · ") : "（无提案字段）";
-}
-
-export function candidateIds(candidates: unknown): string[] {
-  if (!Array.isArray(candidates)) return [];
-  return candidates
-    .map((c) => {
-      if (c && typeof c === "object" && "id" in c) {
-        return String((c as { id: unknown }).id);
-      }
-      return "";
-    })
-    .filter(Boolean);
 }

@@ -162,7 +162,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     }
     const profit = sale && sale.unitIds.length === 1 ? centsText(saleProfit({ status: sale.status as SaleStatus, price: toCents(sale.price)!, platformFee: toCents(sale.platformFee)!, shippingFee: toCents(sale.shippingFee)!, costs: [toCents(u.costCny)] })) : null;
     return {
-      id: u.id, orderId: o.id, orderNo: o.orderNo, platform: platformOf(o.platform), name: r.item.name, seq: u.seq, of: perItem.get(u.orderItemId) ?? 1, orderedDay: orderDay(o),
+      id: u.id, orderId: o.id, orderNo: o.orderNo, platform: platformOf(o.platform), name: r.item.name, seq: u.seq, of: perItem.get(u.orderItemId) ?? 1, orderedDay: orderDay(o), ...(o.orderedAt ? {} : { dayRecorded: true as const }),
       thumb: thumbOf.get(o.id) ?? null,
       brand: brand ? { id: brand.id, name: brand.name, source: u.brandSource === "manual" ? "manual" : "auto" } : null,
       category: cat ? { id: cat.id, name: cat.name, parentName: parent?.name ?? null } : null,
@@ -428,7 +428,7 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
   const siblings = data.units.filter((u) => u.orderId === unit.orderId && !u.surplus).length;
   lines.push({
     label: "商品价",
-    detail: order?.amount == null ? (unit.cost?.item ? "按这件的标价折算" : "这单没登记金额") : `订单实付 ${Number(order.amount)} ${order.currency ?? ""}${conv && order.currency !== "CNY" ? ` × ${conv.rate}（${conv.rateSource === "manual" ? "锁定的汇率" : `${conv.rateDay} 汇率`}）` : ""}${siblings > 1 ? `，全单 ${siblings} 件里摊到这一件` : ""}`,
+    detail: order?.amount == null ? (unit.cost?.item ? "按这件的标价折算" : "这单没登记金额") : `订单实付 ${Number(order.amount)} ${order.currency ?? ""}${conv && order.currency !== "CNY" ? ` × ${conv.rate}（${conv.rateSource === "manual" ? "锁定的汇率" : `${conv.rateDay} 汇率${unit.dayRecorded ? "，没有下单日期，按录入那天" : ""}`}）` : ""}${unit.surplus ? "，以前摊到这一件的那份" : siblings > 1 ? `，全单 ${siblings} 件里摊到这一件` : ""}`,
     cny: unit.cost?.item ?? null,
   });
   const scopes = [id, unit.packageId, ...boxes.map((b) => b.id)].filter((x): x is string => Boolean(x));
