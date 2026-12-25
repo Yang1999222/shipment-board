@@ -112,7 +112,9 @@ export type StockMove = { at: string; from: string | null; to: string; reason: s
 
 /** 件数、商品、金额和邮件里写的对不上的一单。 */
 export type MailFixLine = { itemId: string | null; name: string; /** 现在记的件数；null = 没记这件商品 */ from: number | null; to: number; /** 分开买的同名另外几行一共几件：from、to 里算了，改的时候不动 */ besides?: number; unitPrice: string | null; /** 改成一样件数的同名几行 */ repeats?: string[]; /** 单价补到哪几行 */ priceRows?: string[] };
-export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; amount: { amount: string; currency: string; /** 原来登记的；null = 空着 */ from: string | null; /** 这个数怎么来的，如「2 封发货信加起来」 */ what?: string } | null };
+/** 信里写的比单上同名几行加起来少：可能是同一样记重了，也可能真是分开买的。不自动改，只叫人看一眼。 */
+export type MailFixLook = { name: string; /** 单上几行、一共几件 */ rows: number; have: number; /** 信里几件 */ said: number };
+export type MailFix = { orderId: string; orderNo: string | null; platform: string; name: string; lines: MailFixLine[]; /** 只叫人看一眼的；lines 是空的、amount 也没有，就是只有这个，不能点「改」 */ looks?: MailFixLook[]; amount: { amount: string; currency: string; /** 原来登记的；null = 空着 */ from: string | null; /** 这个数怎么来的，如「2 封发货信加起来」 */ what?: string } | null };
 
 /** 没登记金额、算不出成本的一单（补价格窗口的一行）。只有能看成本的角色拿得到。 */
 export type UnpricedOrder = {

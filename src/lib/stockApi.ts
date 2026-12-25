@@ -1,6 +1,6 @@
 /** v3 进销存接口（类型在 shared/contracts/stock.ts）。所有查询的 key 都以 TRADE_KEY 开头，改完一次全刷新。 */
 import type {
-  BatchSellBody, BatchSellFail, BoardToday, ListUnitsBody, ListUnitsResult, MailFix, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail, StockUnitView, UnpricedOrders,
+  BatchSellBody, BatchSellFail, BoardToday, ListUnitsBody, ListUnitsResult, MailFix, MailFixLook, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail, StockUnitView, UnpricedOrders,
 } from "../../shared/contracts/stock.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { markFreshPage } from "./freshPage.ts";
@@ -35,6 +35,10 @@ export const fetchUnit = (id: string) => call<StockUnitDetail>(`/api/stock/units
 export const ORDER_COSTS_KEY = [...TRADE_KEY, "order-costs"] as const;
 export const fetchOrderCosts = () => call<{ orders: OrderCosts }>("/api/stock/order-costs").then((r) => r.orders);
 export const MAIL_CHECK_KEY = [...TRADE_KEY, "mail-check"] as const;
+/** 单上同名的几行加起来比信里多：说不准是记重了还是分开买的，写清楚让人看 */
+export function lookText(l: MailFixLook, named: boolean): string {
+  return `${named ? `「${l.name.slice(0, 20)}」` : ""}信里 ${l.said} 件，单上${l.rows === 2 ? "两" : ` ${l.rows} `}行共 ${l.have} 件，看一眼是不是同一样`;
+}
 export const fetchMailFixes = () => call<{ fixes: MailFix[] }>("/api/stock/mail-check").then((r) => r.fixes);
 /** 按邮件改（apply），或以后不再提示（keep）。 */
 export const resolveMailFixes = (body: { apply: string[] } | { keep: string[] }) => call<{ changed: number }>("/api/stock/mail-check", "POST", body);

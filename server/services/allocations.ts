@@ -12,6 +12,7 @@ import {
   packages,
 } from "../db/schema.ts";
 import { refreshOrderStatus } from "./orders.ts";
+import { clearApart } from "./orders/boxes.ts";
 import { withOrder } from "./orders/lock.ts";
 
 export async function listAllocationsForOrder(db: AppDb, orderId: string) {
@@ -82,17 +83,24 @@ async function replaceAllocations(db: AppDb, orderId: string, input: AllocationI
     if (!linkedPkg.has(packageId)) {
       return { ok: false as const, message: "包裹未关联到该订单" };
     }
-    cleaned.push({ orderItemId, packageId, quantity });
+    // 同一样、同一个包裹写了两行的，合成一行
+    const same = cleaned.find((c) => c.orderItemId === orderItemId && c.packageId === packageId);
+    if (same) same.quantity += quantity;
+    else cleaned.push({ orderItemId, packageId, quantity });
   }
 
-  // Cap: sum allocated per item ≤ item.quantity (non-cancelled).
+  const itemIds = items.map((it) => it.id);
+  const before = await db.select().from(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, itemIds));
+  const text = (r: (typeof cleaned)[number]) => `${r.orderItemId}|${r.packageId}|${r.quantity}`;
+  const had = new Set(before.map(text));
+  // Cap: sum allocated per item ≤ item.quantity (non-cancelled). 取消之前就分好的照原样留着，不拦
   const byItem = new Map<string, number>();
   for (const row of cleaned) {
     byItem.set(row.orderItemId, (byItem.get(row.orderItemId) || 0) + row.quantity);
   }
   for (const [itemId, sum] of byItem) {
     const item = itemById.get(itemId)!;
-    if (item.cancelled) {
+    if (item.cancelled && cleaned.some((r) => r.orderItemId === itemId && !had.has(text(r)))) {
       return { ok: false as const, message: "已取消明细不能分配" };
     }
     if (sum > item.quantity) {
@@ -104,9 +112,9 @@ async function replaceAllocations(db: AppDb, orderId: string, input: AllocationI
   }
 
   const actor = input.actor || currentActor();
-  const itemIds = items.map((it) => it.id);
-
-  if (itemIds.length) await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, itemIds));
+  await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, itemIds));
+  // 人重新分过了：同名的几行是不是分开买的，按这一份算。照原样保存的不算
+  if (cleaned.length !== before.length || !cleaned.every((r) => had.has(text(r)))) await clearApart(db, orderId);
   if (cleaned.length) await db.insert(orderItemAllocations).values(cleaned);
   await db.insert(auditLogs).values({
     actor,

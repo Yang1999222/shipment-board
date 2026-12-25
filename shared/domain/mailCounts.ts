@@ -38,11 +38,11 @@ export type CountFix = { besides?: number; repeats?: string[]; priceRows: string
 /**
  * 件数要改成信里写的，改哪几行。
  * 分开买的几行只在 row 上加减，单价补到每一行：都有价，才不会因为一行件数多了又被当成记重复的。
- * 信里也没写单价的补不了，几行都写成一样多，算一份。
+ * 信里也没写单价的补不了，几行都写成一样多，算一份；记过「分开买」的除外，它们不会再并起来。
  */
 export function countFix<T extends Folded<RepeatRow>>({ row, rows, had }: Counted<T>, l: Line): CountFix {
   const others = rows.filter((r) => r !== row);
-  const apart = rows.filter((r) => r.unitPrice != null || r.sku || l.unitPrice != null).length > 1;
+  const apart = rows.filter((r) => r.unitPrice != null || r.sku || l.unitPrice != null).length > 1 || rows.filter((r) => r.apart).length > 1;
   const repeats = [...row.repeats, ...(apart ? [] : rowIds(others))];
   return { ...(apart && others.length ? { besides: had - row.quantity } : {}), ...(repeats.length ? { repeats } : {}), priceRows: rows.map((r) => r.priceRow) };
 }

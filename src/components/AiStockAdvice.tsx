@@ -13,7 +13,7 @@ import { Profit, yuan } from "./stock/parts.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
 
 export function AiStockAdvice({ notify, onOpenPackage }: { notify: (text: string, tone?: "error") => void; onOpenPackage?: (packageId: string) => void }) {
-  const trade = useTrade({ notify, onOpenShipment: onOpenPackage ? (_orderId, packageId) => onOpenPackage(packageId) : undefined });
+  const trade = useTrade({ notify, onOpenShipment: onOpenPackage ? (_orderId, packageId) => { if (packageId) onOpenPackage(packageId); } : undefined });
   const [dim, setDim] = useState<ProfitDim>("brand");
   const [period, setPeriod] = useState<ProfitPeriod>("this_year");
   const range = periodRange(period, todayBeijing());

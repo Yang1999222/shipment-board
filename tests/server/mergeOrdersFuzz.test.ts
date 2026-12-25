@@ -285,9 +285,11 @@ function repeated(items: Row[]): Row[][] {
   for (const i of items) if (!i.cancelled) by.set(`${i.order_id}|${i.name}`, [...(by.get(`${i.order_id}|${i.name}`) ?? []), i]);
   return [...by.values()].filter((l) => l.length > 1);
 }
-/** 同名几行里，分到了不同包裹、装进去的比最多的那行还多的：是分开买的，各算各的 */
+/** 同名几行里，分到了不同包裹、装进去的比最多的那行还多的：是分开买的，各算各的。包裹删掉、并掉时记过是不是的，照记的 */
 function sentApart(d: Dump, rows: Row[]): Row[] {
-  const boxes = rows.map((i) => list(d, "order_item_allocations").filter((a) => a.order_item_id === i.id));
+  const mark = (i: Row) => (i.raw as { apart?: boolean } | null)?.apart;
+  const boxes = rows.map((i) => (mark(i) === false ? [] : list(d, "order_item_allocations").filter((a) => a.order_item_id === i.id)));
+  if (rows.filter(mark).length > 1) return rows.filter((i, n) => mark(i) || boxes[n]!.length);
   const sent = boxes.filter((b) => b.length);
   const packed = sent.flat().reduce((n, a) => n + Number(a.quantity), 0);
   const split = sent.some((a, i) => sent.slice(i + 1).some((b) => !b.some((y) => a.some((x) => x.package_id === y.package_id))));

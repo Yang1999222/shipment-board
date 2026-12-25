@@ -27962,6 +27962,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   color: var(--ink);
 }
 
+.trade-fix-open {
+  justify-self: start;
+  padding: 0;
+}
+
 /* v3.1 设置 · 销售渠道 */
 .sch-form {
   display: flex;
