@@ -5,8 +5,8 @@ import { eq } from "drizzle-orm";
 import { packagePhase } from "../../shared/domain/packageLight.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { packages } from "../../server/db/schema.ts";
-import { addFollowupLeg } from "../../server/services/packageLegs.ts";
+import { packageLegs, packages } from "../../server/db/schema.ts";
+import { addFollowupLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { appendPackageEvent } from "../../server/services/orders.ts";
 import { trackingSinceByPackageIds } from "../../server/services/orders/queries.ts";
 import { getPackageTrackMeta, ingestTrackWebhook, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
@@ -66,4 +66,22 @@ it("换了新单号：新单号的轨迹再旧也是它的最新动态", async (
   // 填单号常比发货晚：查回来的轨迹都比填的那一刻早，也算查到了
   expect(await query([5, "已揽收，等待发往下一站"])).toBe("已揽收，等待发往下一站");
   expect((await trackingSinceByPackageIds(db, [id])).has(id)).toBe(false);
+});
+
+it("单号填错又改对：错单号的轨迹更新也不盖住新的，停更从改的时候重新算", async () => {
+  expect(await query([1, "错单号的派件中"])).toBe("错单号的派件中");
+  expect((await setPackageTracking(db, id, { trackingNo: "DEMO-LATEST-3" })).ok).toBe(true);
+  expect(Date.now() - Date.parse((await trackingSinceByPackageIds(db, [id])).get(id)!)).toBeLessThan(60_000);
+  expect(await query([4, "已到达上海转运中心"])).toBe("已到达上海转运中心");
+  expect((await trackingSinceByPackageIds(db, [id])).has(id)).toBe(false);
+  // 只改承运商、单号没变的不重新算
+  await setPackageTracking(db, id, { trackingNo: "demo-latest-3", carrier: "Demo Other" });
+  expect((await trackingSinceByPackageIds(db, [id])).has(id)).toBe(false);
+});
+
+it("第二段入仓以后，最新动态也照第二段的", async () => {
+  await db.update(packages).set({ stage: "at_warehouse" }).where(eq(packages.id, id));
+  await db.update(packageLegs).set({ stage: "at_warehouse", closedAt: new Date() }).where(eq(packageLegs.packageId, id));
+  expect(await query([3, "到达仓库"])).toBe("到达仓库");
+  expect(await query([4, "已到达上海转运中心"])).toBe("到达仓库");
 });

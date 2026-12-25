@@ -60,8 +60,9 @@ function eventSummary(ev: ProviderTrackEvent): string {
 async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrackEvent[]): Promise<string | undefined> {
   const last = ordered[ordered.length - 1];
   if (!last) return undefined;
-  const { getOpenPackageLeg } = await import("./packageLegs.ts");
-  const leg = await getOpenPackageLeg(db, packageId);
+  const { ensurePackageLeg } = await import("./packageLegs.ts");
+  // 入仓、签收后段都关了，取最后一段
+  const leg = await ensurePackageLeg(db, packageId);
   const now = new Date(Date.now() + FUTURE_GRACE_MS);
   const [newest] = await db
     .select({ summary: events.summary, occurredAt: events.occurredAt })
@@ -75,6 +76,8 @@ async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrac
         lte(events.occurredAt, now),
         // 只和这个单号自己的比；没记段的是第一段的
         leg ? (leg.seq > 1 ? eq(events.packageLegId, leg.id) : or(eq(events.packageLegId, leg.id), isNull(events.packageLegId))) : undefined,
+        // 单号填错又改对的，改之前收到的是错单号的
+        leg ? gte(events.receivedAt, leg.createdAt) : undefined,
       ),
     )
     .orderBy(desc(events.occurredAt), desc(events.receivedAt))
