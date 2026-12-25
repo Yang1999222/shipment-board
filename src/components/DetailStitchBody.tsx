@@ -370,7 +370,7 @@ export function DetailStitchBody({
               );
             })}
             {legs.length === 1 && !legs[0]?.closedAt && !adding ? (
-              <li className="detail-stitch-leg" data-pending="true">
+              <li className="detail-stitch-leg">
                 <div className="detail-stitch-leg-head">
                   <span className="detail-stitch-leg-seq">国内派送段</span>
                   <span className="pk-state">
