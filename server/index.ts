@@ -14,6 +14,8 @@ import { loadEnv } from "./loadEnv.ts";
 import { applyStorageLocation } from "./storageLocation.ts";
 import { dropPageMailSettings } from "./services/appSettings.ts";
 import { startLogFile } from "./logFile.ts";
+// 刚打包好的服务端先试着加载一遍（scripts/lib/serverBundle.mjs）：代码都能加载就退出，不碰设置和数据。
+if (process.env.BOARD_LOAD_ONLY === "1") process.exit(0);
 // 输出的窗口或管道没了（EPIPE）：看板照常运行，日志文件照写。
 // 不接住的话会当成崩溃，打印它又出错，来回循环，占满一个核、几十秒写满当天的日志。
 for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
@@ -70,7 +72,7 @@ import { startSummaryScheduler } from "./services/ai/summary.ts";
 import { appVersion, buildInfo } from "./services/about.ts";
 import { applyPendingRestore } from "./services/snapshots.ts";
 import { guardBeforeMigrations, recordDataVersion, UpgradeBackupError } from "./services/upgradeGuard.ts";
-import { checkDatabase } from "./services/dbCheck.ts";
+import { checkDatabase, quickCheck } from "./services/dbCheck.ts";
 import { enterRecovery, handleRecovery, type RecoveryKind } from "./recovery.ts";
 import { setShutdownHandler } from "./lifecycle.ts";
 import {
@@ -121,8 +123,16 @@ class DbCheckError extends Error {
   }
 }
 
-/** Open, back up before an upgrade, migrate, self-check. Throws on any failure. */
-async function openDatabase(): Promise<AppDb> {
+/** 看板打开后过多久开始完整自检：让第一屏先读完。 */
+const FULL_CHECK_AFTER_MS = 3_000;
+
+/**
+ * Open, back up before an upgrade, migrate, self-check. Throws on any failure.
+ *
+ * 完整自检（每张表从头读到尾）在刚恢复过备份、刚换过版本时照旧做完才打开；平时先查要紧的，
+ * `checked` 为 false，其余的打开以后在后台查（main 里的 finishCheck）。
+ */
+async function openDatabase(restored: boolean): Promise<{ db: AppDb; checked: boolean }> {
   const db = await getDb({ lockMode: "runtime", lockOwner: "api" });
   const plan = await guardBeforeMigrations(db, getDbClient(), appVersion());
   if (plan.backup) {
@@ -137,13 +147,15 @@ async function openDatabase(): Promise<AppDb> {
   const ran = await applyMigrations(db);
   if (ran.length) console.log(`[upgrade] 数据库结构已更新：${ran.join(", ")}`);
   recordDataVersion(plan);
-  const check = await checkDatabase(db);
+  const checked = restored || plan.fresh || plan.from !== plan.to || plan.pending.length > 0;
+  const check = await (checked ? checkDatabase(db) : quickCheck(db));
   if (!check.ok) throw new DbCheckError(check.problems);
   await refreshMemberCache(db);
   console.log(
-    `[自检] 数据库正常：${check.tables} 张表，订单 ${check.orders ?? 0}、包裹 ${check.packages ?? 0}，用时 ${check.ms} ms`,
+    `[自检] ${checked ? "数据库正常" : "要紧的表正常，其余的打开后接着查"}：${check.tables} 张表，` +
+      `订单 ${check.orders ?? 0}、包裹 ${check.packages ?? 0}，用时 ${check.ms} ms`,
   );
-  return db;
+  return { db, checked };
 }
 
 async function main() {
@@ -156,8 +168,9 @@ async function main() {
   if (restored) console[restored.ok ? "log" : "error"](`[restore] ${restored.message}`);
 
   let db: AppDb | null = null;
+  let checked = true;
   try {
-    db = await openDatabase();
+    ({ db, checked } = await openDatabase(Boolean(restored)));
   } catch (err) {
     // Another board already has the data: nothing to recover, just say so.
     if (err instanceof DataDirLockError) throw err;
@@ -259,10 +272,7 @@ async function main() {
   let summaries: { stop(): void } | null = null;
 
   let shuttingDown = false;
-  const shutdown = async (signal: string, code = 0) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`Shutting down API (${signal})…`);
+  const stopJobs = () => {
     stopTrackPoller();
     dailyScheduler?.stop();
     updateChecker?.stop();
@@ -272,6 +282,12 @@ async function main() {
     offsiteSync?.stop();
     trashPurger?.stop();
     summaries?.stop();
+  };
+  const shutdown = async (signal: string, code = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Shutting down API (${signal})…`);
+    stopJobs();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
       // Force exit if hang
@@ -281,6 +297,35 @@ async function main() {
     process.exit(code);
   };
   setShutdownHandler(shutdown);
+
+  /** 会删旧东西、挤掉旧备份的后台活：确认数据没坏才开始，不然好的备份会被坏的顶掉。 */
+  const startAfterCheck = (d: AppDb) => {
+    // 最近删除：满 30 天的永久清除（v2.31.0）。
+    trashPurger = startTrashPurger(d);
+    const client = getDbClient();
+    if (client) backupScheduler = startBackupScheduler(client);
+    offsiteSync = startOffsiteSync();
+  };
+
+  /** 打开页面以后接着查完每张表。有问题就停下所有后台活，换到恢复模式，不带着坏数据运行。 */
+  const finishCheck = async (d: AppDb) => {
+    const check = await checkDatabase(d, async () => {
+      await new Promise((r) => setImmediate(r));
+      return !shuttingDown;
+    });
+    if (!check || shuttingDown) return;
+    if (check.ok) {
+      console.log(`[自检] 数据库正常：${check.tables} 张表都查完了，用时 ${check.ms} ms`);
+      startAfterCheck(d);
+      return;
+    }
+    const { message } = new DbCheckError(check.problems);
+    console.error(`[恢复模式] ${message}`);
+    stopJobs();
+    enterRecovery("check_failed", message.slice(0, 400), check.problems);
+    db = null;
+    await closeDb().catch(() => {});
+  };
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   // A bug must not leave the database half-written: log it, close cleanly, exit.
@@ -317,10 +362,12 @@ async function main() {
       console.error("[恢复模式] 看板已打开，但只能在页面上选择一份备份恢复。");
       return;
     }
-    startTrackPoller(db);
+    // 下面这些活只认现在打开的这个库；自检换到恢复模式后 db 会变成 null。
+    const board = db;
+    startTrackPoller(board);
     // 订单列表预热：打开看板时直接命中缓存（server/http/orderListWarmer.ts）。
     // 库存账也顺手对好：几千单对一次要大半秒，别让人打开主界面时等。
-    startOrderListWarmer(db, async (d) => {
+    startOrderListWarmer(board, async (d) => {
       await orderListBody(d, "board");
       if (!isWriteFrozen()) await ensureStock(d);
     });
@@ -328,43 +375,40 @@ async function main() {
     // 邮件里写了实付、订单还空着的先补上，再取汇率，这样补出来的单也有下单那天的汇率。
     const pricesFilled = isWriteFrozen()
       ? Promise.resolve()
-      : backfillMailAmounts(db)
+      : backfillMailAmounts(board)
           .then((r) => void (r.filled && console.log(`[邮件] 从邮件补了 ${r.filled} 单的采购金额`)))
           .catch((err) => console.warn("[邮件] 补采购金额没做成，下次同步再试：", err instanceof Error ? err.message : err))
-          .then(() => fillOrderDays(db))
+          .then(() => fillOrderDays(board))
           .then((days) => void (days && console.log(`[邮件] 从确认信记上了 ${days} 单的下单日期`)))
           .catch((err) => console.warn("[邮件] 补下单日期没做成，下次同步再试：", err instanceof Error ? err.message : err));
-    void Promise.all([refreshIfStale(db), pricesFilled]).then(() => backfillOrderRates(db));
+    void Promise.all([refreshIfStale(board), pricesFilled]).then(() => backfillOrderRates(board));
     // 数据整理的个数先在后台数一遍：第一次要读几千封旧信，别让人打开主界面时等。
-    void pricesFilled.then(() => (isWriteFrozen() ? undefined : tidySummary(db))).catch(() => undefined);
+    void pricesFilled.then(() => (isWriteFrozen() ? undefined : tidySummary(board))).catch(() => undefined);
     // 退回旧版本用过一阵的：信取消过、后来又发货了的单，那边没有恢复，这里补上。
     if (!isWriteFrozen()) {
-      void healShippedCancelled(db)
+      void healShippedCancelled(board)
         .then((n) => n && console.log(`[订单] ${n} 单取消信之后又发货了，已恢复`))
         .catch((err) => console.warn("[订单] 取消后又发货的单没补算成，下次启动再试：", err instanceof Error ? err.message : err));
     }
     // 升级后第一次打开：旧邮件里写的到货日补给还空着的订单（每封只读一次，不联网）。
     if (!isWriteFrozen()) {
-      void backfillMailArrivals(db)
+      void backfillMailArrivals(board)
         .then((r) => r.filled && console.log(`[邮件] 从旧邮件补了 ${r.filled} 单的到货日`))
         .catch((err) => console.warn("[邮件] 补到货日没做成，下次同步再试：", err instanceof Error ? err.message : err))
-        .then(() => settleReviews(db))
+        .then(() => settleReviews(board))
         .then((n) => n && console.log(`[邮件] 核实队列：${n} 封信的单号已经在看板里，自动并进去`))
         .catch((err) => console.warn("[邮件] 核实队列没收拾成，下次同步再试：", err instanceof Error ? err.message : err));
     }
-    dailyScheduler = startDailySyncScheduler(db);
-    // 最近删除：满 30 天的永久清除（v2.31.0）。
-    trashPurger = startTrashPurger(db);
+    dailyScheduler = startDailySyncScheduler(board);
     // AI 每日 / 每周小结（v3 P5）：到点了、还没写的才写。
-    summaries = startSummaryScheduler(db);
+    summaries = startSummaryScheduler(board);
     updateChecker = startUpdateChecker();
     // Google 日历同步（v2.7.0）：没连接时什么都不做。
-    googleCalendar = startCalendarSyncScheduler(db);
+    googleCalendar = startCalendarSyncScheduler(board);
     // 待办对接（飞书、Notion、Google Tasks）：没连接时什么都不做。
-    taskSync = startTaskSyncScheduler(db);
-    const client = getDbClient();
-    if (client) backupScheduler = startBackupScheduler(client);
-    offsiteSync = startOffsiteSync();
+    taskSync = startTaskSyncScheduler(board);
+    if (checked) startAfterCheck(board);
+    else setTimeout(() => void finishCheck(board).catch((err) => console.error("[自检] 没查完：", err)), FULL_CHECK_AFTER_MS).unref?.();
   });
 }
 

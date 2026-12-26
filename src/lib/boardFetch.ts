@@ -11,10 +11,15 @@
  *
  * 403 helper_forbidden（v3.1）：这个账号是帮手，却还开着老板的页面（开着时被改成了帮手，
  * 或启动时没问到身份）。main.tsx 听 HELPER_ONLY_EVENT，换成帮手的页面。
+ *
+ * 503 recovery（v3.9.1）：页面打开以后自检才查出数据库有坏的地方。main.tsx 听 RECOVERY_EVENT，换成恢复页。
  */
 
 export const LOGIN_REQUIRED_EVENT = "board:login-required";
 export const HELPER_ONLY_EVENT = "board:helper-only";
+export const RECOVERY_EVENT = "board:recovery";
+
+const EVENT_OF: Record<string, string> = { helper_forbidden: HELPER_ONLY_EVENT, recovery: RECOVERY_EVENT };
 
 let announced = false;
 
@@ -27,12 +32,13 @@ export async function boardFetch(
     announced = true;
     window.dispatchEvent(new Event(LOGIN_REQUIRED_EVENT));
   }
-  if (res.status === 403 && typeof window !== "undefined") {
+  if ((res.status === 403 || res.status === 503) && typeof window !== "undefined") {
     void res
       .clone()
       .json()
       .then((body: { code?: string } | null) => {
-        if (body?.code === "helper_forbidden") window.dispatchEvent(new Event(HELPER_ONLY_EVENT));
+        const name = EVENT_OF[body?.code ?? ""];
+        if (name) window.dispatchEvent(new Event(name));
       })
       .catch(() => {});
   }

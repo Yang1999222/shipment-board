@@ -68,9 +68,9 @@ export function BackupSettings() {
               ))}
             </>
           ) : (
-            <span>—</span>
+            <span>正在查，过几秒再看</span>
           )}
-          <small>每次启动都会检查一遍；打不开时看板会进入恢复模式，让你选一份备份恢复。</small>
+          <small>每次启动都会检查一遍，有问题时看板会进入恢复模式，让你选一份备份恢复。</small>
         </dd>
         <dt>自动备份</dt>
         <dd>

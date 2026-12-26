@@ -12,6 +12,7 @@
     "launch": "node scripts/launch.mjs",
     "upgrade": "node scripts/upgrade.mjs",
     "rollback": "node scripts/rollback.mjs",
+    "build:server": "node scripts/lib/serverBundle.mjs",
     "start:api": "SERVE_DIST=1 NODE_ENV=production tsx server/index.ts",
     "restart-drill": "node scripts/restart-drill.mjs",
     "observation:cleanup": "node scripts/observation-cleanup.mjs",

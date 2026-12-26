@@ -17,7 +17,7 @@ import { pickScreen, type Screen } from "./app/pickScreen.ts";
 import { BoardApp, HelperShell, loadBoard } from "./app/shells.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { fetchHealth } from "./lib/backupsApi.ts";
-import { HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT } from "./lib/boardFetch.ts";
+import { HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT, RECOVERY_EVENT } from "./lib/boardFetch.ts";
 import { fetchSession } from "./lib/sessionApi.ts";
 import { applyTheme, readThemePreference } from "./lib/theme.ts";
 import { createBoardQueryClient, primeBoardData } from "./queries/boardData.ts";
@@ -86,6 +86,13 @@ window.addEventListener(HELPER_ONLY_EVENT, () => {
   if (current !== "board") return;
   queryClient.clear();
   render("helper");
+});
+
+// 看板开着时自检查出数据库有坏的地方：清掉已经读到的数据，换成恢复页。
+window.addEventListener(RECOVERY_EVENT, () => {
+  if (current === "recovery" || current === "login") return;
+  queryClient.clear();
+  render("recovery");
 });
 
 async function start() {

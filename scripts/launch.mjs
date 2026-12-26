@@ -3,7 +3,10 @@
  * 一键启动 (双击「启动看板.bat」runs this):
  *   1. Board already running → just open the browser.
  *   2. Dependencies missing or installed for another system → npm install.
- *   3. Page not built, or the source changed since → build it.
+ *   3. Page not built, or the source changed since → build it. Same for the
+ *      server: v3.9.1 bundled into one file (scripts/lib/serverBundle.mjs), so
+ *      the first start of the day does not read a thousand small files.
+ *      Both up to date → step 2 is skipped too.
  *   4. Start the server (board + API in one process) and open the browser.
  * Closing the window stops the board.
  *
@@ -21,6 +24,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accessWarnings } from "./lib/startProdAuth.mjs";
+import { buildServerBundle, bundleFiles, serverBundleReady } from "./lib/serverBundle.mjs";
 import { staleDependencies } from "./lib/staleDeps.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +39,8 @@ const LAUNCHER_LOG_MAX = 2 * 1024 * 1024;
 const RESTART_EXIT_CODE = 75;
 /** Same as server/lifecycle.ts: the page switched the code to a new version. */
 const UPGRADE_EXIT_CODE = 76;
+/** 多久看一次「能打开了没有」。 */
+const POLL_MS = 150;
 
 function say(text) {
   console.log(`[看板] ${text}`);
@@ -140,7 +146,7 @@ function newestMtime(paths) {
 function needsBuild() {
   const built = join(root, process.env.DIST_DIR || "dist", "index.html");
   if (!existsSync(built)) return true;
-  const sources = newestMtime(["src", "public", "index.html", "vite.config.ts", "package.json"]);
+  const sources = newestMtime(["src", "shared", "public", "index.html", "vite.config.ts", "package.json"]);
   return sources > statSync(built).mtimeMs;
 }
 
@@ -187,7 +193,10 @@ async function main() {
     return;
   }
 
-  if (!dependenciesWork()) {
+  // 页面和服务端都是现成的：不用再试跑打包工具、逐个核对依赖（机械硬盘上要好几秒）。
+  const buildPage = needsBuild();
+  const bundled = serverBundleReady(root);
+  if ((buildPage || !bundled) && !dependenciesWork()) {
     say("第一次在这台电脑上运行，正在安装依赖（几分钟，只需一次）…");
     if (!run("npm", ["install", "--no-audit", "--no-fund"])) fail("安装依赖失败，请检查网络后再试。");
     restoreLockfile();
@@ -196,10 +205,19 @@ async function main() {
 
   for (const warning of accessWarnings(process.env)) say(warning);
 
-  if (needsBuild()) {
+  if (buildPage) {
     say("正在准备页面（代码有更新时才需要，约 1 分钟）…");
     const vite = join(root, "node_modules", "vite", "bin", "vite.js");
     if (!run(process.execPath, [vite, "build"])) fail("页面构建失败，请把上面的报错发给开发者。");
+  }
+
+  if (!bundled) {
+    try {
+      const r = await buildServerBundle(root);
+      say(`服务端已打包（${(r.ms / 1000).toFixed(1)} 秒），以后打开更快。`);
+    } catch (err) {
+      say(`服务端没打包成，这次用原来的方式启动，会慢一些：${err instanceof Error ? err.message.split("\n")[0] : err}`);
+    }
   }
 
   if (args.has("--background") && !inBackground) {
@@ -212,7 +230,7 @@ async function main() {
   // BOARD_SUPERVISED: the page may ask for a restart (恢复备份, 数据存放位置);
   // the server then exits with RESTART_EXIT_CODE and is started again here.
   const startServer = () =>
-    spawn(process.execPath, [tsx, "server/index.ts"], {
+    spawn(process.execPath, serverBundleReady(root) ? [bundleFiles(root).js] : [tsx, "server/index.ts"], {
       cwd: root,
       stdio: "inherit",
       windowsHide: true,
@@ -256,7 +274,7 @@ async function main() {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
 
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 400; i++) {
     if (server.exitCode !== null) return;
     if (await isRunning(url)) {
       say(`看板已启动：${url}`);
@@ -264,7 +282,7 @@ async function main() {
       openBrowser(url);
       return;
     }
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, POLL_MS));
   }
   say(`启动较慢，稍后请手动在浏览器打开 ${url}`);
 }
@@ -324,7 +342,7 @@ async function startInBackground(url) {
   });
   child.unref();
 
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 800; i++) {
     if (await isRunning(url)) {
       say(`看板已在后台运行：${url}`);
       say("这个窗口会自己关掉。要关闭看板：设置 → 关于与诊断 →「关闭看板」。");
@@ -336,7 +354,7 @@ async function startInBackground(url) {
       console.error(logTail(LAUNCHER_LOG));
       fail(`看板没能启动（上面是最后几行记录，完整的在 ${LAUNCHER_LOG}）。`);
     }
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, POLL_MS));
   }
   say(`启动较慢，看板还在后台准备。稍后请在浏览器打开 ${url}；有问题看 ${LAUNCHER_LOG}`);
   process.exit(0);
