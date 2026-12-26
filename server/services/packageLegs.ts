@@ -2,8 +2,9 @@
  * §5.1 transport legs — independent segments under a physical package.
  */
 import { currentActor } from "../identity.ts";
-import { and, asc, desc, eq, gte, isNull, like, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
+import { eventFingerprint } from "../../src/lib/eventDedupe.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import { carrierName } from "../../shared/domain/names.ts";
 import { savedCarrier } from "./savedNames.ts";
@@ -80,6 +81,32 @@ export async function newestTrackEvent(db: AppDb, packageId: string) {
     .orderBy(desc(events.occurredAt), desc(events.receivedAt))
     .limit(1);
   return newest ?? null;
+}
+
+/**
+ * 这次查件返回、时间线里早就有的轨迹，认到现在这一段。
+ * 同一个单号重新填的（改错又改回来、拆箱后重新合箱、删掉再加），旧轨迹去重跳过，还挂在删掉的段上或算改单号以前收到的，不认就会说「新单号还没查到物流」。
+ */
+export async function claimTrackEvents(db: AppDb, packageId: string, seen: readonly { time: string; description: string }[]) {
+  const prints = [...new Set(seen.map((e) => eventFingerprint(e)))];
+  const leg = prints.length ? await ensurePackageLeg(db, packageId) : null;
+  if (!leg) return;
+  const early = lt(events.receivedAt, leg.createdAt);
+  await db
+    .update(events)
+    .set({ packageLegId: leg.id, receivedAt: new Date() })
+    .where(
+      and(
+        eq(events.objectType, "package"),
+        eq(events.objectId, packageId),
+        inArray(events.fingerprint, prints),
+        or(
+          and(eq(events.packageLegId, leg.id), early),
+          and(isNotNull(events.packageLegId), sql`NOT EXISTS (SELECT 1 FROM package_legs l WHERE l.id = ${events.packageLegId})`),
+          leg.seq === 1 ? and(isNull(events.packageLegId), early) : undefined,
+        ),
+      ),
+    );
 }
 
 /** Ensure at least one leg exists (mirrors package row). */

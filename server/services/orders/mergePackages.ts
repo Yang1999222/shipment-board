@@ -169,7 +169,10 @@ export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly Mer
       await tx.delete(events).where(eq(events.id, e.id));
       continue;
     }
-    const to = { objectId: stay.id, packageLegId: e.packageLegId ? (twin.get(e.packageLegId) ?? e.packageLegId) : null };
+    // 改单号以前收到的是错单号的：不挂到留下的那一段，否则会盖住对的
+    const own = awayLegs.find((l) => l.id === e.packageLegId) ?? (e.packageLegId ? undefined : awayLegs[0]);
+    const wrong = own && e.receivedAt < own.createdAt;
+    const to = { objectId: stay.id, packageLegId: wrong ? own.id : e.packageLegId ? (twin.get(e.packageLegId) ?? e.packageLegId) : null };
     await tx.update(events).set(to).where(eq(events.id, e.id));
     log.undo.moved.push({ t: "events", id: e.id, own: "objectId", from: { objectId: away.id, packageLegId: e.packageLegId }, to });
   }

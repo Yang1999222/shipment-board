@@ -1,12 +1,14 @@
 /** v3.8.0：查件回来的轨迹不全、比时间线旧，或者时间写在将来，包裹的「最新动态」不倒退（状态灯照它认清关）。 */
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { packagePhase } from "../../shared/domain/packageLight.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { events, packageLegs, packages } from "../../server/db/schema.ts";
-import { addFollowupLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
+import { events, orderItems, orderPackages, orders, packageLegs, packages } from "../../server/db/schema.ts";
+import { mergeOrders } from "../../server/services/orders/merge.ts";
+import { eventFingerprint } from "../../src/lib/eventDedupe.ts";
+import { addFollowupLeg, removeLastPackageLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { appendPackageEvent } from "../../server/services/orders.ts";
 import { trackingSinceByPackageIds } from "../../server/services/orders/queries.ts";
 import { getPackageTrackMeta, ingestTrackWebhook, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
@@ -18,7 +20,9 @@ vi.mock("../../scripts/providers/index.mjs", async (importOriginal) => ({
 }));
 
 const H = 3_600_000;
-const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
+/** 时间按这一刻算，同样的小时数每次都一样：物流商再返回同一条时，时间和字都不变 */
+const T0 = Date.now();
+const ago = (h: number) => new Date(T0 - h * H).toISOString();
 let db: AppDb;
 let client: PGlite;
 let id: string;
@@ -101,4 +105,67 @@ it("还没有段的旧包裹：查件时才补建第一段，已有的轨迹照�
   await refreshPackageTrack(db, old!.id, { force: true });
   expect((await db.select().from(packages).where(eq(packages.id, old!.id)))[0]!.latestSummary).toBe("进口清关处理中");
   expect((await trackingSinceByPackageIds(db, [old!.id])).size).toBe(0);
+});
+
+describe("同一个单号重新填：查回来的都是收过的轨迹，也算查到了", () => {
+  const route: [number, string][] = [[9, "已揽收"], [6, "进口清关处理中"]];
+  const waiting = async () => (await trackingSinceByPackageIds(db, [id])).has(id);
+  const fresh = async (no: string) => {
+    id = (await db.insert(packages).values({ trackingNo: `${no}-OLD`, carrier: "Demo Post", stage: "in_transit", createdAt: new Date(ago(200)) }).returning())[0]!.id;
+    await addFollowupLeg(db, id, { trackingNo: no, carrier: "Demo CN" });
+    await query(...route);
+  };
+
+  it("改错了又改回来", async () => {
+    await fresh("DEMO-AGAIN-1");
+    await setPackageTracking(db, id, { trackingNo: "DEMO-AGAIN-X" });
+    expect(await query([1, "错单号：派送中"])).toBe("错单号：派送中");
+    await setPackageTracking(db, id, { trackingNo: "DEMO-AGAIN-1" });
+    expect(await waiting()).toBe(true);
+    expect(await query(...route)).toBe("进口清关处理中");
+    expect(await waiting()).toBe(false);
+  });
+
+  it("删掉再加同一个（拆箱后重新合箱也是这样）", async () => {
+    await fresh("DEMO-AGAIN-2");
+    const leg = (await db.select().from(packageLegs).where(eq(packageLegs.packageId, id))).find((l) => l.seq === 2)!;
+    expect((await removeLastPackageLeg(db, id, leg.id)).ok).toBe(true);
+    await addFollowupLeg(db, id, { trackingNo: "DEMO-AGAIN-2", carrier: "Demo CN" });
+    expect(await waiting()).toBe(true);
+    expect(await query(...route)).toBe("进口清关处理中");
+    expect(await waiting()).toBe(false);
+  });
+
+  it("第二段的轨迹不会去抢第一段的", async () => {
+    await fresh("DEMO-AGAIN-3");
+    const legs = await db.select().from(packageLegs).where(eq(packageLegs.packageId, id));
+    const first = legs.find((l) => l.seq === 1)!.id;
+    await db.insert(events).values({ objectType: "package", objectId: id, packageLegId: first, eventType: "track_poll", occurredAt: new Date(ago(30)), summary: "离开始发地", fingerprint: eventFingerprint({ time: "2026-12-01T00:00:00Z", description: "离开始发地" }) });
+    fake.events = [{ time: "2026-12-01T00:00:00Z", description: "离开始发地" }];
+    await refreshPackageTrack(db, id, { force: true });
+    expect((await db.select().from(events).where(eq(events.packageLegId, first))).map((e) => e.summary)).toEqual(["离开始发地"]);
+  });
+});
+
+it("合并订单：另一张填错过单号的，错单号的轨迹不盖住对的", async () => {
+  const make = async (no: string) => {
+    const [o] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: "250-9800009-1000001", mergeKey: `demo-${no}`, currency: "JPY" }).returning();
+    await db.insert(orderItems).values({ orderId: o!.id, name: "DEMO 保温杯", quantity: 1 });
+    const [p] = await db.insert(packages).values({ trackingNo: no, carrier: "Demo Post", stage: "in_transit", createdAt: new Date(ago(200)) }).returning();
+    await db.insert(orderPackages).values({ orderId: o!.id, packageId: p!.id });
+    id = p!.id;
+    return { order: o!.id, pkg: p!.id };
+  };
+  const right: [number, string][] = [[9, "已揽收"], [6, "进口清关处理中"]];
+  const drop = await make("DEMOWRONGNO1");
+  await query([1, "错单号：派送中"]);
+  const keep = await make("DEMORIGHTNO1");
+  await query(...right);
+  await setPackageTracking(db, drop.pkg, { trackingNo: "DEMORIGHTNO1" });
+  expect(await mergeOrders(db, { keepId: keep.order, dropIds: [drop.order] })).toMatchObject({ ok: true });
+  const left = await db.select().from(orderPackages).where(eq(orderPackages.orderId, keep.order));
+  expect(left.map((l) => l.packageId)).toEqual([keep.pkg]);
+  id = keep.pkg;
+  expect((await db.select().from(events).where(eq(events.objectId, id))).map((e) => e.summary)).toContain("错单号：派送中");
+  expect(await query(...right)).toBe("进口清关处理中");
 });

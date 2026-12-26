@@ -15,7 +15,7 @@ import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
-import { newestTrackEvent } from "./packageLegs.ts";
+import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
 import {
   deriveRunStatus,
   finishSyncRun,
@@ -61,6 +61,7 @@ function eventSummary(ev: ProviderTrackEvent): string {
 async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrackEvent[]): Promise<string | undefined> {
   const last = ordered[ordered.length - 1];
   if (!last) return undefined;
+  await claimTrackEvents(db, packageId, ordered.map((ev) => ({ time: ev.time ?? "", description: eventSummary(ev) })));
   const newest = await newestTrackEvent(db, packageId);
   const lastAt = eventTimeMs(last.time);
   const future = lastAt > Date.now() + FUTURE_GRACE_MS;
