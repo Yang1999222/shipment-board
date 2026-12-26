@@ -99,6 +99,8 @@ describe("launch.mjs --background", () => {
     const code = await new Promise<number | null>((r) => launcher.once("exit", (c) => r(c)));
     expect(code, out).toBe(0);
     expect(out).toContain("看板已在后台运行");
+    // 用的是上面那份页面，没有另打一份盖掉代码文件夹里的 dist
+    expect(out).not.toContain("正在准备页面");
 
     // The launcher is gone; the board keeps running.
     expect(await healthy(base)).toBe(true);

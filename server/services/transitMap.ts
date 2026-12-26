@@ -7,18 +7,18 @@
  * - 目的地：运输段上填的目的地；没有就 null，页面用「收货城市」（默认 = 已签收包裹最后一站最常见的城市）。
  * - 经过的地方：按时间把物流的地名连起来（同一地方连着的合成一个）。
  * 地名表是看板自带的，不连外网；只到城市一级，认不出的包裹列在「位置未知」。
- * 结果按写入计数缓存。
+ * 用到的表没写过、没过整点，就给上次那份。
  */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { forwardingWarehouses } from "../db/schema.ts";
-import { writeEpoch } from "../db/writeEpoch.ts";
+import { keep } from "../db/keep.ts";
 import { eventPlace, placeByKey, placeIn, type Place } from "../../src/domain/places.ts";
 import { delivering, findMilestones, type TrackEvent } from "../../src/domain/segments.ts";
 import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { shanghaiDay, transitStats } from "./eta.ts";
-import { forwarderName, listPackageForwarding } from "./forwarding.ts";
+import { FORWARDING_TABLES, forwarderName, listPackageForwarding } from "./forwarding.ts";
 import { isoOf, lastTrack, trackTimes } from "./lastTrack.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { listPackageRoutes } from "./packageRoute.ts";
@@ -138,17 +138,12 @@ export function nodesOf(evs: Ev[], origin: Place | null): MapNode[] {
   return out;
 }
 
-const cache = new WeakMap<object, { epoch: number; day: string; value: Promise<TransitMapView> }>();
+/** 多读了一张就要加进来。 */
+export const MAP_TABLES = [...FORWARDING_TABLES, "forwarding_warehouses", "package_inbound", "custom_places"];
 
-export async function transitMap(db: AppDb, nowMs = Date.now()): Promise<TransitMapView> {
-  const epoch = writeEpoch(db);
-  const day = shanghaiDay(nowMs);
-  const hit = cache.get(db);
-  if (hit && epoch != null && hit.epoch === epoch && hit.day === day) return hit.value;
-  const value = build(db, nowMs);
-  if (epoch != null) cache.set(db, { epoch, day, value });
-  value.catch(() => cache.delete(db));
-  return value;
+/** 用到的表没变就给上次那份；「还没到的时间」按现在几点算，所以每小时也重算一次。 */
+export function transitMap(db: AppDb, nowMs = Date.now()): Promise<TransitMapView> {
+  return keep(db, "transit_map", MAP_TABLES, () => build(db, nowMs), `${shanghaiDay(nowMs)} ${Math.floor(nowMs / 3_600_000)}`);
 }
 
 async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {

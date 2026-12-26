@@ -24,6 +24,7 @@ import { ensureStock, reconcileStats } from "../../server/services/stock/reconci
 import { boardToday, loadStock, querySales, salesSummary } from "../../server/services/stock/view.ts";
 import { tidySummary } from "../../server/services/tidy.ts";
 import { previewTidyNames } from "../../server/services/tidyNames.ts";
+import { transitMap } from "../../server/services/transitMap.ts";
 
 const [ROUNDS, FIRST, STEPS] = [Number(process.env.KEEP_FUZZ_ROUNDS || 3), Number(process.env.KEEP_FUZZ_SEED || 1), Number(process.env.KEEP_FUZZ_STEPS || 30)];
 const DAY = 86_400_000;
@@ -79,12 +80,12 @@ async function look(db: AppDb) {
     总表: data.units, 卖出单: data.sales, 可选: data.facets,
     首页: await boardToday(db), 整理: await tidySummary(db), 没价格: await unpricedOrders(db, data), 卖出页: querySales(data, {}), 利润: salesSummary(data),
     重复: await duplicateGroups(db), 核对: await mailFixes(db), 写法: await previewTidyNames(db),
-    品牌: await listBrands(db), 口岸: await customsPorts(db), 样本: await deliverySamples(db), 地名: await unknownPlaces(db, shanghaiDay()),
+    品牌: await listBrands(db), 口岸: await customsPorts(db), 样本: await deliverySamples(db), 地名: await unknownPlaces(db, shanghaiDay()), 地图: await transitMap(db),
   };
   const names = new Map<string, string>();
   for (const u of await rowsOf(db, sql`SELECT id, order_item_id, seq FROM stock_units`)) names.set(String(u.id), `${String(u.order_item_id).slice(0, 8)}#${String(u.seq)}`);
   for (const b of await rowsOf(db, sql`SELECT id, name FROM brands`)) names.set(String(b.id), `牌子${String(b.name)}`);
-  const text = (k: string, v: unknown) => (k === "created_at" || k === "updated_at" || k === "createdAt" || k === "updatedAt" ? undefined : v instanceof Map ? [...v] : v);
+  const text = (k: string, v: unknown) => (k === "created_at" || k === "updated_at" || k === "createdAt" || k === "updatedAt" || k === "generatedAt" ? undefined : v instanceof Map ? [...v] : v);
   return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, JSON.stringify(v, text, 1).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, (id) => names.get(id) ?? id).split("\n")]));
 }
 

@@ -93,9 +93,9 @@ function openBrowser(url) {
  * the shell gets the command line unquoted, so node in C:\Program Files\nodejs
  * (or a project folder with a space) would break.
  */
-function run(cmd, cmdArgs) {
+function run(cmd, cmdArgs, env = {}) {
   // windowsHide: a hidden board (no console of its own) must not pop up a new window.
-  const r = spawnSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", windowsHide: true, shell: isWin && cmd === "npm" });
+  const r = spawnSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", windowsHide: true, shell: isWin && cmd === "npm", env: { ...process.env, ...env } });
   return r.status === 0;
 }
 
@@ -144,7 +144,8 @@ function newestMtime(paths) {
 }
 
 function needsBuild() {
-  const built = join(root, process.env.DIST_DIR || "dist", "index.html");
+  // DIST_DIR 可以是绝对路径，和服务端（server/staticServe.ts）一样认
+  const built = resolve(root, process.env.DIST_DIR || "dist", "index.html");
   if (!existsSync(built)) return true;
   const sources = newestMtime(["src", "shared", "public", "index.html", "vite.config.ts", "package.json"]);
   return sources > statSync(built).mtimeMs;
@@ -208,7 +209,8 @@ async function main() {
   if (buildPage) {
     say("正在准备页面（代码有更新时才需要，约 1 分钟）…");
     const vite = join(root, "node_modules", "vite", "bin", "vite.js");
-    if (!run(process.execPath, [vite, "build"])) fail("页面构建失败，请把上面的报错发给开发者。");
+    // 外面设了 NODE_ENV（跑测试时是 test）也打正式版：开发版大一倍、慢不少
+    if (!run(process.execPath, [vite, "build"], { NODE_ENV: "production" })) fail("页面构建失败，请把上面的报错发给开发者。");
   }
 
   if (!bundled) {
