@@ -9,7 +9,7 @@ import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
 import { savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
-import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
+import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
 import { and, desc, eq } from "drizzle-orm";
 import { keepApart } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
@@ -246,21 +246,16 @@ export async function appendPackageEvent(
       })
       .returning();
 
-    await db
-      .update(packages)
-      .set({
-        latestSummary: input.summary,
-        updatedAt: new Date(),
-      })
-      .where(eq(packages.id, packageId));
+    // 补录的旧轨迹、时间写在将来的，进时间线，不当成最新动态
+    const isTrack = !input.eventType || input.eventType.startsWith("track");
+    const isLatest = !isTrack || (await newestTrackEvent(db, packageId))?.id === ev!.id;
+    const patch = { ...(isLatest ? { latestSummary: input.summary } : {}), updatedAt: new Date() };
+    await db.update(packages).set(patch).where(eq(packages.id, packageId));
 
     if (packageLegId) {
       await db
         .update(packageLegs)
-        .set({
-          latestSummary: input.summary,
-          updatedAt: new Date(),
-        })
+        .set(patch)
         .where(eq(packageLegs.id, packageLegId));
     }
 

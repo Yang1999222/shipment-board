@@ -90,6 +90,25 @@ describe("合箱", () => {
     expect(html).toContain('data-tone="warn">待填单号');
   });
 
+  it("部分签收：写明签收了几个，颜色和字按还没到的里最急的那个", () => {
+    const of = (ids: string[]) => box({ packages: ids.map((id) => ({ id: `pk-${id}`, orderId: `o-${id}`, name: `Acme ${id}`, inboundNo: null, stage: id === "done" ? "delivered" : "in_transit" })) } as Partial<BoxView>);
+    // 签收的那票很久没动静，不能把箱子带成停更
+    const done = ship("done", { status: "已签收", packageStage: "delivered", latest: "已签收", packageLatest: "已签收", eventAt: ago(300) });
+    const customs = ship("c", { latest: "进口清关处理中", packageLatest: "进口清关处理中" });
+
+    const two = list(of(["done", "a"]), [done, ship("a")]);
+    expect(lights(two)).toEqual(["blue"]);
+    expect(two).toContain('data-tone="ok">国际运输 · 1/2 已签收<');
+
+    const three = list(of(["done", "a", "c"]), [done, ship("a"), customs]);
+    expect(lights(three)).toEqual(["yellow"]);
+    expect(three).toContain('data-tone="ok">清关中 · 1/3 已签收<');
+
+    const stale = list(of(["done", "c", "b"]), [done, customs, ship("b", { eventAt: ago(75) })]);
+    expect(lights(stale)).toEqual(["red"]);
+    expect(stale).toContain('data-tone="danger">国际运输 · 停更 75 小时 · 1/3 已签收<');
+  });
+
   it("packages the list does not have fall back to the stage the box knows", () => {
     expect(lights(list(box(), []))).toHaveLength(1);
   });

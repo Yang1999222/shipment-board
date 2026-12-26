@@ -57,6 +57,8 @@ it("手动加的轨迹比查到的新：不盖掉；将来的不算最后一条"
   await appendPackageEvent(db, id, { occurredAt: ago(0.5), summary: "快递员说下午到" });
   expect(await query([1, "派送员正在派送"])).toBe("快递员说下午到");
   await appendPackageEvent(db, id, { occurredAt: ago(-30), summary: "预计后天送达" });
+  await appendPackageEvent(db, id, { occurredAt: ago(40), summary: "补录：离开始发地" });
+  expect((await pkg()).latestSummary).toBe("快递员说下午到");
   expect((await getPackageTrackMeta(db, id))!.lastEventAt! < new Date().toISOString()).toBe(true);
 });
 
@@ -79,9 +81,15 @@ it("单号填错又改对：错单号的轨迹更新也不盖住新的，停更�
   expect((await trackingSinceByPackageIds(db, [id])).has(id)).toBe(false);
 });
 
+it("新单号只有将来的预告：不当成最新动态", async () => {
+  await addFollowupLeg(db, id, { trackingNo: "DEMO-LATEST-4", carrier: "Demo CN" });
+  expect(await query([-20, "预计明天海关清关"])).not.toContain("海关清关");
+  expect(await query([-20, "预计明天海关清关"], [2, "已到达上海转运中心"])).toBe("已到达上海转运中心");
+});
+
 it("第二段入仓以后，最新动态也照第二段的", async () => {
   await db.update(packages).set({ stage: "at_warehouse" }).where(eq(packages.id, id));
   await db.update(packageLegs).set({ stage: "at_warehouse", closedAt: new Date() }).where(eq(packageLegs.packageId, id));
-  expect(await query([3, "到达仓库"])).toBe("到达仓库");
+  expect(await query([1, "到达仓库"])).toBe("到达仓库");
   expect(await query([4, "已到达上海转运中心"])).toBe("到达仓库");
 });
