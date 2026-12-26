@@ -1,5 +1,6 @@
 import { shanghaiMinute } from "./shanghaiTime.ts";
-import { REVIEW_REASON_LABEL, type ApiReviewItem } from "./reviewApi.ts";
+import { hideLinks } from "../../shared/domain/needsAction.ts";
+import { REVIEW_REASON_LABEL, reviewReason, type ApiReviewItem } from "./reviewApi.ts";
 
 export type ReviewSourceMail = {
   subject?: string | null;
@@ -179,13 +180,13 @@ export function buildReviewCard(
   if (hasTracking && !hasOrderNo) missing.push("仅有运单");
 
   const title =
-    subject ||
+    hideLinks(subject) ||
     (hasTracking ? `运单 ${trackingNo}` : "") ||
     (hasOrderNo ? `订单 ${orderNo}` : "") ||
     "（无标题）";
 
   const snippet = notes
-    ? notes.replace(/\s+/g, " ").slice(0, 140)
+    ? hideLinks(notes.replace(/\s+/g, " ").slice(0, 140))
     : "";
 
   const searchText = [
@@ -274,7 +275,7 @@ export function filterReviewCards(
       card: buildReviewCard(item, { nowMs: opts.nowMs }),
     }))
     .filter(({ item, card }) => {
-      if (reason !== "all" && item.reason !== reason) return false;
+      if (reason !== "all" && reviewReason(item) !== reason) return false;
       if (facet === "has_tracking" && !card.hasTracking) return false;
       if (facet === "no_tracking" && card.hasTracking) return false;
       if (facet === "mail" && card.sourceKind !== "mail") return false;

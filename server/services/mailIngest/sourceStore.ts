@@ -115,6 +115,7 @@ export async function upsertSourceRecord(
   const classification = classifySourceMail({
     subject: input.subject,
     bodyText: input.rawText,
+    sender: input.sender,
   });
 
   try {

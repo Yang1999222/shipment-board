@@ -9,6 +9,7 @@ import {
   listReviewItems,
   resolveReviewItem,
 } from "../services/reviewItems.ts";
+import { finishNeeds } from "../services/mailIngest/needsAction.ts";
 import { reviewAuto } from "../services/mailIngest/reviewSweep.ts";
 import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 
@@ -47,6 +48,16 @@ export const reviewRoutes: Route[] = [
       });
       send(res, 201, { ok: true, reviewItem: row });
       return;
+    },
+  },
+  {
+    // 首页「要你办的」：办好了，把这一行的几封一起收掉
+    method: "POST",
+    pattern: "/api/review-items/needs-done",
+    handle: async ({ req, res, db }) => {
+      const body = (await readBody(req)) as { ids?: unknown };
+      const result = await finishNeeds(db, body?.ids, currentActor());
+      send(res, result.ok ? 200 : 400, result);
     },
   },
   {

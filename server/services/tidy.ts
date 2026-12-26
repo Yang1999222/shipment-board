@@ -7,6 +7,7 @@ import { reviewItems } from "../db/schema.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { listCategories } from "./categories.ts";
 import { forwarderFees } from "./forwarderFees.ts";
+import { needsCount } from "./mailIngest/needsAction.ts";
 import { unpricedOrders } from "./orders/fillAmounts.ts";
 import { duplicateGroups } from "./orders/duplicates.ts";
 import { mailFixes } from "./orders/mailCheck.ts";
@@ -35,7 +36,8 @@ const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
   ["category", async (db) => ({ total: (await listCategories(db)).uncategorized })],
   ["review", async (db) => {
     const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(reviewItems).where(eq(reviewItems.status, "open"));
-    return { total: r?.n ?? 0 };
+    // 要人去办的，首页「今天要处理」已经列了
+    return { total: Math.max(0, (r?.n ?? 0) - (await needsCount(db))) };
   }],
 ];
 

@@ -26,6 +26,7 @@ import {
   orderIdsForPackage,
 } from "../lib/orderPatch.ts";
 import { fetchOpenReviewItems, type ApiReviewItem } from "../lib/reviewApi.ts";
+import { TRADE_KEY } from "../lib/stockApi.ts";
 import { fetchOpenTasks, type ApiTask } from "../lib/tasksApi.ts";
 
 export const boardKeys = {
@@ -141,6 +142,8 @@ export function boardDataActions(qc: QueryClient) {
       const jobs: Promise<unknown>[] = [refreshTasks(), refreshReview()];
       if (hint?.orderId) jobs.push(patchOrders([hint.orderId]));
       else if (!hint?.ordersUnchanged) void refreshOrders().catch(() => {});
+      // 首页「要你办的」「数据整理」数的也是这些信
+      void qc.invalidateQueries({ queryKey: TRADE_KEY });
       await Promise.all(jobs);
     },
     /** 「检查状态」: ask the API again; when it is back, load everything. */

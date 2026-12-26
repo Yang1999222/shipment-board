@@ -4,7 +4,10 @@ import {
   cleanupNonLogisticsReviews,
   confirmTrackingReviews,
   describeReviewTrack,
+  needsDone,
   resolveReviewItem,
+  reviewReason,
+  reviewReasonText,
   type ApiReviewItem,
 } from "../lib/reviewApi.ts";
 import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
@@ -16,6 +19,7 @@ import { MailLinks } from "./MailLinks.tsx";
 import { ReviewAutoPanel } from "./ReviewAutoPanel.tsx";
 import { ReviewChoices } from "./ReviewChoices.tsx";
 import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
+import { NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
 
 const PAGE_SIZE = 12;
 
@@ -79,7 +83,8 @@ export function ReviewQueue({
     const map = new Map<string, number>();
     for (const item of items) {
       if (item.status !== "open") continue;
-      map.set(item.reason, (map.get(item.reason) || 0) + 1);
+      const reason = reviewReason(item);
+      map.set(reason, (map.get(reason) || 0) + 1);
     }
     return map;
   }, [items]);
@@ -109,6 +114,7 @@ export function ReviewQueue({
           i.status === "open" &&
           (i.reason === "missing_keys" || i.reason === "extract_fail") &&
           !i.sameTracking &&
+          !i.needs &&
           !reviewSaysCancelled(i.proposed) &&
           reviewProposedHasTracking(i.proposed),
       ).length,
@@ -225,6 +231,24 @@ export function ReviewQueue({
       await onChanged(ignored ? { ordersUnchanged: true } : { orderId: side?.orderId });
     } catch (err) {
       setProblem({ id, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** 要你办的事办好了：只收这一封 */
+  async function finishNeed(item: ApiReviewItem) {
+    setMsg("");
+    setProblem(null);
+    setBusyId(item.id);
+    try {
+      await needsDone([item.id]);
+      setRecentDone((prev) => [{ id: item.id, title: buildReviewCard(item).title, status: "resolved" as const, note: "办好了" }, ...prev.filter((d) => d.id !== item.id)].slice(0, 5));
+      setAdopted(null);
+      setMsg("收起来了。同一个编号再来新的信，首页会重新提醒。");
+      await onChanged({ ordersUnchanged: true });
+    } catch (err) {
+      setProblem({ id: item.id, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyId(null);
     }
@@ -447,7 +471,7 @@ export function ReviewQueue({
                     </div>
                     <span className="review-rail-reason">
                       <span className="review-rail-chip">
-                        {REVIEW_REASON_LABEL[item.reason] || item.reason} · 待核实
+                        {reviewReasonText(item)}{item.needs ? "" : " · 待核实"}
                       </span>
                     </span>
                     <div className="review-rail-meta">
@@ -500,7 +524,7 @@ export function ReviewQueue({
                       {active.card.product || active.card.title}
                       <span className="review-detail-subject">
                         {" "}
-                        · {REVIEW_REASON_LABEL[active.item.reason] || active.item.reason}
+                        · {reviewReasonText(active.item)}
                       </span>
                     </h3>
                     <p className="field-hint review-detail-route">
@@ -513,6 +537,19 @@ export function ReviewQueue({
                   </div>
                   <MailLinks key={active.item.id} mail={mails[active.item.sourceRecordId ?? ""]} />
                 </header>
+
+                {active.item.needs ? (
+                  <div className="review-needs" role="note" aria-label="要你办的">
+                    <p>
+                      <strong>{active.item.needs.text}</strong>
+                      {active.item.needs.warning ? <span className="form-msg-warn">{active.item.needs.warning}</span> : null}
+                      <small>{NEEDS_SAFETY}。</small>
+                    </p>
+                    <span className="review-needs-act">
+                      <button type="button" className="btn-primary btn-sm" disabled={busyId === active.item.id} onClick={() => void finishNeed(active.item)}>{busyId === active.item.id ? "在收…" : "办好了"}</button>
+                    </span>
+                  </div>
+                ) : null}
 
                 <div className="review-compare">
                   <div className="review-compare-card">
@@ -655,7 +692,9 @@ export function ReviewQueue({
                 </div>
                 {problem?.id === active.item.id ? <p className="form-msg form-msg-warn" role="alert">{problem.text}</p> : null}
                 <p className="field-hint review-adopt-hint">
-                  {picking
+                  {active.item.needs
+                    ? "暂不采用、新建或关联以后，首页也不再提醒这一封。"
+                    : picking
                     ? ask!.hint
                     : same
                     ? "并进去不会再建一单；真要另建一单，点「关联与拆分 → 拆分新建」。"

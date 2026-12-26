@@ -4511,6 +4511,13 @@ h3 {
   overflow: auto;
 }
 
+.source-safety {
+  margin: 0 0 10px;
+  color: var(--warning);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
 .source-body + .field-hint {
   margin: 8px 0 0;
 }
@@ -8402,6 +8409,36 @@ button.track-watch-thumb:focus-visible {
 
 .review-dead small,
 .review-auto small {
+  color: var(--muted);
+}
+
+.review-needs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-bg);
+}
+
+.review-needs > p {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-needs .form-msg-warn,
+.review-needs small {
+  font-size: 0.8125rem;
+}
+
+.review-needs small {
   color: var(--muted);
 }
 
@@ -28262,6 +28299,48 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .home-todos > li {
   padding: 8px 10px;
+}
+
+/* 要你办的：编号和域名要看得全，不截断 */
+.home-needs-tip {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.home-todos > .home-need {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+}
+
+.home-need-text {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.home-need-text strong {
+  font-weight: 650;
+}
+
+.home-need-text small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.home-need-text .home-need-warn {
+  color: var(--warning);
+}
+
+.home-need-act,
+.review-needs-act {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .home-todo-more {

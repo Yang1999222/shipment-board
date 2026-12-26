@@ -48,7 +48,7 @@
 | `routes/warehouses.ts` | v2.18.0 `GET /api/warehouses`、`POST /api/warehouses`（201；编码重复 409 `code_taken`）、`PATCH /api/warehouses/:id`（不能改编码） |
 | `routes/forwarding.ts` | v2.9.0 `GET /api/forwarding`（v2.17.1 起按写入计数缓存；`listPackageForwarding` 一条查询只传回可能有结果的包裹）、`PUT /api/forwarding/:packageId`；v3 `GET` 多带 `routes`（直邮 / 转运，没列出的是自动判断的直邮）、`PUT /api/forwarding/:packageId/route`（`direct` / `forwarding` / `null` = 改回自动） |
 | `routes/taskLinks.ts` | v2.8.0 待办关联文档：`GET /api/task-links`（可带 `taskIds`）、`POST /api/tasks/:id/links`（`{urls}` / `{files}`）、`DELETE /api/task-links/:id` |
-| `routes/review.ts` | `GET/POST /api/review-items` · `…/confirm-tracking` · `…/cleanup-non-logistics` · `…/:id/resolve`（关联 / 确认 / 拆分后当场查件，最多等 8 s，结果在 `track` 字段） |
+| `routes/review.ts` | `GET/POST /api/review-items` · `…/confirm-tracking` · `…/cleanup-non-logistics` · `…/needs-done`（v3.9.0 首页「办好了」，`{ids}` 只收列出来的） · `…/:id/resolve`（关联 / 确认 / 拆分后当场查件，最多等 8 s，结果在 `track` 字段） |
 | `routes/ledger.ts` | `GET /api/ledger/export|delta|trial` · `/api/import/preview|batches(/:id/commit|reconcile|release)`。`trial` 没有 Notion 快照时回 200 + `ok: false`（v2.60.1，原 404） |
 | `routes/fx.ts` | `GET /api/fx/rates`（旧了后台刷新）· `POST /api/fx/refresh`（限流 `fx_refresh` 6 次 / 分钟）· `GET /api/bill?year=` |
 | `routes/sync.ts` | `GET /api/sync/status|runs`（status 含日同步 `daily`：最近一次、上次成功、下次计划）· `POST /api/sync/daily` · `GET|POST /api/sync/notion`（GET 的 `mirrors` 默认只含需处理的，`?all=1` 全量）· `GET|POST …/notion/import` |
@@ -63,8 +63,8 @@
 |------|------|
 | `orders.ts` → `orders/` | `queries` 查询（最后轨迹、换单号的时间取自 `lastTrack.ts`）· `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
 | `tasks.ts` | 待办开闭、恢复（`reopenTask`）、延期；`findPackageByTracking`（主单号或分段单号，不分大小写、忽略空格） |
-| `reviewItems.ts` | 核实队列、批量建单；单号已在看板的（`orders/queries` 的 `trackingOwners`）并入不新建；关联时单号优先填进空包裹 |
-| `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（每批 10 封，可停止；错误去掉授权码）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入 · `arrivals`（v3.5.0）旧邮件补到货日：读过的在 `process_result.arrivalDay` 留记号，只填空的 · `reviewSweep`（v3.6.0）回头对核实队列里的单号，`knownTracking` 并入，`deadEnd` 判断没单号的不进队列。后两项启动、日同步时跑。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
+| `reviewItems.ts` | 核实队列、批量建单；单号已在看板的（`orders/queries` 的 `trackingOwners`）并入不新建；关联时单号优先填进空包裹。v3.9.0：读列表时给要办事的信加 `needs`，批量收起和批量建单都跳过它们 |
+| `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（每批 10 封，可停止；错误去掉授权码）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入 · `arrivals`（v3.5.0）旧邮件补到货日：读过的在 `process_result.arrivalDay` 留记号，只填空的 · `reviewSweep`（v3.6.0）回头对核实队列里的单号，`knownTracking` 并入，`deadEnd` 判断没单号的不进队列 · `needsRead` / `needsAction`（v3.9.0）从队列里的信现认「要你办的」，并成首页的行、收掉；同一封只读一遍。后两项启动、日同步时跑。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
 | `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |

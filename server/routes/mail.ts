@@ -31,6 +31,7 @@ import {
   type MailPullRange,
 } from "../services/mailIngest.ts";
 import { mailRefs, mailsOfOrders } from "../services/mailIngest/mailRefs.ts";
+import { needsOfSources } from "../services/mailIngest/needsRead.ts";
 import { listMailForSample, mailSample } from "../services/mailSample.ts";
 import { isUuid } from "../services/trash.ts";
 import { checkWindow } from "../../src/domain/mailWindow.ts";
@@ -344,7 +345,8 @@ export const mailRoutes: Route[] = [
         send(res, 404, { ok: false, message: "来源记录不存在" });
         return;
       }
-      send(res, 200, { ok: true, source: row });
+      // 要你办的信最容易被冒充：不管从哪儿打开，页面都照这个把网址藏起来
+      send(res, 200, { ok: true, source: { ...row, needs: (await needsOfSources(db, [row.id])).has(row.id) } });
       return;
     },
   },

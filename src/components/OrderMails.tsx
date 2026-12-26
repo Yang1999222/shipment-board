@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react";
 import type { MailRef } from "../../shared/contracts/mailRef.ts";
 import { senderParts } from "../../shared/domain/mailLinks.ts";
+import { hideLinks } from "../../shared/domain/needsAction.ts";
 import { leadMail } from "../lib/mailRefs.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { MailLinks } from "./MailLinks.tsx";
@@ -19,7 +20,7 @@ export function OrderMails({ mails, wrap = (list) => list }: {
     <span className="order-mails">
       {[lead, ...(open ? rest : [])].map((m) => (
         <span key={m.id}>
-          <b>{m.subject || "没有标题的信"}</b>
+          <b>{hideLinks(m.subject) || "没有标题的信"}</b>
           <small>{[m.made && "这一单是它建的", shanghaiMinute(Date.parse(m.at)), senderParts(m.sender)?.address].filter(Boolean).join(" · ")}</small>
           <MailLinks mail={m} />
         </span>
