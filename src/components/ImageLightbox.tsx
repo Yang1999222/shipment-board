@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatBytes, imageUrl, kindLabel, type OrderImage } from "../lib/imagesApi.ts";
+import { formatBytes, imageUrl, isPdf, kindLabel, pdfName, type OrderImage } from "../lib/imagesApi.ts";
+import { PdfIcon } from "./PdfFile.tsx";
 
 /**
  * 大图查看（v2.13.0，Stitch「运单详情 · 大图查看」）：遮罩上看原图，← → 翻页，Esc 关闭。
  * 商品图可以设为主图；每张都能删（要再点一次确认）、在新标签打开原图。
+ * 翻到 PDF（v3.10.0）时放一张文件卡：在新标签打开，或下载。
  */
 export function ImageLightbox({
   images,
@@ -115,7 +117,23 @@ export function ImageLightbox({
             ‹
           </button>
         ) : null}
-        <img key={img.id} src={imageUrl(img.id, "full")} alt={img.fileName || kindLabel(img.kind)} />
+        {isPdf(img) ? (
+          <div key={img.id} className="img-lightbox-pdf">
+            <PdfIcon />
+            <strong>{pdfName(img)}</strong>
+            <span className="tabular-nums">PDF · {formatBytes(img.byteSize)}</span>
+            <span className="img-lightbox-pdf-actions">
+              <a className="btn-primary" href={imageUrl(img.id, "full")} target="_blank" rel="noopener noreferrer">
+                打开 PDF
+              </a>
+              <a className="btn-secondary" href={imageUrl(img.id, "full")} download={pdfName(img)}>
+                下载
+              </a>
+            </span>
+          </div>
+        ) : (
+          <img key={img.id} src={imageUrl(img.id, "full")} alt={img.fileName || kindLabel(img.kind)} />
+        )}
         {count > 1 ? (
           <button type="button" className="img-lightbox-nav" data-dir="next" aria-label="下一张" onClick={() => go(index + 1)}>
             ›
@@ -139,9 +157,11 @@ export function ImageLightbox({
               设为主图
             </button>
           ) : null}
-          <a className="img-lightbox-btn" href={imageUrl(img.id, "full")} target="_blank" rel="noopener noreferrer">
-            打开原图
-          </a>
+          {isPdf(img) ? null : (
+            <a className="img-lightbox-btn" href={imageUrl(img.id, "full")} target="_blank" rel="noopener noreferrer">
+              打开原图
+            </a>
+          )}
           {onDelete ? (
             confirmDelete ? (
               <button
@@ -172,7 +192,7 @@ export function ImageLightbox({
           {images.map((im, i) => (
             <li key={im.id}>
               <button type="button" aria-label={`第 ${i + 1} 张`} aria-current={i === index || undefined} onClick={() => go(i)}>
-                <img src={imageUrl(im.id, "thumb")} alt="" loading="lazy" />
+                {isPdf(im) ? <PdfIcon /> : <img src={imageUrl(im.id, "thumb")} alt="" loading="lazy" />}
               </button>
             </li>
           ))}

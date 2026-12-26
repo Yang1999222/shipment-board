@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { dedupeFiles, extractImages, type ClipboardImages } from "../lib/clipboardImages.ts";
 import {
-  ACCEPT_ATTR,
-  checkFile,
+  ACCEPT_ATTR_PDF,
+  ALL_KINDS,
+  checkAttachment,
   fetchImageFromUrl,
   formatBytes,
-  DOC_KINDS,
-  IMAGE_KINDS,
-  isDocKind,
+  isPdfFile,
+  pdfMisplaced,
   prepareImage,
+  preparePdf,
+  takesPdf,
   uploadImage,
   type ImageKind,
   type OrderImage,
 } from "../lib/imagesApi.ts";
+import { PdfIcon } from "./PdfFile.tsx";
 
 type Entry = {
   key: string;
@@ -22,6 +25,7 @@ type Entry = {
   source: "upload" | "paste" | "url";
   /** 内容的 SHA-256：同一张图不重复加（v2.15.0） */
   hash: string;
+  /** 文件本身不行（格式、大小）或没传上去。PDF 放错类别不记在这里：换了类别就好了（pdfMisplaced） */
   error: string | null;
   status: "ready" | "working" | "done" | "failed";
   progress: number;
@@ -33,6 +37,7 @@ let seq = 0;
  * 添加图片（v2.13.0，Stitch「运单详情 · 添加图片」）：选类别（商品图 / 入库实拍 / 签收照片），
  * 拖进来、点选或直接粘贴截图；不合格的（格式不对、超过 10 MB）标红可移除；商品图可勾「设为主图」。
  * 「或从链接获取」（v2.14.0）：服务端下载图片，商品页取主图。
+ * 发票（v3.10.0）：整单的，图片和 PDF 都收；PDF 放在只收图片的类别里会标红，换了类别就恢复。
  */
 export function AddImagesDialog({
   title,
@@ -92,18 +97,19 @@ export function AddImagesDialog({
     setMsg("");
     const capped = files.slice(0, 20);
     const fresh = await dedupeFiles(capped, hashes.current);
-    if (capped.length > fresh.length) setNote(`${capped.length - fresh.length} 张和已经选的一样，没重复添加。`);
+    if (capped.length > fresh.length) setNote(`${capped.length - fresh.length} 个和已经选的一样，没重复添加。`);
     if (!fresh.length) return;
     const added = fresh.map(({ file, hash }, i): Entry => {
       const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
       const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
-      const name = source === "paste" ? `粘贴的截图-${stamp}${fresh.length > 1 ? `-${i + 1}` : ""}.${ext}` : file.name;
-      const error = checkFile(file);
+      const pdf = isPdfFile(file);
+      const name = source === "paste" && !pdf ? `粘贴的截图-${stamp}${fresh.length > 1 ? `-${i + 1}` : ""}.${ext}` : file.name;
+      const error = checkAttachment(file);
       return {
         key: `f${++seq}`,
         file,
         name,
-        preview: error ? "" : URL.createObjectURL(file),
+        preview: error || pdf ? "" : URL.createObjectURL(file),
         source,
         hash,
         error,
@@ -113,7 +119,7 @@ export function AddImagesDialog({
     });
     setEntries((list) => [...list, ...added]);
     // 这一行还没有主图：默认第一张合格的当主图。
-    setMainKey((k) => k ?? (lineHasMain ? null : added.find((e) => !e.error)?.key ?? null));
+    setMainKey((k) => k ?? (lineHasMain ? null : added.find((e) => !e.error && !isPdfFile(e.file))?.key ?? null));
   }
 
   /** 一个个下载链接里的图（服务端下载，商品页取主图）。 */
@@ -153,7 +159,7 @@ export function AddImagesDialog({
     const prev = document.activeElement as HTMLElement | null;
     dialogRef.current?.querySelector<HTMLElement>("input[type=radio]:checked")?.focus();
     const onPaste = (e: ClipboardEvent) => {
-      const got = extractImages(e.clipboardData);
+      const got = extractImages(e.clipboardData, { pdf: true });
       // 在「从链接获取」框里粘文字：照常进输入框。
       const inLinkBox = (e.target as HTMLElement | null)?.id === "img-link-input";
       if (inLinkBox && !got.files.length) return;
@@ -223,9 +229,14 @@ export function AddImagesDialog({
     setEntries((list) => list.map((e) => (e.key === key ? { ...e, ...p } : e)));
   }
 
-  const todo = entries.filter((e) => !e.error && e.status !== "done");
-  // 面单 / 订单截图 / 其他挂在订单上，包裹可选（v2.32.0）。
-  const needsPackage = kind !== "product" && !isDocKind(kind) && !packageId;
+  const problem = (e: Entry) => e.error ?? (e.status === "done" ? null : pdfMisplaced(e.file, kind));
+  const todo = entries.filter((e) => !problem(e) && e.status !== "done");
+  const misplaced = entries.filter((e) => !e.error && problem(e)).length;
+  // 面单 / 订单截图 / 其他挂在订单上，包裹可选（v2.32.0）；能放 PDF 的正是这几类和发票。
+  const needsPackage = kind !== "product" && !takesPdf(kind) && !packageId;
+  const hasPackage = kind !== "product" && kind !== "invoice";
+  const noun = kind === "invoice" ? "发票" : "图片";
+  const count = !todo.length ? noun : todo.some((e) => isPdfFile(e.file)) ? ` ${todo.length} 个文件` : ` ${todo.length} 张图片`;
 
   async function submit() {
     if (!todo.length || needsPackage) return;
@@ -236,14 +247,14 @@ export function AddImagesDialog({
     for (const e of todo) {
       patch(e.key, { status: "working", progress: 0.05, error: null });
       try {
-        const prepared = await prepareImage(e.file);
+        const prepared = isPdfFile(e.file) ? await preparePdf(e.file) : await prepareImage(e.file);
         patch(e.key, { progress: 0.2 });
         await uploadImage(
           {
             orderId,
             kind,
             orderItemId: kind === "product" ? itemId || null : null,
-            packageId: kind === "product" ? null : packageId || null,
+            packageId: hasPackage ? packageId || null : null,
             fileName: e.name,
             isMain: kind === "product" && mainKey === e.key,
             source: e.source,
@@ -260,15 +271,17 @@ export function AddImagesDialog({
     }
     setBusy(false);
     if (done) onAdded();
-    if (!failed) onClose();
-    else setMsg(`${done ? `已添加 ${done} 张，` : ""}${failed} 张没传上去，看上面的原因。`);
+    // 放错类别的 PDF 还在列表里：不关窗口，换个类别就能接着加。
+    if (!failed && !misplaced) onClose();
+    else if (failed) setMsg(`${done ? `已添加 ${done} 个，` : ""}${failed} 个没传上去，看上面的原因。`);
+    else setNote(`已添加 ${done} 个。还有 ${misplaced} 个 PDF 没加：把类别换成「发票」或单据再添加。`);
   }
 
   function onDrop(e: DragEvent) {
     e.preventDefault();
     setDragging(false);
     // 本机文件，或从别的网页拖来的图片（只有链接）。
-    void take(extractImages(e.dataTransfer), "upload");
+    void take(extractImages(e.dataTransfer, { pdf: true }), "upload");
   }
 
   const itemIndex = items.findIndex((i) => i.id === itemId);
@@ -279,7 +292,9 @@ export function AddImagesDialog({
       <div ref={dialogRef} className="img-dialog" role="dialog" aria-modal="true" aria-labelledby="img-dialog-title">
         <header className="img-dialog-head">
           <div>
-            <h2 id="img-dialog-title">为 {title} 添加图片</h2>
+            <h2 id="img-dialog-title">
+              为 {title} 添加{noun}
+            </h2>
             <p className="img-dialog-sub">
               {orderNo ? (
                 <>
@@ -303,7 +318,7 @@ export function AddImagesDialog({
                   <> · 商品行 {itemIndex + 1}</>
                 )
               ) : null}
-              {kind !== "product" ? (
+              {hasPackage ? (
                 packages.length > 1 ? (
                   <label>
                     {" "}
@@ -331,7 +346,7 @@ export function AddImagesDialog({
         </header>
 
         <div className="img-dialog-kinds" role="radiogroup" aria-label="图片类别">
-          {[...IMAGE_KINDS, ...DOC_KINDS].map((k) => (
+          {ALL_KINDS.map((k) => (
             <label key={k.id}>
               <input type="radio" name="img-kind" checked={kind === k.id} disabled={busy} onChange={() => setKind(k.id)} /> {k.label}
             </label>
@@ -361,12 +376,12 @@ export function AddImagesDialog({
           <span className="img-drop-icon" aria-hidden="true">
             ⇪
           </span>
-          <strong>{fetching ? "正在下载链接里的图片…" : "拖入图片、点击选择，或直接粘贴截图"}</strong>
-          <span>支持 JPG、PNG、WEBP，单张不超过 10 MB</span>
+          <strong>{fetching ? "正在下载链接里的图片…" : "拖入图片或 PDF、点击选择，或直接粘贴"}</strong>
+          <span>支持 JPG、PNG、WEBP、PDF，单个不超过 10 MB</span>
           <input
             ref={inputRef}
             type="file"
-            accept={ACCEPT_ATTR}
+            accept={ACCEPT_ATTR_PDF}
             multiple
             hidden
             onChange={(e) => {
@@ -406,8 +421,12 @@ export function AddImagesDialog({
         {entries.length ? (
           <ul className="img-entries">
             {entries.map((e) => (
-              <li key={e.key} className="img-entry" data-error={e.error ? "1" : undefined} data-status={e.status}>
-                {(e.error && e.status !== "failed") || !e.preview ? (
+              <li key={e.key} className="img-entry" data-error={problem(e) ? "1" : undefined} data-status={e.status}>
+                {isPdfFile(e.file) && (!e.error || e.status === "failed") ? (
+                  <span className="img-entry-thumb">
+                    <PdfIcon />
+                  </span>
+                ) : (e.error && e.status !== "failed") || !e.preview ? (
                   <span className="img-entry-thumb" data-bad="1" aria-hidden="true">
                     !
                   </span>
@@ -416,11 +435,11 @@ export function AddImagesDialog({
                 )}
                 <div className="img-entry-main">
                   <div className="img-entry-line">
-                    <code>{e.name}</code>
+                    <code title={e.name}>{e.name}</code>
                     <span className="tabular-nums">{formatBytes(e.file.size)}</span>
                   </div>
-                  {e.error ? (
-                    <span className="img-entry-error">{e.error}</span>
+                  {problem(e) ? (
+                    <span className="img-entry-error">{problem(e)}</span>
                   ) : (
                     <span className="img-entry-bar" aria-hidden="true">
                       <span style={{ width: `${Math.round((e.status === "ready" ? 0 : e.progress) * 100)}%` }} />
@@ -462,7 +481,7 @@ export function AddImagesDialog({
             取消
           </button>
           <button type="button" className="btn-primary" disabled={busy || !todo.length || needsPackage} onClick={() => void submit()}>
-            {busy ? "添加中…" : todo.length ? `添加 ${todo.length} 张图片` : "添加图片"}
+            {busy ? "添加中…" : `添加${count}`}
           </button>
         </footer>
       </div>

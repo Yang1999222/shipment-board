@@ -40,6 +40,19 @@ describe("clipboardImages", () => {
     expect(extractImages(dt).files).toEqual([f]);
   });
 
+  it("PDF 要写明才收；系统没给类型的按扩展名认", () => {
+    const pdf = new File(["%PDF-1.4"], "invoice.pdf", { type: "application/pdf" });
+    const untyped = new File(["%PDF-1.4 b"], "B.PDF", { type: "" });
+    const txt = new File(["x"], "a.txt", { type: "text/plain" });
+    const f = png();
+    const dt = transfer({}, [pdf, f, untyped, txt]);
+    expect(extractImages(dt).files).toEqual([f]);
+    expect(extractImages(dt, { pdf: true }).files).toEqual([pdf, f, untyped]);
+    expect(extractImages(transfer({}, [pdf])).files).toEqual([]);
+    // 有的浏览器只给 files，不给 items
+    expect(extractImages({ files: [pdf], getData: () => "" }, { pdf: true }).files).toEqual([pdf]);
+  });
+
   it("Excel 复制单元格带的截图不当图片", () => {
     const html = '<html xmlns:o="urn:schemas-microsoft-com:office:office"><table><tr><td>Acme</td><td>2</td></tr></table></html>';
     const got = extractImages(transfer({ "text/html": html, "text/plain": "Acme\t2" }, [png()]));
