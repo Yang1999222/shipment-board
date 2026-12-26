@@ -1,8 +1,9 @@
 /** 打开看板时先读什么：上次停在别的页面，就等那页读好再显示，不先画「加载中…」。 */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const app = vi.hoisted(() => ({ loadViews: vi.fn(async () => []), default: () => null }));
-vi.mock("../src/App.tsx", () => app);
+const loadPages = vi.hoisted(() => vi.fn(async (): Promise<void[]> => []));
+vi.mock("../src/App.tsx", () => ({ default: () => null }));
+vi.mock("../src/app/lazyView.tsx", async (orig) => ({ ...(await orig<typeof import("../src/app/lazyView.tsx")>()), loadPages }));
 const { loadBoard } = await import("../src/app/shells.ts");
 const lastView = (view: string | null, hash = "") => {
   vi.stubGlobal("window", { localStorage: { getItem: () => view } });
@@ -20,22 +21,22 @@ describe("loadBoard", () => {
       lastView(v);
       await loadBoard();
     }
-    expect(app.loadViews).not.toHaveBeenCalled();
+    expect(loadPages).not.toHaveBeenCalled();
   });
 
   it("直接打开某一单的详情：也要等", async () => {
     lastView("home", "#/detail/DEMO-1");
     await loadBoard();
-    expect(app.loadViews).toHaveBeenCalledTimes(1);
+    expect(loadPages).toHaveBeenCalledTimes(1);
   });
 
   it("上次在别的页面：那页读好了才算好", async () => {
     lastView("ledger");
     let done = () => {};
-    app.loadViews.mockImplementationOnce(() => new Promise((r) => (done = () => r([]))));
+    loadPages.mockImplementationOnce(() => new Promise((r) => (done = () => r([]))));
     let ready = false;
     const board = loadBoard().then(() => (ready = true));
-    await vi.waitFor(() => expect(app.loadViews).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(loadPages).toHaveBeenCalledTimes(1));
     expect(ready).toBe(false);
     done();
     await board;

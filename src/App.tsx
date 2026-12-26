@@ -18,7 +18,7 @@ import { presetMapPackage } from "./lib/mapNav.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
 import { startTransition, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeepPage } from "./app/KeepPage.tsx";
-import { lazyView } from "./app/lazyView.tsx";
+import { loadPages, pageView } from "./app/lazyView.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HomeToday } from "./components/HomeToday.tsx";
 import { HomeFlowPanel } from "./components/HomeFlowPanel.tsx";
@@ -54,46 +54,36 @@ import type { Shipment } from "./types.ts";
  * (preloadViews), so switching pages normally does not wait. The build packs
  * them into one file (vite.config.ts · chunkOf).
  */
-const LAZY_VIEWS: { preload: () => Promise<void> }[] = [];
-/** 声明一个页面，同时记进后台预载的名单（手写名单时漏过「转运仓库」，第一次打开总要多等 0.3 秒）。 */
-const laterView: typeof lazyView = (load, pick) => {
-  const view = lazyView(load, pick);
-  LAZY_VIEWS.push(view);
-  return view;
-};
-const DetailView = laterView(() => import("./pages/DetailView.tsx"), (m) => m.DetailView);
-const TodayTasks = laterView(() => import("./components/TodayTasks.tsx"), (m) => m.TodayTasks);
-const ReviewQueue = laterView(() => import("./components/ReviewQueue.tsx"), (m) => m.ReviewQueue);
-const TrackWatchBoard = laterView(
+const DetailView = pageView(() => import("./pages/DetailView.tsx"), (m) => m.DetailView);
+const TodayTasks = pageView(() => import("./components/TodayTasks.tsx"), (m) => m.TodayTasks);
+const ReviewQueue = pageView(() => import("./components/ReviewQueue.tsx"), (m) => m.ReviewQueue);
+const TrackWatchBoard = pageView(
   () => import("./components/TrackWatchBoard.tsx"),
   (m) => m.TrackWatchBoard,
 );
-const LedgerPage = laterView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
-const StockPage = laterView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
-const SalesPage = laterView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
-const RecentUpdates = laterView(
+const LedgerPage = pageView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
+const StockPage = pageView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
+const SalesPage = pageView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
+const RecentUpdates = pageView(
   () => import("./components/RecentUpdates.tsx"),
   (m) => m.RecentUpdates,
 );
-const ToolsPage = laterView(() => import("./pages/ToolsPage.tsx"), (m) => m.ToolsPage);
-const ProvidersPage = laterView(() => import("./pages/ProvidersPage.tsx"), (m) => m.ProvidersPage);
-const ForwardingPage = laterView(() => import("./pages/ForwardingPage.tsx"), (m) => m.ForwardingPage);
-const WarehousesPage = laterView(() => import("./pages/WarehousesPage.tsx"), (m) => m.WarehousesPage);
-const EstimatorPage = laterView(() => import("./pages/EstimatorPage.tsx"), (m) => m.EstimatorPage);
-const TransitMapPage = laterView(() => import("./pages/TransitMapPage.tsx"), (m) => m.TransitMapPage);
-const FxPage = laterView(() => import("./pages/FxPage.tsx"), (m) => m.FxPage);
-const CalendarPage = laterView(() => import("./pages/CalendarPage.tsx"), (m) => m.CalendarPage);
-const BillPage = laterView(() => import("./pages/BillPage.tsx"), (m) => m.BillPage);
-const SettingsPage = laterView(() => import("./pages/SettingsPage.tsx"), (m) => m.SettingsPage);
-const AiAnalysisPage = laterView(() => import("./pages/AiAnalysisPage.tsx"), (m) => m.AiAnalysisPage);
-const AiAssistantPage = laterView(() => import("./pages/AiAssistantPage.tsx"), (m) => m.AiAssistantPage);
-const SetupWizard = laterView(() => import("./components/SetupWizard.tsx"), (m) => m.SetupWizard);
-/** Fetch every page chunk (errors ignored: lazy() retries on use). */
-export const loadViews = () => Promise.all(LAZY_VIEWS.map((v) => v.preload().catch(() => {})));
-
-/** The same, once the browser is idle. */
+const ToolsPage = pageView(() => import("./pages/ToolsPage.tsx"), (m) => m.ToolsPage);
+const ProvidersPage = pageView(() => import("./pages/ProvidersPage.tsx"), (m) => m.ProvidersPage);
+const ForwardingPage = pageView(() => import("./pages/ForwardingPage.tsx"), (m) => m.ForwardingPage);
+const WarehousesPage = pageView(() => import("./pages/WarehousesPage.tsx"), (m) => m.WarehousesPage);
+const EstimatorPage = pageView(() => import("./pages/EstimatorPage.tsx"), (m) => m.EstimatorPage);
+const TransitMapPage = pageView(() => import("./pages/TransitMapPage.tsx"), (m) => m.TransitMapPage);
+const FxPage = pageView(() => import("./pages/FxPage.tsx"), (m) => m.FxPage);
+const CalendarPage = pageView(() => import("./pages/CalendarPage.tsx"), (m) => m.CalendarPage);
+const BillPage = pageView(() => import("./pages/BillPage.tsx"), (m) => m.BillPage);
+const SettingsPage = pageView(() => import("./pages/SettingsPage.tsx"), (m) => m.SettingsPage);
+const AiAnalysisPage = pageView(() => import("./pages/AiAnalysisPage.tsx"), (m) => m.AiAnalysisPage);
+const AiAssistantPage = pageView(() => import("./pages/AiAssistantPage.tsx"), (m) => m.AiAssistantPage);
+const SetupWizard = pageView(() => import("./components/SetupWizard.tsx"), (m) => m.SetupWizard);
+/** Fetch every page chunk once the browser is idle. */
 function preloadViews(): void {
-  const run = () => void loadViews();
+  const run = () => void loadPages();
   if ("requestIdleCallback" in window) window.requestIdleCallback(run, { timeout: 3000 });
   else globalThis.setTimeout(run, 1500);
 }
