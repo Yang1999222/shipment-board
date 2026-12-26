@@ -42,9 +42,19 @@ describe("原文里的网址", () => {
     expect(plainLinks("没有网址，www.shop.example 照原样")).toBe("没有网址，www.shop.example 照原样");
   });
 
+  it("同一家的、文字不像网址的，不标", () => {
+    expect(plainLinks("Shop.example [https://www.shop.example/a?b=c]")).toBe("Shop.example （链接：www.shop.example）");
+    for (const said of ["点这里", "form.pdf", "help@shop.example", "1.5 公斤"]) expect(plainLinks(`${said} [https://evil.example/x]`)).toBe(`${said} （链接：evil.example）`);
+  });
+
   it("写着一家、通向另一家的，两个都写出来", () => {
-    expect(plainLinks("https://www.shop.example/orders [https://evil.example/login]")).toBe("（链接：evil.example，文字写的却是 www.shop.example）");
+    expect(plainLinks("https://www.shop.example/orders [https://evil.example/login]")).toBe("（链接：evil.example，和文字写的 www.shop.example 不一样）");
     expect(plainLinks("https://shop.example/a [https://shop.example/b?c=d]")).toBe("（链接：shop.example）");
+    // 文字没写 http 的也算
+    expect(plainLinks("www.shop.example [https://evil.example/login]")).toBe("www.shop.example （链接：evil.example，和文字写的 www.shop.example 不一样）");
+    expect(plainLinks("打开shop.example/upload [https://evil.example/x]")).toBe("打开shop.example/upload （链接：evil.example，和文字写的 shop.example 不一样）");
+    // 冒充的常把真网站的名字放在前面
+    expect(plainLinks("shop.example [https://shop.example.evil.example/x]")).toContain("不一样");
     expect(plainLinks("https://shop.example@evil.example/a")).toBe("（链接：evil.example）");
     // 第一个字母是俄文的 а
     expect(plainLinks("https://\u0430shop.example/x")).toMatch(/^（链接：xn--/);

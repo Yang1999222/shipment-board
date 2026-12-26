@@ -201,13 +201,13 @@ shipment-status/
 | `CopyButton` / `ConfirmDialog` | v2.2.0：单号「复制」（点后显示「已复制」1.5 s）；通用确认框（Esc / 点遮罩取消，焦点默认在「取消」），目前用于全量轨迹重刷 |
 | `TodayTasks` | 待办事情清单（v2.10.0 Notion 风格，Stitch「待办事情清单」）：视图 全部 / 今天 / 待完成 / 已完成（`lib/taskList.ts`：`rowsForView`、`viewCounts`、`formatTaskDay`、`taskBadge`）；「待完成」「已完成」两组，已完成取消勾选 = `POST /api/tasks/:id/reopen`；关联包裹按 `objectType=package` 的 `objectId` 或核实里的单号找运单；新建事项可填日期（当天 23:59）和关联单号；新建的待办排在第一条并高亮（`taskCard.pinFirst`），来源显示成文字（`taskSourceLabel`）；可点进原邮件 / Notion；「完成」/「忽略」为乐观更新：立即打勾并 0.32 s 淡出滑走（只动 opacity / transform，不触发重排），随后移除，失败则恢复并提示 |
 | `ReviewQueue` · `ReviewAutoPanel` | 待核实队列；`known` 写明看板里已有的单；底部列系统自己收好的信。v3.9.0：带 `needs` 的写「要你办的」，有提醒和「办好了」；原信都用 `MailLinks` 打开 |
-| `stock/NeedsList` | v3.9.0 首页「要你办的」：一个编号一行，不放链接 |
+| `stock/NeedsList` | v3.9.0 首页「要你办的」：一个编号一行，看信用 `MailLinks` |
 | `SummaryList` | 运单台账（票名含物品名、价格列；有备注时品名下显示一行「备注：…」） |
 | `OrderRemark` | 详情页「备注」：显示 / 编辑 / 清空 `orders.remark`，Ctrl+Enter 保存、Esc 取消 |
 | `FieldLockNotes` | 详情页「商品信息」：修正邮件商品原文（`orders.notes`）并加字段锁 |
 | `ShipmentDetailPage` / `ShipmentDetail` | 详情页与时间线 |
 | `ServerTrackPanel` | 服务端轨迹刷新 |
-| `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层。v3.9.0 起可以只给一封信（`mail`）；正文过 `originalText`，网址只写域名、不能点；`GET /api/mail/sources/:id` 说这封 `needs`（要你办的）时，网址和网站名都不显示 |
+| `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层。v3.9.0 起可以只给一封信（`mail`）；正文过 `originalText`，网址只写通向哪个网站、不能点，和文字对不上的标「不一样」；`GET /api/mail/sources/:id` 说这封 `needs`（要你办的）时，写提醒和发件邮箱的域名 |
 | `MailLinks` / `OrderMails` | v3.9.0「看原信」「去邮箱找」：一封信用 `MailLinks`，一单的几封用 `OrderMails`；信从 `lib/mailRefs.ts` 的 `useMailRefs`（`GET /api/mail/refs`）来，去哪家邮箱由 `shared/domain/mailLinks.ts` 的 `boxLinks` 算 |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
 | `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 有邮箱出错（v3.4.0，逐个列出是哪个、怎么了）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |

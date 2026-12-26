@@ -345,7 +345,7 @@ export const mailRoutes: Route[] = [
         send(res, 404, { ok: false, message: "来源记录不存在" });
         return;
       }
-      // 要你办的信最容易被冒充：不管从哪儿打开，页面都照这个把网址藏起来
+      // 要你办的信最容易被冒充：不管从哪儿打开，页面都照这个写提醒
       send(res, 200, { ok: true, source: { ...row, needs: (await needsOfSources(db, [row.id])).has(row.id) } });
       return;
     },

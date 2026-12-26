@@ -17,7 +17,7 @@ import { subjectFrame } from "../shared/domain/mailSubject.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
 import { senderDomains } from "../shared/domain/mailCompanies.ts";
 import { carrierName, platformName } from "../shared/domain/names.ts";
-import { hideLinks, hideSites, readNeedsAction } from "../shared/domain/needsAction.ts";
+import { hideLinks, readNeedsAction } from "../shared/domain/needsAction.ts";
 import { cleanOrderNo } from "../shared/domain/orderNo.ts";
 import { readAmount, readOrderDays, readOrderPaste } from "../shared/domain/orderPaste.ts";
 import { packagePhase } from "../shared/domain/packageLight.ts";
@@ -52,7 +52,7 @@ import { collectOrderNos, collectTrackingNos, detectCurrency, parsePasteHeuristi
 import { recentEventTitle } from "../src/lib/recentUpdates.ts";
 import { parseMailHintsFromNotes } from "../src/lib/reviewCard.ts";
 import { plainLinks, senderParts } from "../shared/domain/mailLinks.ts";
-import { readableMailBody } from "../src/lib/sourceOriginal.ts";
+import { originalText, readableMailBody } from "../src/lib/sourceOriginal.ts";
 import * as table from "../src/lib/tableImport.ts";
 import { extractProductName } from "../src/lib/ticketTitle.ts";
 
@@ -97,8 +97,8 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "脱敏样本（正文）": (s) =>
     buildMailSample(part({ subject: "DEMO", sender: "a@example.com", text: s }), { extra: ["演示 词"], addresses: ["演示 地址 一号"], phones: ["000-000"] }),
   "脱敏样本（发件人）": (s) => buildMailSample(part({ subject: s, sender: s, text: "", linkHosts: s })),
-  看邮件原文: (s) => [hideLinks(s), hideSites(s), readableMailBody(s), plainLinks(s), senderParts(s)],
-  "看邮件原文（网页）": (s) => readableMailBody(`<p>x</p>${s}`),
+  看邮件原文: (s) => [hideLinks(s), readableMailBody(s), plainLinks(s), senderParts(s)],
+  "看邮件原文（网页）": (s) => [readableMailBody(`<p>x</p>${s}`), originalText(`<p>x</p>${s}`), originalText(`<a href="https://x.example">${s}</a>`), originalText(`<a ${s}>x</a>`)],
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类
   自动标签: (s) => [matchKeyword([s], ["演示词", "demo"]), parseKeywords(s)],

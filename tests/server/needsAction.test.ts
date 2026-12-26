@@ -192,6 +192,11 @@ it("认信只认一遍：第二次不再读正文", async () => {
   expect((await needsTodos(db))[0]!.title).toBe(first[0]!.title);
 });
 
+it("首页那一行附上的标题不带网址，没写 http 的也去", async () => {
+  await mail({ subject: "请上传包裹清关资料 https://bad.example/x bad.example/y" });
+  expect((await today()).items[0]!.detail).toContain("没写编号：请上传包裹清关资料 · ");
+});
+
 it("打开原信时写明是不是要你办的：办好了、收起来以后也一样", async () => {
   const needsOf = async (id: string) => ((await call(db, "GET", `/api/mail/sources/${id}`)).json as { source: { needs: boolean } }).source.needs;
   const ask = await mail({ subject: "请补充清关资料", text: "转运单号：ZY9000001077" });

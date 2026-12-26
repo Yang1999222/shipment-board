@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BoardToday, TodoItem } from "../shared/contracts/stock.ts";
 import type { MailRef } from "../shared/contracts/mailRef.ts";
-import { hideLinks, hideSites, NEEDS_SAFETY } from "../shared/domain/needsAction.ts";
+import { hideLinks, NEEDS_SAFETY } from "../shared/domain/needsAction.ts";
 import { ReviewQueue } from "../src/components/ReviewQueue.tsx";
 import { MailLinks } from "../src/components/MailLinks.tsx";
 import { OrderMails } from "../src/components/OrderMails.tsx";
@@ -32,7 +32,7 @@ const board = (needs: TodoItem[]): BoardToday => ({
 });
 const none = () => {};
 /** 信里的网址；自己邮箱的首页不算 */
-const URL_RE = /https?:(?!\/\/mail\.qq\.com\/")|bad\.example\/|www\.bad|get-form/;
+const URL_RE = /https?:(?!\/\/mail\.qq\.com\/")|bad\.example\//;
 const letter = (id: string, v: Partial<MailRef> = {}): MailRef => ({ id, subject: "请补充清关资料", sender: "MyUS <service@bad.example>", at: "2026-12-20T03:00:00.000Z", hasText: true, boxes: ["qq"], messageId: null, ...v });
 const refs = (client: QueryClient, ...ids: string[]) => (client.setQueryData(mailRefsKey({ mails: ids }), { mails: Object.fromEntries(ids.map((id) => [id, letter(id)])), orders: {} }), client);
 const panel = (d: BoardToday) => show(createElement(TodoPanel, { today: d, trade: { act: async () => true } as never, onOpenShipment: none, goStock: none, goSales: none }), refs(new QueryClient(), "s1", "s2"));
@@ -81,62 +81,44 @@ it("核实队列按原因筛选，旧信归在「要你办的」", () => {
   expect(filterReviewCards(items, { reason: "extract_fail" }).map((r) => r.item.id)).toEqual(["r2"]);
 });
 
-describe("要你办的信，从哪儿打开都看不到网址", () => {
-  const BODY = '请点<a href="https://bad.example/up?id=1">这里</a>上传 [https://bad.example/up?id=1]，或打开 www.bad.example/a，或登录 get-form.example 填写。附件 form.pdf，有事写信到 help@bad.example。谢谢';
-  const stored = (needs: boolean, subject = "请补充清关资料 https://bad.example/t") => ({ ok: true, source: { id: "s1", source: "qq_mail", externalId: "x@example.com", receivedAt: "2026-12-20T03:00:00Z", subject, sender: '"www.bad.example/x" <service@bad.example>', linkHosts: "bad.example cdn.bad.example", storageUri: null, rawText: BODY, classification: "action_required", processStatus: "processed", needs } });
+describe("打开原信", () => {
+  const BODY = '请点<a href="https://bad.example/up?id=1">这里</a>上传 [https://bad.example/up?id=1]，或打开 www.myus.example [https://bad.example/up?id=2]。谢谢';
+  const stored = (needs: boolean, sender: string | null = '"MyUS 客服" <service@bad.example>') => ({ ok: true, source: { id: "s1", source: "qq_mail", externalId: "x@example.com", receivedAt: "2026-12-20T03:00:00Z", subject: "请补充清关资料 https://bad.example/t?k=1", sender, linkHosts: "bad.example cdn.bad.example", storageUri: null, rawText: BODY, classification: "action_required", processStatus: "processed", needs } });
   const open = (props: { mail?: MailRef; review?: ApiReviewItem }, data?: object) => {
     const client = new QueryClient();
     if (data) client.setQueryData(boardKeys.sourceRecord("s1"), data);
     return show(createElement(SourceOriginalPanel, { ...props, onClose: none }), client);
   };
-  const plainItem = item({ needs: null });
 
   it.each([
     ["首页、订单、最近更新、转运费这些只有信的", { mail: letter("s1") }],
     ["核实队列、待办，核实项还开着的", { review: item() }],
-    ["核实项已经收起来的", { review: plainItem }],
-  ])("%s", (_, props) => {
+    ["核实项已经收起来的", { review: item({ needs: null }) }],
+  ])("要你办的信，从哪儿打开都写提醒和发件邮箱的域名：%s", (_, props) => {
     const html = open(props, stored(true));
-    expect(html).not.toMatch(URL_RE);
-    expect(html).not.toMatch(/<a [^>]*href="(?!https:\/\/mail\.qq\.com\/")/);
-    expect(html).not.toContain("链接通向");
-    expect(html).toContain("（网址）");
-    expect(html).toContain(NEEDS_SAFETY);
-    // 认真假要用的照样写全
+    expect(html).toContain(`${NEEDS_SAFETY}。这封信是用 bad.example 的邮箱发来的。`);
     expect(html).toContain("<b>service@bad.example</b>");
-    expect(html).toContain("附件 form.pdf，有事写信到 help@bad.example");
+    // 网址只写通向哪个网站，不能点；能点出去的只有自己邮箱的首页
+    expect(html).not.toMatch(URL_RE);
+    expect([...html.matchAll(/href="([^"]*)"/g)].every((m) => m[1] === "https://mail.qq.com/")).toBe(true);
+    expect(html).toContain("请补充清关资料 （链接：bad.example）");
+    expect(html).toContain("上传 （链接：bad.example），或打开 www.myus.example （链接：bad.example，和文字写的 www.myus.example 不一样）");
   });
 
-  it("还没取到原文、没取到的，先按要藏的来", () => {
-    const mail = letter("s1", { subject: "请上传 https://bad.example/up" });
-    const notes = { needs: null, sourceMail: null, proposed: { notes: "到 https://bad.example/up 上传", source: "qq_mail" } };
-    for (const html of [open({ mail }), open({ mail }, { ok: false, message: "来源记录不存在" }), open({ review: item(notes) }, { ok: false })]) {
-      expect(html).toContain("（网址）");
-      expect(html.replaceAll("service@bad.example", "")).not.toContain("bad.example");
-    }
-  });
-
-  it("从 Notion 带来的外链也不给", () => {
-    const pageId = "0123456789abcdef0123456789abcdef";
-    const review = item({ proposed: { pageId, source: "qq_mail" } });
-    expect(open({ review }, stored(true))).not.toContain("notion.so");
-    expect(open({ review: { ...review, needs: null } }, stored(false))).toContain("notion.so");
-  });
-
-  it("别的信：写真实域名，不能点", () => {
+  it("没记下发件人的写明；别的信不写提醒，网址一样只写网站", () => {
+    expect(open({ mail: letter("s1", { sender: null }) }, stored(true, null))).toContain(`${NEEDS_SAFETY}。这封信没记下发件人。`);
     const html = open({ mail: letter("s1") }, stored(false));
-    expect(html).toContain("（链接：bad.example）");
-    expect(html).toContain("链接通向");
-    expect(html).not.toMatch(/https?:\/\/bad|up\?id/);
     expect(html).not.toContain(NEEDS_SAFETY);
+    expect(html).not.toMatch(URL_RE);
+    expect(html).toContain("（链接：bad.example）");
   });
 
-  it("没打开以前，列表里的标题也不带网址", () => {
-    const subject = "请上传 https://bad.example/up";
-    expect(buildReviewCard(item({ sourceMail: { subject, source: "qq_mail" } })).title).toBe("请上传 （网址）");
-    expect(show(createElement(OrderMails, { mails: [letter("s1", { subject })] }))).not.toMatch(URL_RE);
-    // 整个标题就是网址的，没什么可复制的
-    expect(show(createElement(MailLinks, { mail: letter("s1", { subject: "https://bad.example/up" }) }))).not.toMatch(/复制标题|bad\.example/);
+  it("原文没取到，手上有的标题、备注也不带网址", () => {
+    const notes = { needs: null, sourceMail: null, proposed: { notes: "到 https://bad.example/up 上传", source: "qq_mail" } };
+    for (const html of [open({ mail: letter("s1", { subject: "请上传 https://bad.example/up" }) }), open({ review: item(notes) }, { ok: false })]) {
+      expect(html).toContain("（链接：bad.example）");
+      expect(html).not.toMatch(URL_RE);
+    }
   });
 
   it("读得到原文的页面只有这一个弹窗", () => {
@@ -145,8 +127,13 @@ describe("要你办的信，从哪儿打开都看不到网址", () => {
   });
 });
 
-it("网址、网站名换成（网址），日期、小数、文件名、邮箱地址不动", () => {
+it("首页、列表里的标题不带网址，没写 http 的也去；日期、小数不动", () => {
+  expect(hideLinks("请上传包裹清关资料 https://bad.example/x bad.example/y")).toBe("请上传包裹清关资料 （网址） （网址）");
   expect(hideLinks("网址 HTTP://A.example/b。完")).toBe("网址 （网址）。完");
   expect(hideLinks("到 bad.example/up?id=1 上传，日期 12/24，1.5/2 公斤")).toBe("到 （网址） 上传，日期 12/24，1.5/2 公斤");
-  expect(hideSites("登录 upload.bad.example，重 1.5 公斤，附件 a.pdf，写信 a.b@bad.example，Co.Ltd")).toBe("登录 （网址），重 1.5 公斤，附件 a.pdf，写信 a.b@bad.example，Co.Ltd");
+  const subject = "请上传 https://bad.example/up";
+  expect(buildReviewCard(item({ sourceMail: { subject, source: "qq_mail" } })).title).toBe("请上传 （网址）");
+  expect(show(createElement(OrderMails, { mails: [letter("s1", { subject })] }))).not.toMatch(URL_RE);
+  // 整个标题就是网址的，没什么可复制的
+  expect(show(createElement(MailLinks, { mail: letter("s1", { subject: "https://bad.example/up" }) }))).not.toMatch(/复制标题|bad\.example/);
 });

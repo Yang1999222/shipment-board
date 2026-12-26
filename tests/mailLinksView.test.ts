@@ -73,7 +73,11 @@ describe("组件", () => {
 it("原信的正文：没有能点的东西，假链接写出真去处", () => {
   const out = originalText('<p>DEMO <a href="https://evil.example/x">查看</a></p><script>alert(1)</script>\nhttps://www.shop.example/a [https://evil.example/login?k=1]');
   expect(out).not.toMatch(/<|https?:|alert|k=1/);
-  expect(out).toContain("evil.example，文字写的却是 www.shop.example");
+  expect(out).toContain("DEMO 查看 （链接：evil.example）");
+  expect(out).toContain("（链接：evil.example，和文字写的 www.shop.example 不一样）");
+  // 存成网页的信，去掉标签以后还看得出真去处
+  expect(originalText('<p>打开 <a class="b" href=\'https://evil.example/up?k=1\'><b>www.shop.example</b>\n</a>上传</p>')).toBe("打开 www.shop.example （链接：evil.example，和文字写的 www.shop.example 不一样） 上传");
+  expect(originalText('<div><a name="top">DEMO</a> <a href="mailto:a@shop.example">写信</a> <a href="https://shop.example/x">没写完</div>')).toBe("DEMO 写信 没写完");
   expect(originalText(null)).toBe("这封信没存原文。");
   expect(originalText("body { a:b } ".repeat(14))).toContain("读不出正文");
 });

@@ -43,14 +43,22 @@ function hostOf(url: string): string {
 
 // 域名里可以有外文字母（冒充的常这样写），后面的路径只认 ASCII：紧跟着的中文、日文是正文
 const URL_TEXT = "https?:\\/\\/[^\\s/<>\"'\\[\\]（）【】「」，。、]+(?:\\/(?:(?![()<>\"'\\[\\]])[\\x21-\\x7e])*)?";
+/** 没写 http 的网址：「www.shop.example」「shop.example/upload」。文件名、邮箱地址不算 */
+const SITE_TEXT = "(?<![\\w@.-])(?:[\\w-]{1,63}\\.){1,5}(?!(?:pdf|jpe?g|png|gif|heic|zip|rar|docx?|xlsx?|txt|csv)\\b)[a-z]{2,20}(?![\\w@-])(?:\\/[^\\s[\\]]{0,300})?";
 /** 「文字 [网址]」是 HTML 邮件转成文字时链接的写法：文字可能写着别家的网址，真去的是方括号里的。 */
-const LINK = new RegExp(`\\[(${URL_TEXT})\\]|(${URL_TEXT})(?:[ \\n]?\\[(${URL_TEXT})\\])?`, "gi");
+const LINK = new RegExp(`\\[(${URL_TEXT})\\]|(${URL_TEXT})(?:[ \\n]?\\[(${URL_TEXT})\\])?|(${SITE_TEXT})[ \\n]?\\[(${URL_TEXT})\\]`, "gi");
 
-/** 正文里的网址换成它通向的域名：长长一串看不出真假，也不给点。写着一家、通向另一家的，两个都写出来。 */
+/** 写的是 shop.example，去的是它自己或它下面的 www.shop.example，算一样；反过来不算 */
+const sameSite = (goes: string, said: string) => {
+  const site = said.replace(/^www\./, "");
+  return goes === site || goes.endsWith(`.${site}`);
+};
+
+/** 正文里的网址换成它真正通向的网站：长长一串看不出真假，也不给点。文字写着一家、通向另一家的，两个都写出来。 */
 export function plainLinks(text: string): string {
-  return text.replace(LINK, (_, boxed?: string, bare?: string, real?: string) => {
-    const said = hostOf((boxed ?? bare)!);
-    const goes = real ? hostOf(real) : said;
-    return goes === said ? `（链接：${goes}）` : `（链接：${goes}，文字写的却是 ${said}）`;
+  return text.replace(LINK, (_, boxed?: string, full?: string, fullTo?: string, site?: string, siteTo?: string) => {
+    const goes = hostOf((boxed ?? fullTo ?? siteTo ?? full)!);
+    const said = full ? hostOf(full) : site ? hostOf(`http://${site}`) : goes;
+    return `${site ? `${site} ` : ""}（链接：${goes}${sameSite(goes, said) ? "" : `，和文字写的 ${said} 不一样`}）`;
   });
 }

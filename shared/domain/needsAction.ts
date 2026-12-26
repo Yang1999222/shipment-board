@@ -18,14 +18,9 @@ export const needsText = (needs: readonly NeedKind[]): string => KINDS.filter((k
 /** 固定写的一句：资料很敏感，看板里不放信里的链接，也不给去上传的按钮 */
 export const NEEDS_SAFETY = "从转运商官网或 App 进去办，别直接点信里的链接";
 
-/** 给人看原文时，网址换成这几个字；没写 http 的（「xx.com/upload」）也换 */
+/** 首页、列表里的标题不带信里的网址，换成这几个字；没写 http 的（「xx.com/upload」）也换 */
 const LINK = /(?:\bhttps?:\/\/|\bwww\.)[^\s/<>"'，。、；：！？（）()【】「」]+(?:\/[!-~]*)?|(?<![\w@.-])[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}\.[a-z]{2,20}\/[!-~]*/gi;
 export const hideLinks = (text: string): string => text.replace(LINK, "（网址）");
-
-/** 只写一个网站名的（「到 xx.com 上传」），照着打字也进得去。文件名（.pdf）和邮箱地址不动 */
-const SITE = /(?<![\w@.-])(?:[\w-]{1,63}\.){1,5}(?!(?:pdf|jpe?g|png|gif|heic|zip|rar|docx?|xlsx?|txt|csv|html?)(?![\w-]))(?:[a-z]{2,20}|[A-Z]{2,20})(?![\w@-]|\.\w)/g;
-/** 打开要你办的信时用：网址和网站名都不显示 */
-export const hideSites = (text: string): string => hideLinks(text.replace(/\[(https?:[^\s\]]*)\]/gi, "$1 ")).replace(SITE, "（网址）");
 
 export type MailRef = { label: "转运单" | "订单" | "运单" | "编号"; no: string };
 export type NeedsAction = { needs: NeedKind[]; ref: MailRef | null; from: MailFrom };

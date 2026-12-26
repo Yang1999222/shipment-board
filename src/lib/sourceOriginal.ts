@@ -3,7 +3,6 @@ import type { ApiReviewItem } from "./reviewApi.ts";
 import { parseMailHintsFromNotes } from "./reviewCard.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { plainLinks } from "../../shared/domain/mailLinks.ts";
-import { hideSites } from "../../shared/domain/needsAction.ts";
 import { stripTags } from "../../shared/domain/stripTags.ts";
 
 export type SourceOriginalView = {
@@ -145,9 +144,29 @@ export function readableMailBody(raw: string | null | undefined): string {
   return out;
 }
 
-/** 看原信时显示的正文：去掉排版，网址只写通向哪里；hide = 要你办的信，网址一个都不显示。 */
-export function originalText(raw: string | null | undefined, hide = false): string {
-  return (hide ? hideSites : plainLinks)(readableMailBody(raw)) || (raw ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。");
+/** 存成网页的信：去掉标签以前，先把链接的去处写到文字后面，写成「文字 [网址]」，和收信时转成的文字一样。 */
+function keepLinkTargets(html: string): string {
+  const close = /<\/a\b/gi;
+  let out = "";
+  let pos = 0;
+  for (const m of html.matchAll(/<a\s([^<>]*)>/gi)) {
+    if (m.index < pos) continue;
+    const start = m.index + m[0].length;
+    close.lastIndex = start;
+    const end = close.exec(html)?.index;
+    if (end === undefined) break;
+    const href = /\bhref\s?=\s?(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i.exec(m[1]!);
+    const url = (href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
+    if (!/^https?:\/\/[^\s[\]]+$/i.test(url)) continue;
+    out += `${html.slice(pos, start)}${stripTags(html.slice(start, end)).replace(/\s+/g, " ").trim()} [${url}] `;
+    pos = end;
+  }
+  return out + html.slice(pos);
+}
+
+/** 看原信时显示的正文：去掉排版，网址只写通向哪个网站。 */
+export function originalText(raw: string | null | undefined): string {
+  return plainLinks(readableMailBody(keepLinkTargets(raw ?? ""))) || (raw ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。");
 }
 
 /** 打开一封信时先显示的样子；正文另外去取。 */
@@ -250,7 +269,7 @@ export type ApiSourceRecord = {
   rawText: string | null;
   classification: string | null;
   processStatus: string;
-  /** 要人去办事的信（传资料、付钱）：网址不显示 */
+  /** 要人去办事的信（传资料、付钱）：打开时要写提醒 */
   needs: boolean;
 };
 

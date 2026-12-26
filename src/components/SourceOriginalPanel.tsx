@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import type { MailRef } from "../../shared/contracts/mailRef.ts";
 import { plainLinks, senderParts } from "../../shared/domain/mailLinks.ts";
 import { mailProvider } from "../../shared/domain/mailSources.ts";
-import { hideSites, NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
+import { senderDomains } from "../../shared/domain/mailCompanies.ts";
+import { NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
 import {
   buildSourceOriginalFromReview,
@@ -65,12 +66,12 @@ export function SourceOriginalPanel({
     if (!src) return seed;
     return { ...seed, kind: "mail", title: src.subject || seed.title };
   }, [seed, src]);
-  /** 要你办的信（传资料、付钱）最容易被冒充：网址一个都不显示，免得照着抄。还没认出来以前也先藏着 */
+  const body = src ? originalText(src.rawText) : plainLinks(view.body);
+  /** 要你办的信（传资料、付钱）最容易被冒充：不管从哪儿打开，都写提醒和发件邮箱的域名 */
   const needs = Boolean(review?.needs || src?.needs);
-  const hide = needs || (Boolean(sourceRecordId) && !src);
-  const title = (hide ? hideSites : plainLinks)(view.title);
-  const body = src ? originalText(src.rawText, hide) : (hide ? hideSites : plainLinks)(view.body);
-  const from = senderParts(src?.sender ?? mail?.sender);
+  const sender = src?.sender ?? mail?.sender;
+  const from = senderParts(sender);
+  const domains = senderDomains(sender);
   const hosts = [...new Set((src?.linkHosts ?? "").split(/\s+/).filter(Boolean))];
   const receivedAt = src?.receivedAt ?? mail?.at;
   const box = mail?.boxes.length === 1 ? mailProvider(mail.boxes[0])?.name : undefined;
@@ -113,7 +114,7 @@ export function SourceOriginalPanel({
             <p className="source-kind">
               {view.kind === "mail" ? "原邮件" : view.kind === "notion" ? "Notion 原页快照" : "原文快照"}
             </p>
-            <h3 id="source-original-title">{title}</h3>
+            <h3 id="source-original-title">{plainLinks(view.title)}</h3>
           </div>
           <button ref={closeRef} type="button" className="btn-ghost" onClick={onClose}>
             关闭
@@ -125,11 +126,11 @@ export function SourceOriginalPanel({
             <div>
               <dt>发件人</dt>
               <dd>
-                {from ? <><b>{from.address}</b>{from.name ? <small>自称「{hideSites(from.name)}」</small> : null}</> : loading ? "…" : "没记下来（存得早的信没有这一项）"}
+                {from ? <><b>{from.address}</b>{from.name ? <small>自称「{plainLinks(from.name)}」</small> : null}</> : loading ? "…" : "没记下来（存得早的信没有这一项）"}
               </dd>
             </div>
             {receivedAt ? <div><dt>收到</dt><dd>{formatShanghai(receivedAt)}{box ? ` · ${box}` : ""}</dd></div> : null}
-            {hosts.length && !hide ? <div><dt>链接通向</dt><dd>{hosts.slice(0, 6).join("、")}{hosts.length > 6 ? ` 等 ${hosts.length} 个网站` : ""}</dd></div> : null}
+            {hosts.length ? <div><dt>链接通向</dt><dd>{hosts.slice(0, 6).join("、")}{hosts.length > 6 ? ` 等 ${hosts.length} 个网站` : ""}</dd></div> : null}
           </dl>
         ) : view.meta.length ? (
           <div className="source-meta">
@@ -141,7 +142,7 @@ export function SourceOriginalPanel({
 
         <div className="source-actions">
           {mail ? <MailLinks mail={mail} read={false} /> : null}
-          {view.externalUrl && !needs ? (
+          {view.externalUrl ? (
             <a className="btn-secondary" href={view.externalUrl} target="_blank" rel="noreferrer">
               {view.externalLabel || "打开原文件"}
             </a>
@@ -153,6 +154,11 @@ export function SourceOriginalPanel({
           ) : null}
         </div>
 
+        {needs ? (
+          <p className="source-safety">
+            {NEEDS_SAFETY}。{domains.length ? `这封信是用 ${domains.join("、")} 的邮箱发来的。` : loading ? "" : "这封信没记下发件人。"}
+          </p>
+        ) : null}
         {msg ? (
           <p className="form-msg form-msg-error" role="alert">
             {msg}
@@ -164,9 +170,8 @@ export function SourceOriginalPanel({
           </p>
         ) : failed && mail ? null : (
           <>
-            {needs ? <p className="source-safety">{NEEDS_SAFETY}。信里的网址没有显示。</p> : null}
             <pre className="source-body">{body || "（无正文）"}</pre>
-            {view.kind === "mail" ? <p className="field-hint">{needs ? "" : "网址只写出它通向哪里，不能点。"}发件人的名字可以随便写，认真假看地址。</p> : null}
+            {view.kind === "mail" ? <p className="field-hint">网址只写出它通向哪个网站，不能点。发件人的名字可以随便写，认真假看地址。</p> : null}
           </>
         )}
       </div>
