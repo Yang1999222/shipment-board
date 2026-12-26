@@ -6,13 +6,14 @@
 import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type {
   OrderCosts,
-  ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
+  ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPackage, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
 } from "../../../shared/contracts/stock.ts";
 import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, carrierName, nameLabels, platformKey } from "../../../shared/domain/names.ts";
+import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
@@ -20,6 +21,7 @@ import {
 } from "../../db/schema.ts";
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { actorName } from "../../identity.ts";
+import { trackingSinceByPackageIds } from "../orders/queries.ts";
 import { asFieldLocks } from "../orders/writes.ts";
 import { transitStats } from "../eta.ts";
 import { forwarderName, listPackageForwarding } from "../forwarding.ts";
@@ -35,8 +37,6 @@ export type StockData = {
   units: StockUnitView[];
   byId: Map<string, StockUnitView>;
   sales: SaleRow[];
-  /** 包裹最后一条轨迹的时间（毫秒） */
-  lastEvent: Map<string, number>;
   unsoldDays: number;
 };
 
@@ -63,7 +63,7 @@ const orNull = (d: Date | null) => (d ? shanghaiDay(d) : null);
 const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
 
 async function build(db: AppDb, day: string): Promise<StockData> {
-  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inbound, fwd, stats] = await Promise.all([
+  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inbound, fwd, stats, links] = await Promise.all([
     db
       .select({
         u: stockUnits,
@@ -84,19 +84,35 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     db.select().from(saleLines),
     db.select({ id: salesChannels.id, name: salesChannels.name }).from(salesChannels),
     db.select().from(stockSettings),
-    db.execute(sql`SELECT object_id, min(occurred_at) AS first, max(occurred_at) AS last FROM events WHERE object_type = 'package' AND occurred_at IS NOT NULL GROUP BY object_id`),
+    // 比现在晚 1 小时以上的（承运商时区写错了）不算最新，和 latestEventAtByPackageIds 一样
+    db.execute(sql`SELECT object_id, min(occurred_at) AS first, max(occurred_at) FILTER (WHERE occurred_at <= ${new Date(Date.now() + FUTURE_GRACE_MS)}) AS last FROM events WHERE object_type = 'package' AND occurred_at IS NOT NULL GROUP BY object_id`),
     inboundDays(db),
     listPackageForwarding(db),
     transitStats(db),
+    db
+      .select({ orderId: orderPackages.orderId, id: packages.id, stage: packages.stage, carrier: packages.carrier, trackingNo: packages.trackingNo, latest: packages.latestSummary })
+      .from(orderPackages)
+      .innerJoin(packages, eq(packages.id, orderPackages.packageId))
+      .orderBy(asc(orderPackages.createdAt), asc(orderPackages.packageId)),
   ]);
-  const routes = await listPackageRoutes(db, fwd);
+  const [routes, trackingSince] = await Promise.all([
+    listPackageRoutes(db, fwd),
+    trackingSinceByPackageIds(db, [...links.map((l) => l.id), ...rows.flatMap((r) => r.u.packageId ?? [])]),
+  ]);
   const at = (r: unknown) => (r as { rows: Record<string, string | Date | null>[] }).rows;
   const firstEvent = new Map<string, number>();
-  const lastEvent = new Map<string, number>();
+  const lastEvent = new Map<string, string>();
   for (const r of at(eventRows)) {
     firstEvent.set(String(r.object_id), new Date(r.first!).getTime());
-    lastEvent.set(String(r.object_id), new Date(r.last!).getTime());
+    if (r.last) lastEvent.set(String(r.object_id), new Date(r.last).toISOString());
   }
+  const packageOf = (p: { id: string; stage: string; carrier: string | null; trackingNo: string | null; latest: string | null }): StockPackage => ({
+    id: p.id, carrier: carrierName(p.carrier) || null, stage: p.stage, trackingNo: p.trackingNo, latest: p.latest, lastEventAt: lastEvent.get(p.id) ?? null, trackingSince: trackingSince.get(p.id) ?? null,
+  });
+  const packagesOf = new Map<string, StockPackage[]>();
+  for (const { orderId, ...p } of links) packagesOf.set(orderId, [...(packagesOf.get(orderId) ?? []), packageOf(p)]);
+  // 取消了的包裹不算「可能在的」；全取消了的留着，灯才和清单一样写「已取消」
+  for (const [orderId, list] of packagesOf) if (list.some((p) => p.stage !== "cancelled")) packagesOf.set(orderId, list.filter((p) => p.stage !== "cancelled"));
   const listingOf = new Map(listingRows.map((l) => [l.id, l]));
   const brandOf = new Map(brandRows.map((b) => [b.id, b]));
   const catOf = new Map(categoryRows.map((c) => [c.id, c]));
@@ -169,6 +185,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
       place, saleState, status: stockStatus(place, saleState), needsCheck: u.needsCheck, surplus: u.surplus, old: o.createdAt < startedAt,
       route, forwarder: route === "forwarding" && f ? forwarderName(f.forwarder) : null,
       packageId: u.packageId, carrier: carrierName(p?.carrier) || null, trackingNo: p?.trackingNo ?? null, stage: p?.stage ?? null, latestSummary: p?.summary ?? null,
+      packages: u.packageId && p ? [packageOf({ id: u.packageId, stage: p.stage, carrier: p.carrier, trackingNo: p.trackingNo, latest: p.summary })] : (packagesOf.get(o.id) ?? []),
       dates, receivedAt: u.receivedAt?.toISOString() ?? null,
       sku: listing?.skuCode ?? null, listingId: u.listingId, listPrice: listing?.listPrice ?? null, channelIds: listing?.channelIds ?? [],
       listedAt: u.listedAt?.toISOString() ?? null, listedDays, unsoldLimit: limit, unsold: listedDays != null && listedDays > limit,
@@ -179,7 +196,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
   });
   units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq));
   const facets = { sites: [...new Set(units.map((u) => u.platform))].filter(Boolean).sort(), brands: uniq(units.map((u) => u.brand)), categories: uniq(units.map((u) => u.category)) };
-  return { day, facets, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, lastEvent, unsoldDays: globalUnsold };
+  return { day, facets, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, unsoldDays: globalUnsold };
 }
 
 /** 占用资金三段 + 没填成本的件数。 */
@@ -201,15 +218,27 @@ const isTodo: Record<Exclude<TodoKind, "stale" | "arriving" | "toship">, (u: Sto
   unlisted: (u) => u.place === "inhand" && u.saleState === "unlisted" && !u.needsCheck && !u.surplus && !u.old,
   unsold: (u) => u.unsold && !u.surplus,
 };
-const STALE_MS = 48 * 3_600_000;
-const inTransit = (u: StockUnitView) => u.place === "transit" && Boolean(u.packageId) && u.saleState !== "written_off" && !u.surplus && u.stage !== "cancelled";
-const isStale = (u: StockUnitView, data: StockData, now: number) => inTransit(u) && data.lastEvent.has(u.packageId!) && now - data.lastEvent.get(u.packageId!)! >= STALE_MS;
+const inTransit = (u: StockUnitView) => u.place === "transit" && u.packages.length > 0 && u.saleState !== "written_off" && !u.surplus && u.stage !== "cancelled";
+/** 这一件的停更包裹。还没分到包裹的，可能在的那几个里停更的都算 */
+const staleOf = (u: StockUnitView, now: number) => (inTransit(u) ? u.packages.flatMap((pkg) => { const hours = staleHours(pkg, now); return hours == null ? [] : [{ pkg, hours }]; }) : []);
+/** 停更的包裹，最久的在前；几件在同一个包裹里的只算一次 */
+export function stalePackages(data: StockData, now = Date.now()) {
+  const out = new Map<string, { pkg: StockPackage; hours: number; units: StockUnitView[] }>();
+  for (const u of data.units) {
+    for (const s of staleOf(u, now)) {
+      const hit = out.get(s.pkg.id);
+      if (hit) hit.units.push(u);
+      else out.set(s.pkg.id, { ...s, units: [u] });
+    }
+  }
+  return [...out.values()].sort((a, b) => b.hours - a.hours);
+}
 const arrivingSoon = (u: StockUnitView, day: string) => {
   const d = u.dates.at(-1)!;
-  return inTransit(u) && !d.actual && d.day != null && (d.day === day || d.day === addDays(day, 1));
+  return inTransit(u) && u.packageId != null && !d.actual && d.day != null && (d.day === day || d.day === addDays(day, 1));
 };
 export function matchesTodo(u: StockUnitView, kind: TodoKind, data: StockData, now = Date.now()): boolean {
-  if (kind === "stale") return isStale(u, data, now);
+  if (kind === "stale") return staleOf(u, now).length > 0;
   if (kind === "arriving") return arrivingSoon(u, data.day);
   if (kind === "toship") return u.saleState === "sold" && u.sale?.status === "expected" && !u.sale.shipped;
   return isTodo[kind](u);
@@ -355,6 +384,7 @@ export function salesSummary(data: StockData, year?: number): SalesSummary {
   return { ok: true, year: y, years, months: monthProfits(data, y), byChannel: rows(channel), byBrand: rows(brand) };
 }
 
+const titleOf = (units: StockUnitView[]) => (units.length > 1 ? `${units[0]!.name} 等 ${units.length} 件` : units[0]!.name);
 const TODO_ORDER: TodoKind[] = ["stale", "arriving", "check", "unlisted", "unsold", "toship"];
 export const TODO_TOP = 20;
 
@@ -383,22 +413,28 @@ export async function boardToday(db: AppDb): Promise<BoardToday> {
         const waiting = units.some((u) => u.place !== "inhand");
         return { kind, saleId: s.id, title: units.map((u) => u.name).join("、").slice(0, 120), detail: `${s.channelName ?? ""} ${shanghaiDay(s.soldAt)} 卖出${waiting ? " · 货还没到手" : ""}`.trim(), thumb: units[0]?.thumb ?? null };
       });
+    } else if (kind === "stale") {
+      items = stalePackages(data, now).map(({ pkg, hours, units }) => {
+        // 箱里有分好的件就写分好的；都没分到包裹的，写明不一定在这个里
+        const sure = units.filter((u) => u.packageId);
+        const u = (sure[0] ?? units[0])!;
+        const detail = [staleText(hours), [pkg.carrier, pkg.trackingNo].filter(Boolean).join(" "), sure.length ? "" : "可能在这个包裹里"].filter(Boolean).join(" · ");
+        return { kind, unitId: u.id, orderId: u.orderId, packageId: pkg.id, title: titleOf(sure.length ? sure : units), detail, thumb: u.thumb };
+      });
     } else {
       const hit = data.units.filter((u) => matchesTodo(u, kind, data, now));
-      // 物流的两类按包裹算，一个包裹里几件只出一条
-      const byPackage = kind === "stale" || kind === "arriving";
+      // 快到的按包裹算，一个包裹里几件只出一条
+      const byPackage = kind === "arriving";
       const seen = new Map<string, StockUnitView[]>();
       for (const u of hit) seen.set(byPackage ? u.packageId! : u.id, [...(seen.get(byPackage ? u.packageId! : u.id) ?? []), u]);
       items = [...seen.values()].map((list) => {
         const u = list[0]!;
         const detail =
-          kind === "stale" ? `${Math.floor((now - data.lastEvent.get(u.packageId!)!) / 86_400_000)} 天没更新 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
-          : kind === "arriving" ? `${u.dates.at(-1)!.day === data.day ? "今天" : "明天"}到 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
+          kind === "arriving" ? `${u.dates.at(-1)!.day === data.day ? "今天" : "明天"}到 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
           : kind === "unsold" ? `上架 ${u.listedDays} 天，超过 ${u.unsoldLimit} 天${u.listPrice ? ` · 挂牌 ¥${u.listPrice}` : ""}`
           : `${u.receivedAt ? shanghaiDay(new Date(u.receivedAt)) : ""} 到手`;
-        return { kind, unitId: u.id, orderId: u.orderId, ...(u.packageId ? { packageId: u.packageId } : {}), title: list.length > 1 ? `${u.name} 等 ${list.length} 件` : u.name, detail: detail.trim(), thumb: u.thumb };
+        return { kind, unitId: u.id, orderId: u.orderId, ...(u.packageId ? { packageId: u.packageId } : {}), title: titleOf(list), detail: detail.trim(), thumb: u.thumb };
       });
-      if (kind === "stale") items.sort((a, b) => data.lastEvent.get(a.packageId!)! - data.lastEvent.get(b.packageId!)!);
     }
     return { kind, total: items.length, items: items.slice(0, TODO_TOP) };
   });

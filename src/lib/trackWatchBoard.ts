@@ -1,6 +1,7 @@
 import { STALE_WATCH_MS } from "./staleWatch.ts";
 import type { Shipment } from "../types.ts";
 import { isShipmentDone } from "./shipmentDone.ts";
+import { shipmentPhase, shipmentStaleHours } from "./shipmentLight.ts";
 
 /** One shared collator: localeCompare(x, "zh") builds a new one per call (v2.2.1). */
 const ZH = new Intl.Collator("zh");
@@ -49,20 +50,20 @@ function isTerminal(s: Shipment): boolean {
 }
 
 function isWarehouseHold(s: Shipment): boolean {
-  return s.status === "待集运" || s.packageStage === "at_warehouse";
+  return shipmentPhase(s) === "at_warehouse";
 }
 
-const REPORT_TTL_MS = 60_000;
+const minuteOf = (ms: number) => Math.floor(ms / 60_000);
 const reportCache = new WeakMap<Shipment[], { at: number; report: TrackWatchReport }>();
 
 /**
  * Same report for the same shipments array: the sidebar count, 主界面 and
- * 物流动态检测 all ask for it after each refresh. Kept for a minute, because
- * 「停更」 depends on the clock.
+ * 物流动态检测 all ask for it after each refresh. Kept within the same clock minute
+ * (not "60 s since it was made"), so everyone who asks in one minute gets the same numbers.
  */
 export function trackWatchReportFor(shipments: Shipment[], nowMs = Date.now()): TrackWatchReport {
   const hit = reportCache.get(shipments);
-  if (hit && nowMs - hit.at < REPORT_TTL_MS) return hit.report;
+  if (hit && minuteOf(hit.at) === minuteOf(nowMs)) return hit.report;
   const report = buildTrackWatchReport(shipments, nowMs);
   reportCache.set(shipments, { at: nowMs, report });
   return report;
@@ -115,8 +116,9 @@ export function buildTrackWatchReport(
       continue;
     }
 
-    const t = eventMs(s.eventAt);
-    if (!t) {
+    const quietHours = shipmentStaleHours(s, nowMs, staleAfterMs);
+    // 换了新单号 48 小时还没有一条轨迹的，算停更
+    if (!eventMs(s.eventAt) && quietHours == null) {
       counts.no_events += 1;
       items.push({
         ...base,
@@ -132,9 +134,7 @@ export function buildTrackWatchReport(
       continue;
     }
 
-    const quiet = nowMs - t;
-    if (quiet >= staleAfterMs) {
-      const quietHours = Math.max(1, Math.floor(quiet / (60 * 60 * 1000)));
+    if (quietHours != null) {
       const quietDays = Math.max(1, Math.floor(quietHours / 24));
       const reason =
         quietHours < 96

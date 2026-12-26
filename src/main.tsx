@@ -12,6 +12,7 @@ import "@fontsource/source-code-pro/latin-400.css";
 import "@fontsource/source-code-pro/latin-500.css";
 import "@fontsource/source-code-pro/latin-600.css";
 import "./index.css";
+import "./status-light.css";
 import { pickScreen, type Screen } from "./app/pickScreen.ts";
 import { BoardApp, HelperShell, loadBoard } from "./app/shells.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";

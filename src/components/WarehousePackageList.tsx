@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton.tsx";
-import { INBOUND_KEY, STAGE_CHIP, fetchInbound, type PackageInbound } from "../lib/forwardingApi.ts";
+import { INBOUND_KEY, fetchInbound, type PackageInbound } from "../lib/forwardingApi.ts";
 import { MAIN_THUMBS_KEY, fetchMainThumbs, imageUrl } from "../lib/imagesApi.ts";
 import { fetchServerOrderDetail } from "../lib/ordersApi.ts";
 import {
@@ -18,6 +18,9 @@ import {
   type WarehousePackage,
 } from "../lib/warehousesApi.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
+import { StatusLight } from "./StatusLight.tsx";
+import { FUTURE_GRACE_MS, type PackageLight } from "../../shared/domain/packageLight.ts";
 import { useNow } from "../lib/useNow.ts";
 
 /** 每组最多列几件，多的去我的转运看。 */
@@ -216,6 +219,7 @@ function PackageRow({
   onOpenShipment: (pageId: string) => void;
 }) {
   const { s, stage } = p;
+  const light = shipmentLight(s, nowMs);
   const [open, setOpen] = useState(false);
   const name = s.item || s.name || "（未命名商品）";
   const hasEvents = Boolean(s.eventAt);
@@ -256,8 +260,11 @@ function PackageRow({
           <div className="wh-pkg-line1">
             <strong title={name}>{name}</strong>
             {qty ? <span className="wh-dim">× {qty}</span> : null}
-            <span className="wh-pkg-stage" data-stage={stage}>
-              {STAGE_CHIP[stage]?.label || stage}
+            <span className="pk-state">
+              <StatusLight light={light} />
+              <span className="wh-pkg-stage" data-stage={stage} data-stale={light.staleHours != null || undefined}>
+                {light.text}
+              </span>
             </span>
             <button type="button" className="fwd-link wh-pkg-open" onClick={() => onOpenShipment(s.pageId || s.id)}>
               查看物流
@@ -290,7 +297,7 @@ function PackageRow({
 
       <div className="wh-pkg-latest">
         <span>
-          {s.eventAt ? `${shortTime(s.eventAt)} · ${s.latest || "有新轨迹"}` : "还没有轨迹"}
+          {s.eventAt ? `${shortTime(s.eventAt)} · ${s.packageLatest || s.latest || "有新轨迹"}` : "还没有轨迹"}
         </span>
         {s.serverOrderId && s.serverPackageId && s.eventAt ? (
           <button type="button" className="fwd-link" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -298,13 +305,25 @@ function PackageRow({
           </button>
         ) : null}
       </div>
-      {open && s.serverOrderId && s.serverPackageId ? <RecentEvents orderId={s.serverOrderId} packageId={s.serverPackageId} /> : null}
+      {open && s.serverOrderId && s.serverPackageId ? <RecentEvents orderId={s.serverOrderId} packageId={s.serverPackageId} light={light} trackingSince={s.trackingSince} nowMs={nowMs} /> : null}
     </div>
   );
 }
 
-/** 展开后才去取：这单的最近 3 条轨迹（时间 + 描述）。 */
-function RecentEvents({ orderId, packageId }: { orderId: string; packageId: string }) {
+/** 展开后才去取：这单的最近 3 条轨迹（时间 + 描述）。最新那条前面是包裹的灯，更早的是不动的灰点。 */
+function RecentEvents({
+  orderId,
+  packageId,
+  light,
+  trackingSince,
+  nowMs,
+}: {
+  orderId: string;
+  packageId: string;
+  light: PackageLight;
+  trackingSince: string | null | undefined;
+  nowMs: number;
+}) {
   const q = useQuery({
     queryKey: ["order-detail", orderId],
     queryFn: () => fetchServerOrderDetail(orderId),
@@ -317,10 +336,15 @@ function RecentEvents({ orderId, packageId }: { orderId: string; packageId: stri
     .sort((a, b) => Date.parse(b.occurredAt || "") - Date.parse(a.occurredAt || "") || 0)
     .slice(0, 3);
   if (!events.length) return <p className="wh-events-msg">还没有轨迹。</p>;
+  // 比现在晚 1 小时以上的（承运商时区写错了）不算最新；换了单号、最新那条还是上一个单号的，灯不挂在它上面
+  const isFuture = (at: string | null | undefined) => Date.parse(at || "") > nowMs + FUTURE_GRACE_MS;
+  const newest = events.findIndex((e) => !isFuture(e.occurredAt));
+  const current = newest >= 0 && !(Date.parse(trackingSince || "") > Date.parse(events[newest]!.occurredAt || "")) ? newest : -1;
   return (
     <ol className="wh-events">
       {events.map((e, i) => (
         <li key={e.id || i}>
+          {i === current ? <StatusLight light={light} /> : <span className="wh-event-dot" data-future={isFuture(e.occurredAt) || undefined} aria-hidden="true" />}
           <time>{shortTime(e.occurredAt)}</time>
           <span>{e.summary || e.rawText}</span>
         </li>

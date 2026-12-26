@@ -1,6 +1,7 @@
-import { isShipmentDone } from "./shipmentDone.ts";
-import { STALE_WATCH_MS } from "./staleWatch.ts";
 import type { Shipment } from "../types.ts";
+import { isStaleShipment, shipmentPhase } from "./shipmentLight.ts";
+
+export { isStaleShipment };
 
 /** Kanban columns on the Stitch home board (transport stages). */
 export type HomeColumnId =
@@ -23,53 +24,14 @@ export const HOME_COLUMNS: HomeColumn[] = [
   { id: "domestic", title: "国内派送" },
 ];
 
-const CUSTOMS_RE = /清关|海关|口岸|查验|放行/;
-const DOMESTIC_RE = /派送|揽收|营业点|网点|顺丰|中通|圆通|韵达|申通|极兔|京东快递/;
-const INTL_RE = /航班|离港|中转机场|货站|安检放行|国际|JFK|浦东|仁川|特拉华/;
-
-function blobOf(s: Shipment): string {
-  return `${s.status || ""} ${s.latest || ""} ${s.item || ""}`;
-}
-
 /**
  * Map a live package card onto a home kanban column.
  * Done / cancelled packages are omitted (return null).
  */
 export function homeColumnForShipment(s: Shipment): HomeColumnId | null {
-  // v2.6.1: shipments are replaced, never edited in place, so the column of one
-  // object never changes. 物流动态检测 asks 3× per parcel (6000 parcels at 5000
-  // orders), the home board once more; each call joins text and runs 4 regexes.
-  const hit = columnCache.get(s);
-  if (hit !== undefined) return hit;
-  const col = columnFor(s);
-  columnCache.set(s, col);
-  return col;
-}
-
-const columnCache = new WeakMap<Shipment, HomeColumnId | null>();
-
-function columnFor(s: Shipment): HomeColumnId | null {
-  if (isShipmentDone(s)) return null;
-
-  const stage = s.packageStage || "";
-  const status = String(s.status || "");
-  const blob = blobOf(s);
-
-  // Package stage + logistics text beat order-status defaults (create often
-  // leaves status=待发货 while the parcel is already in customs / transit).
-  if (stage === "customs" || CUSTOMS_RE.test(blob)) return "customs";
-  if (stage === "at_warehouse" || status === "待集运") return "at_warehouse";
-  if (stage === "awaiting_pickup" || status === "待取件") return "domestic";
-  if (DOMESTIC_RE.test(blob) && !INTL_RE.test(blob)) return "domestic";
-  if (stage === "in_transit" || INTL_RE.test(blob) || status === "运输中") {
-    return "intl_transit";
-  }
-  if (stage === "pending_ship" || status === "待发货") return "awaiting_inbound";
-  if (stage === "unknown" || !stage) {
-    if (status === "待核实") return "awaiting_inbound";
-    return "intl_transit";
-  }
-  return "intl_transit";
+  const phase = shipmentPhase(s);
+  if (phase === "delivered" || phase === "cancelled") return null;
+  return phase === "awaiting_pickup" ? "domestic" : phase;
 }
 
 export function trackingTail(trackingNo: string | undefined | null): string {
@@ -77,20 +39,6 @@ export function trackingTail(trackingNo: string | undefined | null): string {
   if (!raw) return "—";
   if (raw.length <= 4) return raw;
   return raw.slice(-4);
-}
-
-export function isStaleShipment(
-  s: Shipment,
-  nowMs = Date.now(),
-  staleAfterMs = STALE_WATCH_MS,
-): boolean {
-  if (isShipmentDone(s)) return false;
-  if (s.status === "待集运" || s.packageStage === "at_warehouse") return false;
-  const trackingNo = String(s.trackingNo || "").trim();
-  if (!trackingNo) return false;
-  const t = Date.parse(s.eventAt || "");
-  if (!Number.isFinite(t) || !t) return false;
-  return nowMs - t >= staleAfterMs;
 }
 
 export function groupShipmentsByHomeColumn(

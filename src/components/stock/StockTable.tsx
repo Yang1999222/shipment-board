@@ -2,7 +2,9 @@ import { categoryBrandPath } from "../../../shared/domain/brand.ts";
 import type { MouseEvent } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
-import { Cost, DateTag, paidText, Profit, StatusChip, Thumb, useNarrow, yuan } from "./parts.tsx";
+import { stockLatest } from "../../lib/stockLight.ts";
+import { useNow } from "../../lib/useNow.ts";
+import { Cost, DateTag, LogisticsState, paidText, Profit, StatusChip, Thumb, useNarrow, yuan } from "./parts.tsx";
 
 /** 这一件现在最该做的事。 */
 export function nextStep(u: StockUnitView): "list" | "sell" | "ship" | null {
@@ -27,10 +29,11 @@ export type StockTableProps = {
 /** 每件货一行（R3.3）。手机上换成卡片，同样的内容和按钮。 */
 export function StockTable(props: StockTableProps) {
   const narrow = useNarrow();
-  return narrow ? <Cards {...props} /> : <Table {...props} />;
+  const now = useNow();
+  return narrow ? <Cards {...props} now={now} /> : <Table {...props} now={now} />;
 }
 
-function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll }: StockTableProps) {
+function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll, now }: StockTableProps & { now: number }) {
   const money = units.some((u) => u.cost !== undefined);
   const all = units.length > 0 && units.every((u) => selected?.has(u.id));
   const rowClick = (e: MouseEvent, u: StockUnitView) => {
@@ -74,7 +77,7 @@ function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll
                 </td>
                 <td><StatusChip unit={u} /></td>
                 <td>{ROUTE_LABEL[u.route]}{u.forwarder ? <small className="trade-sub">{u.forwarder}</small> : null}</td>
-                <td className="trade-latest" title={u.latestSummary ?? undefined}>{u.latestSummary || (u.packageId ? "还没有轨迹" : "还没有包裹")}</td>
+                <td className="trade-latest"><LogisticsState unit={u} now={now} /><small className="trade-sub" title={stockLatest(u)}>{stockLatest(u)}</small></td>
                 <td className="trade-dates">{u.dates.map((d) => <DateTag key={d.kind} date={d} label={u.dates.length > 1} />)}</td>
                 {money ? <td className="trade-num">{paidText(u) ?? <span className="trade-none">—</span>}</td> : null}
                 {money ? <td className="trade-num"><button type="button" className="trade-money" title="看成本怎么算的" onClick={() => onOpen(u)}><Cost u={u} /></button></td> : null}
@@ -96,7 +99,7 @@ function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll
 /** 分类 › 品牌（分类只写最细的一级，完整的在详情里） */
 const kindOf = (u: StockUnitView) => categoryBrandPath(u.category && { name: u.category.name, parentName: null }, u.brand);
 
-function Cards({ units, caption, onOpen, onStep, selected, onToggle }: StockTableProps) {
+function Cards({ units, caption, onOpen, onStep, selected, onToggle, now }: StockTableProps & { now: number }) {
   return (
     <ul className="trade-cards" aria-label={caption}>
       {units.map((u) => {
@@ -111,6 +114,7 @@ function Cards({ units, caption, onOpen, onStep, selected, onToggle }: StockTabl
                 <strong>{u.name}</strong>
                 <small>{[u.platform, kindOf(u), u.of > 1 ? `${u.seq}/${u.of}` : "", ROUTE_LABEL[u.route]].filter(Boolean).join(" · ")}</small>
                 <StatusChip unit={u} />
+                <span className="trade-card-state"><LogisticsState unit={u} now={now} /><small>{stockLatest(u)}</small></span>
                 <span className="trade-card-line">
                   {u.dates.map((d) => <DateTag key={d.kind} date={d} label />)}
                   {u.cost ? <span>成本 <Cost u={u} /></span> : null}

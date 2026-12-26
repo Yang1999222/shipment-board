@@ -1,0 +1,129 @@
+/* 包裹状态灯（R1.10，docs/UI_STYLE.md §1.1）。灯芯一直亮着，只有光晕在呼吸。 */
+:root,
+html[data-theme="sand"] {
+  --light-gray: #7a8583;
+  --light-blue: #1d76d2;
+  --light-purple: #8b3fc7;
+  --light-yellow: #b87a00;
+  --light-red: #d92020;
+  --light-green: #4a9418;
+}
+
+html[data-theme="ocean"] {
+  --light-gray: #777d85;
+  --light-blue: #0a86c9;
+  --light-purple: #8b3fc7;
+  --light-yellow: #b27500;
+  --light-red: #d92020;
+  --light-green: #23894a;
+}
+
+html[data-theme="bamboo"] {
+  --light-gray: #83767a;
+  --light-blue: #1d76d2;
+  --light-purple: #7d47cf;
+  --light-yellow: #ad7600;
+  --light-red: #e02d00;
+  --light-green: #23894a;
+}
+
+html[data-theme="ink"],
+html[data-theme="slate"] {
+  --light-gray: #96a3b1;
+  --light-blue: #4aa8ff;
+  --light-purple: #c08bff;
+  --light-yellow: #f5c237;
+  --light-red: #ff766a;
+  --light-green: #7ccb3c;
+}
+
+.pk-light {
+  --c: var(--light-gray);
+  --d: 8px;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--d);
+  height: var(--d);
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.pk-light[data-light="blue"] {
+  --c: var(--light-blue);
+}
+
+.pk-light[data-light="green"] {
+  --c: var(--light-green);
+}
+
+/* 形状也不同，红绿色弱分得开：红带圈、黄菱形、紫方块 */
+.pk-light[data-light="red"] {
+  --c: var(--light-red);
+  outline: 1.5px solid var(--c);
+  outline-offset: 2px;
+}
+
+.pk-light[data-light="yellow"] {
+  --c: var(--light-yellow);
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+.pk-light[data-light="purple"] {
+  --c: var(--light-purple);
+  border-radius: 1.5px;
+}
+
+.pk-light[data-light="none"] {
+  border: 1.5px solid var(--light-gray);
+  background: transparent;
+}
+
+/* 光晕只动透明度和大小；只有屏幕里的灯（data-near，src/lib/lightBeat.ts）在动，整页同一个节拍 */
+.pk-light::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--c) 30%, transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pk-light[data-near]:is([data-light="blue"], [data-light="yellow"])::before {
+  animation: pk-breathe 2.4s ease-in-out infinite;
+}
+
+.pk-light[data-near][data-light="red"]::before {
+  animation: pk-breathe 1s ease-in-out infinite;
+}
+
+@keyframes pk-breathe {
+  0%,
+  100% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+
+  50% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-light::before {
+    display: none;
+  }
+}
+
+/* 灯 + 后面的字或标签 */
+.pk-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 4px;
+}

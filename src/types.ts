@@ -42,7 +42,11 @@ export interface Shipment {
   /** 按订单状态估算，不是承运商官方百分比 */
   pct: number;
   latest: string;
+  /** 包裹自己最新那条轨迹的字（`latest` 没有时会用订单的顶上）；认阶段只看它 */
+  packageLatest?: string | null;
   eventAt: string;
+  /** 换上当前单号的时间（合箱发出、填后续单号）；停更从它和 eventAt 里晚的那个算起 */
+  trackingSince?: string | null;
   eta: string;
   /** eta 是到转运仓的日期（走转运的，withArrivalKind 标的）；没有这一项就是送到手的 */
   etaAt?: "warehouse";

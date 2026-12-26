@@ -2,6 +2,7 @@
  * v2.40.0 运单详情 · 时间规范（Stitch v1.7.1 `78.md` 第一节、「运单详情 · 优先跟进」）：
  * 头部 5 格时间概览和按日期分组的倒序时间线用到的纯函数。全部按北京时间。
  */
+import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { formatRelativeZh } from "./relativeTime.ts";
 import { shanghaiMinute } from "./shanghaiTime.ts";
 
@@ -9,9 +10,6 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const SHANGHAI_MS = 8 * HOUR;
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-
-/** 停更多久算要提醒（时间概览「最后轨迹」格变琥珀色）。 */
-export const STALE_HIGHLIGHT_HOURS = 48;
 
 export function toMs(iso: string | Date | null | undefined): number | null {
   if (!iso) return null;
@@ -75,9 +73,14 @@ export type TimelineRow = TimelineInput & {
   ms: number | null;
   time: string;
   relative: string;
+  /** 比现在晚 1 小时以上（承运商时区写错，或者是预告）：不算最新 */
+  future: boolean;
   /** 和下一条（更早的）之间隔了多久；最后一条或没有时间时为 "" */
   gapToOlder: string;
 };
+
+/** 「3 小时后」「2 天后」 */
+const untilText = (ms: number) => (ms < DAY ? `${Math.floor(ms / HOUR)} 小时后` : `${Math.floor(ms / DAY)} 天后`);
 
 export type TimelineDay = { day: string; label: string; rows: TimelineRow[] };
 
@@ -89,11 +92,13 @@ export type TimelineDay = { day: string; label: string; rows: TimelineRow[] };
 export function groupTimeline(rows: TimelineInput[], nowMs = Date.now()): TimelineDay[] {
   const withMs: TimelineRow[] = rows.map((r) => {
     const ms = toMs(r.occurredAt);
+    const future = ms !== null && ms > nowMs + FUTURE_GRACE_MS;
     return {
       ...r,
       ms,
+      future,
       time: ms === null ? "--:--" : shanghaiParts(ms).time,
-      relative: ms === null ? "" : formatRelativeZh(r.occurredAt, nowMs),
+      relative: ms === null ? "" : future ? untilText(ms - nowMs) : formatRelativeZh(r.occurredAt, nowMs),
       gapToOlder: "",
     };
   });

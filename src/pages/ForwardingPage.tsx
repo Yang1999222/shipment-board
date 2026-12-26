@@ -13,7 +13,6 @@ import { pollActiveTracks } from "../lib/dailySync.ts";
 import {
   FORWARDER_TABS,
   FORWARDING_KEY,
-  STAGE_CHIP,
   STAGE_TABS,
   stageChipFor,
   fetchForwarding,
@@ -27,7 +26,8 @@ import {
   type ForwardingData,
   type PackageForwarding,
 } from "../lib/forwardingApi.ts";
-import { isStaleShipment } from "../lib/homePipeline.ts";
+import { isStaleShipment, shipmentLight } from "../lib/shipmentLight.ts";
+import { StatusLight } from "../components/StatusLight.tsx";
 import {
   WAREHOUSES_KEY,
   fetchWarehouses,
@@ -41,6 +41,7 @@ import { shippingConflicts } from "../domain/shippingTags.ts";
 import { copyText } from "../lib/aboutApi.ts";
 import { pageWindow } from "../lib/pageWindow.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { allWordsMatch, normNumber, normText, typoMatches, typoNumberMatches } from "../lib/fuzzyMatch.ts";
 import { pinyinMatches, usePinyinVersion } from "../lib/pinyinMatch.ts";
 import { TAG_FILTER_ALL, TAG_FILTER_NONE, matchesTagFilter, tagOptions, tagText } from "../lib/shipmentTags.ts";
@@ -326,7 +327,7 @@ export function ForwardingPage({
             warehouse: w ? { id: w.id, code: w.code, name: w.name, freeDays: w.freeDays } : null,
             warehouseText: r.f.warehouse,
             atWarehouse: st === "at_warehouse",
-            stageLabel: STAGE_CHIP[st]?.label || st,
+            stageLabel: shipmentLight(r.s, Date.now()).label,
           };
         }),
       ),
@@ -791,12 +792,8 @@ export function ForwardingPage({
   );
 }
 
-/** 「12-17 10:20」 */
-function syncStamp(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+/** 「12-17 10:20」（北京时间） */
+const syncStamp = (ms: number): string => shanghaiMinute(ms).slice(5);
 
 function FwdRow({
   row,
@@ -834,6 +831,8 @@ function FwdRow({
   const { s, f, stale } = row;
   const st = stageOf(s);
   const chip = stageChipFor(s, nowMs);
+  // 停更几天已经写在状态标签上，这里只写包裹自己的轨迹
+  const latest = s.packageLatest || s.latest || "暂无物流";
   const name = s.item || s.name || "（未命名商品）";
   const fName = FORWARDER_TABS.find((t) => t.id === f.forwarder)?.name || "其他";
   const unknown = f.forwarder === "other" && f.how !== "manual";
@@ -860,7 +859,10 @@ function FwdRow({
             </span>
           )}
           <span className="fwd-cell2">
-            <strong title={name}>{name}</strong>
+            <span className="fwd-name-line">
+              <StatusLight light={chip.light} speak className="on-phone" />
+              <strong title={name}>{name}</strong>
+            </span>
             <small>{s.platform || "—"}</small>
             <TagChips tags={s.tags} max={2} category={s.category} />
           </span>
@@ -912,27 +914,22 @@ function FwdRow({
         </div>
       </td>
       <td data-label="状态">
-        {/* v2.43.0 阶段和「停更 N 小时」分成两个标签 */}
-        <span className="fwd-chips">
-          <span className="fwd-chip" data-tone={STAGE_CHIP[st]?.tone || "neutral"}>
-            <span aria-hidden="true">{STAGE_CHIP[st]?.icon || "✈"}</span> {chip.text.split(" · ")[0]}
+        <span className="pk-state">
+          <StatusLight light={chip.light} className="on-wide" />
+          <span className="fwd-chip" data-tone={chip.tone}>
+            {chip.text}
           </span>
-          {chip.stale ? (
-            <span className="fwd-chip" data-tone="warning">
-              <span aria-hidden="true">⏱</span> {chip.text.split(" · ")[1] || "停更"}
-            </span>
-          ) : null}
         </span>
       </td>
       <td data-label="最新物流">
         <span className="fwd-cell2">
-          <span className="fwd-latest" title={s.latest}>
-            {s.latest || "暂无物流"}
+          <span className="fwd-latest" title={latest}>
+            {latest}
           </span>
           <small>{s.carrier || ""}</small>
         </span>
       </td>
-      <td data-label="更新" className={stale ? "fwd-when fwd-warn" : "fwd-when"}>{formatRelativeZh(s.eventAt, nowMs)}</td>
+      <td data-label="更新" className="fwd-when">{formatRelativeZh(s.eventAt, nowMs)}</td>
       <td className="fwd-act">
         <span className="fwd-act-row">
           <button type="button" className="fwd-link" onClick={onOpen}>

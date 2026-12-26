@@ -114,7 +114,7 @@ async function renumberBox(db: AppDb, box: BoxRow, next: { trackingNo: string; c
     const isLast = leg.id === legs.at(-1)!.id;
     await db
       .update(packageLegs)
-      .set({ ...patch, ...(isLast && changed ? { ...restart, closedAt: null } : {}) })
+      .set({ ...patch, ...(changed ? { createdAt: new Date() } : {}), ...(isLast && changed ? { ...restart, closedAt: null } : {}) })
       .where(eq(packageLegs.id, leg.id));
     if (!isLast) continue;
     await db.update(packages).set({ ...patch, ...restart }).where(eq(packages.id, id));

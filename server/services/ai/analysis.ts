@@ -7,13 +7,14 @@
  */
 import { sql } from "drizzle-orm";
 import { nameLabels } from "../../../shared/domain/names.ts";
+import { FUTURE_GRACE_MS, staleHours } from "../../../shared/domain/packageLight.ts";
 import type { AppDb } from "../../db/client.ts";
 import { GROUP_LABEL, type AnalysisData, type AnalysisGroupBy } from "../../../src/lib/aiAnalysis.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { forwarderName, listPackageForwarding } from "../forwarding.ts";
+import { trackingSinceByPackageIds } from "../orders/queries.ts";
 
 const DAY = 86_400_000;
-export const ANALYSIS_STALE_HOURS = 72;
 
 type Row = {
   order_id: string;
@@ -26,6 +27,7 @@ type Row = {
   fx_rate: string | null;
   package_id: string | null;
   carrier: string | null;
+  tracking_no: string | null;
   stage: string | null;
   last_at: string | Date | null;
 };
@@ -44,8 +46,8 @@ export async function purchaseSummary(
   // 时区边界多取一天，再按上海日期筛
   const r = (await db.execute(sql`
     SELECT o.id AS order_id, o.platform, o.status, o.ordered_at, o.created_at, o.currency, o.amount::text AS amount, o.fx_rate::text AS fx_rate,
-      p.id AS package_id, p.carrier, p.stage,
-      (SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id) AS last_at
+      p.id AS package_id, p.carrier, p.tracking_no, p.stage,
+      (SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id AND e.occurred_at <= now() + ${FUTURE_GRACE_MS} * interval '1 millisecond') AS last_at
     FROM orders o
     LEFT JOIN order_packages op ON op.order_id = o.id
     LEFT JOIN packages p ON p.id = op.package_id
@@ -53,6 +55,7 @@ export async function purchaseSummary(
   const all = (Array.isArray(r) ? r : r.rows || []).filter((x) => !/已取消|cancel/i.test(String(x.status || "")));
   const fwd = groupBy === "forwarder" ? await listPackageForwarding(db) : null;
   const fx = opts.allowAmount ? await loadFxIndex(db) : [];
+  const trackingSince = await trackingSinceByPackageIds(db, all.flatMap((x) => x.package_id ?? []));
 
   type Order = { id: string; day: string; label: string; cny: number | null; hasAmount: boolean; packages: string[] };
   const platformOf = nameLabels("platform", all.map((x) => x.platform));
@@ -75,9 +78,9 @@ export async function purchaseSummary(
       orders.set(x.order_id, o);
     }
     if (x.package_id && !o.packages.includes(x.package_id)) o.packages.push(x.package_id);
-    if (x.package_id && x.stage !== "delivered" && x.stage !== "cancelled" && x.last_at) {
-      const quiet = Math.floor((opts.nowMs - new Date(x.last_at).getTime()) / 3_600_000);
-      if (quiet >= ANALYSIS_STALE_HOURS) attention.set(x.package_id, quiet);
+    if (x.package_id) {
+      const quiet = staleHours({ stage: x.stage, trackingNo: x.tracking_no, lastEventAt: x.last_at ? new Date(x.last_at).toISOString() : null, trackingSince: trackingSince.get(x.package_id) }, opts.nowMs);
+      if (quiet != null) attention.set(x.package_id, quiet);
     }
   }
 

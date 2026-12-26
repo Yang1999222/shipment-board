@@ -18,6 +18,7 @@ import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
 import { carrierName, platformName } from "../shared/domain/names.ts";
 import { cleanOrderNo } from "../shared/domain/orderNo.ts";
 import { readAmount, readOrderDays, readOrderPaste } from "../shared/domain/orderPaste.ts";
+import { packagePhase } from "../shared/domain/packageLight.ts";
 import { isCarrierFacilityText } from "../shared/domain/packageRoute.ts";
 import * as sales from "../shared/domain/salesImport.ts";
 import { stripTags } from "../shared/domain/stripTags.ts";
@@ -139,6 +140,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   // 外面接口回来的
   轨迹里的地名: (s) => [candidateWords(s), eventPlace(s, s), placeIn(s)],
   轨迹分段: (s) => [findMilestones(events(s), { delivered: false }), mapProviderStatusToStage(s), isCarrierFacilityText(s)],
+  轨迹走到哪一步: (s) => packagePhase({ stage: "in_transit", latest: s }),
   轨迹时间: (s) => parseEventTime(s),
   轨迹标题: (s) => [recentEventTitle(part({ latest: s, status: s, item: s, name: s })), eventFingerprint(part({ summary: s, occurredAt: at.toISOString() }))],
   承运商名: (s) => [
@@ -191,16 +193,17 @@ const TEXTS: string[] = [
 
 const context = vm.createContext({ go: null });
 const script = new vm.Script("go()");
-/** 跑一次要多久；太慢的到时间就停，不会挂在那里。 */
+/** 跑一次用掉多少 CPU（毫秒）：不量钟表时间，几份测试一起跑、别的程序在抢机器时才不会误报。太慢的到时间就停。 */
 function timed(fn: (s: string) => unknown, s: string): number {
   context.go = () => void quiet(() => fn(s));
-  const start = performance.now();
+  const start = process.cpuUsage();
   try {
-    script.runInContext(context, { timeout: 1000 });
-  } catch {
-    /* 超时：下面的用时会说明 */
+    script.runInContext(context, { timeout: 5000 });
+  } catch (err) {
+    if ((err as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return Infinity;
   }
-  return performance.now() - start;
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
 }
 
 describe("长文字也不慢", () => {
@@ -218,6 +221,17 @@ describe("长文字也不慢", () => {
       if (worst > LIMIT_MS) break;
     }
     expect(worst).toBeLessThan(LIMIT_MS);
+  });
+
+  it("轨迹走到哪一步：清关、派送的词自己重复", () => {
+    const words = ["清关", "完成", "放行", "等待", "已", "出口", "海关", "国际", "【东京", "派送", "安检", "，", " ", "customs", "clearance", "not", "released", "export", "zollabfertigung", "nicht", "verzollt", "通関", "完了", "輸出"];
+    for (const a of words) for (const b of words) {
+      const s = fill(() => a + b);
+      const run = () => timed((x) => packagePhase({ stage: "in_transit", latest: x }), s);
+      let ms = run();
+      for (let i = 0; i < 2 && ms > LIMIT_MS; i++) ms = Math.min(ms, run());
+      expect(ms, a + b).toBeLessThan(LIMIT_MS);
+    }
   });
 
   it("去标签的结果和逐个替换一样", () => {

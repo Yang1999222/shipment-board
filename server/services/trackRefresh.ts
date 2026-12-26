@@ -11,9 +11,11 @@ import {
 } from "../../src/lib/trackRefreshPolicy.ts";
 import { eventTimeMs } from "../../src/domain/eventTime.ts";
 import { carrierKey, carrierName } from "../../shared/domain/names.ts";
+import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
+import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
 import {
   deriveRunStatus,
   finishSyncRun,
@@ -52,6 +54,22 @@ function eventSummary(ev: ProviderTrackEvent): string {
   return ev.location ? `${desc}（${ev.location}）` : desc;
 }
 
+/**
+ * 这次查完，包裹的「最新动态」写哪一句：查到的最后一条。
+ * 供应商返回不全、比时间线上这个单号的旧，或者时间写在将来的，用时间线上最新那条（状态灯照它认清关）。
+ */
+async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrackEvent[]): Promise<string | undefined> {
+  const last = ordered[ordered.length - 1];
+  if (!last) return undefined;
+  await claimTrackEvents(db, packageId, ordered.map((ev) => ({ time: ev.time ?? "", description: eventSummary(ev) })));
+  const newest = await newestTrackEvent(db, packageId);
+  const lastAt = eventTimeMs(last.time);
+  const future = lastAt > Date.now() + FUTURE_GRACE_MS;
+  if (newest && (newest.occurredAt.getTime() > lastAt || future)) return newest.summary;
+  // 只有将来的预告：不算走到了哪里
+  return future ? undefined : eventSummary(last) || undefined;
+}
+
 async function applyStageAndSummary(
   db: AppDb,
   packageId: string,
@@ -79,8 +97,8 @@ async function applyStageAndSummary(
   ) {
     patch.stage = stage;
   }
-  // Always allow timeline summary updates from newer provider payloads;
-  // stage regression is blocked above so late-old scans do not roll back.
+  // stage regression is blocked above, an older summary in newestSummary,
+  // so late-old scans do not roll back.
   if (opts.latestSummary) {
     patch.latestSummary = opts.latestSummary;
   }
@@ -284,12 +302,11 @@ async function writeProviderResult(
     else skipped += 1;
   }
 
-  const last = ordered[ordered.length - 1];
   if (target) {
     await applyStageAndSummary(db, packageId, target, {
       status: result.status,
       carrier: result.carrier,
-      latestSummary: last ? eventSummary(last) || undefined : undefined,
+      latestSummary: await newestSummary(db, packageId, ordered),
     });
   }
 
@@ -383,6 +400,7 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
     )
     .orderBy(desc(auditLogs.createdAt))
     .limit(1);
+  const now = Date.now();
   const recentEvents = await db
     .select({
       id: events.id,
@@ -396,7 +414,8 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
     )
     .orderBy(desc(events.occurredAt))
     .limit(20);
-  const lastEvent = recentEvents[0];
+  // 时间写在将来的不算最后一条，和 latestEventAtByPackageIds 一样
+  const lastEvent = recentEvents.find((e) => e.occurredAt.getTime() <= now + FUTURE_GRACE_MS);
   const { ensurePackageLeg, listPackageLegs } = await import("./packageLegs.ts");
   await ensurePackageLeg(db, packageId);
   const legs = await listPackageLegs(db, packageId);
@@ -604,10 +623,9 @@ export async function ingestTrackWebhook(
       else skipped += 1;
     }
 
-    const last = ordered[ordered.length - 1];
     await applyStageAndSummary(db, pkg.id, pkg, {
       status: input.status,
-      latestSummary: last ? eventSummary(last) || undefined : undefined,
+      latestSummary: await newestSummary(db, pkg.id, ordered),
     });
 
     perPackage.push({ packageId: pkg.id, inserted, skipped });

@@ -90,7 +90,8 @@ describe("转运仓库包裹同步", () => {
 
   it("writes short times", () => {
     expect(shortTime("2026-12-14")).toBe("12-14");
-    expect(shortTime(new Date(2026, 11, 14, 9, 12).toISOString())).toBe("12-14 09:12");
+    expect(shortTime("2026-12-14T01:12:00Z")).toBe("12-14 09:12");
+    expect(shortTime("2026-12-14T18:30:00Z")).toBe("12-15 02:30");
     expect(shortTime("")).toBe("");
     expect(shortTime("tomorrow")).toBe("tomorrow");
   });

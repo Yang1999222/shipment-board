@@ -1,14 +1,10 @@
 import type { Shipment } from "../types.ts";
+import { STALE_AFTER_MS } from "../../shared/domain/packageLight.ts";
 import { isShipmentDone } from "./shipmentDone.ts";
+import { shipmentStaleHours } from "./shipmentLight.ts";
 
 /** Active packages with no event for this long surface under「轨迹停更」(Stitch: 48h). */
-export const STALE_WATCH_MS = 48 * 60 * 60 * 1000;
-
-function eventMs(iso: string): number {
-  if (!iso) return 0;
-  const t = Date.parse(iso);
-  return Number.isFinite(t) ? t : 0;
-}
+export const STALE_WATCH_MS = STALE_AFTER_MS;
 
 /**
  * Promote long-quiet in-transit / pending packages into filterTag=watch
@@ -24,30 +20,16 @@ export function withStaleWatch(
 ): Shipment[] {
   return shipments.map((s) => {
     if (s.filterTag === "watch" || isShipmentDone(s)) return s;
-    // Warehouse hold is intentional wait — do not auto-escalate solely on quiet track.
-    if (s.status === "待集运" || s.packageStage === "at_warehouse") return s;
-    const t = eventMs(s.eventAt);
-    // Without a usable event time, leave triage to status=待核实 etc.
-    if (!t) return s;
-    if (nowMs - t < staleMs) return s;
-    const hours = Math.max(1, Math.floor((nowMs - t) / (60 * 60 * 1000)));
-    const quietLabel =
-      hours < 96 ? `${hours} 小时未更新` : `${Math.floor(hours / 24)} 天未更新`;
-    // Same input object + same quiet bucket → same output object, so rows that
-    // did not change keep their identity (and their cached search text).
-    const cached = staleCache.get(s);
-    if (cached && cached.hours === hours) return cached.out;
-    const out: Shipment = {
-      ...s,
-      filterTag: "watch",
-      tone: s.tone === "danger" ? s.tone : "warning",
-      latest: s.latest?.includes("未更新")
-        ? s.latest
-        : `${s.latest || "无新动态"} · ${quietLabel}`,
-    };
-    staleCache.set(s, { hours, out });
+    // In the warehouse, no number, no usable event time: not 停更 (shared/domain/packageLight.ts).
+    const hours = shipmentStaleHours(s, nowMs, staleMs);
+    if (hours == null) return s;
+    // Same input object → same output object, so rows that did not change keep
+    // their identity (and their cached search text). 停更多久由状态灯的标签写，
+    // 不写进 latest：页面开着时那个数不会跟着走。
+    let out = staleCache.get(s);
+    if (!out) staleCache.set(s, (out = { ...s, filterTag: "watch", tone: s.tone === "danger" ? s.tone : "warning" }));
     return out;
   });
 }
 
-const staleCache = new WeakMap<Shipment, { hours: number; out: Shipment }>();
+const staleCache = new WeakMap<Shipment, Shipment>();

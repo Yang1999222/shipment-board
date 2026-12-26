@@ -11,6 +11,8 @@ export type ApiPackage = {
   expectedDeliveryDate: string | null;
   /** Latest logistics event occurredAt (not order/package write clock). */
   lastEventAt?: string | null;
+  /** 换上当前单号的时间（第 2 段起）；一直是第一个单号的没有。 */
+  trackingSince?: string | null;
 };
 
 export type ApiOrder = {

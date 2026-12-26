@@ -1,16 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { BoxView } from "../../shared/domain/boxes.ts";
+import { combineLights, packageLight } from "../../shared/domain/packageLight.ts";
 import { addCost, BOXES_KEY, fetchBoxes, numberBox, removeCost, undoBox } from "../lib/boxesApi.ts";
 import { costText } from "../lib/costText.ts";
 import { FORWARDER_TABS } from "../lib/forwardingApi.ts";
 import { checkTrackingNo, FOLLOWUP_CARRIERS } from "../lib/legsApi.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
+import { useNow } from "../lib/useNow.ts";
 import { warehouseFor, type Warehouse } from "../lib/warehousesApi.ts";
 import type { Shipment } from "../types.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { CostForm } from "./CostForm.tsx";
+import { StatusLight } from "./StatusLight.tsx";
 
 /** 都签收了的箱子默认收起。 */
 const isDone = (b: BoxView) => b.packages.every((p) => p.stage === "delivered" || p.stage === "cancelled");
@@ -39,7 +43,8 @@ export function BoxList({
 }) {
   const q = useQuery({ queryKey: BOXES_KEY, queryFn: fetchBoxes, enabled: apiOnline, staleTime: 30_000 });
   const [showDone, setShowDone] = useState(false);
-  const titles = useMemo(() => new Map(shipments.map((s) => [s.serverPackageId, s.item || s.name])), [shipments]);
+  const byPackage = useMemo(() => new Map(shipments.map((s) => [s.serverPackageId, s])), [shipments]);
+  const nowMs = useNow();
   const all = (q.data || []).filter((b) => !warehouse || warehouseFor(b.warehouse, warehouses)?.id === warehouse.id);
   const done = all.filter(isDone);
   const shown = showDone ? all : all.filter((b) => !isDone(b));
@@ -58,7 +63,7 @@ export function BoxList({
         ) : null}
       </header>
       {shown.map((b) => (
-        <BoxCard key={b.id} b={b} titles={titles} warehouses={warehouses} onChanged={onChanged} notify={notify} />
+        <BoxCard key={b.id} b={b} byPackage={byPackage} nowMs={nowMs} warehouses={warehouses} onChanged={onChanged} notify={notify} />
       ))}
     </section>
   );
@@ -66,13 +71,15 @@ export function BoxList({
 
 function BoxCard({
   b,
-  titles,
+  byPackage,
+  nowMs,
   warehouses,
   onChanged,
   notify,
 }: {
   b: BoxView;
-  titles: ReadonlyMap<string | undefined, string>;
+  byPackage: ReadonlyMap<string | undefined, Shipment>;
+  nowMs: number;
   warehouses: Warehouse[] | undefined;
   onChanged: () => Promise<unknown> | void;
   notify?: (text: string, tone?: "ok" | "error") => void;
@@ -84,6 +91,17 @@ function BoxCard({
   const forwarder = FORWARDER_TABS.find((t) => t.id === b.forwarder)?.name;
   const packed = b.status === "packed";
   const delivered = b.packages.filter((p) => p.stage === "delivered").length;
+  const titleOf = (p: BoxView["packages"][number]) => {
+    const s = byPackage.get(p.id);
+    return s?.item || s?.name || p.name;
+  };
+  // 一箱一盏灯，按最急的亮；箱内每票不放
+  const light = combineLights(
+    b.packages.map((p) => {
+      const s = byPackage.get(p.id);
+      return s ? shipmentLight(s, nowMs) : packageLight({ stage: p.stage, trackingNo: b.trackingNo, latest: null, lastEventAt: null }, nowMs);
+    }),
+  );
 
   async function refresh(numberChanged: boolean) {
     await qc.invalidateQueries({ queryKey: BOXES_KEY });
@@ -118,8 +136,11 @@ function BoxCard({
     <article className="box-card" data-packed={packed || undefined}>
       <div className="box-top">
         <strong>{[forwarder, w?.name || b.warehouse].filter(Boolean).join(" · ") || "没记仓库"}</strong>
-        <span className="box-state" data-tone={packed ? "warn" : "ok"}>
-          {packed ? "待填单号" : delivered ? `已签收 ${delivered} / ${b.packages.length} 票` : packageStageLabel(b.packages[0]!.stage)}
+        <span className="pk-state">
+          <StatusLight light={light} speak={packed} />
+          <span className="box-state" data-tone={packed ? "warn" : light.staleHours != null ? "danger" : "ok"}>
+            {packed ? "待填单号" : light.text}
+          </span>
         </span>
         <span className="box-date">{new Date(Date.parse(b.createdAt) + 8 * 3_600_000).toISOString().slice(5, 10)} 合箱</span>
       </div>
@@ -131,12 +152,12 @@ function BoxCard({
       ) : null}
       <details className="box-pkgs">
         <summary>
-          {b.packages.length} 票：{b.packages.map((p) => titles.get(p.id) || p.name).join("、")}
+          {b.packages.length} 票：{b.packages.map(titleOf).join("、")}
         </summary>
         <ul>
           {b.packages.map((p) => (
             <li key={p.id}>
-              <span>{titles.get(p.id) || p.name}</span>
+              <span>{titleOf(p)}</span>
               <code>{p.inboundNo || "没有入仓单号"}</code>
               <span>{packageStageLabel(p.stage)}</span>
             </li>

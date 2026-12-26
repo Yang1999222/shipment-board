@@ -6,6 +6,7 @@
  * 金额都是人民币文字（"123.45"），null = 不知道，不能当 0 显示。
  */
 import type { SaleStatus } from "../domain/costing.ts";
+import type { LightPackage } from "../domain/packageLight.ts";
 import type { PackageRoute } from "../domain/packageRoute.ts";
 import type { SaleState, StockPlace, StockStatus, TodoKind } from "../domain/stock.ts";
 
@@ -17,6 +18,9 @@ export type DateSource = "manual" | "mail" | "track" | "estimate";
 export type ArrivalDate = { kind: "warehouse" | "inhand"; day: string | null; source: DateSource | null; actual: boolean; /** 过了这天还没到，过了几天；没过就没有这一项 */ overdue?: number };
 
 export type UnitCost = { item: string | null; fees: string; total: string | null; /** 旧货、有费用没汇率，或标价是借同名那件的 */ approx: boolean; feesByCount: boolean };
+
+/** 算状态灯和停更要的几样，只有物流，没有金额 */
+export type StockPackage = LightPackage & { id: string; carrier: string | null };
 
 export type StockUnitView = {
   id: string;
@@ -48,6 +52,8 @@ export type StockUnitView = {
   trackingNo: string | null;
   stage: string | null;
   latestSummary: string | null;
+  /** 在哪个包裹；还没分到包裹的是可能在的那几个，单里没有包裹是空的。停更随时间变，用的时候现算 */
+  packages: StockPackage[];
   /** 直邮一个（inhand），转运两个（warehouse、inhand） */
   dates: ArrivalDate[];
   receivedAt: string | null;

@@ -1,6 +1,7 @@
 import { boardFetch } from "./boardFetch.ts";
-import { homeColumnForShipment, isStaleShipment, type HomeColumnId } from "./homePipeline.ts";
-import { quietHoursSince } from "./relativeTime.ts";
+import type { PackageLight, PackagePhase } from "../../shared/domain/packageLight.ts";
+import { homeColumnForShipment, type HomeColumnId } from "./homePipeline.ts";
+import { shipmentLight } from "./shipmentLight.ts";
 import type { Shipment } from "../types.ts";
 import type { PackageRoute, PackageRouteView } from "../../shared/domain/packageRoute.ts";
 import { markFreshPage } from "./freshPage.ts";
@@ -64,27 +65,23 @@ export function takeForwardingPreset(): ForwardingPreset | null {
 /** react-query key：我的转运、订单详情抽屉共用一份。 */
 export const FORWARDING_KEY = ["forwarding"] as const;
 
-export const STAGE_CHIP: Record<string, { label: string; icon: string; tone: string }> = {
-  awaiting_inbound: { label: "待入仓", icon: "◷", tone: "neutral" },
-  at_warehouse: { label: "已入仓", icon: "⌂", tone: "neutral" },
-  intl_transit: { label: "国际运输", icon: "✈", tone: "neutral" },
-  customs: { label: "清关中", icon: "⚑", tone: "warning" },
-  domestic: { label: "国内派送", icon: "➔", tone: "accent" },
-  delivered: { label: "已签收", icon: "✓", tone: "success" },
-  cancelled: { label: "已取消", icon: "✕", tone: "neutral" },
+/** 阶段标签的颜色。琥珀色只留给要留意的：清关中、待取件（没停更时）。 */
+const PHASE_TONE: Record<PackagePhase, string> = {
+  awaiting_inbound: "neutral",
+  at_warehouse: "neutral",
+  intl_transit: "neutral",
+  customs: "warning",
+  awaiting_pickup: "warning",
+  domestic: "accent",
+  delivered: "success",
+  cancelled: "neutral",
 };
 
-/** 状态小标签：阶段 + 停更（「清关中 · 停更 72 小时」）。 */
-export function stageChipFor(s: Shipment, nowMs: number): { icon: string; text: string; tone: string; stale: boolean } {
-  const chip = STAGE_CHIP[stageOf(s)] || STAGE_CHIP.intl_transit!;
-  const stale = isStaleShipment(s, nowMs);
-  const quiet = stale ? quietHoursSince(s.eventAt, nowMs) : null;
-  return {
-    icon: stale ? "⏱" : chip.icon,
-    text: stale && quiet != null ? `${chip.label} · 停更 ${quiet} 小时` : chip.label,
-    tone: stale ? "warning" : chip.tone,
-    stale,
-  };
+/** 状态小标签：灯 + 阶段 + 停更（「清关中 · 停更 72 小时」）。停更时整个标签是红的。 */
+export function stageChipFor(s: Shipment, nowMs: number): { light: PackageLight; label: string; text: string; tone: string; stale: boolean } {
+  const light = shipmentLight(s, nowMs);
+  const stale = light.staleHours != null;
+  return { light, label: light.label, text: light.text, tone: stale ? "danger" : PHASE_TONE[light.phase], stale };
 }
 
 export async function fetchForwarding(): Promise<ForwardingData> {

@@ -1,4 +1,5 @@
 import type { Shipment, ShipmentStep } from "../types.ts";
+import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { resolveTicketTitle } from "./ticketTitle.ts";
 import { dateTimeFormat } from "./intlCache.ts";
 
@@ -144,7 +145,8 @@ export function enrichShipmentWithOrderDetail(
     ...base,
     steps,
     stepsNote: undefined,
-    eventAt: asIso(pkgEvents[0]?.occurredAt) || shipment.eventAt,
+    // 比现在晚 1 小时以上的（承运商时区写错了）不算最新
+    eventAt: asIso(pkgEvents.find((e) => !(Date.parse(asIso(e.occurredAt)) > Date.now() + FUTURE_GRACE_MS))?.occurredAt) || shipment.eventAt,
     latest: steps[0]?.title || shipment.latest,
   };
 }

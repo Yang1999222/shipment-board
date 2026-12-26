@@ -3,6 +3,7 @@ import { stageChipFor } from "../lib/forwardingApi.ts";
 import { inTransit } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
 import { useNow } from "../lib/useNow.ts";
+import { StatusLight } from "./StatusLight.tsx";
 
 /** 列表里最多列这么多个，其余写「等 N 个」。 */
 const LIST_MAX = 6;
@@ -76,8 +77,11 @@ export function DeleteShipmentsDialog({
                   <strong title={name}>{name}</strong>
                   <code>{s.trackingNo || "没有单号"}</code>
                 </span>
-                <span className="fwd-chip" data-tone={chip.tone}>
-                  {chip.text}
+                <span className="pk-state">
+                  <StatusLight light={chip.light} />
+                  <span className="fwd-chip" data-tone={chip.tone}>
+                    {chip.text}
+                  </span>
                 </span>
               </li>
             );

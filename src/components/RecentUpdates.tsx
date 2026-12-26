@@ -5,11 +5,16 @@ import type { BoardViewId } from "../lib/boardNav.ts";
 import {
   formatEventClock,
   groupRecentUpdatesByDay,
+  recentUpdateItem,
   recentUpdateTailTag,
   type RecentUpdateItem,
 } from "../lib/recentUpdates.ts";
+import { shipmentLight } from "../lib/shipmentLight.ts";
+import { useNow } from "../lib/useNow.ts";
+import { StatusLight } from "./StatusLight.tsx";
 
-function iconTone(item: RecentUpdateItem): "accent" | "amber" | "muted" {
+function iconTone(item: RecentUpdateItem, stale: boolean): "accent" | "amber" | "red" | "muted" {
+  if (stale) return "red";
   if (item.cta.label === "查看检测") return "amber";
   if (item.cta.label === "查看运单" || item.cta.label === "去核实") return "accent";
   return "muted";
@@ -89,7 +94,11 @@ export function RecentUpdates({
   onSelect?: (pageId: string) => void;
   onOpenView?: (view: BoardViewId) => void;
 }) {
-  const groups = useMemo(() => groupRecentUpdatesByDay(items), [items]);
+  const nowMs = useNow();
+  const groups = useMemo(
+    () => groupRecentUpdatesByDay(items.map((i) => recentUpdateItem(i.shipment, nowMs)), nowMs),
+    [items, nowMs],
+  );
   // 商品主图（v2.67.0）：和首页看板、我的转运同一个接口、同一份缓存。
   const orderIds = useMemo(
     () => [...new Set(items.map((i) => i.serverOrderId).filter((x): x is string => Boolean(x)))].sort(),
@@ -126,16 +135,21 @@ export function RecentUpdates({
               <div className="recent-day-card">
                 {group.items.map((item) => {
                   const tail = recentUpdateTailTag(item);
-                  const tone = iconTone(item);
+                  const light = shipmentLight(item.shipment, nowMs);
+                  const stale = light.staleHours != null;
+                  const tone = iconTone(item, stale);
                   const subtitle = [item.name, item.platform].filter(Boolean).join(" · ");
                   return (
                     <article key={item.pageId} className="recent-event" data-tone={tone}>
                       <div className="recent-event-main">
-                        <RecentEventIcon
-                          kind={iconKind(item)}
-                          tone={tone}
-                          thumbId={item.serverOrderId ? thumbs.data?.[item.serverOrderId] : undefined}
-                        />
+                        <span className="recent-event-lead">
+                          <StatusLight light={light} />
+                          <RecentEventIcon
+                            kind={iconKind(item)}
+                            tone={tone}
+                            thumbId={item.serverOrderId ? thumbs.data?.[item.serverOrderId] : undefined}
+                          />
+                        </span>
                         <div className="recent-event-body">
                           <div className="recent-event-title-row">
                             <h4 className="recent-event-title">
@@ -160,9 +174,12 @@ export function RecentUpdates({
                               </span>
                             ) : null}
                           </div>
-                          {subtitle ? (
-                            <p className="recent-event-copy">{subtitle}</p>
-                          ) : null}
+                          <p className="recent-event-copy">
+                            <span className="recent-event-state" data-stale={stale || undefined}>
+                              {light.text}
+                            </span>
+                            {subtitle ? ` · ${subtitle}` : null}
+                          </p>
                         </div>
                       </div>
                       <div className="recent-event-aside">

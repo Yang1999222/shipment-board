@@ -2,15 +2,18 @@
  * §5.1 transport legs — independent segments under a physical package.
  */
 import { currentActor } from "../identity.ts";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
+import { eventFingerprint } from "../../src/lib/eventDedupe.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import { carrierName } from "../../shared/domain/names.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
+import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
+  events,
   orderPackages,
   packageLegs,
   packages,
@@ -53,6 +56,59 @@ export async function getOpenPackageLeg(db: AppDb, packageId: string) {
   return open || null;
 }
 
+/**
+ * 包裹现在这个单号最新的一条轨迹（查件、推送、手动加的）；时间写在将来的不算。
+ * 看板自己记的（改阶段、签收、关联单号）不算，上一个单号的也不算。
+ */
+export async function newestTrackEvent(db: AppDb, packageId: string) {
+  // 入仓、签收后段都关了，取最后一段
+  const leg = await ensurePackageLeg(db, packageId);
+  const [newest] = await db
+    .select({ id: events.id, summary: events.summary, occurredAt: events.occurredAt })
+    .from(events)
+    .where(
+      and(
+        eq(events.objectType, "package"),
+        eq(events.objectId, packageId),
+        or(isNull(events.eventType), like(events.eventType, "track%")),
+        lte(events.occurredAt, new Date(Date.now() + FUTURE_GRACE_MS)),
+        // 没记段的是第一段的
+        leg ? (leg.seq > 1 ? eq(events.packageLegId, leg.id) : or(eq(events.packageLegId, leg.id), isNull(events.packageLegId))) : undefined,
+        // 单号填错又改对的，改之前收到的是错单号的
+        leg ? gte(events.receivedAt, leg.createdAt) : undefined,
+      ),
+    )
+    .orderBy(desc(events.occurredAt), desc(events.receivedAt))
+    .limit(1);
+  return newest ?? null;
+}
+
+/**
+ * 这次查件返回、时间线里早就有的轨迹，认到现在这一段。
+ * 同一个单号重新填的（改错又改回来、拆箱后重新合箱、删掉再加），旧轨迹去重跳过，还挂在删掉的段上或算改单号以前收到的，不认就会说「新单号还没查到物流」。
+ */
+export async function claimTrackEvents(db: AppDb, packageId: string, seen: readonly { time: string; description: string }[]) {
+  const prints = [...new Set(seen.map((e) => eventFingerprint(e)))];
+  const leg = prints.length ? await ensurePackageLeg(db, packageId) : null;
+  if (!leg) return;
+  const early = lt(events.receivedAt, leg.createdAt);
+  await db
+    .update(events)
+    .set({ packageLegId: leg.id, receivedAt: new Date() })
+    .where(
+      and(
+        eq(events.objectType, "package"),
+        eq(events.objectId, packageId),
+        inArray(events.fingerprint, prints),
+        or(
+          and(eq(events.packageLegId, leg.id), early),
+          and(isNotNull(events.packageLegId), sql`NOT EXISTS (SELECT 1 FROM package_legs l WHERE l.id = ${events.packageLegId})`),
+          leg.seq === 1 ? and(isNull(events.packageLegId), early) : undefined,
+        ),
+      ),
+    );
+}
+
 /** Ensure at least one leg exists (mirrors package row). */
 export async function ensurePackageLeg(db: AppDb, packageId: string) {
   const existing = await listPackageLegs(db, packageId);
@@ -70,6 +126,8 @@ export async function ensurePackageLeg(db: AppDb, packageId: string) {
     .insert(packageLegs)
     .values({
       packageId,
+      // 补建的第一段从建包裹时算起，已经有的轨迹都是它的
+      createdAt: pkg.createdAt,
       seq: 1,
       carrier: pkg.carrier,
       trackingNo: pkg.trackingNo,
@@ -109,9 +167,14 @@ export async function mirrorPackageOntoOpenLeg(
     nextStage === "cancelled" ||
     nextStage === "at_warehouse";
 
+  const no = (v: string | null | undefined) => normalizeTrackingNo(v ?? "");
+  // 单号填错改对了：这一段从现在重新算，之前收到的轨迹是错单号的
+  const renumbered = Boolean(no(open.trackingNo) && no(patch.trackingNo) && no(open.trackingNo) !== no(patch.trackingNo));
+
   const [fresh] = await db
     .update(packageLegs)
     .set({
+      ...(renumbered ? { createdAt: new Date() } : {}),
       stage: nextStage,
       carrier: patch.carrier !== undefined ? patch.carrier : open.carrier,
       trackingNo:
