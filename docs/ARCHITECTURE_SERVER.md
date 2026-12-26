@@ -61,14 +61,15 @@
 
 | 服务 | 职责 |
 |------|------|
-| `orders.ts` → `orders/` | `queries` 查询 · `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
+| `orders.ts` → `orders/` | `queries` 查询（v3.8.0 `trackingSinceByPackageIds`：换上当前单号的时间，停更从这里重新算）· `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
 | `tasks.ts` | 待办开闭、恢复（`reopenTask`）、延期；`findPackageByTracking`（主单号或分段单号，不分大小写、忽略空格） |
 | `reviewItems.ts` | 核实队列、批量建单；单号已在看板的（`orders/queries` 的 `trackingOwners`）并入不新建；关联时单号优先填进空包裹 |
 | `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（每批 10 封，可停止；错误去掉授权码）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入 · `arrivals`（v3.5.0）旧邮件补到货日：读过的在 `process_result.arrivalDay` 留记号，只填空的 · `reviewSweep`（v3.6.0）回头对核实队列里的单号，`knownTracking` 并入，`deadEnd` 判断没单号的不进队列。后两项启动、日同步时跑。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
 | `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
-| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过 |
+| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过；v3.8.0 最新动态取 `newestTrackEvent`，不照查回来的最后一条写 |
+| `packageLegs.ts` | 运输段：第一段 `ensurePackageLeg`（补建的从建包裹时算起）、开新段 `openPackageLeg`、改当前单号 `setPackageTracking`、删最后一段。v3.8.0：改成另一个单号时，段的 `created_at` 改成现在，`received_at` 比它早的轨迹算错单号的；`newestTrackEvent` 取现在这个单号最新的一条（时间写在将来的、看板自己记的不算）；`claimTrackEvents` 把这次查回来、以前已经收过的轨迹认回现在这一段（同一个单号重新填的） |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
 | `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍 |
 | `snapshots.ts` | 备份列表（每日 + `safety/`，标出加密的）、待恢复（`restore-pending.json`，0600，下次启动、开库前执行，先备份当前；加密的备份在选择时就用密码试开，密码不对不做任何事）、上次恢复结果 |
@@ -83,8 +84,8 @@
 | `mediaImages.ts` | v2.13.0 图片：`sniffImage`（看文件头，只认 JPEG/PNG/WEBP）、`decodeBase64`、`addImage`（校验订单 / 商品行 / 包裹归属，第一张商品图自动成主图）、`setMainImage`、`removeImage`（删主图时同一行最早的接替）、`readImageBytes` |
 | `orders/packageOps.ts` · 物流时间 | v2.22.1 `appendPackageEvent` 用 `src/domain/eventTime.ts` 的 `parseEventTime` 读时间，读不出返回 `{inserted:false, reason:"bad_time"}`，不抛错；指纹仍按原始文字。`trackRefresh.ts` 的批量查件一票出错只记这票失败 |
 | `customPlaces.ts` | v2.23.0 自定义地名 + 认不出的地名报告：`placeWordsReport`（认不出地名的用 `src/domain/placeWords.ts` 的 `candidateWords` 挑词，按票数排序）；`addCustomPlace` / `removeCustomPlace`（表 `custom_places`）；`loadCustomPlaces` 把表里的装进 `src/domain/places.ts`（`setCustomPlaces`，自定义优先于自带；新地点 key 为 `custom-<id>`）。`transitMap.ts` 每次算之前装一次，并在结果里带上 `customPlaces` 给前端装。路由 `routes/places.ts`；前端 `components/PlaceWordsCard.tsx`（运输地图右边） |
-| `transitMap.ts` | v2.22.0 运输地图：一条查询拿所有在途包裹（订单的预计送达、运输段目的地、物流拼 JSON）；起运地 = 转运仓（仓库的城市 / 名字里认地名）或第一条认得出地名的物流；当前位置 / 经过的地方 = `src/domain/places.ts` 的 `eventPlace`（「发往…」后面的不算）；状态 `mapPhaseOf`（复用 `segments.ts` 的分界和关键词）；预计送达和运单详情一样（手动 > 系统 > 按承运商估）；最新 6 条物流、今天几条、常用收货城市（已签收包裹最后一站）。按写入计数 + 日期缓存。路由 `routes/transitMap.ts` |
-| `estimator.ts` | v2.21.0 送达估算：`deliverySamples`（已签收包裹一包一行、物流拼 JSON，`src/domain/segments.ts` 的 `findMilestones` / `segmentDays` 分段；起运仓来自 `listPackageForwarding` + 仓库编码换名字；多段的国际段承运商取第 1 段；按写入计数缓存）、`estimateFromSamples`（近 90 天 → 全部时间 → 依次放宽条件，至少 5 票；全程 25/50/75 百分位）、`packagePhases`（运单详情三大段） |
+| `transitMap.ts` | v2.22.0 运输地图：一条查询拿所有在途包裹（订单的预计送达、运输段目的地、物流拼 JSON）；起运地 = 转运仓（仓库的城市 / 名字里认地名）或第一条认得出地名的物流；当前位置 / 经过的地方 = `src/domain/places.ts` 的 `eventPlace`（「发往…」后面的不算）；状态 `mapPhaseOf`（用 `segments.ts` 的分界；有运单卡的，页面改用状态灯的阶段）；预计送达和运单详情一样（手动 > 系统 > 按承运商估）；最新 6 条物流、今天几条、常用收货城市（已签收包裹最后一站）。按写入计数 + 日期缓存。路由 `routes/transitMap.ts` |
+| `estimator.ts` | v2.21.0 送达估算：`deliverySamples`（已签收包裹一包一行、物流拼 JSON，`src/domain/segments.ts` 的 `findMilestones` / `segmentDays` 分段，清关起止照 `packageLight.ts` 的 `customsState`；起运仓来自 `listPackageForwarding` + 仓库编码换名字；多段的国际段承运商取第 1 段；按写入计数缓存）、`estimateFromSamples`（近 90 天 → 全部时间 → 依次放宽条件，至少 5 票；全程 25/50/75 百分位）、`packagePhases`（运单详情三大段） |
 | `eta.ts` | v2.19.0 预计送达：`packageEta`（手动 = 订单 `expectedDeliveryDate` 有字段锁；系统日期 `orders.system_eta`；估算按同承运商已签收包裹首末物流间隔的 25/50/75 百分位，不到 5 票用全部，`transitStats` 按写入计数缓存）、`restoreSystemEta`（去锁、改回 `system_eta`、审计 `order.eta_restore`、Notion 镜像）。`orders/writes.ts`：`createOrder` 同时写 `system_eta`；`applyMailExtractUpdate` 有新日期就更新 `system_eta`（锁着也记）；`patchOrderFields` 第一次手动设定前把原日期存进 `system_eta`。v3.5.0 走转运的（`listPackageRoutes`），系统日期是到仓日：放在 `EtaView.warehouse`，不当到手；哪天到仓由 `inboundDay.ts` 给，前端用 `lib/arrivalKind.ts`，「已过 N 天」用 `shared/domain/arrival.ts` |
 | `warehouses.ts` | v2.18.0 转运仓库：`listWarehouses`、`createWarehouse`、`updateWarehouse`。校验必填、编码格式、服务商、天数、费用、币种；没有删除，停用用 `active` |
 | `forwarding.ts` | v2.9.0 认转运商：手动（`package_forwarding`）> 合箱 `consolidations.forwarder` > 文字（承运商、各段承运商、最新物流、订单平台 / 说明、来源邮件标题）；仓库 = 手动 > 合箱 > 第一段目的地；国内段 = 第 2 段起第一个有单号的；整表几条查询，不逐个查 |
