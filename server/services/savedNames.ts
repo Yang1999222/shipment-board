@@ -3,8 +3,9 @@
  * 同一个名字，就跟着用最多的那种，不再多出一种写法。
  */
 import { count } from "drizzle-orm";
-import { CARRIER_NAMES, carrierKey, carrierName, platformKey, platformName } from "../../shared/domain/names.ts";
+import { CARRIER_NAMES, carrierKey, carrierName, platformKey, platformName, realCarrier } from "../../shared/domain/names.ts";
 import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
+import { guessCarrier } from "../../shared/domain/tracking.ts";
 import type { AppDb } from "../db/client.ts";
 import { orders, packages } from "../db/schema.ts";
 
@@ -24,10 +25,16 @@ export async function savedPlatform(db: AppDb, raw: string | null | undefined): 
   return platformName(mostUsed(rows, (n) => platformKey(n) === key)) || name;
 }
 
-export async function savedCarrier(db: AppDb, raw: string | null | undefined): Promise<string> {
-  const name = carrierName(raw);
+/** trackingNo：这个包裹的运单号。承运商填的就是它的，当没填。 */
+export async function savedCarrier(db: AppDb, raw: string | null | undefined, trackingNo?: string | null): Promise<string> {
+  const name = realCarrier(raw, trackingNo);
   if (!name || KNOWN_CARRIERS.has(name)) return name;
   const rows = await db.select({ name: packages.carrier, n: count() }).from(packages).groupBy(packages.carrier);
   const key = carrierKey(name);
   return carrierName(mostUsed(rows, (n) => carrierKey(n) === key)) || name;
+}
+
+/** 手填单号时存的承运商：没填的按单号认，认不出就留空。 */
+export async function carrierForNumber(db: AppDb, raw: string | null | undefined, trackingNo: string | null | undefined): Promise<string> {
+  return (await savedCarrier(db, raw, trackingNo)) || carrierName(guessCarrier(trackingNo ?? "")?.name);
 }

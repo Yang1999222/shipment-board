@@ -38,7 +38,7 @@ const CARRIER_ALIASES: Record<string, string[]> = {
   DHL: ["dhl 国际", "敦豪"],
   USPS: ["美国邮政"],
   "UPS（USPS 派送）": [],
-  ECMS: [],
+  ECMS: ["易客满", "易客滿", "ECMS（易客满）", "ecms global"],
   中国邮政: ["China Post"],
 };
 export const CARRIER_NAMES: readonly string[] = Object.keys(CARRIER_ALIASES);
@@ -54,6 +54,12 @@ const carrierOf = memoText((raw) => {
   return CARRIER_BY_ALIAS.get(k) ?? CARRIER_BY_ALIAS.get(k.replace(SUFFIX, "")) ?? trimmed(raw);
 });
 export const carrierName = (raw: string | null | undefined): string => carrierOf(String(raw ?? ""));
+
+/** 这个包裹真正的承运商：承运商一格里写的就是运单号的，当没填（v3.9.1 以前页面会这么存）。 */
+export function realCarrier(raw: string | null | undefined, trackingNo: string | null | undefined): string {
+  const name = carrierName(raw);
+  return name && trackingNo && letters(name) === letters(trackingNo) ? "" : name;
+}
 
 export const carrierKey = (raw: unknown): string => carrierName(raw == null ? "" : String(raw)).normalize("NFKC").replace(/\s/g, "").toLowerCase();
 

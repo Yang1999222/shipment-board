@@ -6,7 +6,7 @@ import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
 import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
-import { savedCarrier } from "../savedNames.ts";
+import { carrierForNumber, savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
@@ -41,7 +41,9 @@ export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: Lin
 }
 
 async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
-  const newCarrier = (await savedCarrier(db, pkgInput.carrier)) || undefined;
+  // 人填单号时承运商留空，就按单号认（和「自动识别」写的一样）；信里带来的不猜
+  const nameFor = pkgInput.linkSource === "manual" ? carrierForNumber : savedCarrier;
+  const newCarrier = (await nameFor(db, pkgInput.carrier, pkgInput.trackingNo)) || undefined;
   const carrierTrackingKey = buildTrackingKey(
     newCarrier,
     pkgInput.trackingNo,

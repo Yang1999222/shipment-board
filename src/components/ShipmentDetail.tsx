@@ -41,7 +41,7 @@ export function ShipmentDetail({
   const isServer = shipment.source === "server";
   const trackNo = shipment.trackingNo;
   const official = trackNo
-    ? carrierOfficialUrl(trackNo, shipment.carrier)
+    ? carrierOfficialUrl(trackNo, shipment.carrierName ?? shipment.carrier)
     : null;
   const aggregate = trackNo ? seventeenTrackUrl(trackNo) : null;
 
@@ -132,7 +132,7 @@ export function ShipmentDetail({
         <Fact label="平台" value={shipment.platform} />
         <Fact label="订单号" value={shipment.orderId || "—"} />
         <Fact label="运单" value={shipment.trackingNo || shipment.carrier} />
-        <Fact label="承运" value={shipment.carrier} />
+        <Fact label="承运商" value={(shipment.carrierName ?? shipment.carrier) || "—"} />
         <Fact
           label="金额"
           value={shipment.amountCny ? `${shipment.amount} ${shipment.amountCny}` : shipment.amount}

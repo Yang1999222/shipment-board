@@ -291,7 +291,7 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
                       ) : (
                         <span>没有单号</span>
                       )}
-                      {h.shipment.carrier ? <span>{h.shipment.carrier}</span> : null}
+                      {(h.shipment.carrierName ?? h.shipment.carrier) ? <span>{h.shipment.carrierName ?? h.shipment.carrier}</span> : null}
                       {h.shipment.latest ? (
                         <span className="gs-latest">
                           <Marked text={h.shipment.latest} q={q} />

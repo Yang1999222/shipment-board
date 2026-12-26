@@ -164,7 +164,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
     let pkg = null;
     if (input.package?.trackingNo || input.package?.carrier) {
       const trackingNo = input.package.trackingNo;
-      const carrier = (await savedCarrier(dbTx, input.package.carrier)) || undefined;
+      const carrier = (await savedCarrier(dbTx, input.package.carrier, trackingNo)) || undefined;
       const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
       const [createdPkg] = await dbTx
         .insert(packages)

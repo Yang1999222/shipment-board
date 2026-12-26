@@ -10,7 +10,7 @@ import {
   shouldSkipProviderRefresh,
 } from "../../src/lib/trackRefreshPolicy.ts";
 import { eventTimeMs } from "../../src/domain/eventTime.ts";
-import { carrierKey, carrierName } from "../../shared/domain/names.ts";
+import { carrierKey, carrierName, realCarrier } from "../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
@@ -90,7 +90,7 @@ async function applyStageAndSummary(
     latestSummary?: string;
   } = { updatedAt: new Date() };
 
-  if (!pkg.carrier && opts.carrier) {
+  if (!realCarrier(pkg.carrier, pkg.trackingNo) && opts.carrier) {
     patch.carrier = carrierName(opts.carrier) || undefined;
   }
   if (
@@ -191,7 +191,7 @@ export async function refreshPackageTrack(
 
   const result = (await queryWithActiveProvider(
     pkg.trackingNo,
-    pkg.carrier || undefined,
+    realCarrier(pkg.carrier, pkg.trackingNo) || undefined,
   )) as ProviderQueryResult;
 
   // v2.62.1: the provider can take many seconds. The person may have saved a
@@ -277,7 +277,7 @@ async function sameNumberPackages(db: AppDb, pkg: typeof packages.$inferSelect) 
         ne(packages.stage, "cancelled"),
       ),
     );
-  const carrier = (v: string | null) => carrierKey(v);
+  const carrier = (v: string | null) => carrierKey(realCarrier(v, pkg.trackingNo));
   const own = carrier(pkg.carrier);
   return rows.filter((r) => !own || !carrier(r.carrier) || carrier(r.carrier) === own);
 }
