@@ -227,6 +227,13 @@ export default function App() {
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
 
+  /** 首页「看信」：刚来的信队列里可能还没读到，先读一次再过去 */
+  async function openReviewItem(id: string) {
+    if (!reviewItems.some((i) => i.id === id)) await data.refreshAfterReview({ ordersUnchanged: true }).catch(() => {});
+    setFocusReviewId(id);
+    nav.selectBoardView("review");
+  }
+
   /** 到清单里看待分类的：别的筛选都放开，不然会看不全 */
   function openUncategorized() {
     ledger.setFilter("all");
@@ -441,6 +448,7 @@ export default function App() {
               notify={actions.notify}
               onOpenView={nav.selectBoardView}
               onOpenShipment={openOrder}
+              onOpenReview={(id) => void openReviewItem(id)}
               onOpenUncategorized={openUncategorized}
               onOrdersChanged={refreshOrders}
               onTasksChanged={data.refreshTasks}

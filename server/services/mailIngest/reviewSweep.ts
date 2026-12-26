@@ -12,6 +12,7 @@ import { trackingOwners, trackingText } from "../orders.ts";
 import { closeReviewItem } from "../reviewItems.ts";
 import { NO_KEYS } from "./deadEnd.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
+import { needsOfSources } from "./needsRead.ts";
 import { isTrustedSender } from "./senders.ts";
 
 const SETTLE = ["missing_keys", "ambiguous_tracking"];
@@ -22,8 +23,9 @@ export async function settleReviews(db: AppDb): Promise<number> {
     .from(reviewItems)
     .innerJoin(sourceRecords, eq(sourceRecords.id, reviewItems.sourceRecordId))
     .where(and(eq(reviewItems.status, "open"), inArray(reviewItems.reason, SETTLE)));
-  // 取消信不自动收：是哪一单要人点
-  const todo = open.map((r) => ({ ...r, norm: normalizeReviewProposed(r.proposed) })).filter((r) => r.norm.trackingNo && !r.norm.orderNo && !reviewSaysCancelled(r.proposed) && isTrustedSender(r.sender));
+  const needs = await needsOfSources(db, open.map((r) => r.sourceId));
+  // 取消信不自动收：是哪一单要人点。要人去办事的也不收：并进去了，首页就不提醒了
+  const todo = open.map((r) => ({ ...r, norm: normalizeReviewProposed(r.proposed) })).filter((r) => !needs.has(r.sourceId ?? "") && r.norm.trackingNo && !r.norm.orderNo && !reviewSaysCancelled(r.proposed) && isTrustedSender(r.sender));
   if (!todo.length) return 0;
   const owners = await trackingOwners(db);
   let done = 0;

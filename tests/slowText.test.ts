@@ -15,7 +15,9 @@ import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand
 import { buildMailSample } from "../shared/domain/mailSample.ts";
 import { subjectFrame } from "../shared/domain/mailSubject.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
+import { senderDomains } from "../shared/domain/mailCompanies.ts";
 import { carrierName, platformName } from "../shared/domain/names.ts";
+import { hideLinks, readNeedsAction } from "../shared/domain/needsAction.ts";
 import { cleanOrderNo } from "../shared/domain/orderNo.ts";
 import { readAmount, readOrderDays, readOrderPaste } from "../shared/domain/orderPaste.ts";
 import { packagePhase } from "../shared/domain/packageLight.ts";
@@ -80,6 +82,9 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "邮件分类（标题）": (s) => classifyMail({ subject: s, from: "", bodyText: "" }),
   "邮件分类（正文）": (s) => classifyMail({ subject: "", from: s, bodyText: s }),
   要人处理吗: (s) => [subjectNeedsAction(s), isDeadEnd({ subject: s })],
+  "要人去办的信（标题）": (s) => readNeedsAction({ subject: s, body: "", sender: s }),
+  "要人去办的信（正文）": (s) => [readNeedsAction({ subject: "", body: s }), readNeedsAction({ subject: "回复：请上传清关资料", body: s })],
+  发件域名: (s) => senderDomains(s),
   "到货日（正文）": (s) => readArrivalDay({ subject: "", body: s, receivedAt: at, site: "jp" }),
   "到货日（带日期）": (s) => readArrivalDay({ subject: "", body: `${s} 12月15日 ${s}`, receivedAt: at, site: "jp" }),
   发件人: (s) => isTrustedSender(s),
@@ -91,7 +96,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "脱敏样本（正文）": (s) =>
     buildMailSample(part({ subject: "DEMO", sender: "a@example.com", text: s }), { extra: ["演示 词"], addresses: ["演示 地址 一号"], phones: ["000-000"] }),
   "脱敏样本（发件人）": (s) => buildMailSample(part({ subject: s, sender: s, text: "", linkHosts: s })),
-  看邮件原文: (s) => [readableMailBody(s), normalizeMessageId(s)],
+  看邮件原文: (s) => [hideLinks(s), readableMailBody(s), normalizeMessageId(s)],
   "看邮件原文（网页）": (s) => readableMailBody(`<p>x</p>${s}`),
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类

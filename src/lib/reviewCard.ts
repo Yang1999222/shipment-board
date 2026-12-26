@@ -1,5 +1,5 @@
 import { shanghaiMinute } from "./shanghaiTime.ts";
-import { REVIEW_REASON_LABEL, type ApiReviewItem } from "./reviewApi.ts";
+import { REVIEW_REASON_LABEL, reviewReason, type ApiReviewItem } from "./reviewApi.ts";
 import { buildMailboxOpenLink } from "./sourceOriginal.ts";
 
 export type ReviewSourceMail = {
@@ -285,7 +285,7 @@ export function filterReviewCards(
       card: buildReviewCard(item, { nowMs: opts.nowMs }),
     }))
     .filter(({ item, card }) => {
-      if (reason !== "all" && item.reason !== reason) return false;
+      if (reason !== "all" && reviewReason(item) !== reason) return false;
       if (facet === "has_tracking" && !card.hasTracking) return false;
       if (facet === "no_tracking" && card.hasTracking) return false;
       if (facet === "mail" && card.sourceKind !== "mail") return false;

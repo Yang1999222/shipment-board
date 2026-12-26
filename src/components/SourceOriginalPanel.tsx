@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
+import { hideLinks, NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
 import {
   buildMailboxOpenLink,
@@ -120,7 +121,7 @@ export function SourceOriginalPanel({
                   ? "Notion 原页快照"
                   : "原文快照"}
             </p>
-            <h3 id="source-original-title">{view.title}</h3>
+            <h3 id="source-original-title">{review.needs ? hideLinks(view.title) : view.title}</h3>
           </div>
           <button type="button" className="btn-ghost" onClick={onClose}>
             关闭
@@ -182,7 +183,9 @@ export function SourceOriginalPanel({
           </p>
         ) : null}
 
-        <pre className="source-body">{view.body || "（无正文）"}</pre>
+        {/* 要资料、要钱的信最容易被冒充：网址不显示出来，免得照着抄 */}
+        {review.needs ? <p className="field-hint">{NEEDS_SAFETY}。信里的网址没有显示。</p> : null}
+        <pre className="source-body">{(review.needs ? hideLinks(view.body) : view.body) || "（无正文）"}</pre>
       </div>
     </div>
   );

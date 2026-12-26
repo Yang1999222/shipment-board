@@ -61,6 +61,7 @@ export function classifySourceMail(input: {
   subject?: string | null;
   from?: string | null;
   bodyText?: string | null;
+  sender?: string | null;
 }): MailClassification {
   return classifyMail(input);
 }

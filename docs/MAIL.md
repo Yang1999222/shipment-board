@@ -1,6 +1,6 @@
 # 自动读邮箱：多个邮箱与服务商（v3.4.0）
 
-总体流程（邮件 → 来源记录 → 识别 → 建单）见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) §5.1；设计决定见 [`REQUIREMENTS_ARCHITECTURE_v3.md`](./REQUIREMENTS_ARCHITECTURE_v3.md) §10。
+总体流程（邮件 → 来源记录 → 识别 → 建单）见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) §5.1；设计决定见 [`DECISIONS_v3.md`](./DECISIONS_v3.md)。
 
 ## 设置怎么存
 

@@ -8,7 +8,9 @@ import {
   reviewSaysCancelled,
 } from "../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../db/client.ts";
+import { needsText, senderWarning } from "../../shared/domain/needsAction.ts";
 import { isDeadEnd } from "./mailIngest/deadEnd.ts";
+import { needsOfSources } from "./mailIngest/needsRead.ts";
 import {
   auditLogs,
   events,
@@ -103,6 +105,7 @@ export type ReviewReason =
   | "ambiguous_tracking"
   | "missing_keys"
   | "extract_fail"
+  | "needs_action"
   | "unknown_site"
   | "manual";
 
@@ -209,12 +212,14 @@ export type ReviewHints = {
   deadEnd: boolean;
   /** 可能是看板里的哪几张，取消了的也在内。每张都要人自己点 */
   choices: ReviewChoice[];
+  /** 转运商、快递来信要你办的事；不是就空着 */
+  needs: { text: string; warning: string | null } | null;
 };
 
 /** 每条待核实的旁边写明看板里有没有：有就并进去，不用人自己去找。 */
 async function withHints<T extends { status: string; reason: string; candidates: unknown; proposed: unknown; sourceRecordId: string | null; sourceMail: { subject: string | null } | null }>(db: AppDb, rows: T[]): Promise<(T & ReviewHints)[]> {
   const open = rows.filter((r) => r.status === "open");
-  if (!open.length) return rows.map((r) => ({ ...r, known: [], sameTracking: false, deadEnd: false, choices: [] }));
+  if (!open.length) return rows.map((r) => ({ ...r, known: [], sameTracking: false, deadEnd: false, choices: [], needs: null }));
   const owners = await trackingOwners(db);
   const ids = open.map((r) => r.sourceRecordId).filter((x): x is string => Boolean(x));
   const texts = new Map(ids.length ? (await db.select({ id: sourceRecords.id, text: sourceRecords.rawText }).from(sourceRecords).where(inArray(sourceRecords.id, ids))).map((r) => [r.id, r.text]) : []);
@@ -238,12 +243,15 @@ async function withHints<T extends { status: string; reason: string; candidates:
   const mayBe = new Map<T, string[]>();
   for (const r of open) mayBe.set(r, await choiceIds(db, r));
   const choice = await describeChoices(db, [...new Set([...mayBe.values()].flat())]);
+  const asks = await needsOfSources(db, ids);
   return rows.map((r) => {
+    const ask = r.status === "open" ? asks.get(r.sourceRecordId ?? "") : undefined;
+    const needs = ask ? { text: needsText(ask.needs), warning: senderWarning([ask]) } : null;
     const choices = (mayBe.get(r) ?? []).flatMap((id) => choice.get(id) ?? []);
     const f = found.get(r);
     const parts = f ? partIds(r).filter((id) => partNo.has(id)) : [];
-    if (parts.length) return { ...r, known: parts.map((id) => ({ orderId: id, packageId: "", name: partNo.get(id)! })), sameTracking: false, deadEnd: false, choices };
-    if (!f) return { ...r, known: [], sameTracking: false, deadEnd: false, choices };
+    if (parts.length) return { ...r, known: parts.map((id) => ({ orderId: id, packageId: "", name: partNo.get(id)! })), sameTracking: false, deadEnd: false, choices, needs };
+    if (!f) return { ...r, known: [], sameTracking: false, deadEnd: false, choices, needs };
     const one = [...new Map(f.all.map((o) => [o.orderId, o])).values()];
     const norm = normalizeReviewProposed(r.proposed);
     const merchant = String(asProposedRecord(asProposedRecord(r.proposed).extract).merchant ?? "");
@@ -252,7 +260,8 @@ async function withHints<T extends { status: string; reason: string; candidates:
       known: one.map((o) => ({ orderId: o.orderId, packageId: o.packageId, name: names.get(o.orderId) ?? "" })),
       sameTracking: f.own.length > 0,
       choices,
-      deadEnd: r.sourceRecordId !== null && !norm.orderNo && !norm.trackingNo && !one.length && isDeadEnd({ merchant, subject: r.sourceMail?.subject }),
+      needs,
+      deadEnd: !needs && r.sourceRecordId !== null && !norm.orderNo && !norm.trackingNo && !one.length && isDeadEnd({ merchant, subject: r.sourceMail?.subject }),
     };
   });
 }
@@ -372,7 +381,8 @@ export async function ignoreNonLogisticsReviews(
   let ignored = 0;
   const ids: string[] = [];
   for (const item of open) {
-    if (!item.deadEnd && !reviewLooksNonLogistics(item.proposed)) continue;
+    // 要你办的事不能跟着广告一起收掉
+    if (item.needs || (!item.deadEnd && !reviewLooksNonLogistics(item.proposed))) continue;
     const result = await resolveReviewItem(db, item.id, {
       action: "ignore",
       note: item.deadEnd ? "批量收起：信里没有单号" : "批量清理：非物流/支付类",
@@ -417,6 +427,8 @@ export async function confirmTrackingMissingKeyReviews(
     if (!reasons.has(item.reason)) continue;
     if (!reviewProposedHasTracking(item.proposed)) continue;
     if (reviewLooksNonLogistics(item.proposed)) continue;
+    // 要人去办事的，建了单就不提醒了
+    if (item.needs) continue;
     // 取消信不新建，留着让人看
     if (reviewSaysCancelled(item.proposed)) continue;
     const result = await resolveReviewItem(db, item.id, {
@@ -658,7 +670,7 @@ export async function resolveReviewItem(
 export async function closeReviewItem(
   db: AppDb,
   item: { id: string; rowVersion: number },
-  input: { action: ResolveAction | "auto_link"; targetOrderId?: string; note?: string; sideEffect?: Record<string, unknown>; actor: string; resolvedBy: string },
+  input: { action: ResolveAction | "auto_link" | "handled"; targetOrderId?: string; note?: string; sideEffect?: Record<string, unknown>; actor: string; resolvedBy: string },
 ) {
   const at = new Date();
   const resolution = { action: input.action, targetOrderId: input.targetOrderId || null, note: input.note || null, sideEffect: input.sideEffect || null, at: at.toISOString() };

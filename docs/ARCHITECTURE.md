@@ -200,7 +200,8 @@ shipment-status/
 | `TaskLinks` | v2.8.0：日历当天列表里待办下面的「关联文档」+ 选择框（最近使用 / 搜云端硬盘 / 粘贴链接，`lib/taskLinksApi.ts`）；日历页一次取回全部关联 |
 | `CopyButton` / `ConfirmDialog` | v2.2.0：单号「复制」（点后显示「已复制」1.5 s）；通用确认框（Esc / 点遮罩取消，焦点默认在「取消」），目前用于全量轨迹重刷 |
 | `TodayTasks` | 待办事情清单（v2.10.0 Notion 风格，Stitch「待办事情清单」）：视图 全部 / 今天 / 待完成 / 已完成（`lib/taskList.ts`：`rowsForView`、`viewCounts`、`formatTaskDay`、`taskBadge`）；「待完成」「已完成」两组，已完成取消勾选 = `POST /api/tasks/:id/reopen`；关联包裹按 `objectType=package` 的 `objectId` 或核实里的单号找运单；新建事项可填日期（当天 23:59）和关联单号；新建的待办排在第一条并高亮（`taskCard.pinFirst`），来源显示成文字（`taskSourceLabel`）；可点进原邮件 / Notion；「完成」/「忽略」为乐观更新：立即打勾并 0.32 s 淡出滑走（只动 opacity / transform，不触发重排），随后移除，失败则恢复并提示 |
-| `ReviewQueue` · `ReviewAutoPanel` | 待核实队列；`known` 写明看板里已有的单；底部列系统自己收好的信 |
+| `ReviewQueue` · `ReviewAutoPanel` | 待核实队列；`known` 写明看板里已有的单；底部列系统自己收好的信。v3.9.0：带 `needs` 的写「要你办的」，有提醒、「看原文」「办好了」；`SourceOriginalPanel` 看这类信时网址不显示 |
+| `stock/NeedsList` | v3.9.0 首页「要你办的」：一个编号一行，不放链接 |
 | `SummaryList` | 运单台账（票名含物品名、价格列；有备注时品名下显示一行「备注：…」） |
 | `OrderRemark` | 详情页「备注」：显示 / 编辑 / 清空 `orders.remark`，Ctrl+Enter 保存、Esc 取消 |
 | `FieldLockNotes` | 详情页「商品信息」：修正邮件商品原文（`orders.notes`）并加字段锁 |
@@ -249,7 +250,7 @@ shipment-status/
 
 | 文件 | 职责 |
 |------|------|
-| `classify.ts` | 邮件是否物流相关、分类 |
+| `classify.ts` | 邮件是否物流相关、分类；v3.9.0 要人办事的信（`shared/domain/needsAction.ts`）算 `action_required` |
 | `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空；v3.5.0 到货日由 `mailArrival.ts` 的 `readArrivalDay` 读（四种语言，拿不准不给） |
 | `match.ts` | update / create / review 决策；亚马逊订单号全站唯一，记错站的老订单按订单号更新 |
 | `mergeKey.ts` | 合并键、运单键、去重键 |

@@ -16,6 +16,7 @@ import { AMAZON_SITES, siteFromPlatform } from "../../../shared/domain/amazonSit
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { isOrderConfirmation, isReturnMail, type MailRead } from "../../../shared/domain/mailItems.ts";
 import { readMailMoney, type MoneyHint, type MoneyReading, type ParsedMoney } from "../../../shared/domain/money.ts";
+import { readNeedsAction } from "../../../shared/domain/needsAction.ts";
 import { listedOrderNos, orderNoKey, wholeOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSameOrder } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
@@ -52,7 +53,9 @@ function readMail(m: Mail): StoredMail {
   // 转运商的信里是运费。没写订单号的信只认亚马逊的：快递公司的信里也有「Total」，那是税费
   const paidMail = !detectForwarder(`${m.from ?? ""}\n${m.subject ?? ""}`) && e.merchant !== "buyship" && (amazon || Boolean(e.orderNo));
   const pieces = items.reduce((n, l) => n + l.quantity, 0);
-  const money = paidMail ? [...readMailMoney({ subject: m.subject, body: String(m.bodyText ?? "").slice(0, 20_000) })] : [];
+  const read = paidMail ? [...readMailMoney({ subject: m.subject, body: String(m.bodyText ?? "").slice(0, 20_000) })] : [];
+  // 催补税、补资料的信里，合计是税费
+  const money = read.length && !amazon && readNeedsAction({ subject: m.subject, body: m.bodyText, sender: m.from }) ? [] : read;
   return { ...about, returned: isReturnMail(m.subject), from: m.from, orderKey: orderNoKey(e.orderNo), orderKeys: about.confirmed ? listedOrderNos(String(m.bodyText ?? "").slice(0, 20_000)).map(orderNoKey) : [], items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
 }
 

@@ -1,19 +1,22 @@
-/** 今天要处理（R3.2）：六类，每条直接点了就能办。首页和帮手的第一页共用。 */
+/** 今天要处理（R3.2）：七类，每条直接点了就能办。首页和帮手的第一页共用。 */
 import { useState } from "react";
 import type { BoardToday, StockQuery, TodoItem } from "../../../shared/contracts/stock.ts";
 import { TODO_LABEL, type TodoKind } from "../../../shared/domain/stock.ts";
 import { checkUnits, receivePackages } from "../../lib/stockApi.ts";
+import { NeedsList } from "./NeedsList.tsx";
 import { Thumb } from "./parts.tsx";
 import type { useTrade } from "./useTrade.tsx";
 
 const FIRST = 5;
 type Trade = ReturnType<typeof useTrade>;
 
-export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }: {
+export function TodoPanel({ today: d, trade, onOpenShipment, onOpenReview, goStock, goSales }: {
   today: BoardToday | undefined;
   trade: Trade;
   /** 不给 = 打不开运单详情（帮手） */
   onOpenShipment?: (orderId: string, packageId?: string) => void;
+  /** 看「要你办的」那封信；帮手看不到这一组，不用给 */
+  onOpenReview?: (reviewItemId: string) => void;
   goStock: (q: StockQuery) => void;
   goSales: (status: string) => void;
 }) {
@@ -28,13 +31,13 @@ export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }:
         {(d?.todos ?? []).map((t) => <button key={t.kind} type="button" aria-pressed={kind === t.kind} data-empty={!t.total || undefined} onClick={() => { setTab(t.kind); setAll(false); }}>{TODO_LABEL[t.kind]}<small>{t.total}</small></button>)}
       </div>
       {group && !group.total ? <p className="trade-empty">{TODO_LABEL[kind]}：没有要处理的。</p> : null}
-      <ul className="home-todos">
+      {kind === "needs" ? <NeedsList items={(group?.items ?? []).slice(0, all ? undefined : FIRST)} trade={trade} onOpenReview={onOpenReview} /> : <ul className="home-todos">
         {(group?.items ?? []).slice(0, all ? undefined : FIRST).map((t) => <TodoRow key={t.saleId ?? (kind === "stale" || kind === "arriving" ? t.packageId : t.unitId)} item={t} trade={trade} onOpenShipment={onOpenShipment} />)}
-      </ul>
+      </ul>}
       {group && group.total > FIRST ? (
         <p className="home-todo-more">
           {!all ? <button type="button" className="od-link" onClick={() => setAll(true)}>再看 {Math.min(group.total, group.items.length) - FIRST} 条</button> : null}
-          {group.total > group.items.length || all ? <button type="button" className="od-link" onClick={() => (kind === "toship" ? goSales("toship") : goStock({ todo: kind, status: "all" }))}>去批量处理（共 {group.total}）</button> : null}
+          {kind !== "needs" && (group.total > group.items.length || all) ? <button type="button" className="od-link" onClick={() => (kind === "toship" ? goSales("toship") : goStock({ todo: kind, status: "all" }))}>去批量处理（共 {group.total}）</button> : null}
         </p>
       ) : null}
       {d?.oldUnsorted ? <p className="field-hint">另有旧货 {d.oldUnsorted} 件在手上没上架，没列进来。<button type="button" className="od-link" onClick={() => goStock({ status: "inhand" })}>去整理</button> <button type="button" className="od-link" onClick={() => trade.open({ kind: "batchsell" })}>已经卖掉的，一次补记</button></p> : null}
