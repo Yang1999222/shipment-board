@@ -15,6 +15,7 @@ import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
+import { dropOtherArrival, trackTimesByPackageIds } from "./lastTrack.ts";
 import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
 import {
   deriveRunStatus,
@@ -104,6 +105,7 @@ async function applyStageAndSummary(
   }
 
   await db.update(packages).set(patch).where(eq(packages.id, packageId));
+  if (stage === "delivered") await dropOtherArrival(db, packageId);
 
   const { mirrorPackageOntoOpenLeg } = await import("./packageLegs.ts");
   await mirrorPackageOntoOpenLeg(db, packageId, {
@@ -400,7 +402,6 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
     )
     .orderBy(desc(auditLogs.createdAt))
     .limit(1);
-  const now = Date.now();
   const recentEvents = await db
     .select({
       id: events.id,
@@ -414,19 +415,16 @@ export async function getPackageTrackMeta(db: AppDb, packageId: string) {
     )
     .orderBy(desc(events.occurredAt))
     .limit(20);
-  // 时间写在将来的不算最后一条，和 latestEventAtByPackageIds 一样
-  const lastEvent = recentEvents.find((e) => e.occurredAt.getTime() <= now + FUTURE_GRACE_MS);
   const { ensurePackageLeg, listPackageLegs } = await import("./packageLegs.ts");
   await ensurePackageLeg(db, packageId);
   const legs = await listPackageLegs(db, packageId);
+  const times = await trackTimesByPackageIds(db, [packageId]);
 
   return {
     packageId,
     stage: pkg.stage,
     trackingNo: pkg.trackingNo,
-    lastEventAt: lastEvent?.occurredAt
-      ? lastEvent.occurredAt.toISOString()
-      : null,
+    lastEventAt: times.get(packageId)?.lastEventAt ?? null,
     lastTrackedAt: lastAudit?.createdAt
       ? lastAudit.createdAt.toISOString()
       : null,

@@ -87,6 +87,7 @@ describe("calendar index", () => {
     const today = itemsOn(idx, "2026-12-08", all);
     // follow → tasks (all-day first, then by time) → logistics → fee
     expect(today.map((i) => i.key)).toEqual(["follow:c", "task:t2", "task:t1", "ev:b", "fee:o1", "fee:o3"]);
+    expect(today.find((i) => i.key === "follow:c")?.title).toBe("停更 8 天");
     expect(today.find((i) => i.key === "task:t2")).toMatchObject({ tag: "逾期", time: "逾期 3 天" });
     expect(today.find((i) => i.key === "task:t1")).toMatchObject({ time: "10:30" });
     expect(today.find((i) => i.key === "ev:b")?.tag).toBe("已签收");

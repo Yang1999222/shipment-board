@@ -310,7 +310,7 @@ function PackageRow({
   );
 }
 
-/** 展开后才去取：这单的最近 3 条轨迹（时间 + 描述）。最新那条前面是包裹的灯，更早的是不动的灰点。 */
+/** 展开后才去取：这单的最近 3 条轨迹（时间 + 描述）。最新那条（服务端标的，只认现在这个单号的）前面是包裹的灯，别的是不动的灰点。 */
 function RecentEvents({
   orderId,
   packageId,
@@ -331,15 +331,15 @@ function RecentEvents({
   });
   if (q.isLoading) return <p className="wh-events-msg">读取轨迹…</p>;
   if (q.error) return <p className="wh-events-msg form-msg-error">{(q.error as Error).message}</p>;
+  // 最新那条放第一条：上一个单号有更晚的也不压在它上面；其余按时间
   const events = (q.data?.packageEvents?.find((e) => e.packageId === packageId)?.events || [])
     .filter((e) => e.summary || e.rawText)
-    .sort((a, b) => Date.parse(b.occurredAt || "") - Date.parse(a.occurredAt || "") || 0)
+    .sort((a, b) => Number(b.latest ?? false) - Number(a.latest ?? false) || Date.parse(b.occurredAt || "") - Date.parse(a.occurredAt || "") || 0)
     .slice(0, 3);
   if (!events.length) return <p className="wh-events-msg">还没有轨迹。</p>;
-  // 比现在晚 1 小时以上的（承运商时区写错了）不算最新；换了单号、最新那条还是上一个单号的，灯不挂在它上面
   const isFuture = (at: string | null | undefined) => Date.parse(at || "") > nowMs + FUTURE_GRACE_MS;
-  const newest = events.findIndex((e) => !isFuture(e.occurredAt));
-  const current = newest >= 0 && !(Date.parse(trackingSince || "") > Date.parse(events[newest]!.occurredAt || "")) ? newest : -1;
+  // 换了单号还没查到：最新那条还是上一个单号的，灯不挂在它上面
+  const current = events.findIndex((e) => e.latest && !(Date.parse(trackingSince || "") > Date.parse(e.occurredAt || "")));
   return (
     <ol className="wh-events">
       {events.map((e, i) => (

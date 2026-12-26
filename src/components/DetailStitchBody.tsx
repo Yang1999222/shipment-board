@@ -42,8 +42,7 @@ function parsePlace(raw: string | null | undefined): string | null {
 }
 
 function timelineRows(events: ApiTimelineEvent[]): TimelineInput[] {
-  const seen = new Set<string>();
-  const rows: TimelineInput[] = [];
+  const seen = new Map<string, TimelineInput>();
   for (const e of events) {
     const occurred = e.occurredAt
       ? typeof e.occurredAt === "string"
@@ -52,11 +51,11 @@ function timelineRows(events: ApiTimelineEvent[]): TimelineInput[] {
       : "";
     const title = String(e.summary || e.rawText || e.eventType || "物流事件").trim();
     const key = `${occurred}|${title}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    rows.push({ key, title, occurredAt: occurred, place: parsePlace(e.rawText), raw: e.rawText ? String(e.rawText) : null });
+    const same = seen.get(key);
+    if (same) same.latest ||= e.latest;
+    else seen.set(key, { key, title, occurredAt: occurred, place: parsePlace(e.rawText), raw: e.rawText ? String(e.rawText) : null, latest: e.latest });
   }
-  return rows;
+  return [...seen.values()];
 }
 
 export function DetailStitchBody({

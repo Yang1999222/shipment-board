@@ -37,6 +37,7 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
+| 换过单号的包裹：最后轨迹、停更、到手时间只认现在的单号（v3.8.1） | v3.8.0 复查时发现，记作下一版 | 2026-12-26 | CHANGELOG #184–#187 · v3 文档 §2.2.1 · 分支 `feature/v381` → `main` · 标签 `v3.8.1` · Release。测试见 CHANGELOG |
 | 包裹状态灯；清关、停更认得更准（v3.8.0） | 用户「就这样定」（R1.10） | 2026-12-26 | CHANGELOG #182–#183 · v3 文档 §2.2.1 · 分支 `feature/status-light` → `main` · 标签 `v3.8.0` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |
 | 下单日期自动记、取消信真的取消、拆开记和分开买的单算准、合并恢复补齐（v3.7.1） | 用户「继续」 | 2026-12-25 | CHANGELOG #176–#181 · 分支 `feature/v371` → `main` · 标签 `v3.7.1` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |
 | 把数据弄准：数据整理、合并重复的单、写法统一、从邮件读价格和转运费（v3.7.0） | 用户「直接给我最终版本」 | 2026-12-24 | CHANGELOG #172–#175 · 分支 `feature/v370` → `main` · 标签 `v3.7.0` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |

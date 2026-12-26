@@ -103,6 +103,8 @@ export type ApiOrderDetail = ApiOrder & {
       summary?: string | null;
       rawText?: string | null;
       eventType?: string | null;
+      /** 最后轨迹：灯挂在这一条上 */
+      latest?: boolean;
     }[];
   }[];
 };

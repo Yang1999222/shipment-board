@@ -66,24 +66,23 @@ function body(s: Shipment, over: Partial<ComponentProps<typeof DetailStitchBody>
 const lights = (html: string) => [...html.matchAll(/class="pk-light" data-light="(\w+)"/g)].map((m) => m[1]);
 
 describe("时间线：灯挂在哪条上", () => {
-  const rows = (...hours: number[]) =>
-    groupTimeline(hours.map((x) => ({ key: `k${x}`, title: "t", occurredAt: ago(x), place: null, raw: null })), NOW).flatMap((d) => d.rows);
+  const rows = (hours: number[], latest?: number) =>
+    groupTimeline(hours.map((x) => ({ key: `k${x}`, title: "t", occurredAt: ago(x), place: null, raw: null, latest: x === latest })), NOW).flatMap((d) => d.rows);
 
-  it("最新那条；比现在晚 1 小时以上的不算", () => {
-    expect(timelineLight(rows(5, 30), null)).toEqual({ latest: "k5", lit: "k5" });
-    expect(timelineLight(rows(-50, 2, 30), null)).toEqual({ latest: "k2", lit: "k2" });
-    expect(timelineLight(rows(-0.5, 2), null).lit).toBe("k-0.5");
-    expect(timelineLight(rows(-50), null)).toEqual({ latest: null, lit: null });
+  it("服务端标的那条，不管它排第几；没标的不挂", () => {
+    expect(timelineLight(rows([5, 30], 5), null)).toEqual({ latest: "k5", lit: "k5" });
+    expect(timelineLight(rows([-50, 2, 30], 30), null)).toEqual({ latest: "k30", lit: "k30" });
+    expect(timelineLight(rows([-50, 2]), null)).toEqual({ latest: null, lit: null });
     expect(timelineLight([], null)).toEqual({ latest: null, lit: null });
   });
 
-  it("最新那条还是上一个单号的：不挂，放顶上", () => {
-    expect(timelineLight(rows(20, 40), ago(10))).toEqual({ latest: "k20", lit: null });
-    expect(timelineLight(rows(5, 40), ago(10)).lit).toBe("k5");
+  it("新单号还没查到，最新那条还是上一个单号的：不挂，放顶上", () => {
+    expect(timelineLight(rows([20, 40], 20), ago(10))).toEqual({ latest: "k20", lit: null });
+    expect(timelineLight(rows([5, 40], 5), ago(10)).lit).toBe("k5");
   });
 
   it("以后的时间写「2 天后」，不写「刚刚」", () => {
-    expect(rows(-50, -3, 2).map((r) => [r.future, r.relative])).toEqual([
+    expect(rows([-50, -3, 2]).map((r) => [r.future, r.relative])).toEqual([
       [true, "2 天后"],
       [true, "3 小时后"],
       [false, "2 小时前"],
@@ -106,7 +105,7 @@ describe("「现在」那一行的字", () => {
 describe("时间线画出来", () => {
   const events = [
     { occurredAt: ago(-50), summary: "预计派送" },
-    { occurredAt: ago(5), summary: "离开转运中心" },
+    { occurredAt: ago(5), summary: "离开转运中心", latest: true },
     { occurredAt: ago(30), summary: "到达转运中心" },
   ];
 
@@ -121,14 +120,21 @@ describe("时间线画出来", () => {
     expect(timeline).toContain("2 天后");
   });
 
+  it("上一个单号有更晚的：灯和「最新」都在现在这个单号那条上", () => {
+    const { timeline } = body(card(), { events: [{ occurredAt: ago(2), summary: "旧单号：派送中" }, { occurredAt: ago(5), summary: "新单号：已揽收", latest: true }] });
+    expect(lights(timeline)).toEqual(["blue"]);
+    expect(timeline).toMatch(/新单号：已揽收<\/strong><span class="detail-tl-new">最新/);
+    expect(timeline.match(/detail-tl-old/g)).toHaveLength(1);
+  });
+
   it("停更：红灯，上面写多久没有新轨迹", () => {
-    const { timeline } = body(card({ eventAt: ago(72) }), { events: [{ occurredAt: ago(72), summary: "进口清关处理中" }] });
+    const { timeline } = body(card({ eventAt: ago(72) }), { events: [{ occurredAt: ago(72), summary: "进口清关处理中", latest: true }] });
     expect(lights(timeline)).toEqual(["red"]);
     expect(timeline).toContain("距今已 72 小时无新轨迹");
   });
 
   it("换了新单号：灯在顶上，旧单号的那几条不标「最新」", () => {
-    const { timeline } = body(card({ eventAt: ago(30), trackingSince: ago(15) }), { events: [{ occurredAt: ago(30), summary: "转运仓已发出" }] });
+    const { timeline } = body(card({ eventAt: ago(30), trackingSince: ago(15) }), { events: [{ occurredAt: ago(30), summary: "转运仓已发出", latest: true }] });
     expect(timeline).toContain("detail-tl-now");
     expect(lights(timeline)).toEqual(["none"]);
     expect(timeline).not.toContain("最新</span>");
@@ -151,7 +157,7 @@ describe("时间线画出来", () => {
     expect(timeline).not.toContain("最新</span>");
     expect(timeline.indexOf("订单的记录（不是这个包裹的轨迹）")).toBeLessThan(timeline.indexOf("订单已确认"));
 
-    const own = splitDetail(s, { ...detail, packageEvents: [{ packageId: "p1", events: [{ occurredAt: ago(2), summary: "已揽收" }] }] });
+    const own = splitDetail(s, { ...detail, packageEvents: [{ packageId: "p1", events: [{ occurredAt: ago(2), summary: "已揽收", latest: true }] }] });
     expect(own.events).toHaveLength(1);
     expect(own.orderEvents).toEqual([]);
     expect(own.display.latest).toBe("已揽收");

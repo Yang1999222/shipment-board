@@ -1,3 +1,4 @@
+import { staleText } from "../../shared/domain/packageLight.ts";
 import { STALE_WATCH_MS } from "./staleWatch.ts";
 import type { Shipment } from "../types.ts";
 import { isShipmentDone } from "./shipmentDone.ts";
@@ -136,15 +137,12 @@ export function buildTrackWatchReport(
 
     if (quietHours != null) {
       const quietDays = Math.max(1, Math.floor(quietHours / 24));
-      const reason =
-        quietHours < 96
-          ? `${quietHours} 小时未更新物流动态`
-          : `${quietDays} 天未更新物流动态`;
       counts.stale += 1;
       items.push({
         ...base,
         kind: "stale",
-        reason,
+        // 日历事项、全局搜索里的字，和灯旁边的一样
+        reason: staleText(quietHours),
         quietDays,
       });
       continue;

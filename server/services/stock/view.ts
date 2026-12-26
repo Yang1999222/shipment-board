@@ -3,7 +3,7 @@
  * 筛选、分页、首页三个数、待处理、汇总都从这一份里算，数字不会各说各话。
  * 这里返回的都带成本和利润，出接口前由路由过 projectForRole。
  */
-import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, min, sql } from "drizzle-orm";
 import type {
   OrderCosts,
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPackage, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
@@ -13,15 +13,15 @@ import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, carrierName, nameLabels, platformKey } from "../../../shared/domain/names.ts";
-import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
+import { staleHours, staleText } from "../../../shared/domain/packageLight.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
-  aiSummaries, brands, categories, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderItems, orderPackages, orders, packages, saleLines, sales, salesChannels, stockMoves, stockSettings, stockUnits,
+  aiSummaries, brands, categories, events, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderItems, orderPackages, orders, packages, saleLines, sales, salesChannels, stockMoves, stockSettings, stockUnits,
 } from "../../db/schema.ts";
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { actorName } from "../../identity.ts";
-import { trackingSinceByPackageIds } from "../orders/queries.ts";
+import { trackTimesByPackageIds } from "../lastTrack.ts";
 import { asFieldLocks } from "../orders/writes.ts";
 import { transitStats } from "../eta.ts";
 import { forwarderName, listPackageForwarding } from "../forwarding.ts";
@@ -63,7 +63,7 @@ const orNull = (d: Date | null) => (d ? shanghaiDay(d) : null);
 const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
 
 async function build(db: AppDb, day: string): Promise<StockData> {
-  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, eventRows, inbound, fwd, stats, links] = await Promise.all([
+  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, firstRows, inbound, fwd, stats, links] = await Promise.all([
     db
       .select({
         u: stockUnits,
@@ -84,8 +84,7 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     db.select().from(saleLines),
     db.select({ id: salesChannels.id, name: salesChannels.name }).from(salesChannels),
     db.select().from(stockSettings),
-    // 比现在晚 1 小时以上的（承运商时区写错了）不算最新，和 latestEventAtByPackageIds 一样
-    db.execute(sql`SELECT object_id, min(occurred_at) AS first, max(occurred_at) FILTER (WHERE occurred_at <= ${new Date(Date.now() + FUTURE_GRACE_MS)}) AS last FROM events WHERE object_type = 'package' AND occurred_at IS NOT NULL GROUP BY object_id`),
+    db.select({ id: events.objectId, at: min(events.occurredAt) }).from(events).where(eq(events.objectType, "package")).groupBy(events.objectId),
     inboundDays(db),
     listPackageForwarding(db),
     transitStats(db),
@@ -95,19 +94,13 @@ async function build(db: AppDb, day: string): Promise<StockData> {
       .innerJoin(packages, eq(packages.id, orderPackages.packageId))
       .orderBy(asc(orderPackages.createdAt), asc(orderPackages.packageId)),
   ]);
-  const [routes, trackingSince] = await Promise.all([
+  const [routes, times] = await Promise.all([
     listPackageRoutes(db, fwd),
-    trackingSinceByPackageIds(db, [...links.map((l) => l.id), ...rows.flatMap((r) => r.u.packageId ?? [])]),
+    trackTimesByPackageIds(db, [...links.map((l) => l.id), ...rows.flatMap((r) => r.u.packageId ?? [])]),
   ]);
-  const at = (r: unknown) => (r as { rows: Record<string, string | Date | null>[] }).rows;
-  const firstEvent = new Map<string, number>();
-  const lastEvent = new Map<string, string>();
-  for (const r of at(eventRows)) {
-    firstEvent.set(String(r.object_id), new Date(r.first!).getTime());
-    if (r.last) lastEvent.set(String(r.object_id), new Date(r.last).toISOString());
-  }
+  const firstEvent = new Map(firstRows.map((r) => [r.id, r.at]));
   const packageOf = (p: { id: string; stage: string; carrier: string | null; trackingNo: string | null; latest: string | null }): StockPackage => ({
-    id: p.id, carrier: carrierName(p.carrier) || null, stage: p.stage, trackingNo: p.trackingNo, latest: p.latest, lastEventAt: lastEvent.get(p.id) ?? null, trackingSince: trackingSince.get(p.id) ?? null,
+    id: p.id, carrier: carrierName(p.carrier) || null, stage: p.stage, trackingNo: p.trackingNo, latest: p.latest, lastEventAt: times.get(p.id)?.lastEventAt ?? null, trackingSince: times.get(p.id)?.trackingSince ?? null,
   });
   const packagesOf = new Map<string, StockPackage[]>();
   for (const { orderId, ...p } of links) packagesOf.set(orderId, [...(packagesOf.get(orderId) ?? []), packageOf(p)]);
@@ -159,11 +152,12 @@ async function build(db: AppDb, day: string): Promise<StockData> {
     const manual = Boolean(asFieldLocks(o.locks).expectedDeliveryDate?.locked);
     const mailDay = p?.expected ?? (manual ? o.systemEta : o.expected);
     const known = (manual ? o.expected : null) ?? (route === "forwarding" ? null : mailDay);
+    const firstAt = u.packageId ? firstEvent.get(u.packageId) : null;
     let inhand: ArrivalDate = { kind: "inhand", day: orNull(u.receivedAt), source: u.receivedAt ? "track" : null, actual: Boolean(u.receivedAt) };
     if (place !== "inhand" && known) inhand = { kind: "inhand", day: known, source: manual ? "manual" : "mail", actual: false };
-    else if (place !== "inhand" && u.packageId && firstEvent.has(u.packageId)) {
+    else if (place !== "inhand" && firstAt) {
       const s = stats.byCarrier.get(carrierKey(p?.carrier)) ?? stats.all;
-      if (s) inhand = { kind: "inhand", day: addDays(shanghaiDay(new Date(firstEvent.get(u.packageId)!)), s.p50), source: "estimate", actual: false };
+      if (s) inhand = { kind: "inhand", day: addDays(shanghaiDay(firstAt), s.p50), source: "estimate", actual: false };
     }
     const toWarehouse = u.packageId ? inbound.get(u.packageId) : undefined;
     const warehouse: ArrivalDate = toWarehouse ? { kind: "warehouse", day: toWarehouse, source: "track", actual: true } : { kind: "warehouse", day: mailDay, source: mailDay ? "mail" : null, actual: false };

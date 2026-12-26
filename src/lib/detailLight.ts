@@ -24,14 +24,14 @@ export function splitDetail(
 }
 
 /**
- * latest = 最新那条（比现在晚的不算）；lit = 灯挂在哪条上。
- * 没有轨迹、或者最新那条还是上一个单号的，lit 是 null：灯放顶上「现在」一行。
+ * latest = 最新那条（服务端标的：只认现在这个单号的，比现在晚的不算）；lit = 灯挂在哪条上。
+ * 没有轨迹、或者新单号还没查到（最新那条还是上一个单号的），lit 是 null：灯放顶上「现在」一行。
  */
 export function timelineLight(
-  rows: readonly Pick<TimelineRow, "key" | "ms" | "future">[],
+  rows: readonly Pick<TimelineRow, "key" | "ms" | "latest">[],
   trackingSince: string | null | undefined,
 ): { latest: string | null; lit: string | null } {
-  const row = rows.find((r) => r.ms !== null && !r.future);
+  const row = rows.find((r) => r.ms !== null && r.latest);
   if (!row) return { latest: null, lit: null };
   return { latest: row.key, lit: (toMs(trackingSince) ?? 0) > row.ms! ? null : row.key };
 }
