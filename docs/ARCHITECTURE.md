@@ -208,7 +208,7 @@ shipment-status/
 | `OrderRemark` | 详情页「备注」：显示 / 编辑 / 清空 `orders.remark`，Ctrl+Enter 保存、Esc 取消 |
 | `FieldLockNotes` | 详情页「商品信息」：修正邮件商品原文（`orders.notes`）并加字段锁 |
 | `ShipmentDetailPage` / `ShipmentDetail` | 详情页与时间线 |
-| `ServerTrackPanel` | 服务端轨迹刷新 |
+| `ServerTrackPanel` | 服务端轨迹刷新。承运商传 `Shipment.carrierName`（存着的），不能传 `Shipment.carrier`（给人看的「承运商 · 单号」，没填时只剩单号，v3.10.0 前因此把单号存成过承运商）；存过的读出来都过 `shared/domain/names.ts` 的 `realCarrier` |
 | `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层。v3.9.0 起可以只给一封信（`mail`）；正文过 `originalText`，网址只写通向哪个网站、不能点，和文字对不上的标「不一样」（用 `link_hosts` 分清图片和链接，分不清的不标）；`GET /api/mail/sources/:id` 说这封 `needs`（要你办的）时，写提醒和发件邮箱的域名 |
 | `MailLinks` / `OrderMails` | v3.9.0「看原信」「去邮箱找」：一封信用 `MailLinks`，一单的几封用 `OrderMails`；信从 `lib/mailRefs.ts` 的 `useMailRefs`（`GET /api/mail/refs`）来，去哪家邮箱由 `shared/domain/mailLinks.ts` 的 `boxLinks` 算。一单有哪些信由 `mailIngest/mailRefs.ts` 现查，没归上的按单号补找（`mailNumbers.ts`，标 `named`） |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |

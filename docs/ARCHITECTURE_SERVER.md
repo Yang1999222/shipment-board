@@ -44,7 +44,7 @@
 | `routes/packages.ts` | `POST /api/packages/:id/events|refresh|complete|complete/undo|tracking|correct-stage` · `GET …/track-meta` · `GET|POST …/legs` |
 | `routes/tasks.ts` | `GET/POST /api/tasks`（v2.10.0 POST 可带 `trackingNo`，按单号挂到包裹）· `…/complete|ignore|due|reopen` |
 | `routes/tableImport.ts` | v2.14.0 `POST /api/import/table`（≤ 1000 行，限流 `table_import`） |
-| `routes/images.ts` | v2.13.0 图片：`GET /api/images?orderId=`（不带字节）、`GET /api/images/:id/full` · `/thumb`（长缓存 + sandbox CSP）、`POST /api/images`（JSON base64，单独放宽到约 14 MB 请求体，限流 `image_upload`）、`POST /api/images/:id/main`、`DELETE /api/images/:id` |
+| `routes/images.ts` | v2.13.0 图片：`GET /api/images?orderId=`（不带字节）、`GET /api/images/:id/full` · `/thumb`（长缓存 + sandbox CSP；PDF 按 `inline` 给、带转码的文件名，没有 `/thumb`）、`POST /api/images`（JSON base64，单独放宽到约 14 MB 请求体，限流 `image_upload`）、`POST /api/images/:id/main`、`DELETE /api/images/:id` |
 | `routes/warehouses.ts` | v2.18.0 `GET /api/warehouses`、`POST /api/warehouses`（201；编码重复 409 `code_taken`）、`PATCH /api/warehouses/:id`（不能改编码） |
 | `routes/forwarding.ts` | v2.9.0 `GET /api/forwarding`（v2.17.1 起按写入计数缓存；`listPackageForwarding` 一条查询只传回可能有结果的包裹）、`PUT /api/forwarding/:packageId`；v3 `GET` 多带 `routes`（直邮 / 转运，没列出的是自动判断的直邮）、`PUT /api/forwarding/:packageId/route`（`direct` / `forwarding` / `null` = 改回自动） |
 | `routes/taskLinks.ts` | v2.8.0 待办关联文档：`GET /api/task-links`（可带 `taskIds`）、`POST /api/tasks/:id/links`（`{urls}` / `{files}`）、`DELETE /api/task-links/:id` |
@@ -81,7 +81,7 @@
 | `productReuse.ts` | v2.28.0 复用商品信息：`productHistory`（最近 3000 个商品行按同名合并，最多 300 条）、`productReuseView`（常用商品 ≤ 8 + 历史）、`savePreset`（最多 8 个）、`deletePreset`、`copyProductImage`。表 `product_presets`（迁移 0015，进备份） |
 | `addPackage.ts` | v2.16.0 添加包裹：`findPackageByTracking`（包裹或任一段单号）→ 已在追踪返回 exists；有 orderId 用 `linkPackage`，否则 `createOrder`（平台默认「本地录入」）；选了转运商 `setPackageForwarding`。复用的图和预设走 `productReuse`；`mediaImages.mainThumbsFor` 给列表一批订单各一张商品主图 |
 | `orderPoints.ts` | v2.17.0 订单积分：`checkPoints`、`setOrderPoints`（写 `orders.points_used / points_earned / points_status / pre_discount_amount` + 审计 `order.points_set`）。`orders.amount` 始终是实付 |
-| `mediaImages.ts` | v2.13.0 图片：`sniffImage`（看文件头，只认 JPEG/PNG/WEBP）、`decodeBase64`、`addImage`（校验订单 / 商品行 / 包裹归属，第一张商品图自动成主图）、`setMainImage`、`removeImage`（删主图时同一行最早的接替）、`readImageBytes` |
+| `mediaImages.ts` | v2.13.0 图片：`sniffImage`（看文件头，只认 JPEG/PNG/WEBP）、`isPdf`（v3.10.0：只有 `DOC_KINDS` 面单 / 订单截图 / 其他 / 发票收 PDF，原样存，没有缩略图和宽高）、`decodeBase64`、`addImage`（校验订单 / 商品行 / 包裹归属，第一张商品图自动成主图）、`setMainImage`、`removeImage`（删主图时同一行最早的接替）、`readImageBytes` |
 | `orders/packageOps.ts` · 物流时间 | v2.22.1 `appendPackageEvent` 用 `src/domain/eventTime.ts` 的 `parseEventTime` 读时间，读不出返回 `{inserted:false, reason:"bad_time"}`，不抛错；指纹仍按原始文字。`trackRefresh.ts` 的批量查件一票出错只记这票失败 |
 | `customPlaces.ts` | v2.23.0 自定义地名 + 认不出的地名报告：`placeWordsReport`（认不出地名的用 `src/domain/placeWords.ts` 的 `candidateWords` 挑词，按票数排序）；`addCustomPlace` / `removeCustomPlace`（表 `custom_places`）；`loadCustomPlaces` 把表里的装进 `src/domain/places.ts`（`setCustomPlaces`，自定义优先于自带；新地点 key 为 `custom-<id>`）。`transitMap.ts` 每次算之前装一次，并在结果里带上 `customPlaces` 给前端装。路由 `routes/places.ts`；前端 `components/PlaceWordsCard.tsx`（运输地图右边） |
 | `lastTrack.ts` | v3.8.1 包裹的「最后轨迹」只认现在这个单号的：`trackTimes`（接在 `FROM packages p` 后面的一段 SQL，给最后轨迹时间和换单号的时间）、`lastTrack`（那一条的 id 或文字）、`trackTimesByPackageIds`、`newestOwnTrack`、`ownTracks`（v3.9.0 现在这个单号的每一条，认证件用）。清单、详情、库存、地图、AI 都从这里取，别处不要再写 `max(occurred_at)` 当最后轨迹 |
