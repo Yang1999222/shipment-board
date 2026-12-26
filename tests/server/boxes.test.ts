@@ -199,6 +199,19 @@ describe("合箱", () => {
       await refreshPackageTrack(db, p.id, { force: true });
       expect(await arrived(p.id)).toBe(right);
     });
+
+    it("多出来的件：对账不会再补，到手时间不清", async () => {
+      const p = await parcel({ stage: "in_transit" });
+      signed(wrongAt);
+      await refreshPackageTrack(db, p.id, { force: true });
+      expect(await arrived(p.id)).toBe(wrongAt);
+      await setPackageTracking(db, p.id, { trackingNo: `DEMOSURPLUS${n}` });
+      await db.update(stockUnits).set({ surplus: true }).where(eq(stockUnits.packageId, p.id));
+      signed(right);
+      await refreshPackageTrack(db, p.id, { force: true });
+      const [u] = await db.select().from(stockUnits).where(eq(stockUnits.packageId, p.id));
+      expect(u!.receivedAt?.toISOString()).toBe(wrongAt);
+    });
   });
 
   it("同单号一轮只查一次，结果写给箱里每个包裹", async () => {

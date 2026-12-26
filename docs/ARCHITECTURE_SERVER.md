@@ -61,7 +61,7 @@
 
 | 服务 | 职责 |
 |------|------|
-| `orders.ts` → `orders/` | `queries` 查询（v3.8.0 `trackingSinceByPackageIds`：换上当前单号的时间，停更从这里重新算）· `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
+| `orders.ts` → `orders/` | `queries` 查询（最后轨迹、换单号的时间取自 `lastTrack.ts`）· `writes` 建单与字段写入 · `packageOps` 包裹关联/事件/完成 · `lifecycle` 状态回算、取消、履约确认 |
 | `tasks.ts` | 待办开闭、恢复（`reopenTask`）、延期；`findPackageByTracking`（主单号或分段单号，不分大小写、忽略空格） |
 | `reviewItems.ts` | 核实队列、批量建单；单号已在看板的（`orders/queries` 的 `trackingOwners`）并入不新建；关联时单号优先填进空包裹 |
 | `mailIngest.ts` → `mailIngest/` | `config` 邮箱配置 · `sourceStore` 来源记录与积压清扫 · `process` 单封处理（单事务）· `imapSync` 按 UID 增量拉取（每批 10 封，可停止；错误去掉授权码）· `liveState` 正在拉取的进度（第几个邮箱）、停止请求、登录失败后暂停定时拉取（按邮箱记，重启或手动成功即恢复）· `state` 卡片状态 `mailState` · `manualImport` 手动导入 · `arrivals`（v3.5.0）旧邮件补到货日：读过的在 `process_result.arrivalDay` 留记号，只填空的 · `reviewSweep`（v3.6.0）回头对核实队列里的单号，`knownTracking` 并入，`deadEnd` 判断没单号的不进队列。后两项启动、日同步时跑。`sourceStore.upsertSourceRecord` 去掉 NUL 字符 |

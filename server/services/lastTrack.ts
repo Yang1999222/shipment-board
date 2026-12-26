@@ -81,10 +81,11 @@ export async function newestOwnTrack(db: AppDb, packageId: string) {
 /**
  * 现在这个单号查到已签收：件上的到手时间要是照别的单号记的（填错的单号写过「已签收」），清掉，
  * 对账时（stock/reconcile.ts）照这个单号重新取。对账只在件变成到手时取一次时间，中间没退回过在途的不会自己改。
+ * 多出来的件对账不补到手时间，清了就一直空着，不动它。
  */
 export async function dropOtherArrival(db: AppDb, packageId: string) {
   await db.execute(sql`
-    UPDATE stock_units u SET received_at = NULL WHERE u.package_id = ${packageId} AND u.received_at IS NOT NULL AND (
+    UPDATE stock_units u SET received_at = NULL WHERE u.package_id = ${packageId} AND NOT u.surplus AND u.received_at IS NOT NULL AND (
       SELECT bool_or(${OWN} AND ${TRACK} AND ${past(Date.now())}) AND bool_or(e.occurred_at = u.received_at) AND NOT coalesce(bool_or(${OWN} AND e.occurred_at = u.received_at), false)
       FROM events e JOIN ${lastLeg(sql`e.object_id`)}
       WHERE e.object_type = 'package' AND e.object_id = u.package_id
