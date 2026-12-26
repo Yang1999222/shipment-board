@@ -36,6 +36,7 @@ export type MapPackage = {
   destination: string | null;
   nodes: MapNode[];
   lastEventAt: string | null;
+  trackingSince?: string | null;
   lastSummary: string | null;
   eta: string | null;
   etaFrom: string | null;
@@ -99,7 +100,7 @@ const PHASE_ON_MAP: Record<PackagePhase, MapPhase | null> = {
 function phaseAndLight(p: MapPackage, s: Shipment | undefined, nowMs: number): { phase: MapPhase; light: PackageLight } {
   const light = s
     ? shipmentLight(s, nowMs)
-    : packageLight({ stage: p.stage, trackingNo: p.trackingNo, latest: p.lastSummary, lastEventAt: p.lastEventAt }, nowMs);
+    : packageLight({ stage: p.stage, trackingNo: p.trackingNo, latest: p.lastSummary, lastEventAt: p.lastEventAt, trackingSince: p.trackingSince }, nowMs);
   if (light.phase === "delivered" || light.phase === "cancelled") return { phase: p.phase, light };
   const own = s ? PHASE_ON_MAP[light.phase] : null;
   const phase = own ?? p.phase;

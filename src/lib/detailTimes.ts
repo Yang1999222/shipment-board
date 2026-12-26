@@ -67,6 +67,8 @@ export type TimelineInput = {
   occurredAt: string;
   place: string | null;
   raw: string | null;
+  /** 服务端标的最后轨迹 */
+  latest?: boolean;
 };
 
 export type TimelineRow = TimelineInput & {

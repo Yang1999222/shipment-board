@@ -2,14 +2,14 @@
  * §5.1 transport legs — independent segments under a physical package.
  */
 import { currentActor } from "../identity.ts";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
 import { eventFingerprint } from "../../src/lib/eventDedupe.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import { carrierName } from "../../shared/domain/names.ts";
+import { newestOwnTrack } from "./lastTrack.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
-import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -61,26 +61,8 @@ export async function getOpenPackageLeg(db: AppDb, packageId: string) {
  * 看板自己记的（改阶段、签收、关联单号）不算，上一个单号的也不算。
  */
 export async function newestTrackEvent(db: AppDb, packageId: string) {
-  // 入仓、签收后段都关了，取最后一段
-  const leg = await ensurePackageLeg(db, packageId);
-  const [newest] = await db
-    .select({ id: events.id, summary: events.summary, occurredAt: events.occurredAt })
-    .from(events)
-    .where(
-      and(
-        eq(events.objectType, "package"),
-        eq(events.objectId, packageId),
-        or(isNull(events.eventType), like(events.eventType, "track%")),
-        lte(events.occurredAt, new Date(Date.now() + FUTURE_GRACE_MS)),
-        // 没记段的是第一段的
-        leg ? (leg.seq > 1 ? eq(events.packageLegId, leg.id) : or(eq(events.packageLegId, leg.id), isNull(events.packageLegId))) : undefined,
-        // 单号填错又改对的，改之前收到的是错单号的
-        leg ? gte(events.receivedAt, leg.createdAt) : undefined,
-      ),
-    )
-    .orderBy(desc(events.occurredAt), desc(events.receivedAt))
-    .limit(1);
-  return newest ?? null;
+  await ensurePackageLeg(db, packageId);
+  return newestOwnTrack(db, packageId);
 }
 
 /**

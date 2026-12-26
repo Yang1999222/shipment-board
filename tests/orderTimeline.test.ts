@@ -65,6 +65,7 @@ describe("orderTimeline", () => {
             {
               occurredAt: "2026-11-04T08:05:18.000Z",
               summary: "Shipment delivered",
+              latest: true,
             },
           ],
         },
@@ -72,5 +73,18 @@ describe("orderTimeline", () => {
     });
     expect(next.steps[0]?.title).toMatch(/delivered/i);
     expect(next.latest).toMatch(/delivered/i);
+    expect(next.eventAt).toBe("2026-11-04T08:05:18.000Z");
+  });
+
+  it("时间和最新动态照服务端标的那条，不照排在最上面的", () => {
+    const events = [
+      { occurredAt: "2026-11-04T08:00:00.000Z", summary: "上一个单号：派送中" },
+      { occurredAt: "2026-11-03T08:00:00.000Z", summary: "新单号：已揽收", latest: true },
+    ];
+    const next = enrichShipmentWithOrderDetail(base(), { id: "o1", packageEvents: [{ packageId: "p1", events }] });
+    expect([next.eventAt, next.latest]).toEqual(["2026-11-03T08:00:00.000Z", "新单号：已揽收"]);
+    // 一条都没标（只剩删掉的单号的、只有将来的预告）：照清单的
+    const none = enrichShipmentWithOrderDetail(base(), { id: "o1", packageEvents: [{ packageId: "p1", events: events.slice(0, 1) }] });
+    expect([none.eventAt, none.latest]).toEqual(["", "旧摘要"]);
   });
 });

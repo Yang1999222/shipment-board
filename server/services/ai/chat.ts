@@ -10,13 +10,13 @@
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { carrierName, platformName } from "../../../shared/domain/names.ts";
-import { FUTURE_GRACE_MS, packagePhase, STALE_AFTER_MS, staleHours } from "../../../shared/domain/packageLight.ts";
+import { packagePhase, STALE_AFTER_MS, staleHours } from "../../../shared/domain/packageLight.ts";
 import type { AppDb } from "../../db/client.ts";
 import { packages } from "../../db/schema.ts";
 import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
 import { cachedBill } from "../bill.ts";
-import { trackingSinceByPackageIds } from "../orders/queries.ts";
+import { isoOf, trackTimes } from "../lastTrack.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
 import { currentActor, currentIdentity } from "../../identity.ts";
 import { allCustomModels, availability, anyProviderReady, readAiSettings, routeFor } from "./aiSettings.ts";
@@ -172,8 +172,8 @@ type PkgRow = {
   latest_summary: string | null;
   anomaly_flags: string[] | null;
   last_at: string | Date | null;
-  /** 换上当前单号的时间；没换过的没有 */
-  tracking_since?: string;
+  /** 换上当前单号的时间；没换过、已经查到轨迹的没有 */
+  tracking_since: string | Date | null;
   eta: string | null;
   /** eta 是手动定的 */
   eta_manual?: boolean;
@@ -188,46 +188,42 @@ async function rows<T>(db: AppDb, q: ReturnType<typeof sql>): Promise<T[]> {
   return Array.isArray(r) ? r : r.rows || [];
 }
 
-/** 比现在晚 1 小时以上的（承运商时区写错了）不算最新，和 latestEventAtByPackageIds 一样 */
-const LAST_AT = sql`(SELECT max(e.occurred_at) FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id AND e.occurred_at <= now() + ${FUTURE_GRACE_MS} * interval '1 millisecond')`;
+const PKG_FROM = sql`FROM packages p
+  LEFT JOIN LATERAL (
+    SELECT o2.* FROM order_packages op JOIN orders o2 ON o2.id = op.order_id WHERE op.package_id = p.id LIMIT 1
+  ) o ON true`;
 
-const PKG_SELECT = sql`
+const pkgSelect = (nowMs: number) => sql`
   SELECT p.id, p.tracking_no, p.carrier, p.stage, p.latest_summary, p.anomaly_flags,
-    ${LAST_AT} AS last_at,
+    tt.last_at, tt.since AS tracking_since,
     COALESCE(o.expected_delivery_date::text, p.expected_delivery_date::text) AS eta,
     COALESCE((o.field_locks->'expectedDeliveryDate'->>'locked')::boolean, false) AS eta_manual,
     (SELECT i.name FROM order_items i WHERE i.order_id = o.id ORDER BY i.id LIMIT 1) AS product,
     o.platform
-  FROM packages p
-  LEFT JOIN LATERAL (
-    SELECT o2.* FROM order_packages op JOIN orders o2 ON o2.id = op.order_id WHERE op.package_id = p.id LIMIT 1
-  ) o ON true`;
+  ${PKG_FROM} ${trackTimes(nowMs)}`;
 
 type Watched = Pick<PkgRow, "id" | "tracking_no" | "stage" | "latest_summary" | "last_at" | "tracking_since">;
 const lightOf = (r: Watched) => ({
   stage: r.stage,
   trackingNo: r.tracking_no,
   latest: r.latest_summary,
-  lastEventAt: r.last_at ? new Date(r.last_at).toISOString() : null,
-  trackingSince: r.tracking_since,
+  lastEventAt: isoOf(r.last_at),
+  trackingSince: isoOf(r.tracking_since),
 });
-async function withTrackingSince<T extends Watched>(db: AppDb, list: T[]): Promise<T[]> {
-  const since = await trackingSinceByPackageIds(db, list.map((r) => r.id));
-  return since.size ? list.map((r) => ({ ...r, tracking_since: since.get(r.id) })) : list;
-}
 
 /** 在路上的包裹里，按状态灯的判断挑（清关、停更），最久没动静的在前。 */
-async function pickOpen(db: AppDb, want: (p: ReturnType<typeof lightOf>) => boolean): Promise<string[]> {
+async function pickOpen(db: AppDb, nowMs: number, want: (p: ReturnType<typeof lightOf>) => boolean): Promise<string[]> {
   const list = await rows<Watched>(
     db,
-    sql`SELECT p.id, p.tracking_no, p.stage, p.latest_summary, ${LAST_AT} AS last_at FROM packages p WHERE p.stage NOT IN ('delivered', 'cancelled') ORDER BY last_at ASC NULLS FIRST, p.id`,
+    sql`SELECT p.id, p.tracking_no, p.stage, p.latest_summary, tt.last_at, tt.since AS tracking_since FROM packages p ${trackTimes(nowMs)}
+        WHERE p.stage NOT IN ('delivered', 'cancelled') ORDER BY tt.last_at ASC NULLS FIRST, p.id`,
   );
-  return (await withTrackingSince(db, list)).filter((r) => want(lightOf(r))).map((r) => r.id);
+  return list.filter((r) => want(lightOf(r))).map((r) => r.id);
 }
 
 /** 查包裹，并标出预计日期说的是到仓还是到手（和库存总表、运单详情同一口径）。 */
 async function pkgRows(db: AppDb, q: ReturnType<typeof sql>): Promise<PkgRow[]> {
-  const list = await withTrackingSince(db, await rows<PkgRow>(db, q));
+  const list = await rows<PkgRow>(db, q);
   if (!list.some((r) => r.eta && !r.eta_manual)) return list;
   const routes = await listPackageRoutes(db);
   return list.map((r) => (r.eta && !r.eta_manual && routes[r.id]?.route === "forwarding" ? { ...r, to_warehouse: true } : r));
@@ -329,10 +325,10 @@ function addRefs(ctx: ToolCtx, list: PkgRow[], explicit = false) {
   }
 }
 
-async function findByTracking(db: AppDb, trackingNo: string): Promise<PkgRow | null> {
+async function findByTracking(db: AppDb, trackingNo: string, nowMs: number): Promise<PkgRow | null> {
   const t = trackingNo.trim();
   if (!t) return null;
-  const [r] = await pkgRows(db, sql`${PKG_SELECT} WHERE upper(p.tracking_no) = upper(${t}) LIMIT 1`);
+  const [r] = await pkgRows(db, sql`${pkgSelect(nowMs)} WHERE upper(p.tracking_no) = upper(${t}) LIMIT 1`);
   return r ?? null;
 }
 
@@ -357,7 +353,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       // 「日亚」「顺丰」这种叫法，按统一后的写法也找一遍
       const list = await pkgRows(
         db,
-        sql`${PKG_SELECT}
+        sql`${pkgSelect(nowMs)}
           WHERE p.carrier = ${carrierName(q)} OR o.platform = ${platformName(q)} OR p.tracking_no ILIKE ${like} OR p.carrier ILIKE ${like} OR o.platform ILIKE ${like}
              OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.name ILIKE ${like})
           ORDER BY last_at DESC NULLS LAST LIMIT ${clampLimit(input.limit, 10)}`,
@@ -372,9 +368,9 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       const open = sql`p.stage NOT IN ('delivered', 'cancelled')`;
       const picked =
         f === "stale"
-          ? await pickOpen(db, (p) => staleHours(p, nowMs, staleH * 3_600_000) != null)
+          ? await pickOpen(db, nowMs, (p) => staleHours(p, nowMs, staleH * 3_600_000) != null)
           : f === "customs"
-            ? await pickOpen(db, (p) => packagePhase(p) === "customs")
+            ? await pickOpen(db, nowMs, (p) => packagePhase(p) === "customs")
             : null;
       const cond = picked
         ? picked.length
@@ -387,8 +383,8 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
             : f === "delivered_recent"
               ? sql`p.stage = 'delivered' AND p.updated_at > ${new Date(nowMs - 7 * DAY)}`
               : open;
-      const [cnt] = picked ? [{ n: picked.length }] : await rows<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM (${PKG_SELECT} WHERE ${cond}) x`);
-      const list = await pkgRows(db, sql`${PKG_SELECT} WHERE ${cond} ORDER BY last_at ASC NULLS FIRST LIMIT ${limit}`);
+      const [cnt] = picked ? [{ n: picked.length }] : await rows<{ n: number }>(db, sql`SELECT count(*)::int AS n ${PKG_FROM} WHERE ${cond}`);
+      const list = await pkgRows(db, sql`${pkgSelect(nowMs)} WHERE ${cond} ORDER BY last_at ASC NULLS FIRST LIMIT ${limit}`);
       addRefs(ctx, list);
       return json({
         filter: f,
@@ -399,7 +395,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       });
     }
     case "get_shipment": {
-      const r = await findByTracking(db, String(input.trackingNo ?? ""));
+      const r = await findByTracking(db, String(input.trackingNo ?? ""), nowMs);
       if (!r) return json({ error: `没找到单号 ${String(input.trackingNo ?? "")}` });
       addRefs(ctx, [r], true);
       const c = await explainContext(db, r.id);
@@ -435,7 +431,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       const r = await purchaseSummary(db, { days: input.days, groupBy: input.groupBy, allowAmount: privacy.allowAmount, nowMs });
       ctx.analysis = r.data;
       const ids = r.attention.map((a) => a.packageId);
-      const list = ids.length ? await pkgRows(db, sql`${PKG_SELECT} WHERE p.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`) : [];
+      const list = ids.length ? await pkgRows(db, sql`${pkgSelect(nowMs)} WHERE p.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`) : [];
       addRefs(ctx, list, true);
       const byId = new Map(list.map((x) => [x.id, x]));
       return summaryForModel(
@@ -451,7 +447,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       const title = String(input.title ?? "").trim().slice(0, 120);
       if (!title) return json({ error: "title 不能为空" });
       const tn = String(input.trackingNo ?? "").trim();
-      const pkg = tn ? await findByTracking(db, tn) : null;
+      const pkg = tn ? await findByTracking(db, tn, nowMs) : null;
       if (tn && !pkg) return json({ error: `没找到单号 ${tn}，待办可以不关联单号` });
       if (pkg) addRefs(ctx, [pkg], true);
       sweep();

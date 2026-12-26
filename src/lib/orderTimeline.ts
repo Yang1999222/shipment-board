@@ -1,5 +1,4 @@
 import type { Shipment, ShipmentStep } from "../types.ts";
-import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { resolveTicketTitle } from "./ticketTitle.ts";
 import { dateTimeFormat } from "./intlCache.ts";
 
@@ -9,6 +8,8 @@ export type ApiTimelineEvent = {
   summary?: string | null;
   rawText?: string | null;
   eventType?: string | null;
+  /** 服务端标的：最后轨迹（只认现在这个单号的，时间写在将来的不算）。灯挂在它上面 */
+  latest?: boolean;
 };
 
 export type ApiOrderDetail = {
@@ -48,6 +49,8 @@ export function formatTimelineTime(iso: string): string {
   }).format(new Date(ms));
 }
 
+const eventTitle = (e: ApiTimelineEvent) => (e.summary || e.rawText || e.eventType || "物流事件").trim();
+
 export function eventsToSteps(
   events: ApiTimelineEvent[],
   delivered = false,
@@ -56,7 +59,7 @@ export function eventsToSteps(
   // API returns newest-first; keep that for reading, mark newest as current unless delivered.
   return events.map((e, i) => {
     const when = formatTimelineTime(asIso(e.occurredAt));
-    const title = (e.summary || e.rawText || e.eventType || "物流事件").trim();
+    const title = eventTitle(e);
     const state =
       delivered && i === 0
         ? ("done" as const)
@@ -141,12 +144,12 @@ export function enrichShipmentWithOrderDetail(
     nextStatus === "已签收" || shipment.filterTag === "done",
   );
   if (!steps.length) return base;
+  const last = pkgEvents.find((e) => e.latest);
   return {
     ...base,
     steps,
     stepsNote: undefined,
-    // 比现在晚 1 小时以上的（承运商时区写错了）不算最新
-    eventAt: asIso(pkgEvents.find((e) => !(Date.parse(asIso(e.occurredAt)) > Date.now() + FUTURE_GRACE_MS))?.occurredAt) || shipment.eventAt,
-    latest: steps[0]?.title || shipment.latest,
+    eventAt: asIso(last?.occurredAt) || shipment.eventAt,
+    latest: (last ? eventTitle(last) : pkgEvents.length ? "" : steps[0]?.title) || shipment.latest,
   };
 }

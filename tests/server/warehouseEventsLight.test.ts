@@ -93,28 +93,27 @@ describe("换了后续单号", () => {
   });
 });
 
-// 下面两处现在不对：it.fails 是「已知没过」，修好以后它会报错，把 .fails 去掉就行
-describe("已知不对：灯挂到了旧单号上", () => {
-  let late: Pkg;
-  let fixed: Pkg;
-  beforeAll(async () => {
-    late = await inWarehouse();
-    await nextLeg(late);
-    await query(late, [5, "新单号：已揽收"]);
-    fixed = await inWarehouse();
-    expect((await setPackageTracking(db, fixed.id, { trackingNo: `${fixed.no}-FIXED` })).ok).toBe(true);
+describe("旧单号的轨迹更晚，灯也不挂在它上面", () => {
+  it("新单号查到的比旧单号最后一条还早：灯在新单号上", async () => {
+    const p = await inWarehouse();
+    await nextLeg(p);
+    await query(p, [5, "新单号：已揽收"]);
+    expect(await rows(p)).toEqual(["点 旧单号：派送中", "purple 新单号：已揽收", "点 旧单号：已揽收"]);
   });
 
-  it("两种情况的轨迹都在页面上", async () => {
-    expect((await rows(late)).map((r) => r.split(" ")[1]).sort()).toEqual(["旧单号：已揽收", "旧单号：派送中", "新单号：已揽收"].sort());
-    expect(await rows(fixed)).toHaveLength(2);
+  it("旧单号有好几条更晚的：新单号那条照样露出来", async () => {
+    const p = await inWarehouse();
+    await query(p, [4, "旧单号：到站"], [3, "旧单号：出站"]);
+    await nextLeg(p);
+    await query(p, [40, "新单号：已下单"], [35, "新单号：已揽收"]);
+    expect(await rows(p)).toEqual(["点 旧单号：派送中", "点 旧单号：出站", "purple 新单号：已揽收"]);
   });
 
-  it.fails("新单号的轨迹比旧单号最后一条还早：灯也该在新单号上", async () => {
-    expect((await rows(late)).filter((r) => !r.startsWith("点"))).toEqual(["purple 新单号：已揽收"]);
-  });
-
-  it("第一段的单号填错改对了、新的还没查到：错单号那条不该挂灯", async () => {
-    expect((await rows(fixed)).filter((r) => !r.startsWith("点"))).toEqual([]);
+  it("第一段的单号填错改对了：没查到时不挂在错单号上，查到了挂在对的上", async () => {
+    const p = await inWarehouse();
+    expect((await setPackageTracking(db, p.id, { trackingNo: `${p.no}-FIXED` })).ok).toBe(true);
+    expect(await rows(p)).toEqual(["点 旧单号：派送中", "点 旧单号：已揽收"]);
+    await query(p, [5, "对的单号：已揽收"]);
+    expect(await rows(p)).toEqual(["点 旧单号：派送中", "purple 对的单号：已揽收", "点 旧单号：已揽收"]);
   });
 });

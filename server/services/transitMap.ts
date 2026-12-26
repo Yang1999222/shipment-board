@@ -19,6 +19,7 @@ import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { shanghaiDay, transitStats } from "./eta.ts";
 import { forwarderName, listPackageForwarding } from "./forwarding.ts";
+import { isoOf, lastTrack, trackTimes } from "./lastTrack.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { listPackageRoutes } from "./packageRoute.ts";
 import { loadCustomPlaces } from "./customPlaces.ts";
@@ -69,6 +70,8 @@ export type MapPackage = {
   destination: string | null;
   nodes: MapNode[];
   lastEventAt: string | null;
+  /** 换上当前单号的时间；没换过、已经查到轨迹的没有 */
+  trackingSince: string | null;
   lastSummary: string | null;
   eta: string | null;
   etaFrom: string | null;
@@ -161,8 +164,9 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
                                                   's', e.summary, 'r', e.raw_text, 'l', l.seq)
                                 ORDER BY e.occurred_at)
                   FROM events e LEFT JOIN package_legs l ON l.id = e.package_leg_id
-                 WHERE e.object_type = 'package' AND e.object_id = p.id) AS evs
-        FROM packages p
+                 WHERE e.object_type = 'package' AND e.object_id = p.id) AS evs,
+               tt.last_at, tt.since, ${lastTrack("summary")} AS last_summary
+        FROM packages p ${trackTimes(nowMs)}
         LEFT JOIN LATERAL (
           SELECT o.* FROM order_packages op JOIN orders o ON o.id = op.order_id
           WHERE op.package_id = p.id LIMIT 1
@@ -203,7 +207,6 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
     const current = nodes.length ? nodes[nodes.length - 1]!.place : null;
     const destination = placeIn((r.dest_text as string | null) || "")?.key ?? null;
 
-    const last = evs[evs.length - 1];
     // 预计送达：和运单详情一样（手动设定 > 系统日期 > 按同承运商估；走转运的系统日期是到仓的，不用）
     const locks = asFieldLocks(r.field_locks as never);
     const manual = Boolean(r.order_id && locks.expectedDeliveryDate?.locked);
@@ -234,8 +237,9 @@ async function build(db: AppDb, nowMs: number): Promise<TransitMapView> {
       current,
       destination,
       nodes,
-      lastEventAt: last ? new Date(last.at).toISOString() : null,
-      lastSummary: last?.summary ?? null,
+      lastEventAt: isoOf(r.last_at as string | Date | null),
+      trackingSince: isoOf(r.since as string | Date | null),
+      lastSummary: (r.last_summary as string | null) ?? null,
       eta,
       etaFrom,
       etaTo,

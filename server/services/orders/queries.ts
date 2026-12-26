@@ -13,8 +13,8 @@ import { tagIdsByOrder } from "../tags.ts";
 import { orderGone } from "./lock.ts";
 import { maybeSameNo, maybeSameTracking, sameTracking, trackingText } from "./roughMatch.ts";
 import { categoryIdByOrder } from "../categories.ts";
-import { FUTURE_GRACE_MS } from "../../../shared/domain/packageLight.ts";
-import { and, asc, desc, eq, gt, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { trackTimesByPackageIds } from "../lastTrack.ts";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 
 export function stageToPackageView(stage: string): PackageStage {
   const allowed: PackageStage[] = [
@@ -29,63 +29,6 @@ export function stageToPackageView(stage: string): PackageStage {
   return (allowed.includes(stage as PackageStage)
     ? stage
     : "unknown") as PackageStage;
-}
-
-const WIDE_IN_LIST = 500;
-
-/** Latest logistics event time per package (occurredAt), not write/audit clock. */
-export async function latestEventAtByPackageIds(
-  db: AppDb,
-  packageIds: string[],
-): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  const ids = [...new Set(packageIds.filter(Boolean))];
-  if (!ids.length) return map;
-  // One row per package (max), instead of every event row sorted.
-  // Many ids (the whole order list): a 5000-item IN list costs more to send and
-  // parse than grouping every package's events, so group all and pick here.
-  const wide = ids.length > WIDE_IN_LIST;
-  const wanted = wide ? new Set(ids) : null;
-  const rows = await db
-    .select({
-      objectId: events.objectId,
-      // 比现在晚 1 小时以上的（承运商时区写错了）不算最新：不然一直压着停更
-      occurredAt: sql<Date | string | null>`max(${events.occurredAt}) FILTER (WHERE ${events.occurredAt} <= ${new Date(Date.now() + FUTURE_GRACE_MS)})`,
-    })
-    .from(events)
-    .where(
-      wide
-        ? eq(events.objectType, "package")
-        : and(eq(events.objectType, "package"), inArray(events.objectId, ids)),
-    )
-    .groupBy(events.objectId);
-  for (const row of rows) {
-    if (!row.objectId || !row.occurredAt) continue;
-    if (wanted && !wanted.has(row.objectId)) continue;
-    const at = row.occurredAt instanceof Date ? row.occurredAt : new Date(row.occurredAt);
-    map.set(row.objectId, at.toISOString());
-  }
-  return map;
-}
-
-/**
- * 换上当前单号的时间：最后一段是第 2 段起的（合箱发出、填后续单号），就是开那一段的时间；单号填错改对了的，是改的时间。
- * 停更从这里重新算。
- * 新单号自己的轨迹已经查到了的没有：填单号常比发货晚几天，查回来的轨迹都比填的那一刻早，照轨迹算就行。
- */
-export async function trackingSinceByPackageIds(db: AppDb, packageIds: string[]): Promise<Map<string, string>> {
-  const ids = [...new Set(packageIds.filter(Boolean))];
-  if (!ids.length) return new Map();
-  // 这一段的轨迹：开段（改单号）以前收到的是错单号的，以后收到的才是现在这个单号的
-  const tracked = (received: SQL) => sql<boolean>`EXISTS (SELECT 1 FROM events e WHERE e.package_leg_id = package_legs.id AND ${received} AND (e.event_type IS NULL OR e.event_type LIKE 'track%') AND e.occurred_at <= ${new Date(Date.now() + FUTURE_GRACE_MS)})`;
-  const later = or(gt(packageLegs.seq, 1), tracked(sql`e.received_at < package_legs.created_at`));
-  const rows = await db
-    .select({ packageId: packageLegs.packageId, at: packageLegs.createdAt, seen: tracked(sql`e.received_at >= package_legs.created_at`) })
-    .from(packageLegs)
-    .where(ids.length > WIDE_IN_LIST ? later : and(later, inArray(packageLegs.packageId, ids)))
-    .orderBy(asc(packageLegs.seq));
-  const last = new Map(rows.map((r) => [r.packageId, r]));
-  return new Map([...last.values()].filter((r) => !r.seen).map((r) => [r.packageId, r.at.toISOString()]));
 }
 
 /**
@@ -208,7 +151,7 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
     else itemsByOrder.set(item.orderId, [out]);
   }
 
-  const [lastEventAt, trackingSince] = await Promise.all([latestEventAtByPackageIds(db, allPkgIds), trackingSinceByPackageIds(db, allPkgIds)]);
+  const times = await trackTimesByPackageIds(db, allPkgIds);
   const fx = await loadFxIndex(db);
   // v2.37.0 标签：只带 id，名字和颜色由 GET /api/tags 给
   const tagMap = await tagIdsByOrder(db, where ? rows.map((r) => r.id) : "all");
@@ -223,8 +166,8 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
     items: itemsByOrder.get(order.id) || [],
     packages: (pkgsByOrder.get(order.id) || []).map((pkg) => ({
       ...pkg,
-      lastEventAt: lastEventAt.get(pkg.id) || null,
-      trackingSince: trackingSince.get(pkg.id) || null,
+      lastEventAt: times.get(pkg.id)?.lastEventAt ?? null,
+      trackingSince: times.get(pkg.id)?.trackingSince ?? null,
     })),
   }));
 }
@@ -250,6 +193,8 @@ export async function getOrder(db: AppDb, id: string) {
     .from(events)
     .where(and(eq(events.objectType, "order"), eq(events.objectId, id)))
     .orderBy(desc(events.occurredAt));
+  const pkgIds = linked.map((l) => l.pkg.id);
+  const times = await trackTimesByPackageIds(db, pkgIds, { withId: true });
   const packageEvents = [];
   for (const l of linked) {
     const ev = await db
@@ -259,10 +204,9 @@ export async function getOrder(db: AppDb, id: string) {
         and(eq(events.objectType, "package"), eq(events.objectId, l.pkg.id)),
       )
       .orderBy(desc(events.occurredAt));
-    packageEvents.push({ packageId: l.pkg.id, events: ev });
+    // latest = 最后轨迹：灯挂在这一条上
+    packageEvents.push({ packageId: l.pkg.id, events: ev.map((e) => (e.id === times.get(l.pkg.id)?.lastEventId ? { ...e, latest: true } : e)) });
   }
-  const pkgIds = linked.map((l) => l.pkg.id);
-  const [lastEventAt, trackingSince] = await Promise.all([latestEventAtByPackageIds(db, pkgIds), trackingSinceByPackageIds(db, pkgIds)]);
   const fx = await loadFxIndex(db);
   const tagMap = await tagIdsByOrder(db, [id]);
   const catMap = await categoryIdByOrder(db, [id]);
@@ -275,8 +219,8 @@ export async function getOrder(db: AppDb, id: string) {
     packages: linked.map((l) => ({
       ...l.pkg,
       linkSource: l.linkSource,
-      lastEventAt: lastEventAt.get(l.pkg.id) || null,
-      trackingSince: trackingSince.get(l.pkg.id) || null,
+      lastEventAt: times.get(l.pkg.id)?.lastEventAt ?? null,
+      trackingSince: times.get(l.pkg.id)?.trackingSince ?? null,
     })),
     timeline,
     packageEvents,
