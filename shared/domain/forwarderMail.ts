@@ -7,6 +7,7 @@
  * 「已发出」的信是一张账单转成的文字，金额后面不带币种，单独一套读法（见 billIn）。繁体先转成简体再认。
  */
 import { foldHan } from "./hanFold.ts";
+import { mailBody } from "./mailBody.ts";
 import { parseMoneyNumber } from "./money.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
@@ -97,7 +98,7 @@ function numbersIn(text: string): Pick<ForwarderMail, "trackingNos" | "parcels">
 export function readForwarderMail(mail: { subject?: string | null; body?: string | null }): ForwarderMail | null {
   const subject = foldHan(subjectFrame(calmSubject(mail.subject)));
   if (AD_SUBJECT.test(subject) || VOID_SUBJECT.test(subject)) return null;
-  const text = foldHan(`${mail.subject ?? ""}\n${mail.body ?? ""}`).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").slice(0, 20_000);
+  const text = foldHan(`${mail.subject ?? ""}\n${mailBody(mail.body)}`).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").slice(0, 20_000);
   const kind = (KINDS.find(([, re]) => re.test(subject)) ?? KINDS.find(([, re]) => re.test(text)))?.[0];
   if (!kind) return null;
   const loose = [...text.matchAll(WEIGHT_AFTER_NO)];

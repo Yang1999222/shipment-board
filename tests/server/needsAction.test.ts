@@ -54,7 +54,7 @@ describe("首页「要你办的」", () => {
     expect(g).toMatchObject({ kind: "needs", total: 2 });
     expect(g.items.map((i) => [i.title, i.detail])).toEqual([
       ["上传清关资料或身份信息、补缴税费", "MyUS · 转运单 ZY-9000001001 · 最近一封 2026-12-21 · 来过 3 封"],
-      ["上传清关资料或身份信息", "MyUS · 订单 88000012 · 最近一封 2026-12-19 · 来过 1 封"],
+      ["上传清关资料或身份信息", "MyUS · 转运单 88000012 · 最近一封 2026-12-19 · 来过 1 封"],
     ]);
     expect(g.items[0]!.mail).toMatchObject({ warning: null });
     expect(g.items[0]!.mail!.reviewIds).toHaveLength(3);
@@ -142,6 +142,13 @@ describe("收信这一头", () => {
       expect(row).toMatchObject({ classification: "action_required", rawText: m.text });
     }
     expect((await today()).total).toBe(3);
+  });
+
+  it("整页网页的信：前面三万字、十几万字都是样式，要办的那句在后面，收进来、首页都认得", async () => {
+    const page = (n: number, no: string) => `<html><head><style>${".demo > td { color: red; padding: 1px }\n".repeat(n)}</style></head><body><p>您的包裹到了海关。</p><p>请尽快提交身份证等信息。</p><p>转运单号：${no}</p></body></html>`;
+    await mail({ subject: "清关通知", text: page(900, "ZY9000001007"), day: "2026-12-19" });
+    await mail({ subject: "清关通知", text: page(4000, "ZY9000001008") }); // 比最多存的还长
+    expect((await today()).items.map((i) => i.detail)).toEqual(["MyUS · 转运单 ZY9000001008 · 最近一封 2026-12-20 · 来过 1 封", "MyUS · 转运单 ZY9000001007 · 最近一封 2026-12-19 · 来过 1 封"]);
   });
 
   it("广告、已经办完的照旧不进队列", async () => {

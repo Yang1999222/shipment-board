@@ -38,6 +38,8 @@ export type ReviewChoice = { orderId: string; name: string; status: string; day:
 export type ReviewAuto = {
   days: number;
   linked: { total: number; items: { subject: string; at: string; orderId: string; packageId: string }[] };
+  /** 要你办的信，来信之后轨迹写着办好了的；why = 照哪一条轨迹收的 */
+  settled: { total: number; items: { subject: string; at: string; orderId: string; packageId: string; why: string }[] };
   skipped: { total: number; items: { subject: string; at: string; source: string }[] };
 };
 

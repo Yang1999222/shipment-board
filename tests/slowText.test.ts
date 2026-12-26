@@ -12,6 +12,7 @@ import { findPageImage } from "../server/services/remoteImage.ts";
 import { cleanTitle } from "../server/services/taskSync/types.ts";
 import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/domain/amazonSite.ts";
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
+import { mailBody } from "../shared/domain/mailBody.ts";
 import { buildMailSample } from "../shared/domain/mailSample.ts";
 import { subjectFrame } from "../shared/domain/mailSubject.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
@@ -20,7 +21,7 @@ import { carrierName, platformName } from "../shared/domain/names.ts";
 import { hideLinks, readNeedsAction } from "../shared/domain/needsAction.ts";
 import { cleanOrderNo } from "../shared/domain/orderNo.ts";
 import { readAmount, readOrderDays, readOrderPaste } from "../shared/domain/orderPaste.ts";
-import { packagePhase } from "../shared/domain/packageLight.ts";
+import { packagePhase, papersState } from "../shared/domain/packageLight.ts";
 import { isCarrierFacilityText } from "../shared/domain/packageRoute.ts";
 import * as sales from "../shared/domain/salesImport.ts";
 import { stripTags } from "../shared/domain/stripTags.ts";
@@ -98,6 +99,8 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "脱敏样本（发件人）": (s) => buildMailSample(part({ subject: s, sender: s, text: "", linkHosts: s })),
   看邮件原文: (s) => [hideLinks(s), readableMailBody(s), normalizeMessageId(s)],
   "看邮件原文（网页）": (s) => readableMailBody(`<p>x</p>${s}`),
+  信的正文: (s) => [mailBody(s), mailBody(`<div>x</div>${s}`), mailBody(`<style>${s}`), mailBody(`body{a:b}${s}`), mailBody(`<div><!--${s}`), mailBody(`<div><a href="${s}`)],
+  轨迹说的证件: (s) => [papersState(s), papersState(`身份证${s}`), papersState(`additional ${s} information`)],
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类
   自动标签: (s) => [matchKeyword([s], ["演示词", "demo"]), parseKeywords(s)],

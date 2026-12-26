@@ -82,6 +82,12 @@ describe("编号", () => {
     expect(ref("清关通知｜AB9000001001")).toEqual({ label: "编号", no: "AB9000001001" });
     expect(ref("清关通知", "日期 2026-12-24，电话 400-000-0000")).toBeNull();
   });
+  it("转运商信里的「订单编号」是它自己的单，写「转运单」；亚马逊的订单号、别家的信照旧", () => {
+    const from = (body: string, sender: string) => readNeedsAction({ subject: "请补充清关资料", body, sender })?.ref;
+    expect(from("订单编号：88000012", "MyUS <service@myus.com>")).toEqual({ label: "转运单", no: "88000012" });
+    expect(from("订单编号：250-9300001-1000001", "MyUS <service@myus.com>")).toEqual({ label: "订单", no: "250-9300001-1000001" });
+    expect(from("订单编号：88000012", "DHL <noreply@dhl.com>")).toEqual({ label: "订单", no: "88000012" });
+  });
   it("英文、德文、日文的写法", () => {
     expect(ref("Customs", "Order No.: 88000013")).toEqual({ label: "订单", no: "88000013" });
     expect(ref("Customs", "Tracking number 1Z0000000000000001")).toEqual({ label: "运单", no: "1Z0000000000000001" });

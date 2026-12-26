@@ -36,6 +36,18 @@ it("首页：有要办的就先看到它，一行一个编号，固定写一句�
   expect(html).not.toContain("DEMO 停更的");
 });
 
+it("轨迹写着在等证件的不是信：只有「打开运单」；全是这种的，那句话不提信", () => {
+  const wait: TodoItem = { kind: "needs", title: "上传清关资料或身份信息", detail: "ECMS · 运单 JD9000000961 · 从 2026-12-18 开始等", thumb: null, orderId: "o1", packageId: "p1" };
+  const both = panel(board([row(1), wait]));
+  expect(both.match(/>打开运单</g)).toHaveLength(1);
+  expect(both.match(/>办好了</g)).toHaveLength(1);
+  expect(both).toContain(`${NEEDS_SAFETY}。`);
+  const only = panel(board([wait]));
+  expect(only).toContain("从 2026-12-18 开始等");
+  expect(only).toContain("从快递官网或 App 进去办。");
+  expect(only).not.toMatch(/看信|办好了|信里的链接/);
+});
+
 it("没有要办的，照旧先看别的，那句话也不出现", () => {
   const html = panel(board([]));
   expect(html).toContain("DEMO 停更的");

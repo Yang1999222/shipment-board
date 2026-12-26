@@ -23378,11 +23378,13 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   font-size: 0.875rem;
 }
 
-.dfc-next[data-action="contact"] strong {
+.dfc-next[data-action="contact"] strong,
+.dfc-next[data-action="papers"] strong {
   color: var(--warn, #a16207);
 }
 
-.dfc-main[data-tone="stale"] .dfc-next[data-action="contact"] strong {
+.dfc-main[data-tone="stale"] .dfc-next[data-action="contact"] strong,
+.dfc-main[data-tone="stale"] .dfc-next[data-action="papers"] strong {
   color: var(--danger);
 }
 

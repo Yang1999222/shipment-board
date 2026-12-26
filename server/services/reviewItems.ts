@@ -670,7 +670,7 @@ export async function resolveReviewItem(
 export async function closeReviewItem(
   db: AppDb,
   item: { id: string; rowVersion: number },
-  input: { action: ResolveAction | "auto_link" | "handled"; targetOrderId?: string; note?: string; sideEffect?: Record<string, unknown>; actor: string; resolvedBy: string },
+  input: { action: ResolveAction | "auto_link" | "auto_done" | "handled"; targetOrderId?: string; note?: string; sideEffect?: Record<string, unknown>; actor: string; resolvedBy: string },
 ) {
   const at = new Date();
   const resolution = { action: input.action, targetOrderId: input.targetOrderId || null, note: input.note || null, sideEffect: input.sideEffect || null, at: at.toISOString() };

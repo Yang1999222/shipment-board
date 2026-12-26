@@ -240,7 +240,7 @@ export type ImportPreview = { ok: true; lines: ImportLine[]; counts: Record<Impo
 /** choices：对不上的手选件；returns：确认货已收到的退货单号；same：订单号 → 就是看板里的哪一笔，"new" = 不是，另记 */
 export type ImportCommitBody = { channelId: string; fileName?: string; rows: ImportRow[]; choices: Record<string, string[]>; returns: string[]; same?: Record<string, string> };
 
-export type TodoItem = { kind: TodoKind; /** 点开去哪 */ unitId?: string; packageId?: string; orderId?: string; saleId?: string; title: string; detail: string; thumb: string | null; /** 要你办的：这一行是哪几封信（最近的在前），发件人不对劲时要提醒的话 */ mail?: { reviewIds: string[]; warning: string | null } };
+export type TodoItem = { kind: TodoKind; /** 点开去哪 */ unitId?: string; packageId?: string; orderId?: string; saleId?: string; title: string; detail: string; thumb: string | null; /** 要你办的：这一行是哪几封信（最近的在前），发件人不对劲时要提醒的话。没有 = 不是信，是包裹轨迹写着在等证件 */ mail?: { reviewIds: string[]; warning: string | null } };
 export type TodoGroup = { kind: TodoKind; total: number; items: TodoItem[] };
 export type BoardToday = {
   ok: true;

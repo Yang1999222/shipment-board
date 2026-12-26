@@ -1,7 +1,9 @@
 import type { ApiReviewItem } from "./reviewApi.ts";
 import { parseMailHintsFromNotes } from "./reviewCard.ts";
 import { boardFetch } from "./boardFetch.ts";
-import { stripTags } from "../../shared/domain/stripTags.ts";
+import { readableMailBody } from "../../shared/domain/mailBody.ts";
+
+export { readableMailBody };
 
 export type MailboxOpenLink = {
   url: string;
@@ -123,111 +125,6 @@ function str(...vals: unknown[]): string {
     if (s) return s;
   }
   return "";
-}
-
-function looksLikeCssOnly(text: string): boolean {
-  const braces = (text.match(/[{}]/g) || []).length;
-  const chinese = (text.match(/[\u4e00-\u9fff]/g) || []).length;
-  const latinWords = (text.match(/\b[a-z]{3,}\b/gi) || []).length;
-  if (braces >= 12 && chinese < 10) return true;
-  if (/^\s*body\s*\{/i.test(text) && chinese < 10) return true;
-  if (braces >= 8 && latinWords > 40 && chinese < 10) return true;
-  return false;
-}
-
-/** 有没有标签：「<」加字母，后面某处有「>」。 */
-function hasTag(text: string): boolean {
-  const at = text.search(/<\/?[a-z]/i);
-  return at >= 0 && text.lastIndexOf(">") > at;
-}
-
-function stripTagBlock(html: string, tag: string): string {
-  const lower = html.toLowerCase();
-  const open = `<${tag}`;
-  const close = `</${tag}`;
-  let out = "";
-  let pos = 0;
-  while (pos < html.length) {
-    const start = lower.indexOf(open, pos);
-    if (start < 0) {
-      out += html.slice(pos);
-      break;
-    }
-    const nextCh = lower[start + open.length];
-    if (
-      nextCh !== undefined &&
-      nextCh !== ">" &&
-      nextCh !== "/" &&
-      nextCh !== " " &&
-      nextCh !== "\t" &&
-      nextCh !== "\r" &&
-      nextCh !== "\n"
-    ) {
-      out += html.slice(pos, start + open.length);
-      pos = start + open.length;
-      continue;
-    }
-    const openEnd = html.indexOf(">", start + open.length);
-    if (openEnd < 0) {
-      out += html.slice(pos, start);
-      break;
-    }
-    out += html.slice(pos, start) + " ";
-    if (html[openEnd - 1] === "/") {
-      pos = openEnd + 1;
-      continue;
-    }
-    let closeSearch = openEnd + 1;
-    let closedAt = -1;
-    while (closeSearch < html.length) {
-      const c = lower.indexOf(close, closeSearch);
-      if (c < 0) break;
-      const cAfter = c + close.length;
-      const cCh = lower[cAfter];
-      if (cCh === ">" || cCh === " " || cCh === "\t" || cCh === "\r" || cCh === "\n") {
-        const cEnd = html.indexOf(">", cAfter);
-        if (cEnd >= 0) closedAt = cEnd + 1;
-        break;
-      }
-      closeSearch = cAfter;
-    }
-    if (closedAt < 0) break;
-    pos = closedAt;
-  }
-  return out;
-}
-
-/** Prefer readable text when IMAP stored HTML-ish bodies. */
-export function readableMailBody(raw: string | null | undefined): string {
-  const text = String(raw || "").trim();
-  if (!text) return "";
-  if (looksLikeCssOnly(text) && !hasTag(text)) {
-    // Truncated Campaign Monitor stylesheet with no message body.
-    return "";
-  }
-  if (!hasTag(text) && !/^\s*body\s*\{/i.test(text)) {
-    return text;
-  }
-  let out = stripTagBlock(stripTagBlock(text, "script"), "style")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n\n")
-    .replace(/<\/div>/gi, "\n")
-    .replace(/<\/tr>/gi, "\n")
-    .replace(/<\/li>/gi, "\n");
-  out = stripTags(out)
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&#39;/gi, "'")
-    .replace(/&quot;/gi, '"');
-  out = out
-    .replace(/(?<![ \t])[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-  if (looksLikeCssOnly(out)) return "";
-  return out;
 }
 
 /** Build a local preview from the review payload before/without fetching mail source. */

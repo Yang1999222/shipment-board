@@ -5,6 +5,7 @@
  * 「如需…」「可能要…」「怎么上传」「不要发给别人」这种说明，「已收到」「已付款」「清关完成」、广告、退款都不算。
  */
 import { foldHan } from "./hanFold.ts";
+import { mailBody } from "./mailBody.ts";
 import { mailFrom, type MailFrom } from "./mailCompanies.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
@@ -166,7 +167,7 @@ const REPLY = /^\s*(?:re|aw|回复|答复|返信)\s*[:]/i;
 const QUOTED = /^(?:-{2,}.{0,20}(?:原始邮件|原邮件|original message|ursprüngliche nachricht|元のメッセージ)|on .{5,120} wrote:|am .{5,120} schrieb|在 ?.{5,120}写道|>)/im;
 
 const clean = (s: string) => s.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[’‘]/g, "'").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]+/g, " ");
-/** 一封信里要办的事都写在前面，后面是条款和页脚 */
+/** 一封信里要办的事都写在前面，后面是条款和页脚。先去掉排版和网址再截，不然它们占满了 */
 const BODY_MAX = 8000;
 const LINE_MAX = 400;
 
@@ -216,12 +217,16 @@ function refIn(subject: string, body: string): MailRef | null {
   return null;
 }
 
+/** 转运商信里的「订单编号」是它自己的单，不是买东西的订单；亚马逊的订单号一眼认得出，不改 */
+export const ownRef = (ref: MailRef | null, from: Pick<MailFrom, "kind">): MailRef | null =>
+  ref?.label === "订单" && from.kind === "forwarder" && !/^\d{3}-\d{7}-\d{7}$/.test(ref.no) ? { ...ref, label: "转运单" } : ref;
+
 export function readNeedsAction(mail: { subject?: string | null; body?: string | null; sender?: string | null }): NeedsAction | null {
   const whole = clean(calmSubject(mail.subject));
   const subject = clean(subjectFrame(whole)).trim();
   const folded = foldHan(subject);
   if (AD.test(folded) || OVER.test(folded)) return null;
-  let body = clean(String(mail.body ?? "").slice(0, BODY_MAX));
+  let body = clean(mailBody(mail.body)).slice(0, BODY_MAX);
   const reply = REPLY.test(folded);
   if (reply) {
     const quote = QUOTED.exec(body);
@@ -235,7 +240,7 @@ export function readNeedsAction(mail: { subject?: string | null; body?: string |
   if (!needs.length) return null;
   const from = mailFrom({ sender: mail.sender, subject, body });
   if (!from.company && (OTHER.test(folded) || !LOGISTICS.test(foldHan(`${subject}\n${body}`)))) return null;
-  return { needs, ref: refIn(whole, body), from };
+  return { needs, ref: ownRef(refIn(whole, body), from), from };
 }
 
 /** 发件人不是这家自己的：可能是它委托的快递，也可能是假的。没什么要提醒的返回 null。 */
