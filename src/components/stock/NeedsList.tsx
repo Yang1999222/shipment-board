@@ -5,7 +5,7 @@
 import { useState } from "react";
 import type { TodoItem } from "../../../shared/contracts/stock.ts";
 import { NEEDS_SAFETY } from "../../../shared/domain/needsAction.ts";
-import { needsDone } from "../../lib/reviewApi.ts";
+import { needsDone, needsUndo } from "../../lib/reviewApi.ts";
 import type { TradeActions } from "./useTrade.tsx";
 
 export function NeedsList({ items, trade, onOpenReview, onOpenShipment }: {
@@ -18,7 +18,7 @@ export function NeedsList({ items, trade, onOpenReview, onOpenShipment }: {
   if (!items.length) return null;
   const finish = async (id: string, ids: string[]) => {
     setBusy(id);
-    await trade.act(() => needsDone(ids), "收起来了。同一个编号再来新的信，会重新出现");
+    await trade.act(() => needsDone(ids), "收起来了。同一个编号再来新的信，会重新出现", (r) => (r.ids.length ? { run: () => needsUndo(r.ids), done: "放回来了" } : null));
     setBusy(null);
   };
   return (

@@ -76,7 +76,9 @@ export const reviewReason = (item: Pick<ApiReviewItem, "reason" | "needs">): str
 export const reviewReasonText = (item: Pick<ApiReviewItem, "reason" | "needs">): string => REVIEW_REASON_LABEL[reviewReason(item)] || item.reason;
 
 /** 「办好了」：把这几封要办的信收起来 */
-export const needsDone = (ids: string[]) => call<{ done: number }>("/api/review-items/needs-done", "POST", { ids });
+export const needsDone = (ids: string[]) => call<{ done: number; ids: string[] }>("/api/review-items/needs-done", "POST", { ids });
+/** 「撤销」：刚收起来的那几封放回来 */
+export const needsUndo = (ids: string[]) => call<{ done: number }>("/api/review-items/needs-undo", "POST", { ids });
 
 export async function fetchOpenReviewItems(): Promise<ApiReviewItem[]> {
   const res = await boardFetch("/api/review-items", { cache: "no-store" });

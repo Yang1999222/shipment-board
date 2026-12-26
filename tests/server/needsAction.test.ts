@@ -7,7 +7,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { orders, reviewItems, sourceRecords, tasks } from "../../server/db/schema.ts";
 import { processSourceRecord } from "../../server/services/mailIngest.ts";
-import { finishNeeds, needsTodos } from "../../server/services/mailIngest/needsAction.ts";
+import { finishNeeds, needsTodos, reopenNeeds } from "../../server/services/mailIngest/needsAction.ts";
 import { settleReviews } from "../../server/services/mailIngest/reviewSweep.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { createOrder, getOrder, listOrders } from "../../server/services/orders.ts";
@@ -81,9 +81,9 @@ describe("首页「要你办的」", () => {
     const ids = (await today()).items[0]!.mail!.reviewIds;
     // 点之前刚好又来一封，页面上还没有
     await mail({ subject: "请补充清关资料", text, day: "2026-12-22" });
-    expect(await finishNeeds(db, ids, "demo")).toEqual({ ok: true, done: 2 });
+    expect(await finishNeeds(db, ids, "demo")).toMatchObject({ ok: true, done: 2 });
     expect((await today()).items).toMatchObject([{ detail: expect.stringContaining("最近一封 2026-12-22 · 来过 1 封") }]);
-    expect(await finishNeeds(db, (await today()).items[0]!.mail!.reviewIds, "demo")).toEqual({ ok: true, done: 1 });
+    expect(await finishNeeds(db, (await today()).items[0]!.mail!.reviewIds, "demo")).toMatchObject({ ok: true, done: 1 });
     expect(await today()).toMatchObject({ total: 0 });
     expect((await db.select().from(tasks)).every((t) => t.status === "done")).toBe(true);
     expect((await db.select().from(reviewItems))[0]).toMatchObject({ status: "resolved", resolvedBy: "demo", resolution: { action: "handled" } });
@@ -91,10 +91,36 @@ describe("首页「要你办的」", () => {
     await mail({ subject: "请补充清关资料", text, day: "2026-12-23" });
     expect(await today()).toMatchObject({ total: 1, items: [{ detail: expect.stringContaining("最近一封 2026-12-23 · 来过 1 封") }] });
     // 重复点、混进别的核实项，都不动
-    expect(await finishNeeds(db, ids, "demo")).toEqual({ ok: true, done: 0 });
+    expect(await finishNeeds(db, ids, "demo")).toEqual({ ok: true, done: 0, ids: [] });
     const other = await createReviewItem(db, { reason: "manual", proposed: { platform: "DEMO" } });
-    expect(await finishNeeds(db, [other.id], "demo")).toEqual({ ok: true, done: 0 });
+    expect(await finishNeeds(db, [other.id], "demo")).toEqual({ ok: true, done: 0, ids: [] });
     expect(await finishNeeds(db, ["不是编号"], "demo")).toMatchObject({ ok: false });
+  });
+
+  it("撤销：刚收起来的几封放回来，待办也放回来；别的办法收掉的、自己先勾掉的待办不动", async () => {
+    const text = "转运单号：ZY9000001012";
+    await mail({ subject: "请补充清关资料", text });
+    await mail({ subject: "请补充清关资料", text, day: "2026-12-21" });
+    const before = await today();
+    const ids = before.items[0]!.mail!.reviewIds;
+    const taskOf = async (id: string) => (await db.select().from(tasks).where(eq(tasks.objectId, id)))[0]!;
+    // 其中一封的待办，人早就勾掉了
+    await db.update(tasks).set({ status: "done", completedAt: new Date("2026-12-21T01:00:00Z") }).where(eq(tasks.objectId, ids[0]!));
+
+    const closed = await finishNeeds(db, ids, "demo");
+    if (!closed.ok) throw new Error("没收起来");
+    expect([...closed.ids].sort()).toEqual([...ids].sort());
+    expect(await today()).toMatchObject({ total: 0 });
+
+    expect(await reopenNeeds(db, closed.ids, "demo")).toEqual({ ok: true, done: 2 });
+    expect(await today()).toEqual(before);
+    expect((await db.select().from(reviewItems)).every((r) => r.status === "open" && r.resolvedAt === null && r.resolution === null)).toBe(true);
+    expect([(await taskOf(ids[0]!)).status, (await taskOf(ids[1]!)).status]).toEqual(["done", "open"]);
+    // 再点一次撤销没有别的后果；在核实队列里收起的，撤销不动它
+    expect(await reopenNeeds(db, closed.ids, "demo")).toEqual({ ok: true, done: 0 });
+    await db.update(reviewItems).set({ status: "ignored", resolution: { action: "ignore" }, resolvedAt: new Date() }).where(eq(reviewItems.id, ids[0]!));
+    expect(await reopenNeeds(db, ids, "demo")).toEqual({ ok: true, done: 0 });
+    expect(await reopenNeeds(db, [], "demo")).toMatchObject({ ok: false });
   });
 
   it("以前就在队列里、写着「没认出来」的旧信，升级后也出现", async () => {

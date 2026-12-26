@@ -531,6 +531,7 @@ export default function App() {
               onChanged={data.refreshAfterReview}
               focusReviewId={focusReviewId}
               onFocusHandled={() => setFocusReviewId(null)}
+              notify={actions.notify}
               onOpenOrder={({ orderId, packageId }) => {
                 const pageId = packageId
                   ? `server-${orderId}-${packageId}`

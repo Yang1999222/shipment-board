@@ -6,7 +6,7 @@
  */
 import { foldHan } from "./hanFold.ts";
 import { mailBody } from "./mailBody.ts";
-import { mailFrom, type MailFrom } from "./mailCompanies.ts";
+import { carrierOfDomain, mailFrom, type MailFrom } from "./mailCompanies.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
 
@@ -243,13 +243,22 @@ export function readNeedsAction(mail: { subject?: string | null; body?: string |
   return { needs, ref: ownRef(refIn(whole, body), from), from };
 }
 
-/** 发件人不是这家自己的：可能是它委托的快递，也可能是假的。没什么要提醒的返回 null。 */
+/**
+ * 发件人不是这家自己的：可能是它委托的快递，也可能是假的。没什么要提醒的返回 null。
+ * 用的是另一家快递自己的域名，写明是哪家，问转运商是不是它委托的；不认识的域名只写域名。
+ * 发件地址能伪造，哪一种都不写「可信」。
+ */
 export function senderWarning(list: readonly { needs: readonly NeedKind[]; from: MailFrom }[]): string | null {
   const strange = [...new Set(list.flatMap((m) => m.from.strange))];
   if (!strange.length && !list.some((m) => m.from.unknown)) return null;
   const from = (list.find((m) => m.from.kind === "forwarder") ?? list.find((m) => m.from.kind) ?? list[0]!).from;
   const whom = from.kind === "carrier" || from.kind === "shop" ? ` ${from.company} 客服` : from.kind === "customs" ? "海关" : from.company ? "转运商客服" : "转运商或快递客服";
   const some = list.some((m) => !m.from.strange.length && !m.from.unknown) ? "有的信" : "";
+  const couriers = strange.map(carrierOfDomain);
+  if (from.kind === "forwarder" && couriers.length && couriers.every(Boolean) && !list.some((m) => m.from.unknown)) {
+    const who = [...new Set(couriers)].map((name) => `${name}（${strange.filter((_, i) => couriers[i] === name).join("、")}）`).join("、");
+    return `${some}发件人是 ${who}，不是 ${from.company}，先问 ${from.company} 客服是不是它委托的`;
+  }
   const then = list.every((m) => m.needs.every((k) => k === "tax")) ? "再付" : "再传";
   return `${some}${strange.length ? `发件人是 ${strange.join("、")}` : "没记下发件人"}，先问${whom}${then}`;
 }

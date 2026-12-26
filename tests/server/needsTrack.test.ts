@@ -144,7 +144,7 @@ it("同一个包裹又有信又有轨迹，只列一行；点了「办好了」�
   const [row, ...more] = await needsTodos(db);
   expect(more).toEqual([]);
   expect(row).toMatchObject({ title: `${DOCS}、补缴税费`, detail: `没认出是哪家 · 运单 JD9000000981 · 最近一封 ${day(45)} · 来过 2 封 · 轨迹也写着在等，从 ${day(48)} 开始` });
-  expect(await finishNeeds(db, row!.mail!.reviewIds, "demo")).toEqual({ ok: true, done: 2 });
+  expect(await finishNeeds(db, row!.mail!.reviewIds, "demo")).toMatchObject({ ok: true, done: 2 });
   expect(await rows()).toEqual([]);
   // 点了之后快递又催：时间比点的那一刻晚
   await db.update(reviewItems).set({ resolvedAt: ago(20) });

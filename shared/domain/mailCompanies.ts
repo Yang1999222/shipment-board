@@ -10,7 +10,7 @@ export type MailCompany = { name: string; kind: "forwarder" | "carrier" | "custo
 
 export const MAIL_COMPANIES: readonly MailCompany[] = [
   { name: "MyUS", kind: "forwarder", re: /\bMyUS\b/i, domains: ["myus.com"] },
-  { name: "Buy&Ship", kind: "forwarder", re: /buy\s?(?:&|and)\s?ship|易购集运/i, domains: ["buyandship.today"] },
+  { name: "Buy&Ship", kind: "forwarder", re: /buy\s?(?:&|and)\s?ship|易购集运/i, domains: ["buyandship.today", "buyandship.cn"] },
   { name: "JChere", kind: "forwarder", re: /\bjchere\b|日本代购网/i, domains: ["jchere.com"] },
   { name: "tenso", kind: "forwarder", re: /\btenso\b/i, domains: ["tenso.com"] },
   { name: "Buyee", kind: "forwarder", re: /\bbuyee\b/i, domains: ["buyee.jp"] },
@@ -23,14 +23,14 @@ export const MAIL_COMPANIES: readonly MailCompany[] = [
   { name: "FedEx", kind: "carrier", re: /\bfedex\b|联邦快递/i, domains: ["fedex.com"] },
   { name: "UPS", kind: "carrier", re: /\bUPS\b/, domains: ["ups.com"] },
   { name: "USPS", kind: "carrier", re: /\bUSPS\b/i, domains: ["usps.com", "usps.gov"] },
-  { name: "ECMS", kind: "carrier", re: /\bECMS\b/i, domains: [] },
+  { name: "ECMS", kind: "carrier", re: /\bECMS\b/i, domains: ["ecmsglobal.com"] },
   { name: "顺丰速运", kind: "carrier", re: /顺丰|\bSF[ -]?Express\b/i, domains: ["sf-express.com"] },
   { name: "EMS", kind: "carrier", re: /\bEMS\b/, domains: ["ems.com.cn"] },
   { name: "日本邮政", kind: "carrier", re: /日本郵便|日本邮政|\bJapan Post\b/i, domains: ["japanpost.jp"] },
   { name: "黑猫（Yamato）", kind: "carrier", re: /ヤマト運輸|クロネコヤマト|\byamato transport\b/i, domains: ["kuronekoyamato.co.jp"] },
   { name: "佐川急便", kind: "carrier", re: /佐川急便|\bsagawa\b/i, domains: ["sagawa-exp.co.jp"] },
   { name: "Royal Mail", kind: "carrier", re: /\broyal mail\b/i, domains: ["royalmail.com"] },
-  { name: "DPD", kind: "carrier", re: /\bDPD\b/, domains: ["dpd.com", "dpd.de", "dpd.co.uk"] },
+  { name: "DPD", kind: "carrier", re: /\bDPD\b/, domains: ["dpd.com", "dpd.de", "dpd.co.uk", "dpd.cn"] },
   // 哪家的信里都会提到海关，所以只按域名认
   { name: "中国海关", kind: "customs", re: null, domains: ["customs.gov.cn"] },
   { name: "日本海关", kind: "customs", re: null, domains: ["customs.go.jp"] },
@@ -50,15 +50,21 @@ function plainDomain(raw: string): string | null {
   }
 }
 
-/** 发件人写的所有域名。名字里也能塞一个像真的地址，所以引号里的去掉，剩下的有几个算几个。 */
-export function senderDomains(sender: string | null | undefined): string[] {
-  const text = String(sender ?? "").slice(0, 1000).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/"[^"]*"/g, " ");
+/** 发件人写的所有地址，都是小写。名字里也能塞一个像真的地址，所以引号里的去掉，剩下的有几个算几个。 */
+export function senderAddresses(sender: string | null | undefined): { address: string; domain: string }[] {
+  const text = String(sender ?? "").slice(-1000).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/"[^"]*"/g, " ");
   const angle = [...text.matchAll(/<([^<>]*)>/g)].map((m) => m[1]!);
-  const found = (angle.length ? angle : text.split(/[\s,;]+/)).filter((a) => a.includes("@")).flatMap((a) => plainDomain(a.slice(a.lastIndexOf("@") + 1)) ?? []);
-  return [...new Set(found)];
+  return (angle.length ? angle : text.split(/[\s,;]+/)).flatMap((a) => {
+    const at = a.lastIndexOf("@");
+    const domain = at < 0 ? null : plainDomain(a.slice(at + 1));
+    return domain ? [{ address: `${a.slice(0, at).trim().toLowerCase()}@${domain}`, domain }] : [];
+  });
 }
+export const senderDomains = (sender: string | null | undefined): string[] => [...new Set(senderAddresses(sender).map((a) => a.domain))];
 
 const owns = (c: MailCompany, domain: string) => c.domains.some((d) => domain === d || domain.endsWith(`.${d}`));
+/** 这个域名是哪家快递自己的；不是哪家快递的，或者没登记，返回 null */
+export const carrierOfDomain = (domain: string): string | null => MAIL_COMPANIES.find((c) => c.kind === "carrier" && owns(c, domain))?.name ?? null;
 
 export type MailFrom = {
   company: string | null;

@@ -5,6 +5,7 @@ import {
   confirmTrackingReviews,
   describeReviewTrack,
   needsDone,
+  needsUndo,
   resolveReviewItem,
   reviewReason,
   reviewReasonText,
@@ -17,6 +18,7 @@ import { CopyButton } from "./CopyButton.tsx";
 import { ReviewAutoPanel } from "./ReviewAutoPanel.tsx";
 import { ReviewChoices } from "./ReviewChoices.tsx";
 import { SourceOriginalPanel } from "./SourceOriginalPanel.tsx";
+import { undoToast, type Notify } from "./Toast.tsx";
 import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
 import { NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
 
@@ -34,6 +36,7 @@ export function ReviewQueue({
   onOpenOrder,
   focusReviewId = null,
   onFocusHandled,
+  notify,
 }: {
   items: ApiReviewItem[];
   apiOnline: boolean;
@@ -41,6 +44,8 @@ export function ReviewQueue({
   onOpenOrder?: (info: { orderId: string; packageId?: string }) => void;
   focusReviewId?: string | null;
   onFocusHandled?: () => void;
+  /** 提示条，「办好了」点错了能撤销 */
+  notify?: Notify;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
@@ -241,15 +246,28 @@ export function ReviewQueue({
     setProblem(null);
     setBusyId(item.id);
     try {
-      await needsDone([item.id]);
+      const { ids } = await needsDone([item.id]);
       setRecentDone((prev) => [{ id: item.id, title: buildReviewCard(item).title, status: "resolved" as const, note: "办好了" }, ...prev.filter((d) => d.id !== item.id)].slice(0, 5));
       setAdopted(null);
-      setMsg("收起来了。同一个编号再来新的信，首页会重新提醒。");
+      const said = "收起来了。同一个编号再来新的信，首页会重新提醒";
+      if (notify && ids.length) notify(said, undefined, ...undoToast(() => void undoNeed(ids)));
+      else setMsg(`${said}。`);
       await onChanged({ ordersUnchanged: true });
     } catch (err) {
       setProblem({ id: item.id, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function undoNeed(ids: string[]) {
+    try {
+      await needsUndo(ids);
+      setRecentDone((prev) => prev.filter((d) => !ids.includes(d.id)));
+      notify?.("放回来了");
+      await onChanged({ ordersUnchanged: true });
+    } catch (err) {
+      notify?.(err instanceof Error ? err.message : String(err), "error");
     }
   }
 

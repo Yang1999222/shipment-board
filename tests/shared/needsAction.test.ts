@@ -110,11 +110,23 @@ describe("发件人是不是这家自己的", () => {
     expect(warn(undefined)).toBe("没记下发件人，先问转运商或快递客服再传");
   });
   it("快递替转运商来要的，也写明是谁发的", () => {
-    expect(warn("DHL <noreply@dhl.com>", "您委托 MyUS 转运的包裹到了海关")).toBe("发件人是 dhl.com，先问转运商客服再传");
+    const dhl = ask("DHL <noreply@dhl.com>", "您委托 MyUS 转运的包裹到了海关");
+    expect(senderWarning([dhl])).toBe("发件人是 DHL（dhl.com），不是 MyUS，先问 MyUS 客服是不是它委托的");
+    expect(senderWarning([ask("MyUS <a@myus.com>"), dhl, ask("UPS <a@mail.ups.com>", "您委托 MyUS 转运的包裹")])).toBe("有的信发件人是 DHL（dhl.com）、UPS（mail.ups.com），不是 MyUS，先问 MyUS 客服是不是它委托的");
+    // 混进不认识的域名、没记下发件人的，按不认识的写
+    expect(senderWarning([dhl, ask("MyUS <a@bad.example>")])).toBe("发件人是 dhl.com、bad.example，先问转运商客服再传");
+    expect(senderWarning([dhl, ask(undefined, "您委托 MyUS 转运的包裹")])).toBe("发件人是 dhl.com，先问转运商客服再传");
+    expect(warn("DHL <noreply@dhl.com.example>", "您委托 MyUS 转运的包裹到了海关")).toBe("发件人是 dhl.com.example，先问转运商客服再传");
     expect(warn("DHL <noreply@dhl.com>")).toBeNull();
     expect(ask("a@bad.example", "ヤマト運輸よりお知らせ").from.company).toBe("黑猫（Yamato）");
     expect(ask("a@bad.example", "轉運四方提醒您").from.company).toBe("转运四方");
     expect(warn("DHL <noreply@dhl.example>")).toBe("发件人是 dhl.example，先问 DHL 客服再传");
+  });
+  it("官网核实过的域名认得出是哪家", () => {
+    for (const [sender, company] of [["a@mail.ecmsglobal.com", "ECMS"], ["a@buyandship.cn", "Buy&Ship"], ["a@dpd.cn", "DPD"]] as const) {
+      expect(ask(sender).from).toMatchObject({ company, strange: [] });
+      expect(warn(sender)).toBeNull();
+    }
   });
   it("名字里塞一个像真的地址，不算数", () => {
     expect(warn('"MyUS <service@myus.com>" <a@bad.example>')).toContain("bad.example");

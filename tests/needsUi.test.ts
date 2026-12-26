@@ -2,14 +2,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { BoardToday, TodoItem } from "../shared/contracts/stock.ts";
 import { hideLinks, NEEDS_SAFETY } from "../shared/domain/needsAction.ts";
+import { HomeToday } from "../src/components/HomeToday.tsx";
 import { ReviewQueue } from "../src/components/ReviewQueue.tsx";
 import { SourceOriginalPanel } from "../src/components/SourceOriginalPanel.tsx";
 import { TodoPanel } from "../src/components/stock/TodoPanel.tsx";
+import { Toast, undoToast } from "../src/components/Toast.tsx";
 import type { ApiReviewItem } from "../src/lib/reviewApi.ts";
 import { filterReviewCards } from "../src/lib/reviewCard.ts";
+import { TIDY_KEY } from "../src/lib/tidyApi.ts";
 import { boardKeys } from "../src/queries/boardData.ts";
 
 const show = (el: ReactElement, client = new QueryClient()) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, el));
@@ -52,6 +55,24 @@ it("没有要办的，照旧先看别的，那句话也不出现", () => {
   const html = panel(board([]));
   expect(html).toContain("DEMO 停更的");
   expect(html).not.toContain(NEEDS_SAFETY);
+});
+
+it("首页：「今天要处理」在「数据整理」前面", () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: none });
+  const client = new QueryClient();
+  client.setQueryData(TIDY_KEY, { items: [{ kind: "price", total: 3 }], missed: [] });
+  const html = show(createElement(HomeToday, { apiOnline: true, tasks: [], notify: none, onOpenView: none, onOpenShipment: none, onOpenReview: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none }), client);
+  vi.unstubAllGlobals();
+  const [todo, tidy] = [html.indexOf('id="home-todo"'), html.indexOf('id="tidy-title"')];
+  expect(todo).toBeGreaterThan(0);
+  expect(tidy).toBeGreaterThan(todo);
+});
+
+it("点了「办好了」，提示条里有「撤销」，留 10 秒", () => {
+  const [action, extra] = undoToast(none);
+  expect(extra.durationMs).toBe(10_000);
+  const html = show(createElement(Toast, { message: { id: 1, text: "收起来了", tone: "ok", action, ...extra }, onDismiss: none }));
+  expect(html).toMatch(/收起来了.*10 秒内可撤销.*>撤销<\/button>/);
 });
 
 const item = (over: Partial<ApiReviewItem> = {}): ApiReviewItem => ({

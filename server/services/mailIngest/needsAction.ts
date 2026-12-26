@@ -15,7 +15,7 @@ import { PAPERS_HINT } from "../../../shared/domain/packageLight.ts";
 import { doneByTrack, waitingPapers, type TrackLine } from "../../../shared/domain/needsTrack.ts";
 import { normalizeReviewProposed } from "../../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, orderPackages, orders, packages, reviewItems, sourceRecords } from "../../db/schema.ts";
+import { auditLogs, orderPackages, orders, packages, reviewItems, sourceRecords, tasks } from "../../db/schema.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { ownTracks, type OwnTrack } from "../lastTrack.ts";
 import { trackingOwners, trackingText } from "../orders.ts";
@@ -154,10 +154,15 @@ export async function settleNeeds(db: AppDb): Promise<number> {
   return done;
 }
 
-/** 「办好了」：把列出来的几封一起收掉。别的核实项混进来的不动。 */
-export async function finishNeeds(db: AppDb, input: unknown, actor: string): Promise<{ ok: true; done: number } | { ok: false; message: string }> {
+function idsOf(input: unknown): string[] | null {
   const ids = [...new Set((Array.isArray(input) ? input : []).filter((x): x is string => typeof x === "string" && isUuid(x)))];
-  if (!ids.length || ids.length > 500) return { ok: false, message: "没说是哪几封信" };
+  return ids.length && ids.length <= 500 ? ids : null;
+}
+
+/** 「办好了」：把列出来的几封一起收掉。别的核实项混进来的不动。 */
+export async function finishNeeds(db: AppDb, input: unknown, actor: string): Promise<{ ok: true; done: number; ids: string[] } | { ok: false; message: string }> {
+  const ids = idsOf(input);
+  if (!ids) return { ok: false, message: "没说是哪几封信" };
   const done = await db.transaction(async (raw) => {
     const tx = raw as unknown as AppDb;
     const rows = await tx.select({ id: reviewItems.id, rowVersion: reviewItems.rowVersion, sourceId: reviewItems.sourceRecordId }).from(reviewItems).where(and(inArray(reviewItems.id, ids), eq(reviewItems.status, "open"))).orderBy(asc(reviewItems.id)).for("update");
@@ -165,7 +170,30 @@ export async function finishNeeds(db: AppDb, input: unknown, actor: string): Pro
     const mine = rows.filter((r) => needs.has(r.sourceId ?? ""));
     for (const r of mine) await closeReviewItem(tx, r, { action: "handled", note: "点了「办好了」", actor, resolvedBy: actor });
     if (mine.length) await tx.insert(auditLogs).values({ actor, action: "review.needs_done", objectType: "review_item", summary: `要你办的：办好了，收起 ${mine.length} 封信`, diff: { ids: mine.map((r) => r.id) } });
-    return mine.length;
+    return mine.map((r) => r.id);
+  });
+  return { ok: true, done: done.length, ids: done };
+}
+
+/** 「撤销」：点「办好了」收掉的那几封放回来，跟着关掉的待办也放回来。按轨迹收的、在核实队列里处理过的不动。 */
+export async function reopenNeeds(db: AppDb, input: unknown, actor: string): Promise<{ ok: true; done: number } | { ok: false; message: string }> {
+  const ids = idsOf(input);
+  if (!ids) return { ok: false, message: "没说是哪几封信" };
+  const done = await db.transaction(async (raw) => {
+    const tx = raw as unknown as AppDb;
+    const rows = await tx
+      .select({ id: reviewItems.id, rowVersion: reviewItems.rowVersion, at: reviewItems.resolvedAt })
+      .from(reviewItems)
+      .where(and(inArray(reviewItems.id, ids), eq(reviewItems.status, "resolved"), sql`${reviewItems.resolution}->>'action' = 'handled'`))
+      .orderBy(asc(reviewItems.id))
+      .for("update");
+    for (const r of rows) {
+      await tx.update(reviewItems).set({ status: "open", resolution: null, resolvedBy: null, resolvedAt: null, rowVersion: r.rowVersion + 1 }).where(eq(reviewItems.id, r.id));
+      // 只放回那一下一起关的；更早自己勾掉的待办不动
+      if (r.at) await tx.update(tasks).set({ status: "open", completedAt: null }).where(and(eq(tasks.objectType, "review_item"), eq(tasks.objectId, r.id), eq(tasks.status, "done"), eq(tasks.completedAt, r.at)));
+    }
+    if (rows.length) await tx.insert(auditLogs).values({ actor, action: "review.needs_undo", objectType: "review_item", summary: `要你办的：撤销「办好了」，放回 ${rows.length} 封信`, diff: { ids: rows.map((r) => r.id) } });
+    return rows.length;
   });
   return { ok: true, done };
 }

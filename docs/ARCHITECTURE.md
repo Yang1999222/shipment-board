@@ -6,7 +6,7 @@
 
 ---
 
-> **包裹状态灯（R1.10）**：一个包裹走到哪一步、停没停更、亮什么灯，只在 `shared/domain/packageLight.ts` 判断（`packagePhase`、`staleHours`、`packageLight`、几个包裹一行的 `combineLights`），前后端共用，不存库。一条轨迹说的是清关中还是已放行，也只有这里的 `customsState`：灯、`segments.ts` 的清关起止（运单详情、送达估算、口岸用时、运输地图）都用它。运单卡用 `src/lib/shipmentLight.ts`（阶段按卡片对象缓存），`homePipeline` 的五列、`staleWatch`、`trackWatchBoard`、待办、地图、库存、AI 都从这里来，别处不再写 48 小时。灯是 `components/StatusLight.tsx` + `src/status-light.css`；`lib/lightBeat.ts` 让屏幕外的灯停下、整页同一个节拍。服务端给清单多带 `packages[].trackingSince`（换上当前单号的时间：合箱发出、填后续单号，或者错单号查到过轨迹后改对；新单号查到轨迹以后就没有了），`lastEventAt` 不算比现在晚 1 小时以上的。
+> **包裹状态灯（R1.10）**：一个包裹走到哪一步、停没停更、亮什么灯，只在 `shared/domain/packageLight.ts` 判断（`packagePhase`、`staleHours`、`packageLight`、几个包裹一行的 `combineLights`），前后端共用，不存库。一条轨迹说的是清关中还是已放行，也只有这里的 `customsState`：灯、`segments.ts` 的清关起止（运单详情、送达估算、口岸用时、运输地图）都用它。轨迹写着在等收件人证件（`papersState` 是 `wait`）的也算清关中（v3.9.0）。运单卡用 `src/lib/shipmentLight.ts`（阶段按卡片对象缓存），`homePipeline` 的五列、`staleWatch`、`trackWatchBoard`、待办、地图、库存、AI 都从这里来，别处不再写 48 小时。灯是 `components/StatusLight.tsx` + `src/status-light.css`；`lib/lightBeat.ts` 让屏幕外的灯停下、整页同一个节拍。服务端给清单多带 `packages[].trackingSince`（换上当前单号的时间：合箱发出、填后续单号，或者错单号查到过轨迹后改对；新单号查到轨迹以后就没有了），`lastEventAt` 不算比现在晚 1 小时以上的。
 
 > **手机 / 窄屏（v2.24.0）**：`src/index.css` 末尾的「v2.24.0 手机 / 窄屏」段。≤ 640px 时 `.fwd-table`（我的转运、转运仓库）和 `.bill-fee-table` 改成卡片，每个 `<td>` 用 `data-label` 当小标题（没有 `data-label` 的格子占整行）；运输地图图例改为地图下方的静态块。`@media (pointer: coarse)` 放大文字按钮、勾选框的可点范围。窄屏覆盖规则要写在默认规则**后面**（`tests/mobileLayout.test.ts` 会检查供应商页）。
 
@@ -192,7 +192,7 @@ shipment-status/
 | `OrderDrawer` | v2.11.0 清单 · 订单详情抽屉：`LedgerPage` 点服务端的单时打开；读订单详情（`["order-detail", id]`）、商品分配（`["order-allocations", id]`）、转运信息（`FORWARDING_KEY`）；商品归属 `lib/orderDrawer.ts` 的 `itemParcels`；状态标签 `stageChipFor`；只读，Esc / 遮罩关闭 |
 | `components/CategorySettings` · `OrderCategoryPicker` · `CategoryFilter` | v2.47.0 货物分类两级树：设置里左树右详情（未分类置顶 + 批量分类跳清单、上下移排序、改名 / 换色 / 关键词 / 合并 / 删除前迁移）；订单详情选分类；清单「更多筛选」按一级、二级、未分类、待分类（`waitsForCategory`）筛，勾选后「归类到…」。运单上的分类由 App 里 `lib/categoriesApi.ts` 的 `attachCategories` 按 `GET /api/categories` 挂到 `s.category`（订单只带 `categoryId`），`TagChips` 先画分类块再画转运标签。规则在 `src/domain/categories.ts`；服务端 `server/services/categories.ts`（表 `categories` / `order_categories`，迁移 0020；自动归类挂在新建订单、添加包裹、每日同步上，只动没归过类的单）。v2.49.0：设置里同一层可拖拽排序（`moveId`）；主界面 `HomeFlowBoard` 的「按分类分组」用 `groupByTopCategory` 在每列里按一级分段（开关存 localStorage `wuliu-home-group-cat-v1`），App 把 `categoryList.data.categories` 传给看板。v3.5.0：没有分类时 `CategoryStarter`（清单、库存）先预览（`GET /api/categories/presets`）再加；预设在 `src/domain/categoryPresets.ts`，认的规则在 `categoryMatch.ts` |
 | `components/BrandSettings` · `BrandPicker` | v3.1.0 品牌：设置里左列表右详情（改名、别名、压货天数、合并、「这不是品牌」）；`BrandPicker` 用在库存单件详情和批量操作里，改的是商品，同名的一起变。改完让 `["trade"]` 开头的查询全部重读 |
-| `components/DetailFocusCard` | v2.46.0 运单详情「当前焦点状态」（Stitch `_74`）：左边现在卡在哪 + 和同口岸近 30 票清关中位数比 + 预计送达 + 下一步（联系承运商 / 等放行）+「核实国内段单号」（`presetForwardingSearch` 后打开我的转运）；右边最新一条的承运商原文，同步时间和轨迹时间分开。判断在 `src/domain/detailFocus.ts`；口岸统计 `GET /api/customs/ports`（`server/services/customsPorts.ts`，写入计数缓存） |
+| `components/DetailFocusCard` | v2.46.0 运单详情「当前焦点状态」（Stitch `_74`）：左边现在卡在哪 + 和同口岸近 30 票清关中位数比 + 预计送达 + 下一步（轨迹在等证件时写去交资料，v3.9.0 / 联系承运商 / 等放行）+「核实国内段单号」（`presetForwardingSearch` 后打开我的转运）；右边最新一条的承运商原文，同步时间和轨迹时间分开。判断在 `src/domain/detailFocus.ts`；口岸统计 `GET /api/customs/ports`（`server/services/customsPorts.ts`，写入计数缓存） |
 | `pages/TransitMapPage` | v2.22.0 运输地图：`GET /api/transit-map`（react-query `["transit-map"]`，30 秒刷新、可暂停）。底图 `src/domain/worldMap.ts`（手画大陆轮廓、以太平洋为中心的等距圆柱投影、`fitView` / `zoomView` / `arcPath` / `layoutLabels`），SVG 的 viewBox 就是缩放和拖动；标记和标签按屏幕像素大小画（ResizeObserver 量宽度）。总览：起运地 / 当前位置 / 目的地三层、点标记出卡片或挑选列表；单包裹：编号站点 + 右边时间线。数据拼装、筛选、四个数、状态分布、按地方归组、单包裹站点在 `lib/transitMapApi.ts`；运单详情「在地图上看」用 `lib/mapNav.ts` 的 `presetMapPackage`。v2.45.0 加「二维地图 / 3D 地球」切换（`wuliu-map-dim-v1`，默认 3D）：`components/GlobeView.tsx` 用 Canvas 2D 贴 `public/earth-blue-marble-1024.jpg`，地球层按镜头缓存、线和点每帧画；数学在 `src/domain/globe.ts`（`toView` / `fromView` / `greatCircle` / `subsolar` / `frame` / `flyStep`）。页面用 `frame` 算镜头（单包裹框住全程、选中飞到当前位置、否则框住筛出来的）。v2.51.0 补完：程序生成的云层（开关存 `wuliu-globe-clouds-v1`）；总览线用 `overviewPath` 按轨迹地点连；走过的航段上画方向光点（`pointAlong`，上层每帧画）；v2.60.2 总览按线合并画（`lib/globePlan.ts` 的 `buildOverviewPlan`，按包裹列表和选中项缓存，光点最多 `MAX_FLOWS` 条线）；单包裹站点用 `placeCard` 画带引线的浮卡，`crowdedGroup` 找出挤在一起的站点，在右下角画放大镜 |
 | `pages/EstimatorPage` | v2.21.0 送达估算：关联订单（在已加载的运单里搜，`GET /api/estimator/packages/:id` 预填）+ 起运仓 / 国际段承运商 / 发货日期 / 国内段承运商（`GET /api/estimator/options`）→ `POST /api/estimator`（react-query 按条件缓存）；左边各段表、右边区间和可信度、下面分布图（纯 CSS 柱子）。「写入该订单」= `PATCH /api/orders/:id {expectedDeliveryDate, expectedVersion}`（手动设定），「加入日历」= `createTask` 提醒。文字和图表数据在 `lib/estimatorApi.ts`；条件存 localStorage `wuliu-estimator-v1` |
 | `pages/WarehousesPage` | v2.18.0 转运仓库：统计卡 + 类型 / 状态 / 搜索筛选 + 表格 + 右侧详情（地址电话复制、入仓备注一键复制、在仓包裹及「复制备注」、编辑 / 停用）；新建 / 编辑表单是同一页里的另一个视图（编码只读）。数据 `GET /api/warehouses`（react-query `["warehouses"]`，我的转运和添加包裹抽屉共用）。`lib/warehousesApi.ts`：`warehouseFor`（包裹的仓库文字按编码、再按名称对到仓库）、`packagesByWarehouse`（只算待入仓 / 已入仓）、`renderInboundNote`（`{客户}` `{仓码}` `{运单号}`）、`filterWarehouses`、`storageText` / `overdueText`。「查看全部」用 `presetForwardingSearch` 让我的转运打开时按编码搜。v2.50.0 表单里「合箱计费（选填）」，详情显示 `rateText` |
@@ -200,8 +200,8 @@ shipment-status/
 | `TaskLinks` | v2.8.0：日历当天列表里待办下面的「关联文档」+ 选择框（最近使用 / 搜云端硬盘 / 粘贴链接，`lib/taskLinksApi.ts`）；日历页一次取回全部关联 |
 | `CopyButton` / `ConfirmDialog` | v2.2.0：单号「复制」（点后显示「已复制」1.5 s）；通用确认框（Esc / 点遮罩取消，焦点默认在「取消」），目前用于全量轨迹重刷 |
 | `TodayTasks` | 待办事情清单（v2.10.0 Notion 风格，Stitch「待办事情清单」）：视图 全部 / 今天 / 待完成 / 已完成（`lib/taskList.ts`：`rowsForView`、`viewCounts`、`formatTaskDay`、`taskBadge`）；「待完成」「已完成」两组，已完成取消勾选 = `POST /api/tasks/:id/reopen`；关联包裹按 `objectType=package` 的 `objectId` 或核实里的单号找运单；新建事项可填日期（当天 23:59）和关联单号；新建的待办排在第一条并高亮（`taskCard.pinFirst`），来源显示成文字（`taskSourceLabel`）；可点进原邮件 / Notion；「完成」/「忽略」为乐观更新：立即打勾并 0.32 s 淡出滑走（只动 opacity / transform，不触发重排），随后移除，失败则恢复并提示 |
-| `ReviewQueue` · `ReviewAutoPanel` | 待核实队列；`known` 写明看板里已有的单；底部列系统自己收好的信。v3.9.0：带 `needs` 的写「要你办的」，有提醒、「看原文」「办好了」；`SourceOriginalPanel` 看这类信时网址不显示 |
-| `stock/NeedsList` | v3.9.0 首页「要你办的」：一个编号一行，不放链接 |
+| `ReviewQueue` · `ReviewAutoPanel` | 待核实队列；`known` 写明看板里已有的单；底部列系统自己收好的信（v3.9.0 多一组「轨迹写着已经办好」）。v3.9.0：带 `needs` 的写「要你办的」，有提醒、「看原文」「办好了」；`SourceOriginalPanel` 看这类信时网址不显示 |
+| `stock/NeedsList` | v3.9.0 首页「要你办的」：一个编号一行，不放链接；来信的有「看信」「办好了」，只有轨迹的只有「打开运单」。「办好了」的提示条带「撤销」：`useTrade` 的 `act` 第三个参数，按钮和 10 秒写在 `Toast.tsx` 的 `undoToast` |
 | `SummaryList` | 运单台账（票名含物品名、价格列；有备注时品名下显示一行「备注：…」） |
 | `OrderRemark` | 详情页「备注」：显示 / 编辑 / 清空 `orders.remark`，Ctrl+Enter 保存、Esc 取消 |
 | `FieldLockNotes` | 详情页「商品信息」：修正邮件商品原文（`orders.notes`）并加字段锁 |
@@ -251,6 +251,8 @@ shipment-status/
 | 文件 | 职责 |
 |------|------|
 | `classify.ts` | 邮件是否物流相关、分类；v3.9.0 要人办事的信（`shared/domain/needsAction.ts`）算 `action_required` |
+| `shared/domain/mailBody.ts` | v3.9.0 整页网页的信去掉样式、脚本、标签变成文字，纯文字的不动。**先 `mailBody` 再截长度**：认信、`amounts`、`forwarderMail`、`extract`、`classify`、脱敏样本、存信都用它，别处不要再先截后认 |
+| `shared/domain/needsTrack.ts` | v3.9.0 轨迹在不在等证件 `waitingPapers`、来信以后办好没有 `doneByTrack`（哪种事看哪几种轨迹）；首页、核实队列、运单详情共用 |
 | `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空；v3.5.0 到货日由 `mailArrival.ts` 的 `readArrivalDay` 读（四种语言，拿不准不给） |
 | `match.ts` | update / create / review 决策；亚马逊订单号全站唯一，记错站的老订单按订单号更新 |
 | `mergeKey.ts` | 合并键、运单键、去重键 |

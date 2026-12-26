@@ -11,6 +11,7 @@ import { BatchSellDrawer } from "./BatchSellDrawer.tsx";
 import { FillPricesDrawer } from "./FillPricesDrawer.tsx";
 import { FillCostDrawer, WriteOffDrawer } from "./SmallDrawers.tsx";
 import { StockDrawer } from "./StockDrawer.tsx";
+import { undoToast, type Notify } from "../Toast.tsx";
 import { DuplicateDrawer } from "../tidy/DuplicateDrawer.tsx";
 import { ForwarderFeeDrawer } from "../tidy/ForwarderFeeDrawer.tsx";
 import { NamesDrawer } from "../tidy/NamesDrawer.tsx";
@@ -29,8 +30,8 @@ export type TradeActions = {
   /** 只知道编号时先读一下再打开 */
   openSale: (saleId: string, then?: "sale" | "ship") => void;
   openUnit: (unitId: string, then: "sell" | "list") => void;
-  /** 做一件事：成功刷新并提示，失败把原因提示出来 */
-  act: (run: () => Promise<unknown>, done: string) => Promise<boolean>;
+  /** 做一件事：成功刷新并提示，失败把原因提示出来。给了 undo，提示条里有「撤销」 */
+  act: <T>(run: () => Promise<T>, done: string, undo?: (result: T) => { run: () => Promise<unknown>; done: string } | null) => Promise<boolean>;
   changed: (message?: string) => void;
   /** 管理员、成员 = true；帮手没有出库、交易成功、补成本 */
   full: boolean;
@@ -39,7 +40,7 @@ export type TradeActions = {
 
 /** 库存、卖出、首页共用的一套抽屉和动作。 */
 export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionDone, full = true }: {
-  notify: (text: string, tone?: "error") => void;
+  notify: Notify;
   onOrdersChanged?: () => void;
   onOpenShipment?: (orderId: string, packageId?: string) => void;
   onSelectionDone?: () => void;
@@ -63,10 +64,12 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
     open: setPanel,
     openSale: (saleId, then = "sale") => void fetchSale(saleId).then((sale) => setPanel(then === "ship" ? { kind: "ship", sales: [sale] } : { kind: "sale", sale }), failed),
     openUnit: (unitId, then) => void fetchUnit(unitId).then((d) => setPanel({ kind: then, units: [d.unit] }), failed),
-    act: async (run, done) => {
+    act: async (run, done, undo) => {
       try {
-        await run();
-        changed(done);
+        const result = await run();
+        const back = undo?.(result);
+        changed(back ? undefined : done);
+        if (back) notify(done, undefined, ...undoToast(() => void actions.act(back.run, back.done)));
         return true;
       } catch (e) {
         failed(e as Error);

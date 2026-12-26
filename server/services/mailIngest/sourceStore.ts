@@ -130,7 +130,7 @@ export async function upsertSourceRecord(
         externalId: input.externalId,
         receivedAt: input.receivedAt,
         subject: input.subject || null,
-        sender: stripNul(input.sender || "").slice(0, 300) || null,
+        sender: stripNul(input.sender || "").trim().slice(-300) || null,
         linkHosts: stripNul(input.linkHosts || "") || null,
         // 和订单无关的邮件（验证码、广告……）不留正文。
         rawText: keepsMailBody(classification, input.subject, input.rawText) ? storedText(input.rawText) : null,

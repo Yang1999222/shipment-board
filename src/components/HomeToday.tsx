@@ -12,6 +12,7 @@ import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
 import { completeTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
 import { PaginationBar } from "./PaginationBar.tsx";
+import type { Notify } from "./Toast.tsx";
 import { CapitalBar } from "./stock/CapitalBar.tsx";
 import { Profit, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
@@ -26,7 +27,7 @@ const ROWS = 20;
 export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenReview, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
   apiOnline: boolean;
   tasks: ApiTask[];
-  notify: (text: string, tone?: "error") => void;
+  notify: Notify;
   onOpenView: (view: BoardViewId) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
   /** 到核实队列里看这一封 */
@@ -91,14 +92,14 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
         </div>
       </div>
 
-      <TidyPanel enabled={apiOnline} onOpen={openTidy} />
-
-      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{shanghaiMinute(Date.parse(d.summary.createdAt)).slice(5)} 写的</small></summary><p>{d.summary.content}</p></details> : null}
-
       <div className="home-split">
         <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} onOpenReview={onOpenReview} goStock={goStock} goSales={goSales} />
         <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} />
       </div>
+
+      <TidyPanel enabled={apiOnline} onOpen={openTidy} />
+
+      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{shanghaiMinute(Date.parse(d.summary.createdAt)).slice(5)} 写的</small></summary><p>{d.summary.content}</p></details> : null}
 
       <section aria-labelledby="home-stock-title" className="home-stock">
         <div className="od-section-head"><h2 id="home-stock-title">手上所有的货</h2><button type="button" className="od-link" onClick={() => goStock({ status: "instock" })}>去库存总表筛选、批量处理</button></div>
