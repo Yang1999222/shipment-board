@@ -62,7 +62,8 @@
 - 看原信：`tests/server/mailRefs.test.ts`、`tests/shared/mailLinks.test.ts`、`tests/mailLinksView.test.ts`；`tests/needsUi.test.ts`（要你办的信从哪儿打开都有提醒和发件邮箱的域名、网址不能点、对不上的标「不一样」）。
 - 故意弄坏七处，测试都抓得到。编的数据上，16 个画面 × 四套配色 × 电脑和 375 宽，没有出屏、看不清的字和报错。没登录过任何一家邮箱。
 
-@@RESULT@@
+- Linux 全套 380 个测试文件，3669 条通过，1 条跳过。有 1 个文件第一遍因为机器忙、测试服务器没按时起来没跑成，单独重跑 17 条全过。
+- 没在 Windows、真手机和真实备份的副本上看过。
 
 **数据库**：没有新表、新列。
 
