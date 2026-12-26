@@ -28,6 +28,7 @@ describe("灯、详情、地图说的一样", () => {
   it.each([
     "等待海关放行", "海关不予放行，请联系寄件人", "快件正在清关，清关完成后将安排派送", "海关查验中", "Package has not been released by customs",
     "Clearance incomplete - documents required", "Zollabfertigung nicht abgeschlossen", "通関許可待ち", "Import Scan",
+    "正在等待收货人提供补充资料（身份证信息等）", "Additional information is required to process through customs",
   ])("还在清关：%s", (s) => expect(look(s)).toEqual({ 灯: true, 详情还没放行: true, 详情卡片: true, 地图: true }));
 
   it.each([

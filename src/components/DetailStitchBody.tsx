@@ -19,6 +19,8 @@ import type { PackageLight } from "../../shared/domain/packageLight.ts";
 import type { Shipment } from "../types.ts";
 import { DetailRoutePicker } from "./DetailRoutePicker.tsx";
 import { StatusLight } from "./StatusLight.tsx";
+import { useMailRefs } from "../lib/mailRefs.ts";
+import { OrderMails } from "./OrderMails.tsx";
 
 type LegRow = {
   id: string;
@@ -106,6 +108,7 @@ export function DetailStitchBody({
   const [legsRev, setLegsRev] = useState(0);
   const [adding, setAdding] = useState(false);
   const packageId = shipment.serverPackageId || "";
+  const { orders: mailsOf } = useMailRefs({ orders: [shipment.serverOrderId] });
 
   useEffect(() => {
     if (!packageId) {
@@ -407,6 +410,16 @@ export function DetailStitchBody({
         {shipment.serverOrderId ? <DetailStockCard key={shipment.serverOrderId} orderId={shipment.serverOrderId} onNotify={onNotify} onOrdersChanged={onOrdersChanged} /> : null}
 
         {packageId ? <PackageCostsCard packageId={packageId} onNotify={onNotify} /> : null}
+
+        <OrderMails
+          mails={mailsOf[shipment.serverOrderId ?? ""]}
+          wrap={(list) => (
+            <section className="detail-stitch-route" aria-labelledby="detail-mails-h">
+              <header className="detail-stitch-panel-head"><h3 id="detail-mails-h">来信</h3></header>
+              {list}
+            </section>
+          )}
+        />
 
         <section className="detail-stitch-route" aria-labelledby="detail-route-h">
           <header className="detail-stitch-panel-head">

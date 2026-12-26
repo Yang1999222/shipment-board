@@ -4,6 +4,7 @@
  */
 import { findMilestones } from "./segments.ts";
 import { eventPlace, type Place } from "./places.ts";
+import { waitingPapers } from "../../shared/domain/needsTrack.ts";
 import { FUTURE_GRACE_MS, PHASE_LABEL, STALE_AFTER_MS, type PackagePhase } from "../../shared/domain/packageLight.ts";
 
 const HOUR = 3_600_000;
@@ -99,12 +100,33 @@ export type Focus = {
   detail: string;
   /** stale = 停更（红，和状态灯一样）；warn = 没停更，但清关比平常久 */
   tone: "stale" | "warn" | "normal";
-  /** contact = 建议联系承运商；wait = 再等等（hint 说通常多久） */
-  next: { action: "contact" | "wait" | "none"; hint: string };
+  /** papers = 快递在等收件人的证件；contact = 建议联系承运商；wait = 再等等（hint 说通常多久） */
+  next: { action: "papers" | "contact" | "wait" | "none"; hint: string };
   /** 最新一条在哪 */
   place: Place | null;
   port: PortStat | null;
 };
+
+type FocusInput = {
+  events: FocusEvent[];
+  /** 包裹走到哪一步（和状态灯同一个判断） */
+  phase: PackagePhase;
+  /** 停更从哪一刻算起：最后一条轨迹和换上当前单号，取晚的；没单号 null，不算停更 */
+  quietSince: number | null;
+  nowMs: number;
+  portStats: Record<string, PortStat> | null | undefined;
+};
+
+/** 现在卡在哪、下一步做什么。轨迹写着在等收件人的证件，下一步就是去交，和首页「要你办的」一样。 */
+export function detailFocus(input: FocusInput): Focus | null {
+  const focus = focusOf(input);
+  if (!focus) return null;
+  const track = sorted(input.events).filter((e) => e.at <= input.nowMs + FUTURE_GRACE_MS).map((e) => ({ at: e.at, text: e.summary }));
+  // 换了新单号、还没查到它的轨迹：前一个单号说的不算了
+  const renumbered = (input.quietSince ?? 0) > track.at(-1)!.at;
+  if (renumbered || !waitingPapers(track)) return focus;
+  return { ...focus, next: { action: "papers", hint: "从快递官网或 App 进去办，交好以后等快递更新" } };
+}
 
 /**
  * 当前焦点：
@@ -114,15 +136,7 @@ export type Focus = {
  * 停更从 quietSince 算起（和状态灯一样）；比现在晚的轨迹不算最新。
  * 已签收、已取消，或一条物流都没有返回 null（不显示这张卡）。
  */
-export function detailFocus(input: {
-  events: FocusEvent[];
-  /** 包裹走到哪一步（和状态灯同一个判断） */
-  phase: PackagePhase;
-  /** 停更从哪一刻算起：最后一条轨迹和换上当前单号，取晚的；没单号 null，不算停更 */
-  quietSince: number | null;
-  nowMs: number;
-  portStats: Record<string, PortStat> | null | undefined;
-}): Focus | null {
+function focusOf(input: FocusInput): Focus | null {
   const { phase } = input;
   if (phase === "delivered" || phase === "cancelled") return null;
   const evs = sorted(input.events).filter((e) => e.at <= input.nowMs + FUTURE_GRACE_MS);

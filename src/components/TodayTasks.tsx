@@ -32,6 +32,8 @@ import { TASK_KIND_LABEL, taskKind, type TaskKind } from "../../shared/domain/ta
 import { useNow } from "../lib/useNow.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import { StatusLight } from "./StatusLight.tsx";
+import { useMailRefs } from "../lib/mailRefs.ts";
+import { MailLinks } from "./MailLinks.tsx";
 
 const PAGE_SIZE = 30;
 
@@ -224,6 +226,9 @@ export function TodayTasks({
   }, [view, liveTasks, completed, nowMs, reviewById, query, justCreated]);
 
   const shown = groups.open.slice(0, visible);
+  /** 这条待办说的是哪封信 */
+  const mailIdOf = (task: ApiTask) => task.sourceRecordId ?? (task.review ?? reviewById.get(task.objectId ?? ""))?.sourceRecordId;
+  const { mails } = useMailRefs({ mails: shown.map((x) => mailIdOf(x.task)) }, apiOnline);
 
   function linkedShipment(task: ApiTask, card: TaskCardView): Shipment | undefined {
     if (task.objectType === "package" && task.objectId) return shipmentByPackage.get(task.objectId);
@@ -514,6 +519,7 @@ export function TodayTasks({
                     const cta = resolveCta(task, card, ship);
                     const from = isTaskProvider(task.source) ? TASK_PROVIDER_LABEL[task.source] : null;
                     const original = originals.get(task.id);
+                    const mail = mails[mailIdOf(task) ?? ""];
                     const note = card.snippet || ship?.latest || "";
                     return (
                       <li
@@ -557,6 +563,7 @@ export function TodayTasks({
                                 · {note}
                               </span>
                             ) : null}
+                            <MailLinks mail={mail} />
                           </div>
                         </div>
                         <div className="nt-actions">
@@ -587,18 +594,7 @@ export function TodayTasks({
                               >
                                 算作{TASK_KIND_LABEL[taskKind(task) === "work" ? "goods" : "work"]}待办
                               </button>
-                              {card.mailboxUrl ? (
-                                <a
-                                  className="nt-menu-item"
-                                  href={card.mailboxUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title={card.mailboxLabel || "在邮箱中打开"}
-                                >
-                                  打开邮箱
-                                </a>
-                              ) : null}
-                              {card.reviewId ? (
+                              {card.reviewId && !mail ? (
                                 <button
                                   type="button"
                                   className="nt-menu-item"

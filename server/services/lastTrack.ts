@@ -78,6 +78,30 @@ export async function newestOwnTrack(db: AppDb, packageId: string) {
   return r ? { id: String(r.id), summary: String(r.summary), occurredAt: new Date(r.occurred_at!) } : null;
 }
 
+export type OwnTrack = { packageId: string; orderId: string; stage: string; carrier: string | null; trackingNo: string | null; /** 早的在前 */ track: { at: number; text: string }[] };
+
+/** 这些包裹现在这个单号的全部轨迹，没有轨迹的也列。签收了的，手动点「已到手」那一条也算。where 里包裹叫 p。 */
+export async function ownTracks(db: AppDb, where: SQL): Promise<OwnTrack[]> {
+  const rows = await rowsOf(
+    db,
+    sql`SELECT p.id, p.stage, p.carrier, p.tracking_no, e.summary, e.occurred_at,
+          (SELECT op.order_id FROM order_packages op WHERE op.package_id = p.id ORDER BY op.created_at, op.order_id LIMIT 1) AS order_id
+        FROM packages p LEFT JOIN ${lastLeg(sql`p.id`)}
+        LEFT JOIN events e ON e.object_type = 'package' AND e.object_id = p.id AND ${past(Date.now())}
+          AND ((${TRACK} AND ${OWN}) OR (e.event_type = 'user_complete' AND p.stage = 'delivered'))
+        WHERE ${where} ORDER BY p.id, e.occurred_at, e.received_at`,
+  );
+  const out = new Map<string, OwnTrack>();
+  for (const r of rows) {
+    if (!r.order_id) continue;
+    const id = String(r.id);
+    const hit = out.get(id) ?? { packageId: id, orderId: String(r.order_id), stage: String(r.stage), carrier: r.carrier as string | null, trackingNo: r.tracking_no as string | null, track: [] };
+    if (r.occurred_at) hit.track.push({ at: new Date(r.occurred_at).getTime(), text: String(r.summary) });
+    out.set(id, hit);
+  }
+  return [...out.values()];
+}
+
 /**
  * 现在这个单号查到已签收：件上的到手时间要是照别的单号记的（填错的单号写过「已签收」），清掉，
  * 对账时（stock/reconcile.ts）照这个单号重新取。对账只在件变成到手时取一次时间，中间没退回过在途的不会自己改。

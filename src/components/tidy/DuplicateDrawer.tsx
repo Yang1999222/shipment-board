@@ -1,9 +1,12 @@
 /** 重复的订单：同一个订单号记了几张的，对着看，选好保留哪张、合掉哪张，一次合完。一个订单买了几样、分开录的，可以分开留着。 */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import type { MailRefs } from "../../../shared/contracts/mailRef.ts";
 import type { DuplicateGroup } from "../../../shared/contracts/duplicates.ts";
 import { defaultChoice, dropsOf, DUPLICATES_KEY, factsOf, fetchDuplicates, keepDuplicates, mergeOrders, mergeSummary, ROLE_LABEL, roleOf, separateWhy, setRole, type MergeChoice, type MergeOutcome, type OrderRole } from "../../lib/duplicatesApi.ts";
 import { TRADE_KEY } from "../../lib/stockApi.ts";
+import { leadMail, useMailRefs } from "../../lib/mailRefs.ts";
+import { MailLinks } from "../MailLinks.tsx";
 import { Drawer } from "../stock/parts.tsx";
 
 export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {
@@ -16,6 +19,7 @@ export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDo
   /** 这次打开后合过的，合好的和没合成的都在 */
   const [done, setDone] = useState<MergeOutcome[]>([]);
   const groups = q.data ?? [];
+  const { orders: mailsOf } = useMailRefs({ orders: groups.flatMap((g) => g.orders.flatMap((o) => (o.source === "mail" ? [o.id] : []))) });
   const choiceOf = (g: DuplicateGroup) => choices[g.key] ?? defaultChoice(g);
   const picked = groups.filter((g) => !off.has(g.key));
   /** 全部分开留着的，不用合，只记一笔 */
@@ -77,6 +81,7 @@ export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDo
             <GroupCard
               key={g.key}
               group={g}
+              mailsOf={mailsOf}
               on={!off.has(g.key)}
               choice={choiceOf(g)}
               error={failed.get(g.key)}
@@ -92,8 +97,9 @@ export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDo
   );
 }
 
-function GroupCard({ group: g, on, choice, error, busy, onToggle, onChoose, onKeep }: {
+function GroupCard({ group: g, mailsOf, on, choice, error, busy, onToggle, onChoose, onKeep }: {
   group: DuplicateGroup;
+  mailsOf: MailRefs["orders"];
   on: boolean;
   choice: MergeChoice;
   error: string | undefined;
@@ -124,6 +130,7 @@ function GroupCard({ group: g, on, choice, error, busy, onToggle, onChoose, onKe
               <dl>
                 {factsOf(g, o).map((f) => <div key={f.what} data-differs={f.differs || undefined}><dt>{f.what}</dt><dd>{f.text}</dd></div>)}
               </dl>
+              <MailLinks mail={leadMail(mailsOf[o.id])} />
               <select aria-label={`第 ${i + 1} 张怎么办`} value={role} disabled={busy || !on} onChange={(e) => onChoose(setRole(g, choice, o.id, e.target.value as OrderRole))}>
                 {(Object.keys(ROLE_LABEL) as OrderRole[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </select>

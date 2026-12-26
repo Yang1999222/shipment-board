@@ -94,6 +94,15 @@ describe("detailFocus", () => {
     expect(f.tone).toBe("normal");
   });
 
+  it("轨迹写着在等证件：下一步是去交，不是等放行；交好了、换了单号就不再说", () => {
+    const at = (h: number, summary: string): FocusEvent => ({ at: T0 + h * H, summary });
+    const wait = [...inCustoms, at(45, "正在等待收货人提供补充资料（身份证信息等）")];
+    const next = (events: FocusEvent[], quietSince = events.at(-1)!.at) => detailFocus({ phase: "customs", quietSince, events, nowMs: T0 + 50 * H, portStats: null })!.next.action;
+    expect(next(wait)).toBe("papers");
+    expect(next([...wait, at(46, "已成功上传收货人信息")])).toBe("wait");
+    expect(next(wait, T0 + 48 * H)).toBe("wait");
+  });
+
   it("customs without enough port samples says it cannot compare", () => {
     const f = detailFocus({ ...base, events: inCustoms, nowMs: T0 + 50 * H, portStats: {} })!;
     expect(f.detail).toContain("宁波口岸清关样本还不够");

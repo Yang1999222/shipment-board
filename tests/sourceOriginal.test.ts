@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildMailboxOpenLink,
   buildSourceOriginalFromReview,
   notionPageUrl,
   readableMailBody,
@@ -12,30 +11,6 @@ describe("notionPageUrl", () => {
       "https://www.notion.so/0123456789abcdef0123456789abcdef",
     );
     expect(notionPageUrl("bad")).toBeNull();
-  });
-});
-
-describe("buildMailboxOpenLink", () => {
-  it("opens Gmail by rfc822 Message-ID", () => {
-    const link = buildMailboxOpenLink({
-      source: "gmail",
-      externalId: "<abc.123@mail.gmail.com>",
-      subject: "Shipped",
-    });
-    expect(link?.url).toContain("mail.google.com");
-    expect(link?.url).toContain("rfc822msgid:");
-    expect(link?.url).toContain(encodeURIComponent("abc.123@mail.gmail.com"));
-    expect(link?.label).toContain("Gmail");
-  });
-
-  it("searches QQ mailbox by subject", () => {
-    const link = buildMailboxOpenLink({
-      source: "qq_mail",
-      externalId: "uid-12",
-      subject: "未申报货件通知",
-    });
-    expect(link?.url).toContain("mail.qq.com");
-    expect(link?.url).toContain(encodeURIComponent("未申报货件通知"));
   });
 });
 
@@ -55,8 +30,6 @@ describe("buildSourceOriginalFromReview", () => {
     expect(view.kind).toBe("mail");
     expect(view.sourceRecordId).toBe("src-1");
     expect(view.title).toBe("未申报货件通知");
-    expect(view.mailboxUrl).toContain("mail.qq.com");
-    expect(view.mailboxLabel).toContain("QQ");
   });
 
   it("exposes Notion original page link", () => {

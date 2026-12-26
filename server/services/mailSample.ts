@@ -1,5 +1,6 @@
 /** v3 复制脱敏样本（R1.2）：列邮件、把一封换成可以发给别人的样本。只读，不写库、不外发。 */
 import { desc, eq, ilike, or } from "drizzle-orm";
+import { mailBody } from "../../shared/domain/mailBody.ts";
 import { buildMailSample, type MailSample } from "../../shared/domain/mailSample.ts";
 import type { AppDb } from "../db/client.ts";
 import { boardMembers, forwardingWarehouses, sourceRecords } from "../db/schema.ts";
@@ -37,7 +38,7 @@ export async function mailSample(db: AppDb, id: string, extra: string[]): Promis
   ]);
   // 停用的邮箱也算：邮件可能是停用之前读进来的
   const users = mailAccounts().map((a) => a.user?.trim() || "");
-  const text = row.rawText || "";
+  const text = mailBody(row.rawText);
   const sample = buildMailSample(
     { subject: row.subject, sender: row.sender, linkHosts: row.linkHosts, text: text.slice(0, TEXT_MAX) },
     {

@@ -393,7 +393,7 @@ export type UnsoldAdvice = {
   reasons: string[];
 };
 
-/** 改成多少：now = 现在的挂牌价。规则见 v3 文档 §10。 */
+/** 改成多少：now = 现在的挂牌价。规则见 docs/DECISIONS_v3.md。 */
 function unsoldTarget(now: number | null, clear: boolean, a: PriceAdvice): { action: UnsoldAction; target: number | null; why: string | null } {
   const be = a.breakEven!;
   const { low, high } = a;

@@ -43,7 +43,7 @@ import { COST_MOVE, ensureStock } from "../services/stock/reconcile.ts";
 import { fillOrderCosts, unpricedOrders } from "../services/orders/fillAmounts.ts";
 import { fillOrderDaysByNo } from "../services/orders/fillDays.ts";
 import { applyMailFixes, keepAsIs, mailFixes } from "../services/orders/mailCheck.ts";
-import { projectForRole, seesMoney } from "../services/stock/redact.ts";
+import { projectForRole, seesMoney, todayForRole } from "../services/stock/redact.ts";
 import { boardToday, loadStock, orderCostsOf, querySales, queryStock, saleViewOf, salesSummary, stockUnitDetail } from "../services/stock/view.ts";
 import { isUuid } from "../services/trash.ts";
 
@@ -104,9 +104,7 @@ const dayCount = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (
 export const stockRoutes: Route[] = [
   { method: "GET", pattern: "/api/stock", helper: true, handle: async (ctx) => reply(ctx, queryStock(await loadStock(ctx.db), stockQuery(ctx.url.searchParams))) },
   { method: "GET", pattern: "/api/board/today", helper: true, handle: async (ctx) => {
-    const d = await boardToday(ctx.db);
-    // AI 小结是整段文字，会写到占用资金和利润
-    reply(ctx, seesMoney() ? d : { ...d, summary: null });
+    reply(ctx, todayForRole(await boardToday(ctx.db)));
   } },
   {
     method: "GET",

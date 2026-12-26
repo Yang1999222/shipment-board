@@ -1,4 +1,5 @@
 import { boardFetch } from "./boardFetch.ts";
+import { call } from "./stockApi.ts";
 export type ApiReviewSourceMail = {
   subject?: string | null;
   source?: string | null;
@@ -27,6 +28,8 @@ export type ApiReviewItem = {
   deadEnd?: boolean;
   /** 可能是看板里的哪几张，取消了的也在内 */
   choices?: ReviewChoice[];
+  /** 转运商、快递来信要你办的事；warning = 发件人不是它自己的 */
+  needs?: { text: string; warning: string | null } | null;
 };
 
 export type ReviewChoice = { orderId: string; name: string; status: string; day: string; /** 没有下单日期，这一天是录入的日子 */ dayRecorded?: true; /** 「保温杯 ×1」 */ goods: string[] };
@@ -35,6 +38,8 @@ export type ReviewChoice = { orderId: string; name: string; status: string; day:
 export type ReviewAuto = {
   days: number;
   linked: { total: number; items: { subject: string; at: string; orderId: string; packageId: string }[] };
+  /** 要你办的信，来信之后轨迹写着办好了的；why = 照哪一条轨迹收的 */
+  settled: { total: number; items: { subject: string; at: string; orderId: string; packageId: string; why: string }[] };
   skipped: { total: number; items: { subject: string; at: string; source: string }[] };
 };
 
@@ -60,10 +65,20 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   untrusted_sender: "发件人不在白名单",
   tracking_key_missing: "缺运单键 / 待补轨迹",
   extract_fail: "没认出单号",
+  needs_action: "要你办的",
   unknown_site: "亚马逊站点待定",
   manual: "手动加的",
   domestic_tracking_candidate: "国内段单号候选",
 };
+
+/** 为什么在队列里。要你办的事排在别的原因前面：旧信记的还是「没认出单号」 */
+export const reviewReason = (item: Pick<ApiReviewItem, "reason" | "needs">): string => (item.needs ? "needs_action" : item.reason);
+export const reviewReasonText = (item: Pick<ApiReviewItem, "reason" | "needs">): string => REVIEW_REASON_LABEL[reviewReason(item)] || item.reason;
+
+/** 「办好了」：把这几封要办的信收起来 */
+export const needsDone = (ids: string[]) => call<{ done: number; ids: string[] }>("/api/review-items/needs-done", "POST", { ids });
+/** 「撤销」：刚收起来的那几封放回来 */
+export const needsUndo = (ids: string[]) => call<{ done: number }>("/api/review-items/needs-undo", "POST", { ids });
 
 export async function fetchOpenReviewItems(): Promise<ApiReviewItem[]> {
   const res = await boardFetch("/api/review-items", { cache: "no-store" });

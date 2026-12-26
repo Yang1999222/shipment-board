@@ -16,6 +16,7 @@ import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
 import { dropOtherArrival, trackTimesByPackageIds } from "./lastTrack.ts";
+import { settleNeeds } from "./mailIngest/needsAction.ts";
 import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
 import {
   deriveRunStatus,
@@ -222,6 +223,8 @@ export async function refreshPackageTrack(
   const siblings = stale || offline ? [] : await sameNumberPackages(db, pkg);
   for (const s of siblings) await write(s, s.id, " 同单号一起更新");
 
+  if (inserted) await settleByTrack(db);
+
   const [fresh] = await db
     .select()
     .from(packages)
@@ -257,6 +260,9 @@ export async function refreshPackageTrack(
     siblingIds: siblings.map((s) => s.id),
   };
 }
+
+/** 有新轨迹：来信要的证件交好了的，那几封信收掉。没收成不影响查件，下次再收 */
+const settleByTrack = (db: AppDb) => settleNeeds(db).catch((err) => console.warn("[要你办的] 没按轨迹收成，下次再收", err));
 
 /** 单号相同、承运商不矛盾、还没签收的其他包裹（合箱后一箱几个包裹同一个单号）。 */
 async function sameNumberPackages(db: AppDb, pkg: typeof packages.$inferSelect) {
@@ -628,6 +634,7 @@ export async function ingestTrackWebhook(
 
     perPackage.push({ packageId: pkg.id, inserted, skipped });
   }
+  if (perPackage.some((p) => p.inserted)) await settleByTrack(db);
 
   await db.insert(auditLogs).values({
     actor: "webhook",

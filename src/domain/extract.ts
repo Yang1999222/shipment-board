@@ -11,6 +11,7 @@ import {
   siteFromHosts,
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
+import { mailBody } from "../../shared/domain/mailBody.ts";
 import { cancelSubject, findQuantity, isCancelMail, isOrderConfirmation, isReturnMail, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
 import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
 import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
@@ -62,7 +63,7 @@ type MailParts = { subject: string; from: string; linkHosts: string; body: strin
 function blob(input: MailExtractInput): MailParts {
   const subject = calmSubject(input.subject);
   const from = calmSubject(input.from);
-  const body = String(input.bodyText || "").slice(0, 20_000);
+  const body = mailBody(input.bodyText, 20_000);
   const linkHosts = String(input.linkHosts || "").slice(0, 20_000);
   return { subject, from, linkHosts, body, full: [subject, from, body].join("\n") };
 }

@@ -16,6 +16,8 @@ export type MailProvider = {
   /** 去哪里设置 */
   url: string;
   urlLabel: string;
+  /** 网页版收信的首页；和 url 一样的不写。只收服务商自己域名下的 */
+  webmail?: string;
   /** 写着服务器地址和端口的官方页；只有「其他邮箱」是 null */
   official: string | null;
   /** false = 服务商不让用授权码登录，接不了 */
@@ -182,6 +184,7 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     ],
     url: "https://qiye.163.com/",
     urlLabel: "打开网易企业邮箱",
+    webmail: "https://qiye.163.com/login/",
     official: "https://office.163.com/helpCenter/mail/d/1967405873862115330.html",
     supported: true,
     note: "授权码可能要请公司管理员在后台开启。",
@@ -337,6 +340,7 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     ],
     url: "https://myaccount.google.com/apppasswords",
     urlLabel: "打开应用专用密码",
+    webmail: "https://mail.google.com/",
     official: "https://developers.google.com/workspace/gmail/imap/imap-smtp",
     supported: true,
     note: "改了 Google 密码，应用专用密码会失效，要重新生成。",
@@ -373,6 +377,7 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     ],
     url: "https://account.apple.com/",
     urlLabel: "打开 Apple 账户",
+    webmail: "https://www.icloud.com/mail",
     official: "https://support.apple.com/zh-cn/102525",
     supported: true,
     note: "改了 Apple 账户密码，App 专用密码会全部失效，要重新生成。",
@@ -391,6 +396,7 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     ],
     url: "https://login.yahoo.com/account/security",
     urlLabel: "打开 Yahoo 账号安全",
+    webmail: "https://mail.yahoo.com/",
     official: "https://help.yahoo.com/kb/SLN4075.html",
     supported: true,
     note: "有些账号没有「Create app password」，那就接不了。日本雅虎（yahoo.co.jp）是另一家，请选「Yahoo! JAPAN」。",
@@ -409,6 +415,7 @@ export const MAIL_PROVIDERS: MailProvider[] = [
     ],
     url: "https://mail.yahoo.co.jp/?action=options&page=moption-mailer",
     urlLabel: "打开访问设置",
+    webmail: "https://mail.yahoo.co.jp/",
     official: "https://support.yahoo-net.jp/PccMail/s/article/H000007321",
     supported: true,
     note: "这家用的是账号密码本身，没有授权码。开通时会一起订阅雅虎的推广邮件。关掉海外限制会让账号更容易被盗，请用不和别处重复的密码。",
@@ -494,4 +501,9 @@ export function providerForAddress(address: string): MailProvider | null {
   if (at < 1) return null;
   const domain = address.slice(at + 1).trim().toLowerCase();
   return MAIL_PROVIDERS.find((p) => p.domains.includes(domain)) ?? null;
+}
+
+/** 网页版收信的首页；自己填服务器的「其他邮箱」没有，返回 null。 */
+export function webmailOf(p: MailProvider | null | undefined): string | null {
+  return p?.webmail ?? (p?.url || null);
 }

@@ -2,6 +2,7 @@
 import { isActionableMailClassification } from "../../../src/domain/classify.ts";
 import type { MailClassification } from "../../../src/domain/types.ts";
 import { buildDedupeKey } from "../../../src/domain/mergeKey.ts";
+import { MAIL_TEXT_MAX, mailBody } from "../../../shared/domain/mailBody.ts";
 import { MAIL_SOURCES } from "../../../shared/domain/mailSources.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
@@ -37,6 +38,9 @@ function errorLooksUnique(err: unknown): boolean {
 export function stripNul(text: string): string {
   return text.includes("\u0000") ? text.split("\u0000").join("") : text;
 }
+
+/** 太长的先去掉排版再截，不然存下来的可能全是样式 */
+const storedText = (raw: string) => (raw.length > MAIL_TEXT_MAX ? mailBody(raw, MAIL_TEXT_MAX) : raw);
 
 const AMAZON_ORDER_NO = /(?<![\d-])\d{3}-\d{7}-\d{7}(?![\d-])/;
 
@@ -115,6 +119,7 @@ export async function upsertSourceRecord(
   const classification = classifySourceMail({
     subject: input.subject,
     bodyText: input.rawText,
+    sender: input.sender,
   });
 
   try {
@@ -125,10 +130,10 @@ export async function upsertSourceRecord(
         externalId: input.externalId,
         receivedAt: input.receivedAt,
         subject: input.subject || null,
-        sender: stripNul(input.sender || "").slice(0, 300) || null,
+        sender: stripNul(input.sender || "").trim().slice(-300) || null,
         linkHosts: stripNul(input.linkHosts || "") || null,
         // 和订单无关的邮件（验证码、广告……）不留正文。
-        rawText: keepsMailBody(classification, input.subject, input.rawText) ? input.rawText.slice(0, 100_000) : null,
+        rawText: keepsMailBody(classification, input.subject, input.rawText) ? storedText(input.rawText) : null,
         storageUri: `${input.source === "manual" ? "manual" : "imap"}://${input.source}/${input.externalId}`,
         classification,
         processStatus: "pending",

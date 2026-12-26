@@ -12,6 +12,8 @@ import {
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import { useNow } from "../lib/useNow.ts";
 import { StatusLight } from "./StatusLight.tsx";
+import { newerMail, useMailRefs } from "../lib/mailRefs.ts";
+import { MailLinks } from "./MailLinks.tsx";
 
 function iconTone(item: RecentUpdateItem, stale: boolean): "accent" | "amber" | "red" | "muted" {
   if (stale) return "red";
@@ -110,6 +112,7 @@ export function RecentUpdates({
     enabled: apiOnline && orderIds.length > 0,
     staleTime: 60_000,
   });
+  const { orders: mailsOf } = useMailRefs({ orders: orderIds }, apiOnline);
 
   return (
     <section className="section recent-section recent-stitch" aria-labelledby="recent-heading">
@@ -180,6 +183,7 @@ export function RecentUpdates({
                             </span>
                             {subtitle ? ` · ${subtitle}` : null}
                           </p>
+                          <MailLinks mail={newerMail(mailsOf[item.serverOrderId ?? ""], item.eventAt)} />
                         </div>
                       </div>
                       <div className="recent-event-aside">

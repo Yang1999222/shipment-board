@@ -12,6 +12,12 @@ export type ToastMessage = {
   hint?: string;
 };
 
+/** 能带「撤销」按钮的提示；tone 不写就是成功 */
+export type Notify = (text: string, tone?: "error", action?: ToastMessage["action"], extra?: Pick<ToastMessage, "durationMs" | "hint">) => void;
+
+/** 「撤销」按钮：10 秒内能点回来 */
+export const undoToast = (run: () => void): [ToastMessage["action"], Pick<ToastMessage, "durationMs" | "hint">] => [{ label: "撤销", run }, { durationMs: 10_000, hint: "10 秒内可撤销" }];
+
 /**
  * One result message for the whole board, pinned to the bottom of the screen
  * so it is visible whether the click happened in the list, a detail page or a

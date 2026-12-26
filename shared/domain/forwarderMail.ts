@@ -6,6 +6,8 @@
  *
  * 「已发出」的信是一张账单转成的文字，金额后面不带币种，单独一套读法（见 billIn）。繁体先转成简体再认。
  */
+import { foldHan } from "./hanFold.ts";
+import { mailBody } from "./mailBody.ts";
 import { parseMoneyNumber } from "./money.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
@@ -26,12 +28,6 @@ export type ForwarderMail = {
   /** 是「总转运费用 … 付款总数」那种账单版式 */
   bill: boolean;
 };
-
-/** 只收这类信里用得到的字，一个换一个，位置不变 */
-const TRADITIONAL = "貨準備單編號實費應總轉運蹤數儲點幣額務發達倉庫簽優還預約價險員續兩計處遞據訂請繳個於內關會動時領獎滿減華歐鎊訊認帳賬戶後併裝稅積兌換";
-const SIMPLIFIED = "货准备单编号实费应总转运踪数储点币额务发达仓库签优还预约价险员续两计处递据订请缴个于内关会动时领奖满减华欧镑讯认账账户后并装税积兑换";
-const FOLD = new Map([...TRADITIONAL].map((c, i) => [c, SIMPLIFIED[i]!]));
-const fold = (s: string) => s.replace(/[\u4e00-\u9fff]/g, (c) => FOLD.get(c) ?? c);
 
 const AD_SUBJECT = /优惠|折扣|促销|特惠|大促|立减|满减|减免|免运费|返现|返利|红包|抽奖|积分|会员日|活动|限时|新人|邀请|推荐|coupon|voucher|promo|\bsale\b|discount|\boff\b|newsletter|referral/i;
 /** 退款、作废的信，里面的钱不是要付的 */
@@ -100,9 +96,9 @@ function numbersIn(text: string): Pick<ForwarderMail, "trackingNos" | "parcels">
 }
 
 export function readForwarderMail(mail: { subject?: string | null; body?: string | null }): ForwarderMail | null {
-  const subject = fold(subjectFrame(calmSubject(mail.subject)));
+  const subject = foldHan(subjectFrame(calmSubject(mail.subject)));
   if (AD_SUBJECT.test(subject) || VOID_SUBJECT.test(subject)) return null;
-  const text = fold(`${mail.subject ?? ""}\n${mail.body ?? ""}`).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").slice(0, 20_000);
+  const text = foldHan(`${mail.subject ?? ""}\n${mailBody(mail.body)}`).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").slice(0, 20_000);
   const kind = (KINDS.find(([, re]) => re.test(subject)) ?? KINDS.find(([, re]) => re.test(text)))?.[0];
   if (!kind) return null;
   const loose = [...text.matchAll(WEIGHT_AFTER_NO)];

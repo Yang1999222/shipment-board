@@ -1,10 +1,14 @@
+import { mailBody } from "../../shared/domain/mailBody.ts";
 import { isCancelMail } from "../../shared/domain/mailItems.ts";
+import { readNeedsAction } from "../../shared/domain/needsAction.ts";
 import type { MailClassification } from "./types.ts";
 
 export interface ClassifyInput {
   subject?: string | null;
   from?: string | null;
   bodyText?: string | null;
+  /** 发件人，只用来认「要人去办」的信；from 会当成正文一起找关键词 */
+  sender?: string | null;
 }
 
 /** Classifications that should enter extract / review (not ignore). */
@@ -196,11 +200,13 @@ function firstMatch(
 export function classifyMail(input: ClassifyInput): MailClassification {
   const subject = String(input.subject || "");
   const from = String(input.from || "");
-  const body = String(input.bodyText || "").slice(0, 8000);
+  const body = mailBody(input.bodyText, 8000);
   const full = [subject, from, body].filter(Boolean).join("\n");
 
   // 德文、日文的取消信，下面的规则认不出
   if (isCancelMail(subject) && /订单|注文|bestell|\border\b/i.test(full)) return "order";
+  // 要资料、要补税的信，下面的规则只认中文标题
+  if (readNeedsAction({ subject, body: input.bodyText, sender: input.sender ?? from })) return "action_required";
 
   const subjectLogistics = firstMatch(subject, LOGISTICS_RULES);
   if (

@@ -6,6 +6,8 @@
  * 只看包裹自己的：阶段、当前单号、最新那条轨迹。不看商品名，也不看订单的状态和最新动态。
  */
 
+import { foldHan } from "./hanFold.ts";
+
 /** 超过这么久没有新轨迹，也没换过单号，就是停更。 */
 export const STALE_AFTER_MS = 48 * 3_600_000;
 /** 比现在晚这么多以上的轨迹（承运商时区写错了）不算最新。 */
@@ -133,6 +135,39 @@ const INTL = any(
   `(?:${ABROAD})(?:[^】，。；,;]{0,10}】[^，。；,;]{0,16}|[^，。；,;的发到达往至转]{0,8})(?:派送|揽收|营业点|网点)`,
 );
 
+/** 没有这些字的不用细看；库里先粗筛也用它，两边的写法都认 */
+export const PAPERS_HINT = "身份|[证證]件|[资資]料|材料|文件|信息|資訊|information|document|paperwork|details|identi|passport|(^|[^a-z])id([^a-z]|$)";
+const MAY_SAY_PAPERS = new RegExp(PAPERS_HINT, "i");
+const PAPER = "身份证|证件|身份(?:信息|资料|证明|文件)|(?:补充|清关|报关|通关|相关|所需)(?:的)?(?:资料|信息|材料|文件)";
+const PAPER_EN =
+  "(?:(?:additional|further|missing|supporting) (?:\\w{1,20} )?(?:information|documents?|documentation|paperwork|details)|(?:customs|clearance|import) (?:documents?|documentation|paperwork)|(?:identity|identification|ID) (?:information|documents?|number|card|proof|verification|copy)|proof of identity|passport|(?:consignee|recipient|receiver|importer|customer)(?:['’]s)? (?:ID|identity|identification|documents?))";
+const PAPERS_WAIT = any(
+  "i",
+  `(?:等待|等候|待|(?<![无不])[需须]要?|请|尚未|未|还没|缺少?)[^，。；,;已]{0,14}(?:提供|上传|提交|补充|补交|补齐|完善)[^，。；,;]{0,14}(?:${PAPER})`,
+  `(?:${PAPER})[^，。；,;已]{0,10}(?:待(?!清关|放行|海关)|尚未|未|缺失|缺少|不全|不齐|不符|有误|不通过|不清晰|过期)`,
+  `\\b${PAPER_EN}\\b[^.;]{0,30}\\b(?:required|needed|requested|missing|pending|incomplete|not (?:yet )?(?:been )?(?:received|provided|submitted))\\b`,
+  `\\b(?:awaiting|waiting (?:for|on)|requires?|needs?|missing|requesting)\\b[^.;]{0,40}\\b${PAPER_EN}\\b`,
+);
+const PAPERS_DONE = any(
+  "i",
+  `已经?(?:成功)?(?:上传|提交|提供|补充|补交|补齐|收到|验证|核实|审核)[^，。；,;]{0,14}(?:${PAPER}|收[货件]人信息)`,
+  `(?:${PAPER}|收[货件]人信息)[^，。；,;未不待]{0,8}(?:已经?(?:成功)?(?:上传|提交|提供|补交|补齐|收到|验证|核实|审核|通过)|(?:上传|提交|验证|核实|审核)(?:成功|通过|完成))`,
+  `\\b${PAPER_EN}\\b[^.;]{0,20}\\b(?:received|provided|uploaded|submitted|verified|accepted|approved|completed)\\b`,
+  "\\b(?:identity|ID) (?:has been |was |is )?(?:successfully )?verified\\b",
+  `\\b(?:received|verified|uploaded|submitted)\\b[^.;]{0,20}\\b${PAPER_EN}\\b`,
+);
+/** 要寄件人补的、只是「可能要」的，不用收件人管 */
+const PAPERS_OTHER = /[寄发]件人|[寄发]货人|卖家|商家|\bshipper\b|\bsender\b|如需|可能|\b(?:may|might|if)\b|\bno (?:additional|further)\b|\bnot (?:required|needed)\b/i;
+
+/** 这句话说收件人的证件、补充资料：wait 还在等，done 交了或者验过了，null 没提。 */
+export function papersState(text: string | null | undefined): "wait" | "done" | null {
+  const raw = String(text || "");
+  if (!MAY_SAY_PAPERS.test(raw)) return null;
+  const t = foldHan(raw).replace(/\s+/g, " ");
+  if (PAPERS_OTHER.test(t)) return null;
+  return PAPERS_WAIT.test(t) ? "wait" : PAPERS_DONE.test(t) ? "done" : null;
+}
+
 /**
  * 这句话说清关到了哪：in 正在清关，done 已经过了，null 没提清关（出口那头的也是）。
  * 灯、详情的清关时间、地图、送达估算都用它。拿不准的算还在清关：黄灯只是提醒，漏掉更糟。
@@ -140,6 +175,8 @@ const INTL = any(
  */
 export function customsState(text: string | null | undefined, begun = false): "in" | "done" | null {
   const raw = String(text || "");
+  // 等收件人交证件，就是卡在清关这一关，哪怕没写「清关」两个字
+  if (papersState(raw) === "wait") return "in";
   if (!begun && !CUSTOMS.test(raw)) return null;
   const t = raw.replace(/\s+/g, " ").replace(ELSEWHERE, " ");
   const said = CUSTOMS.test(t);
