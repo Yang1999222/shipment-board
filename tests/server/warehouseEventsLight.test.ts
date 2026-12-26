@@ -114,7 +114,7 @@ describe("已知不对：灯挂到了旧单号上", () => {
     expect((await rows(late)).filter((r) => !r.startsWith("点"))).toEqual(["purple 新单号：已揽收"]);
   });
 
-  it.fails("第一段的单号填错改对了、新的还没查到：错单号那条不该挂灯", async () => {
+  it("第一段的单号填错改对了、新的还没查到：错单号那条不该挂灯", async () => {
     expect((await rows(fixed)).filter((r) => !r.startsWith("点"))).toEqual([]);
   });
 });

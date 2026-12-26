@@ -1,5 +1,5 @@
 import { currentActor } from "../identity.ts";
-import { and, desc, eq, gte, isNotNull, isNull, like, lte, max, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, max, ne, sql } from "drizzle-orm";
 import {
   mapProviderStatusToStage,
   shouldApplyStageProgress,
@@ -15,6 +15,7 @@ import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
+import { newestTrackEvent } from "./packageLegs.ts";
 import {
   deriveRunStatus,
   finishSyncRun,
@@ -60,31 +61,12 @@ function eventSummary(ev: ProviderTrackEvent): string {
 async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrackEvent[]): Promise<string | undefined> {
   const last = ordered[ordered.length - 1];
   if (!last) return undefined;
-  const { ensurePackageLeg } = await import("./packageLegs.ts");
-  // 入仓、签收后段都关了，取最后一段
-  const leg = await ensurePackageLeg(db, packageId);
-  const now = new Date(Date.now() + FUTURE_GRACE_MS);
-  const [newest] = await db
-    .select({ summary: events.summary, occurredAt: events.occurredAt })
-    .from(events)
-    .where(
-      and(
-        eq(events.objectType, "package"),
-        eq(events.objectId, packageId),
-        // 查件、推送、手动加的轨迹；看板自己记的（改阶段、签收、关联单号）不算
-        or(isNull(events.eventType), like(events.eventType, "track%")),
-        lte(events.occurredAt, now),
-        // 只和这个单号自己的比；没记段的是第一段的
-        leg ? (leg.seq > 1 ? eq(events.packageLegId, leg.id) : or(eq(events.packageLegId, leg.id), isNull(events.packageLegId))) : undefined,
-        // 单号填错又改对的，改之前收到的是错单号的
-        leg ? gte(events.receivedAt, leg.createdAt) : undefined,
-      ),
-    )
-    .orderBy(desc(events.occurredAt), desc(events.receivedAt))
-    .limit(1);
+  const newest = await newestTrackEvent(db, packageId);
   const lastAt = eventTimeMs(last.time);
-  if (newest && (newest.occurredAt.getTime() > lastAt || lastAt > now.getTime())) return newest.summary;
-  return eventSummary(last) || undefined;
+  const future = lastAt > Date.now() + FUTURE_GRACE_MS;
+  if (newest && (newest.occurredAt.getTime() > lastAt || future)) return newest.summary;
+  // 只有将来的预告：不算走到了哪里
+  return future ? undefined : eventSummary(last) || undefined;
 }
 
 async function applyStageAndSummary(

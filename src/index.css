@@ -6678,8 +6678,8 @@ h3,
   }
 
   .board-nav-item[aria-current="page"] .board-nav-count {
-    background: color-mix(in srgb, var(--on-accent) 20%, transparent);
-    color: var(--on-accent);
+    background: color-mix(in srgb, #fff 20%, transparent);
+    color: #fff;
   }
 
   .board-sidebar-scroll {

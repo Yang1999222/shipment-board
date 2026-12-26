@@ -2,15 +2,17 @@
  * §5.1 transport legs — independent segments under a physical package.
  */
 import { currentActor } from "../identity.ts";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, like, lte, or, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import { carrierName } from "../../shared/domain/names.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
+import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
+  events,
   orderPackages,
   packageLegs,
   packages,
@@ -51,6 +53,33 @@ export async function getOpenPackageLeg(db: AppDb, packageId: string) {
     .orderBy(desc(packageLegs.seq))
     .limit(1);
   return open || null;
+}
+
+/**
+ * 包裹现在这个单号最新的一条轨迹（查件、推送、手动加的）；时间写在将来的不算。
+ * 看板自己记的（改阶段、签收、关联单号）不算，上一个单号的也不算。
+ */
+export async function newestTrackEvent(db: AppDb, packageId: string) {
+  // 入仓、签收后段都关了，取最后一段
+  const leg = await ensurePackageLeg(db, packageId);
+  const [newest] = await db
+    .select({ id: events.id, summary: events.summary, occurredAt: events.occurredAt })
+    .from(events)
+    .where(
+      and(
+        eq(events.objectType, "package"),
+        eq(events.objectId, packageId),
+        or(isNull(events.eventType), like(events.eventType, "track%")),
+        lte(events.occurredAt, new Date(Date.now() + FUTURE_GRACE_MS)),
+        // 没记段的是第一段的
+        leg ? (leg.seq > 1 ? eq(events.packageLegId, leg.id) : or(eq(events.packageLegId, leg.id), isNull(events.packageLegId))) : undefined,
+        // 单号填错又改对的，改之前收到的是错单号的
+        leg ? gte(events.receivedAt, leg.createdAt) : undefined,
+      ),
+    )
+    .orderBy(desc(events.occurredAt), desc(events.receivedAt))
+    .limit(1);
+  return newest ?? null;
 }
 
 /** Ensure at least one leg exists (mirrors package row). */
