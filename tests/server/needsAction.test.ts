@@ -14,6 +14,7 @@ import { createOrder, getOrder, listOrders } from "../../server/services/orders.
 import { confirmTrackingMissingKeyReviews, createReviewItem, ignoreNonLogisticsReviews, listReviewItems } from "../../server/services/reviewItems.ts";
 import { boardToday } from "../../server/services/stock/view.ts";
 import { todayForRole } from "../../server/services/stock/redact.ts";
+import { call } from "./googleFake.ts";
 import { tidySummary } from "../../server/services/tidy.ts";
 
 let db: AppDb;
@@ -58,6 +59,8 @@ describe("首页「要你办的」", () => {
     ]);
     expect(g.items[0]!.mail).toMatchObject({ warning: null });
     expect(g.items[0]!.mail!.reviewIds).toHaveLength(3);
+    const [last] = await db.select({ subject: sourceRecords.subject }).from(sourceRecords).where(eq(sourceRecords.id, g.items[0]!.mail!.mailId));
+    expect(last!.subject).toBe("再次提醒：请补充清关资料");
     // 「看信」打开的是最近一封
     const [item] = await db.select({ subject: sourceRecords.subject }).from(reviewItems).innerJoin(sourceRecords, eq(sourceRecords.id, reviewItems.sourceRecordId)).where(eq(reviewItems.id, g.items[0]!.mail!.reviewIds[0]!));
     expect(item!.subject).toBe("再次提醒：请补充清关资料");
@@ -220,4 +223,20 @@ it("认信只认一遍：第二次不再读正文", async () => {
   const first = await needsTodos(db);
   await db.update(sourceRecords).set({ rawText: "改掉了", subject: "改掉了" });
   expect((await needsTodos(db))[0]!.title).toBe(first[0]!.title);
+});
+
+it("首页那一行附上的标题不带网址，没写 http 的也去", async () => {
+  await mail({ subject: "请上传包裹清关资料 https://bad.example/x bad.example/y" });
+  expect((await today()).items[0]!.detail).toContain("没写编号：请上传包裹清关资料 · ");
+});
+
+it("打开原信时写明是不是要你办的：办好了、收起来以后也一样", async () => {
+  const needsOf = async (id: string) => ((await call(db, "GET", `/api/mail/sources/${id}`)).json as { source: { needs: boolean } }).source.needs;
+  const ask = await mail({ subject: "请补充清关资料", text: "转运单号：ZY9000001077" });
+  const plain = await mail({ subject: "您的包裹已出库", text: "转运单号：ZY9000001077" });
+  expect(await needsOf(ask.id)).toBe(true);
+  expect(await needsOf(plain.id)).toBe(false);
+  await finishNeeds(db, (await today()).items[0]!.mail!.reviewIds, "demo");
+  expect((await today()).total).toBe(0);
+  expect(await needsOf(ask.id)).toBe(true);
 });

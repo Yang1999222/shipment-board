@@ -10,13 +10,11 @@ import type { useTrade } from "./useTrade.tsx";
 const FIRST = 5;
 type Trade = ReturnType<typeof useTrade>;
 
-export function TodoPanel({ today: d, trade, onOpenShipment, onOpenReview, goStock, goSales }: {
+export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }: {
   today: BoardToday | undefined;
   trade: Trade;
   /** 不给 = 打不开运单详情（帮手） */
   onOpenShipment?: (orderId: string, packageId?: string) => void;
-  /** 看「要你办的」那封信；帮手看不到这一组，不用给 */
-  onOpenReview?: (reviewItemId: string) => void;
   goStock: (q: StockQuery) => void;
   goSales: (status: string) => void;
 }) {
@@ -31,7 +29,7 @@ export function TodoPanel({ today: d, trade, onOpenShipment, onOpenReview, goSto
         {(d?.todos ?? []).map((t) => <button key={t.kind} type="button" aria-pressed={kind === t.kind} data-empty={!t.total || undefined} onClick={() => { setTab(t.kind); setAll(false); }}>{TODO_LABEL[t.kind]}<small>{t.total}</small></button>)}
       </div>
       {group && !group.total ? <p className="trade-empty">{TODO_LABEL[kind]}：没有要处理的。</p> : null}
-      {kind === "needs" ? <NeedsList items={(group?.items ?? []).slice(0, all ? undefined : FIRST)} trade={trade} onOpenReview={onOpenReview} onOpenShipment={onOpenShipment} /> : <ul className="home-todos">
+      {kind === "needs" ? <NeedsList items={(group?.items ?? []).slice(0, all ? undefined : FIRST)} trade={trade} onOpenShipment={onOpenShipment} /> : <ul className="home-todos">
         {(group?.items ?? []).slice(0, all ? undefined : FIRST).map((t) => <TodoRow key={t.saleId ?? (kind === "stale" || kind === "arriving" ? t.packageId : t.unitId)} item={t} trade={trade} onOpenShipment={onOpenShipment} />)}
       </ul>}
       {group && group.total > FIRST ? (

@@ -23,7 +23,7 @@ export const MAIL_COMPANIES: readonly MailCompany[] = [
   { name: "FedEx", kind: "carrier", re: /\bfedex\b|联邦快递/i, domains: ["fedex.com"] },
   { name: "UPS", kind: "carrier", re: /\bUPS\b/, domains: ["ups.com"] },
   { name: "USPS", kind: "carrier", re: /\bUSPS\b/i, domains: ["usps.com", "usps.gov"] },
-  { name: "ECMS", kind: "carrier", re: /\bECMS\b/i, domains: ["ecmsglobal.com"] },
+  { name: "ECMS", kind: "carrier", re: /\bECMS\b|易客满/i, domains: ["ecmsglobal.com"] },
   { name: "顺丰速运", kind: "carrier", re: /顺丰|\bSF[ -]?Express\b/i, domains: ["sf-express.com"] },
   { name: "EMS", kind: "carrier", re: /\bEMS\b/, domains: ["ems.com.cn"] },
   { name: "日本邮政", kind: "carrier", re: /日本郵便|日本邮政|\bJapan Post\b/i, domains: ["japanpost.jp"] },
@@ -77,7 +77,7 @@ export type MailFrom = {
 
 /**
  * 发件域名就是哪家的，算那家的；但信里写着是替哪个转运商办的，算转运商的（快递代发），发件域名照样提醒。
- * 正文里提到的快递可能好几家，只有一家才认。
+ * 正文里提到的快递可能好几家，只有一家才认。没记下发件人、标题只提到店家的（「您在某店买的包裹」），也照正文里这家快递。
  */
 export function mailFrom(mail: { sender?: string | null; subject: string; body: string }): MailFrom {
   const domains = senderDomains(mail.sender);
@@ -88,9 +88,10 @@ export function mailFrom(mail: { sender?: string | null; subject: string; body: 
   const body = both(mail.body);
   const named = (kind: MailCompany["kind"], text: string) => MAIL_COMPANIES.filter((c) => c.kind === kind && c.re?.test(text));
   const carriers = named("carrier", body);
+  const only = carriers.length === 1 ? carriers[0] : undefined;
   const company =
     (own?.kind === "forwarder" || own?.kind === "shop" ? own : undefined) ??
     named("forwarder", head)[0] ?? named("forwarder", body)[0] ??
-    own ?? named("carrier", head)[0] ?? named("shop", head)[0] ?? (carriers.length === 1 ? carriers[0] : undefined);
+    own ?? named("carrier", head)[0] ?? (domains.length ? undefined : only) ?? named("shop", head)[0] ?? only;
   return { company: company?.name ?? null, kind: company?.kind ?? null, strange: domains.filter((d) => !company || !owns(company, d)), unknown: !domains.length };
 }

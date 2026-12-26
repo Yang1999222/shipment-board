@@ -15,9 +15,10 @@ import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
 import { createAgainText, mailGoods, reviewAsk } from "../lib/reviewAsk.ts";
 import { reviewProposedHasTracking, reviewSaysCancelled } from "../lib/reviewProposed.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { useMailRefs } from "../lib/mailRefs.ts";
+import { MailLinks } from "./MailLinks.tsx";
 import { ReviewAutoPanel } from "./ReviewAutoPanel.tsx";
 import { ReviewChoices } from "./ReviewChoices.tsx";
-import { SourceOriginalPanel } from "./SourceOriginalPanel.tsx";
 import { undoToast, type Notify } from "./Toast.tsx";
 import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
 import { NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
@@ -49,8 +50,6 @@ export function ReviewQueue({
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
-  /** 正在看原文的那一条 */
-  const [reading, setReading] = useState<ApiReviewItem | null>(null);
   const [confirmingTrack, setConfirmingTrack] = useState(false);
   const [msg, setMsg] = useState("");
   /** 这一条没办成的原因，写在按钮下面 */
@@ -177,6 +176,8 @@ export function ReviewQueue({
       ? selectedId
       : shown[0]?.item.id || null;
   const active = shown.find((r) => r.item.id === activeId) || null;
+  const [deadOpen, setDeadOpen] = useState(false);
+  const { mails } = useMailRefs({ mails: [active?.item.sourceRecordId, ...(deadOpen ? deadEnds.map((i) => i.sourceRecordId) : [])] }, apiOnline);
 
   // 亚马逊邮件认不出是哪个站：建单前要选
   const needsSite = active ? reviewNeedsSite(active.item) : false;
@@ -331,9 +332,9 @@ export function ReviewQueue({
             <small>也没说要你办什么，建不了单，也对不上单。以后这样的信不再放进来。</small>
           </p>
           <button type="button" className="btn-secondary btn-sm" disabled={cleaning || busyId !== null} onClick={() => void clean()}>{cleaning ? "正在收起…" : `收起这 ${deadEnds.length} 封`}</button>
-          <details>
+          <details onToggle={(e) => setDeadOpen(e.currentTarget.open)}>
             <summary>看看是哪些</summary>
-            <ul>{deadEnds.map((i) => <li key={i.id}>{buildReviewCard(i).title}</li>)}</ul>
+            <ul>{deadEnds.map((i) => <li key={i.id}>{buildReviewCard(i).title} <MailLinks mail={mails[i.sourceRecordId ?? ""]} /></li>)}</ul>
           </details>
         </div>
       ) : null}
@@ -552,16 +553,7 @@ export function ReviewQueue({
                       {active.card.snippet ? ` · ${active.card.snippet}` : ""}
                     </p>
                   </div>
-                  {active.card.mailboxUrl ? (
-                    <a
-                      className="btn-ghost btn-sm"
-                      href={active.card.mailboxUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      打开邮箱
-                    </a>
-                  ) : null}
+                  <MailLinks key={active.item.id} mail={mails[active.item.sourceRecordId ?? ""]} />
                 </header>
 
                 {active.item.needs ? (
@@ -572,7 +564,6 @@ export function ReviewQueue({
                       <small>{NEEDS_SAFETY}。</small>
                     </p>
                     <span className="review-needs-act">
-                      {active.item.sourceRecordId ? <button type="button" className="btn-secondary btn-sm" onClick={() => setReading(active.item)}>看原文</button> : null}
                       <button type="button" className="btn-primary btn-sm" disabled={busyId === active.item.id} onClick={() => void finishNeed(active.item)}>{busyId === active.item.id ? "在收…" : "办好了"}</button>
                     </span>
                   </div>
@@ -742,7 +733,6 @@ export function ReviewQueue({
           {msg}
         </p>
       ) : null}
-      {reading ? <SourceOriginalPanel review={reading} onClose={() => setReading(null)} /> : null}
       {apiOnline ? <ReviewAutoPanel stamp={openCount} onOpenOrder={onOpenOrder} /> : null}
     </section>
   );

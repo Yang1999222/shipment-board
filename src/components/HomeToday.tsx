@@ -24,14 +24,12 @@ import { useNow } from "../lib/useNow.ts";
 const ROWS = 20;
 
 /** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、AI 小结、每件一行总表。 */
-export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenReview, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
+export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
   apiOnline: boolean;
   tasks: ApiTask[];
   notify: Notify;
   onOpenView: (view: BoardViewId) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
-  /** 到核实队列里看这一封 */
-  onOpenReview: (reviewItemId: string) => void;
   /** 打开清单并筛出没分类的 */
   onOpenUncategorized: () => void;
   onOrdersChanged: () => void;
@@ -93,7 +91,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
       </div>
 
       <div className="home-split">
-        <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} onOpenReview={onOpenReview} goStock={goStock} goSales={goSales} />
+        <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} goStock={goStock} goSales={goSales} />
         <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} />
       </div>
 

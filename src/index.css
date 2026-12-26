@@ -4302,17 +4302,118 @@ h3 {
   background: color-mix(in srgb, var(--warning-bg) 55%, var(--surface));
 }
 
+/* v3.9 提到一封信的地方：看原信、去邮箱找 */
+.mail-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  max-width: 100%;
+  font-size: 0.8rem;
+}
+
+.mail-links small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.mail-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.mail-link[data-main] {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.mail-link:hover {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+.mail-link-copy {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.mail-link-copy input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.order-mails {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.trade-fix .order-mails {
+  margin-top: 8px;
+}
+
+.order-mails > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.order-mails b {
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-mails small {
+  color: var(--muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* 盖在抽屉（60）上面，在确认框（80）下面 */
 .source-overlay {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 70;
   display: grid;
   place-items: center;
   padding: 24px 16px;
-  background: color-mix(in srgb, var(--ink) 42%, transparent);
+  /* 和抽屉的遮罩同一个颜色：夜间的 --ink 是浅色，拿它当遮罩会发白 */
+  background: rgba(19, 24, 59, 0.38);
 }
 
 .source-panel {
+  display: flex;
+  flex-direction: column;
   width: min(52rem, 100%);
   max-height: min(86vh, 52rem);
   overflow: auto;
@@ -4337,6 +4438,11 @@ h3 {
   font-weight: 650;
 }
 
+.source-panel-head > .btn-ghost {
+  flex: none;
+  white-space: nowrap;
+}
+
 .source-panel-head h3 {
   margin: 0;
   font-size: 1.125rem;
@@ -4351,6 +4457,34 @@ h3 {
   margin: 12px 0 0;
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+.source-facts {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 0;
+  font-size: 0.8125rem;
+}
+
+.source-facts > div {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 8px;
+}
+
+.source-facts dt {
+  color: var(--muted);
+}
+
+.source-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.source-facts small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: inherit;
 }
 
 .source-actions {
@@ -4372,8 +4506,20 @@ h3 {
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 28rem;
+  /* 只有正文滚，标题和「关闭」一直看得到；屏幕太矮才整个弹窗滚 */
+  min-height: 6rem;
   overflow: auto;
+}
+
+.source-safety {
+  margin: 0 0 10px;
+  color: var(--warning);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.source-body + .field-hint {
+  margin: 8px 0 0;
 }
 
 .task-due {

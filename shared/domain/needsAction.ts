@@ -19,7 +19,7 @@ export const needsText = (needs: readonly NeedKind[]): string => KINDS.filter((k
 /** 固定写的一句：资料很敏感，看板里不放信里的链接，也不给去上传的按钮 */
 export const NEEDS_SAFETY = "从转运商官网或 App 进去办，别直接点信里的链接";
 
-/** 给人看原文时，网址换成这几个字；没写 http 的（「xx.com/upload」）也换 */
+/** 首页、列表里的标题不带信里的网址，换成这几个字；没写 http 的（「xx.com/upload」）也换 */
 const LINK = /(?:\bhttps?:\/\/|\bwww\.)[^\s/<>"'，。、；：！？（）()【】「」]+(?:\/[!-~]*)?|(?<![\w@.-])[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}\.[a-z]{2,20}\/[!-~]*/gi;
 export const hideLinks = (text: string): string => text.replace(LINK, "（网址）");
 
@@ -243,6 +243,9 @@ export function readNeedsAction(mail: { subject?: string | null; body?: string |
   return { needs, ref: ownRef(refIn(whole, body), from), from };
 }
 
+/** 外文名字两边空一格，中文名不空 */
+const spaced = (name: string) => (/^[!-~]/.test(name) ? ` ${name} ` : name);
+
 /**
  * 发件人不是这家自己的：可能是它委托的快递，也可能是假的。没什么要提醒的返回 null。
  * 用的是另一家快递自己的域名，写明是哪家，问转运商是不是它委托的；不认识的域名只写域名。
@@ -252,12 +255,12 @@ export function senderWarning(list: readonly { needs: readonly NeedKind[]; from:
   const strange = [...new Set(list.flatMap((m) => m.from.strange))];
   if (!strange.length && !list.some((m) => m.from.unknown)) return null;
   const from = (list.find((m) => m.from.kind === "forwarder") ?? list.find((m) => m.from.kind) ?? list[0]!).from;
-  const whom = from.kind === "carrier" || from.kind === "shop" ? ` ${from.company} 客服` : from.kind === "customs" ? "海关" : from.company ? "转运商客服" : "转运商或快递客服";
+  const whom = from.kind === "carrier" || from.kind === "shop" ? `${spaced(from.company!)}客服` : from.kind === "customs" ? "海关" : from.company ? "转运商客服" : "转运商或快递客服";
   const some = list.some((m) => !m.from.strange.length && !m.from.unknown) ? "有的信" : "";
   const couriers = strange.map(carrierOfDomain);
   if (from.kind === "forwarder" && couriers.length && couriers.every(Boolean) && !list.some((m) => m.from.unknown)) {
     const who = [...new Set(couriers)].map((name) => `${name}（${strange.filter((_, i) => couriers[i] === name).join("、")}）`).join("、");
-    return `${some}发件人是 ${who}，不是 ${from.company}，先问 ${from.company} 客服是不是它委托的`;
+    return `${some}发件人是 ${who}，不是${spaced(from.company!).trimEnd()}，先问${spaced(from.company!)}客服是不是它委托的`;
   }
   const then = list.every((m) => m.needs.every((k) => k === "tax")) ? "再付" : "再传";
   return `${some}${strange.length ? `发件人是 ${strange.join("、")}` : "没记下发件人"}，先问${whom}${then}`;

@@ -23,7 +23,7 @@ import { closeReviewItem } from "../reviewItems.ts";
 import { isUuid } from "../trash.ts";
 import { NEEDS_ACTION, needsOfSources, type StoredNeeds } from "./needsRead.ts";
 
-type Letter = { id: string; rowVersion: number; at: Date; closedAt: Date | null; subject: string; needs: StoredNeeds; ref: MailRef | null; trackingNo: string; /** 归到了哪张单 */ orderIds: string[]; /** 只知道买东西的订单号 */ orderNo: string };
+type Letter = { id: string; mailId: string; rowVersion: number; at: Date; closedAt: Date | null; subject: string; needs: StoredNeeds; ref: MailRef | null; trackingNo: string; /** 归到了哪张单 */ orderIds: string[]; /** 只知道买东西的订单号 */ orderNo: string };
 
 async function lettersOf(db: AppDb, where: ReturnType<typeof and>): Promise<Letter[]> {
   const rows = await db
@@ -40,7 +40,7 @@ async function lettersOf(db: AppDb, where: ReturnType<typeof and>): Promise<Lett
     const ref = n.ref ?? ownRef(orderNo ? { label: "订单", no: orderNo } : trackingNo ? { label: "运单", no: trackingNo } : null, n.from);
     // 别的原因进来的，候选只是「可能是」
     const linked = r.reason === NEEDS_ACTION && Array.isArray(r.candidates) ? (r.candidates as { id?: unknown }[]).map((c) => String(c?.id ?? "")).filter(isUuid) : [];
-    return [{ id: r.id, rowVersion: r.rowVersion, at: r.at, closedAt: r.closedAt, subject: r.subject ?? "", needs: n, ref, trackingNo: trackingNo ?? "", orderIds: linked, orderNo: ref?.label === "订单" ? ref.no : "" }];
+    return [{ id: r.id, mailId: r.sourceId!, rowVersion: r.rowVersion, at: r.at, closedAt: r.closedAt, subject: r.subject ?? "", needs: n, ref, trackingNo: trackingNo ?? "", orderIds: linked, orderNo: ref?.label === "订单" ? ref.no : "" }];
   });
 }
 const openLetters = (db: AppDb) => lettersOf(db, and(eq(reviewItems.status, "open"), isNotNull(reviewItems.sourceRecordId)));
@@ -116,7 +116,7 @@ export async function needsTodos(db: AppDb): Promise<TodoItem[]> {
       title: needsText([...list.flatMap((l) => l.needs.needs), ...(wait ? ["docs" as const] : [])]),
       detail: [company ?? "没认出是哪家", last.ref ? `${last.ref.label} ${last.ref.no}` : `没写编号${subject ? `：${subject}` : ""}`, `最近一封 ${shanghaiDay(last.at)}`, `来过 ${list.length} 封`, ...(wait ? [`轨迹也写着在等，从 ${shanghaiDay(new Date(wait.since))} 开始`] : [])].join(" · "),
       thumb: null,
-      mail: { reviewIds: list.map((l) => l.id), warning: senderWarning(list.map((l) => l.needs)) },
+      mail: { reviewIds: list.map((l) => l.id), mailId: last.mailId, warning: senderWarning(list.map((l) => l.needs)) },
     };
     return { at: last.at.getTime(), item };
   });

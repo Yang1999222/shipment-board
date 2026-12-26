@@ -18,6 +18,8 @@ import { useOrderImages } from "./useOrderImages.ts";
 import { RouteChip } from "./RouteChip.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { useNow } from "../lib/useNow.ts";
+import { useMailRefs } from "../lib/mailRefs.ts";
+import { OrderMails } from "./OrderMails.tsx";
 
 /** 一排缩略图（最多 5 张，多的写「+N」）+「添加图片」小格。 */
 function ImageStrip({
@@ -139,6 +141,7 @@ export function OrderDrawer({
   };
 
   const order = detail.data;
+  const { orders: mailsOf } = useMailRefs({ orders: [orderId] });
   const rowByPackage = useMemo(() => {
     const map = new Map<string, Shipment>();
     for (const s of shipments) if (s.serverOrderId === orderId && s.serverPackageId) map.set(s.serverPackageId, s);
@@ -392,6 +395,11 @@ export function OrderDrawer({
                   </ul>
                 </section>
               ) : null}
+
+              <OrderMails
+                mails={mailsOf[orderId]}
+                wrap={(list) => <section className="od-section" aria-label="来信"><div className="od-section-head"><h3>来信</h3></div>{list}</section>}
+              />
 
               {order.remark ? (
                 <section className="od-section" aria-label="备注">

@@ -1,6 +1,6 @@
 import { shanghaiMinute } from "./shanghaiTime.ts";
+import { hideLinks } from "../../shared/domain/needsAction.ts";
 import { REVIEW_REASON_LABEL, reviewReason, type ApiReviewItem } from "./reviewApi.ts";
-import { buildMailboxOpenLink } from "./sourceOriginal.ts";
 
 export type ReviewSourceMail = {
   subject?: string | null;
@@ -27,8 +27,6 @@ export type ReviewCardView = {
   hasPlatform: boolean;
   snippet: string;
   searchText: string;
-  mailboxUrl: string | null;
-  mailboxLabel: string | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -182,13 +180,13 @@ export function buildReviewCard(
   if (hasTracking && !hasOrderNo) missing.push("仅有运单");
 
   const title =
-    subject ||
+    hideLinks(subject) ||
     (hasTracking ? `运单 ${trackingNo}` : "") ||
     (hasOrderNo ? `订单 ${orderNo}` : "") ||
     "（无标题）";
 
   const snippet = notes
-    ? notes.replace(/\s+/g, " ").slice(0, 140)
+    ? hideLinks(notes.replace(/\s+/g, " ").slice(0, 140))
     : "";
 
   const searchText = [
@@ -205,12 +203,6 @@ export function buildReviewCard(
     .filter(Boolean)
     .join("\n")
     .toLowerCase();
-
-  const mailbox = buildMailboxOpenLink({
-    source: sourceRaw || sourceMail?.source,
-    externalId: sourceMail?.externalId,
-    subject: subject || sourceMail?.subject || undefined,
-  });
 
   return {
     title: title.length > 72 ? `${title.slice(0, 71)}…` : title,
@@ -229,8 +221,6 @@ export function buildReviewCard(
     hasPlatform,
     snippet,
     searchText,
-    mailboxUrl: mailbox?.url || null,
-    mailboxLabel: mailbox?.label || null,
   };
 }
 
