@@ -1011,8 +1011,8 @@ button.board-sidebar-profile.stitch-profile {
 
 .board-sidebar-close {
   display: none;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid var(--sidebar-line);
+  background: transparent;
   color: inherit;
   border-radius: 10px;
   padding: 4px 8px;
@@ -1065,7 +1065,7 @@ button.board-sidebar-profile.stitch-profile {
 .board-nav-group-count {
   font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
-  color: var(--faint);
+  color: var(--sidebar-muted);
 }
 
 .board-nav-list {
@@ -2568,7 +2568,7 @@ h1 {
 }
 
 .track-watch-filter[aria-pressed="true"] .track-watch-filter-count {
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .track-watch-list {
@@ -11951,7 +11951,7 @@ html[data-theme="slate"] .cal-page {
    深色主题（石墨夜间 / 墨）换成 Notion 深色那套。 */
 .nt-tasks {
   --nt-ink: #37352f;
-  --nt-muted: #787774;
+  --nt-muted: #6e6d6a;
   --nt-faint: #9b9a97;
   --nt-line: #e9e9e7;
   --nt-row-line: #f1f1ef;
@@ -15303,11 +15303,6 @@ button.od-thumb {
   font-weight: 650;
 }
 
-.wh-pkg-stage[data-stage="at_warehouse"] {
-  background: var(--accent-bg);
-  color: var(--accent);
-}
-
 .wh-pkg-stage[data-stale] {
   background: var(--danger-bg);
   color: var(--danger);
@@ -17528,6 +17523,11 @@ html[data-theme="ink"] .tm-page {
   font-weight: 700;
 }
 
+.tm-pop:has(> .tm-pick) {
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: calc(100% - 24px);
+}
+
 .tm-pick {
   display: grid;
   gap: 2px;
@@ -18483,9 +18483,9 @@ html[data-theme="ink"] .tm-page {
 .gs-chip {
   flex: none;
   padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
-  color: var(--accent);
+  color: var(--ink);
   font-size: 0.72rem;
   white-space: nowrap;
 }
@@ -18523,13 +18523,20 @@ html[data-theme="ink"] .tm-page {
   flex: none;
 }
 
+.gs-sub > code + span:not(.gs-latest) {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 .gs-sub code {
   color: var(--ink);
   font-family: var(--font-mono);
 }
 
 .gs-sub .gs-latest {
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -21836,8 +21843,8 @@ html[data-theme="ink"] .tm-page {
 .home-qd-chip {
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent);
+  background: var(--surface-2);
+  color: var(--ink);
   font-size: 0.75rem;
   font-weight: 700;
 }
@@ -22442,7 +22449,7 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
 }
 
 .board-nav-group-chevron {
-  color: var(--faint);
+  color: var(--sidebar-muted);
   font-size: 0.8rem;
   line-height: 1;
   transition: transform 120ms ease-out;
@@ -23355,7 +23362,10 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   gap: 8px;
 }
 
+/* 链接当按钮用：字要居中 */
 .dfc-actions a {
+  display: inline-flex;
+  align-items: center;
   text-decoration: none;
 }
 
@@ -27014,11 +27024,12 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   gap: 6px 10px;
 }
 
+/* 正常阶段是中性的，颜色在灯上：潮感红白的主题色也是红，用了会和停更分不开 */
 .box-state {
   padding: 1px 8px;
   border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent);
+  background: var(--surface-2);
+  color: var(--ink);
   font-size: 0.75rem;
   font-weight: 650;
 }

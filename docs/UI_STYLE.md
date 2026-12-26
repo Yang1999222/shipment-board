@@ -19,7 +19,7 @@
 | 次要筛选 | 收进「更多筛选」折叠条 | `.ledger-more-filters` |
 | 按钮 | `.btn-primary`、`.btn-secondary`、`.btn-ghost`、`.btn-danger` | `src/index.css` |
 | 需跟进 | 琥珀色（`--warning-bg` / `--warning`），左侧色条 + 文字说明；停更的是红色（v3.8.0），见下一行 | `.home-kanban-stale-badge` |
-| 包裹状态灯（`StatusLight`） | 灯芯 8px（轨迹线上 10px），放在状态标签最前面、隔 10px（首页看板的卡片窄，隔 6px，正好是光晕伸出来的宽度），代替原来的 ✈ ⚑ ⏱ ◷ 图标；红带圈、黄菱形、紫方块、其余圆点，空心是灰的 1.5px 边。灯芯不动，只动光晕的透明度和大小。颜色用 `--light-*` 这组变量，色值见 §1.1。停更一律写成「红灯 + 停更 N 小时」，不单独放红条，免得和出错、已退货混；「需跟进」一行里的停更跟着改成红色。阶段和停更是一个标签，停更时整个用 `--danger` / `--danger-bg`；「我的转运」的停更行底色是 35% 的 `--danger-bg` 混 `--surface`，左边 3px `--danger` 竖条 | 细则见 `REQUIREMENTS_ARCHITECTURE_v3.md` §2.2.1 |
+| 包裹状态灯（`StatusLight`） | 灯芯 8px（轨迹线上 10px），放在状态标签最前面、隔 10px（首页看板的卡片窄，隔 6px，正好是光晕伸出来的宽度），代替原来的 ✈ ⚑ ⏱ ◷ 图标；红带圈、黄菱形、紫方块、其余圆点，空心是灰的 1.5px 边。灯芯不动，只动光晕的透明度和大小。颜色用 `--light-*` 这组变量，色值见 §1.1。停更一律写成「红灯 + 停更 N 小时」，不单独放红条，免得和出错、已退货混；「需跟进」一行里的停更跟着改成红色。阶段和停更是一个标签，没停更时用中性的 `--ink` 配 `--surface-2` 或描边，不用主色（潮感红白的主色也是红，会和停更分不开）；停更时整个用 `--danger` / `--danger-bg`；「我的转运」的停更行底色是 35% 的 `--danger-bg` 混 `--surface`，左边 3px `--danger` 竖条 | 细则见 `REQUIREMENTS_ARCHITECTURE_v3.md` §2.2.1 |
 | 过期的日期 | 「原定 12月10日，已过 3 天」，琥珀色（`--warning`）；窄了只在逗号后换行（v3.5.0） | `src/components/stock/parts.tsx` 的 `DateTag` |
 | 一次性提示条 | 浅青底一行：一句话 + 次按钮 + 「不再提示」；要改数据的先在条里展开预览再确认（v3.5.0） | `src/components/CategoryStarter.tsx` |
 | 一次填一批 | 抽屉里一行一件，要填的格子排在名字下面，回车跳下一格；没填的行不保存；底部写合计；出错提示放底部，不跟着列表滚走（v3.6.0） | `src/components/stock/FillPricesDrawer.tsx`、`BatchSellDrawer.tsx` |
