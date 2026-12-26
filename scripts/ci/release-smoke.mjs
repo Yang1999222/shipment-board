@@ -17,7 +17,7 @@
  * previous release**: CI only, or pass --force in a throwaway clone.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -171,6 +171,7 @@ async function main() {
     : start("launch.mjs", process.execPath, [join("scripts", "launch.mjs"), "--no-open"]);
   const h1 = await waitFor((h) => Boolean(h?.ok), 300_000);
   if (!check("启动看板：依赖检查、构建页面、启动", Boolean(h1))) return;
+  check("服务端已打包，下次直接用", existsSync(join(root, "dist-ssr", "server.json")));
   const pageRes = await fetch(`${BASE}/`).catch(() => null);
   const page = pageRes ? await pageRes.text() : "";
   check("页面由看板自己提供", page.includes('id="root"'));

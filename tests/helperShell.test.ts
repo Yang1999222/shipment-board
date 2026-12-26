@@ -8,7 +8,7 @@ import { pickScreen } from "../src/app/pickScreen.ts";
 import { HELPER_PAGES } from "../src/helper/helperPages.tsx";
 import { HelperShell } from "../src/helper/HelperShell.tsx";
 import { useIsHelper } from "../src/helper/role.ts";
-import { boardFetch, HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT } from "../src/lib/boardFetch.ts";
+import { boardFetch, HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT, RECOVERY_EVENT } from "../src/lib/boardFetch.ts";
 import type { SessionInfo } from "../src/lib/sessionApi.ts";
 
 const session = (role: string | null): SessionInfo =>
@@ -57,7 +57,7 @@ function reach(entry: string, seen = new Set<string>()): Set<string> {
   }
   return seen;
 }
-const names = (entry: string) => [...reach(entry)].map((f) => f.slice(resolve(".").length + 1));
+const names = (entry: string) => [...reach(entry)].map((f) => f.slice(resolve(".").length + 1).replaceAll("\\", "/"));
 
 describe("帮手不下载老板的页面", () => {
   it("外壳直接用到的文件里没有 App、老板的页面和读数据的代码", () => {
@@ -79,7 +79,7 @@ describe("开着看板时被改成了帮手", () => {
   async function eventsFor(status: number, body: unknown) {
     const target = new EventTarget();
     const seen: string[] = [];
-    for (const name of [HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT]) target.addEventListener(name, () => seen.push(name));
+    for (const name of [HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT, RECOVERY_EVENT]) target.addEventListener(name, () => seen.push(name));
     vi.stubGlobal("window", target);
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
     const res = await boardFetch("/api/orders");
@@ -93,5 +93,8 @@ describe("开着看板时被改成了帮手", () => {
     expect(await eventsFor(403, body)).toEqual({ seen: [HELPER_ONLY_EVENT], read: body });
     expect((await eventsFor(403, { ok: false, code: "admin_only" })).seen).toEqual([]);
     expect((await eventsFor(200, { ok: true })).seen).toEqual([]);
+    // v3.9.1 开着时查出数据库坏了：换成恢复页；别的 503（停写维护）不换
+    expect(await eventsFor(503, { ok: false, code: "recovery" })).toEqual({ seen: [RECOVERY_EVENT], read: { ok: false, code: "recovery" } });
+    expect((await eventsFor(503, { ok: false, code: "write_frozen" })).seen).toEqual([]);
   });
 });

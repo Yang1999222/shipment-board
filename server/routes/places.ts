@@ -10,7 +10,7 @@ import type { Route } from "../http/router.ts";
 import { cachedRead } from "../http/readCache.ts";
 import { readBody, send, sendPrepared } from "../http/respond.ts";
 import { shanghaiDay } from "../services/eta.ts";
-import { addCustomPlace, listCustomPlaces, placeWordsReport, removeCustomPlace } from "../services/customPlaces.ts";
+import { addCustomPlace, listCustomPlaces, removeCustomPlace, unknownPlaces } from "../services/customPlaces.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -21,7 +21,7 @@ export const placeRoutes: Route[] = [
     handle: async ({ res, db }) => {
       // v2.60.2：5000 单时每次扫 180 天轨迹约 160 ms；数据没变、同一天就回上次的结果。
       const day = shanghaiDay(Date.now());
-      await sendPrepared(res, 200, await cachedRead(db, `places-unknown:${day}`, () => placeWordsReport(db)));
+      await sendPrepared(res, 200, await cachedRead(db, `places-unknown:${day}`, () => unknownPlaces(db, day)));
     },
   },
   {

@@ -30,6 +30,8 @@ function query(q: Record<string, unknown>): string {
 }
 const enc = encodeURIComponent;
 
+/** 首页「手上所有的货」第一页：main.tsx 一开始就去要，和 HomeToday 用同一个 key */
+export const HOME_STOCK: StockQuery = { status: "instock", page: 1, size: 20 };
 export const fetchStock = (q: StockQuery) => call<StockPage>(`/api/stock${query(q)}`);
 export const fetchUnit = (id: string) => call<StockUnitDetail>(`/api/stock/units/${enc(id)}`);
 export const ORDER_COSTS_KEY = [...TRADE_KEY, "order-costs"] as const;

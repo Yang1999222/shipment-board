@@ -14,10 +14,10 @@ import "@fontsource/source-code-pro/latin-600.css";
 import "./index.css";
 import "./status-light.css";
 import { pickScreen, type Screen } from "./app/pickScreen.ts";
-import { BoardApp, HelperShell, loadBoard } from "./app/shells.ts";
+import { BoardApp, HelperShell, loadBoard, opensHome } from "./app/shells.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { fetchHealth } from "./lib/backupsApi.ts";
-import { HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT } from "./lib/boardFetch.ts";
+import { HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT, RECOVERY_EVENT } from "./lib/boardFetch.ts";
 import { fetchSession } from "./lib/sessionApi.ts";
 import { applyTheme, readThemePreference } from "./lib/theme.ts";
 import { createBoardQueryClient, primeBoardData } from "./queries/boardData.ts";
@@ -62,20 +62,32 @@ function render(screen: Screen, expired = false) {
       <ErrorBoundary fullPage page={PAGE_NAME[screen]}>
         {screen === "login" ? (
           <Suspense fallback={null}>
-            <LoginPage expired={expired} />
+            <LoginPage.View expired={expired} />
           </Suspense>
         ) : screen === "recovery" ? (
           <Suspense fallback={null}>
-            <RecoveryPage />
+            <RecoveryPage.View />
           </Suspense>
         ) : (
           <QueryClientProvider client={queryClient}>
-            <Suspense fallback={null}>{screen === "helper" ? <HelperShell /> : <BoardApp />}</Suspense>
+            <Suspense fallback={null}>{screen === "helper" ? <HelperShell.View /> : <BoardApp.View />}</Suspense>
           </QueryClientProvider>
         )}
       </ErrorBoundary>
     </StrictMode>,
   );
+}
+
+const PAGE = { board: BoardApp, helper: HelperShell, recovery: RecoveryPage, login: LoginPage };
+
+/**
+ * 打开时：那一屏的代码读好了再画。先画空白占位的话，React 会让占位至少停 0.3 秒，读得再快也要白等。
+ * 读不到就照常画，由出错页说明；等的时候已经换成别的（要登录、是帮手），就不再换回来。
+ */
+async function open(screen: Screen) {
+  current = screen;
+  await PAGE[screen].preload().catch(() => {});
+  if (current === screen) render(screen);
 }
 
 // Any API call answered 401: the login is missing or has expired.
@@ -88,27 +100,27 @@ window.addEventListener(HELPER_ONLY_EVENT, () => {
   render("helper");
 });
 
+// 看板开着时自检查出数据库有坏的地方：清掉已经读到的数据，换成恢复页。
+window.addEventListener(RECOVERY_EVENT, () => {
+  if (current === "recovery" || current === "login") return;
+  queryClient.clear();
+  render("recovery");
+});
+
 async function start() {
   // Stitch pack preview: `#/preview/login|recovery` force gate pages;
   // `#/preview/wizard` loads the board then App opens SetupWizard (full-page _17).
   const preview = String(location.hash || "").match(
     /^#\/preview\/(login|recovery|wizard)\/?$/,
   );
-  if (preview?.[1] === "login") {
-    render("login");
-    return;
-  }
-  if (preview?.[1] === "recovery") {
-    render("recovery");
-    return;
-  }
+  if (preview?.[1] === "login" || preview?.[1] === "recovery") return open(preview[1]);
 
   if (openedBoardLastTime()) void loadBoard().catch(() => {});
   const health = await fetchHealth(AbortSignal.timeout(3000));
   const session = health?.authRequired ? await fetchSession(AbortSignal.timeout(3000)) : null;
   const screen = pickScreen(health, session);
-  if (screen === "board" && health?.ok) primeBoardData(queryClient);
-  render(screen);
+  if (screen === "board" && health?.ok) primeBoardData(queryClient, opensHome());
+  await open(screen);
 }
 
 void start();

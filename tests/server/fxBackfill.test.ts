@@ -8,7 +8,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { fxRates, orders } from "../../server/db/schema.ts";
 import { backfillOrderRates, buildBill, cachedBill } from "../../server/services/bill.ts";
-import { invalidateFxIndex, refreshIfStale } from "../../server/services/fxRates.ts";
+import { refreshIfStale } from "../../server/services/fxRates.ts";
 import { freezeWrites, unfreezeWrites } from "../../server/services/writeFreeze.ts";
 
 let db: AppDb;
@@ -21,7 +21,6 @@ beforeEach(async () => {
   vi.stubEnv("FX_REFRESH", "1");
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   asked = [];
-  invalidateFxIndex();
   ({ db, client } = await createMemoryDb());
   await applyMigrations(db);
 }, 60_000);

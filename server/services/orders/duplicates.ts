@@ -2,19 +2,20 @@
  * v3.7 找重复的订单：同一个订单号建了几张单（单号带前缀或看不见的字符，邮件来时没认出来）。
  * 「不是重复的」记在审计里，以后不再列；同一个号又多出一张时会再列出来。
  */
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { DuplicateGroup, DuplicateOrder, OrderSource } from "../../../shared/contracts/duplicates.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose, realAccount, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
+import { keep } from "../../db/keep.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
-import { writeEpoch } from "../../db/writeEpoch.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { seesMoney } from "../stock/redact.ts";
+import { orderRows } from "../stock/rows.ts";
 import { withBoxes } from "./boxes.ts";
 import { byWorth, isSeparate, type Side } from "./mergeDefaults.ts";
 import { trackingText } from "./queries.ts";
@@ -22,20 +23,11 @@ import { unitsOfItems } from "./usedUnits.ts";
 
 const KEEP = "order.not_duplicate";
 const CANCELLED = /已取消|cancel/i;
-const cache = new WeakMap<object, { epoch: number; value: Promise<DuplicateGroup[]> }>();
+/** 找重复看的表。多读了一张就要加进来。 */
+export const DUPLICATE_TABLES = ["orders", "order_items", "order_packages", "order_item_allocations", "packages", "stock_units", "stock_moves", "sale_lines", "cost_entries", "audit_logs"];
 
 export async function duplicateGroups(db: AppDb): Promise<DuplicateGroup[]> {
-  const epoch = writeEpoch(db);
-  const hit = cache.get(db);
-  let value = hit && epoch !== null && hit.epoch === epoch ? hit.value : undefined;
-  if (!value) {
-    value = findGroups(db);
-    if (epoch !== null) {
-      cache.set(db, { epoch, value });
-      value.catch(() => cache.delete(db));
-    }
-  }
-  const groups = await value;
+  const groups = await keep(db, "duplicates", DUPLICATE_TABLES, () => findGroups(db));
   return seesMoney() ? groups : groups.map((g) => ({ ...g, orders: g.orders.map((o) => ({ ...o, amount: null, currency: null })) }));
 }
 
@@ -59,7 +51,7 @@ export function groupSameOrders<T extends Head>(rows: readonly T[]): Map<string,
 }
 
 async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
-  const heads = await db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders).where(isNotNull(orders.orderNo));
+  const heads = (await orderRows(db)).filter((o) => o.orderNo != null);
   const groups = groupSameOrders(heads);
   if (!groups.size) return [];
   const kept = (await db.select({ diff: auditLogs.diff }).from(auditLogs).where(eq(auditLogs.action, KEEP))).map((r) => new Set((r.diff as { orderIds?: string[] } | null)?.orderIds ?? []));

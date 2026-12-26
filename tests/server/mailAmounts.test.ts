@@ -8,7 +8,6 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, fxRates, orderItems, orderPackages, orders, packages, sourceRecords } from "../../server/db/schema.ts";
 import { orderNoKey } from "../../shared/domain/orderNo.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
-import { invalidateFxIndex } from "../../server/services/fxRates.ts";
 import { backfillMailAmounts } from "../../server/services/mailIngest/amounts.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
@@ -205,7 +204,6 @@ describe("补旧单", () => {
   it("成本按下单那天的汇率重算，占用资金跟着变", async () => {
     const fetchedAt = new Date();
     await db.insert(fxRates).values([{ day: "2026-12-01", source: "history", fetchedAt, rates: { USD: "1", CNY: "7", JPY: "140" } }, { day: "2026-12-02", source: "history", fetchedAt, rates: { USD: "1", CNY: "7", JPY: "70" } }]);
-    invalidateFxIndex();
     const id = await order();
     expect((await call(db, "GET", "/api/board/today")).json as BoardToday).toMatchObject({ uncosted: 1 });
     await old({ body: ship(A, 1000), orderId: id });

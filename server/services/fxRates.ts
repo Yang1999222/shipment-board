@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { asc, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
+import { keep } from "../db/keep.ts";
 import { fxRates } from "../db/schema.ts";
 import { isWriteFrozen } from "./writeFreeze.ts";
 import { cnyPerUnit, fromCnyBase, type RateSnapshot } from "../../src/fx/core/fx/index.ts";
@@ -46,8 +47,17 @@ const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
  * orders: 490 ms → a few ms).
  */
 export function shanghaiDay(d: Date = new Date()): string {
-  return new Date(d.getTime() + SHANGHAI_OFFSET_MS).toISOString().slice(0, 10);
+  const n = Math.floor((d.getTime() + SHANGHAI_OFFSET_MS) / 86_400_000);
+  let text = dayTexts.get(n);
+  if (text === undefined) {
+    text = new Date(n * 86_400_000).toISOString().slice(0, 10);
+    if (dayTexts.size > 20_000) dayTexts.clear();
+    dayTexts.set(n, text);
+  }
+  return text;
 }
+/** 第几天 → 日期文字：每件每次都要算，记住 */
+const dayTexts = new Map<number, string>();
 
 /** ECB publishes no rate on Saturday / Sunday: never ask for those days. */
 function isWeekend(day: string) {
@@ -134,19 +144,12 @@ export async function fetchHistoryUsd(from: string, to: string): Promise<Map<str
 
 // ── storage + in-memory index ───────────────────────────────────────────
 
-let index: FxRow[] | null = null;
-
-export function invalidateFxIndex() {
-  index = null;
-}
-
-/** All stored days, oldest first; cached until the next write. */
-export async function loadFxIndex(db: AppDb): Promise<FxRow[]> {
-  if (index) return index;
-  const rows = await db.select().from(fxRates).orderBy(asc(fxRates.day));
-  index = rows.map((r) => ({ day: String(r.day), source: r.source, rates: r.rates, fetchedAt: r.fetchedAt }));
-  return index;
-}
+/** All stored days, oldest first; kept until fx_rates is written. */
+export const loadFxIndex = (db: AppDb): Promise<FxRow[]> =>
+  keep(db, "fx_index", ["fx_rates"], async () => {
+    const rows = await db.select().from(fxRates).orderBy(asc(fxRates.day));
+    return rows.map((r) => ({ day: String(r.day), source: r.source, rates: r.rates, fetchedAt: r.fetchedAt }));
+  });
 
 let builtin: RateSnapshot | null = null;
 
@@ -170,7 +173,6 @@ export async function saveLiveRates(db: AppDb, rates: Record<string, string>, fe
       target: fxRates.day,
       set: { source: "live", rates, fetchedAt, updatedAt: sql`now()` },
     });
-  invalidateFxIndex();
 }
 
 let refreshing: Promise<unknown> | null = null;
@@ -261,7 +263,6 @@ async function ensureHistoryNow(db: AppDb, days: string[]) {
       inserted += (await db.insert(fxRates).values(fresh.slice(i, i + 500)).onConflictDoNothing().returning({ day: fxRates.day })).length;
     for (const d of missing) historyTried.add(d);
     historyFailedAt.delete(db);
-    if (inserted) invalidateFxIndex();
     return { inserted };
   } catch (err) {
     historyFailedAt.set(db, Date.now());
@@ -420,7 +421,6 @@ export async function latestRatesView(db: AppDb) {
 
 /** Test hook: wipe the in-memory state. */
 export function resetFxMemory() {
-  invalidateFxIndex();
   historyTried.clear();
 }
 

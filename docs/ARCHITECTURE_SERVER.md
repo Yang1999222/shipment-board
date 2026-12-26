@@ -71,7 +71,7 @@
 | `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过；v3.8.0 最新动态取 `newestTrackEvent`，不照查回来的最后一条写；v3.9.0 写进了新轨迹就调 `settleNeeds`，出错只记日志，不算查件失败 |
 | `packageLegs.ts` | 运输段：第一段 `ensurePackageLeg`（补建的从建包裹时算起）、开新段 `openPackageLeg`、改当前单号 `setPackageTracking`、删最后一段。v3.8.0：改成另一个单号时，段的 `created_at` 改成现在，`received_at` 比它早的轨迹算错单号的；`newestTrackEvent` 取现在这个单号最新的一条（时间写在将来的、看板自己记的不算）；`claimTrackEvents` 把这次查回来、以前已经收过的轨迹认回现在这一段（同一个单号重新填的） |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
-| `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍 |
+| `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍（`checkDatabase`）。v3.9.1 起平时启动先 `quickCheck`（每张表都在、订单和包裹这 4 张读得出来）就打开页面，3 秒后在后台做完整的；刚恢复过备份、刚换过版本时照旧做完才打开。后台查出坏的：停下后台活、关库、换到恢复模式，开着的页面收到 503 `recovery` 自己换成恢复页。自动备份、异地备份、回收站清理等查完没问题才开始 |
 | `snapshots.ts` | 备份列表（每日 + `safety/`，标出加密的）、待恢复（`restore-pending.json`，0600，下次启动、开库前执行，先备份当前；加密的备份在选择时就用密码试开，密码不对不做任何事）、上次恢复结果 |
 | `../recovery.ts` | 恢复模式：开库 / 自检 / 升级前备份失败时只提供恢复接口，其余 503 |
 | `../lifecycle.ts` | 从页面重启：启动器 `BOARD_SUPERVISED=1`，退出码 75 时重启；退出码 76（v2.6.0 `UPGRADE_EXIT_CODE`）时启动器改跑新版本的 `scripts/launch.mjs`（装依赖、构建、启动）；`BOOT_ID` 让页面知道重启完成 |
