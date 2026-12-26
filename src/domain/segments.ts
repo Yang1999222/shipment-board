@@ -7,7 +7,7 @@
  * 找不到的分界就留空，那一段不计入统计（宁可少算，不硬猜）。
  */
 
-import { customsState, inCustoms } from "../../shared/domain/packageLight.ts";
+import { customsState, inCustoms, packagePhase } from "../../shared/domain/packageLight.ts";
 
 export type SegmentKey = "inbound" | "handover" | "international" | "customs" | "domestic";
 
@@ -52,6 +52,8 @@ const arrives = (s: string) => WAREHOUSE_IN_RE.test(s);
 const departs = (s: string) => DEPART_RE.test(s);
 /** 国内派送。「清关完成后将安排派送」还在清关，不算 */
 export const delivering = (s: string) => DOMESTIC_RE.test(s) && !inCustoms(s);
+/** 到了国内这一段：派送，或者状态灯算国内派送的（交给国内快递、到营业点） */
+const atHome = (s: string) => delivering(s) || packagePhase({ stage: "in_transit", latest: s }) === "domestic";
 
 /** 找各分界的时间（毫秒）；找不到 null。`delivered` 时最后一条算送达。 */
 export function findMilestones(input: TrackEvent[], opts: { delivered: boolean }): Milestones {
@@ -79,8 +81,13 @@ export function findMilestones(input: TrackEvent[], opts: { delivered: boolean }
   const customsStart = firstAfter(evs, (s) => customsState(s) != null, afterDepart);
   let customsDone: number | null = null;
   if (customsStart != null) {
-    const done = evs.filter((e) => e.at >= customsStart && customsState(e.summary, true) === "done");
-    customsDone = done.length ? done[done.length - 1]!.at : firstAfter(evs, delivering, customsStart + 1);
+    const since = evs.filter((e) => e.at >= customsStart);
+    const last = (is: (summary: string) => boolean) => since.findLastIndex((e) => is(e.summary));
+    const done = last((s) => customsState(s, true) === "done");
+    const held = last(inCustoms);
+    // 放行后又被拦下：还没签收、也没到国内的，最后一次提到清关是「还在清关」，就不算结束
+    const again = !opts.delivered && held > done && held > last(atHome);
+    if (!again) customsDone = done >= 0 ? since[done]!.at : firstAfter(evs, delivering, customsStart + 1);
   }
   const clip = (t: number | null) => (t != null && end != null && t > end ? end : t);
   return { start, warehouseIn: clip(warehouseIn), depart: clip(depart), customsStart: clip(customsStart), customsDone: clip(customsDone), end };
