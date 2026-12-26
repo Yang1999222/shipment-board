@@ -21,7 +21,7 @@ export function OrderMails({ mails, wrap = (list) => list }: {
       {[lead, ...(open ? rest : [])].map((m) => (
         <span key={m.id}>
           <b>{hideLinks(m.subject) || "没有标题的信"}</b>
-          <small>{[m.made && "这一单是它建的", shanghaiMinute(Date.parse(m.at)), senderParts(m.sender)?.address].filter(Boolean).join(" · ")}</small>
+          <small>{[m.made && "这一单是它建的", m.named && "信里写着这个单号", shanghaiMinute(Date.parse(m.at)), senderParts(m.sender)?.address].filter(Boolean).join(" · ")}</small>
           <MailLinks mail={m} />
         </span>
       ))}

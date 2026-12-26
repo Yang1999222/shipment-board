@@ -51,7 +51,7 @@ import { isPointsPlatform } from "../src/lib/orderPoints.ts";
 import { collectOrderNos, collectTrackingNos, detectCurrency, parsePasteHeuristic, redactForModel } from "../src/lib/pasteParse.ts";
 import { recentEventTitle } from "../src/lib/recentUpdates.ts";
 import { parseMailHintsFromNotes } from "../src/lib/reviewCard.ts";
-import { plainLinks, senderParts } from "../shared/domain/mailLinks.ts";
+import { hasMismatch, plainLinks, senderParts } from "../shared/domain/mailLinks.ts";
 import { originalText, readableMailBody } from "../src/lib/sourceOriginal.ts";
 import * as table from "../src/lib/tableImport.ts";
 import { extractProductName } from "../src/lib/ticketTitle.ts";
@@ -97,7 +97,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "脱敏样本（正文）": (s) =>
     buildMailSample(part({ subject: "DEMO", sender: "a@example.com", text: s }), { extra: ["演示 词"], addresses: ["演示 地址 一号"], phones: ["000-000"] }),
   "脱敏样本（发件人）": (s) => buildMailSample(part({ subject: s, sender: s, text: "", linkHosts: s })),
-  看邮件原文: (s) => [hideLinks(s), readableMailBody(s), plainLinks(s), senderParts(s)],
+  看邮件原文: (s) => [hideLinks(s), readableMailBody(s), plainLinks(s), plainLinks(s, "shop.example"), hasMismatch(s), senderParts(s)],
   "看邮件原文（网页）": (s) => [readableMailBody(`<p>x</p>${s}`), originalText(`<p>x</p>${s}`), originalText(`<a href="https://x.example">${s}</a>`), originalText(`<a ${s}>x</a>`)],
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类

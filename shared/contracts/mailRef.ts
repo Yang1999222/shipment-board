@@ -14,6 +14,8 @@ export type MailRef = {
   messageId: string | null;
   /** 按订单查时才有：这一单就是这封信建的 */
   made?: true;
+  /** 按订单查时才有：处理时没归到这一单，但标题或正文里写着它的订单号、运单号 */
+  named?: true;
 };
 /** orders 里每单新信在前 */
 export type MailRefs = { ok: true; mails: Record<string, MailRef>; orders: Record<string, MailRef[]> };

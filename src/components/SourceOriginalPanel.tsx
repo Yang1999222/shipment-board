@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { MailRef } from "../../shared/contracts/mailRef.ts";
-import { plainLinks, senderParts } from "../../shared/domain/mailLinks.ts";
+import { MISMATCH_NOTE, hasMismatch, plainLinks, senderParts } from "../../shared/domain/mailLinks.ts";
 import { mailProvider } from "../../shared/domain/mailSources.ts";
 import { senderDomains } from "../../shared/domain/mailCompanies.ts";
 import { NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
@@ -66,7 +66,7 @@ export function SourceOriginalPanel({
     if (!src) return seed;
     return { ...seed, kind: "mail", title: src.subject || seed.title };
   }, [seed, src]);
-  const body = src ? originalText(src.rawText) : plainLinks(view.body);
+  const body = src ? originalText(src.rawText, src.linkHosts) : plainLinks(view.body);
   /** 要你办的信（传资料、付钱）最容易被冒充：不管从哪儿打开，都写提醒和发件邮箱的域名 */
   const needs = Boolean(review?.needs || src?.needs);
   const sender = src?.sender ?? mail?.sender;
@@ -171,7 +171,7 @@ export function SourceOriginalPanel({
         ) : failed && mail ? null : (
           <>
             <pre className="source-body">{body || "（无正文）"}</pre>
-            {view.kind === "mail" ? <p className="field-hint">网址只写出它通向哪个网站，不能点。发件人的名字可以随便写，认真假看地址。</p> : null}
+            {view.kind === "mail" ? <p className="field-hint">网址只写出它通向哪个网站，不能点。发件人的名字可以随便写，认真假看地址。{hasMismatch(body) ? MISMATCH_NOTE : ""}</p> : null}
           </>
         )}
       </div>

@@ -207,8 +207,8 @@ shipment-status/
 | `FieldLockNotes` | 详情页「商品信息」：修正邮件商品原文（`orders.notes`）并加字段锁 |
 | `ShipmentDetailPage` / `ShipmentDetail` | 详情页与时间线 |
 | `ServerTrackPanel` | 服务端轨迹刷新 |
-| `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层。v3.9.0 起可以只给一封信（`mail`）；正文过 `originalText`，网址只写通向哪个网站、不能点，和文字对不上的标「不一样」；`GET /api/mail/sources/:id` 说这封 `needs`（要你办的）时，写提醒和发件邮箱的域名 |
-| `MailLinks` / `OrderMails` | v3.9.0「看原信」「去邮箱找」：一封信用 `MailLinks`，一单的几封用 `OrderMails`；信从 `lib/mailRefs.ts` 的 `useMailRefs`（`GET /api/mail/refs`）来，去哪家邮箱由 `shared/domain/mailLinks.ts` 的 `boxLinks` 算 |
+| `SourceOriginalPanel` | 原邮件正文 / Notion 外链弹层。v3.9.0 起可以只给一封信（`mail`）；正文过 `originalText`，网址只写通向哪个网站、不能点，和文字对不上的标「不一样」（用 `link_hosts` 分清图片和链接，分不清的不标）；`GET /api/mail/sources/:id` 说这封 `needs`（要你办的）时，写提醒和发件邮箱的域名 |
+| `MailLinks` / `OrderMails` | v3.9.0「看原信」「去邮箱找」：一封信用 `MailLinks`，一单的几封用 `OrderMails`；信从 `lib/mailRefs.ts` 的 `useMailRefs`（`GET /api/mail/refs`）来，去哪家邮箱由 `shared/domain/mailLinks.ts` 的 `boxLinks` 算。一单有哪些信由 `mailIngest/mailRefs.ts` 现查，没归上的按单号补找（`mailNumbers.ts`，标 `named`） |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
 | `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 有邮箱出错（v3.4.0，逐个列出是哪个、怎么了）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
 | `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、哪个邮箱出错、结果） |

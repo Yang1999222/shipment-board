@@ -144,9 +144,10 @@ export function readableMailBody(raw: string | null | undefined): string {
   return out;
 }
 
-/** 存成网页的信：去掉标签以前，先把链接的去处写到文字后面，写成「文字 [网址]」，和收信时转成的文字一样。 */
-function keepLinkTargets(html: string): string {
+/** 存成网页的信：去掉标签以前，先把链接的去处写到文字后面，写成「文字 [网址]」，和收信时转成的文字一样。hosts = 这些链接的域名。 */
+function keepLinkTargets(html: string): { text: string; hosts: string } {
   const close = /<\/a\b/gi;
+  const hosts: string[] = [];
   let out = "";
   let pos = 0;
   for (const m of html.matchAll(/<a\s([^<>]*)>/gi)) {
@@ -158,15 +159,17 @@ function keepLinkTargets(html: string): string {
     const href = /\bhref\s?=\s?(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i.exec(m[1]!);
     const url = (href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
     if (!/^https?:\/\/[^\s[\]]+$/i.test(url)) continue;
+    hosts.push(/^https?:\/\/([a-z0-9.-]*)/i.exec(url)![1]!);
     out += `${html.slice(pos, start)}${stripTags(html.slice(start, end)).replace(/\s+/g, " ").trim()} [${url}] `;
     pos = end;
   }
-  return out + html.slice(pos);
+  return { text: out + html.slice(pos), hosts: hosts.join(" ") };
 }
 
-/** 看原信时显示的正文：去掉排版，网址只写通向哪个网站。 */
-export function originalText(raw: string | null | undefined): string {
-  return plainLinks(readableMailBody(keepLinkTargets(raw ?? ""))) || (raw ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。");
+/** 看原信时显示的正文：去掉排版，网址只写通向哪个网站。linkHosts = 收信时记下的真链接的域名，用来和图片分开。 */
+export function originalText(raw: string | null | undefined, linkHosts?: string | null): string {
+  const { text, hosts } = keepLinkTargets(raw ?? "");
+  return plainLinks(readableMailBody(text), `${linkHosts ?? ""} ${hosts}`) || (raw ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。");
 }
 
 /** 打开一封信时先显示的样子；正文另外去取。 */

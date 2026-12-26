@@ -54,11 +54,40 @@ const sameSite = (goes: string, said: string) => {
   return goes === site || goes.endsWith(`.${site}`);
 };
 
-/** 正文里的网址换成它真正通向的网站：长长一串看不出真假，也不给点。文字写着一家、通向另一家的，两个都写出来。 */
-export function plainLinks(text: string): string {
-  return text.replace(LINK, (_, boxed?: string, full?: string, fullTo?: string, site?: string, siteTo?: string) => {
-    const goes = hostOf((boxed ?? fullTo ?? siteTo ?? full)!);
+const PICTURE = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+/** 方括号里的网址是链接、是图片，还是分不清（图片转成文字也写成方括号）。known = 这封信真链接的域名（link_hosts），没记过是空的。 */
+function kindOf(url: string, known: ReadonlySet<string>, glued: boolean): "link" | "picture" | "unsure" {
+  // 和收信时记域名的写法一致（mailIngest/linkHosts.ts）；外文字母的它记不下来，当成链接
+  const host = /^https?:\/\/([a-z0-9.-]+)/i.exec(url)?.[1]?.toLowerCase();
+  const picture = PICTURE.test(url.replace(/[?#].*$/, ""));
+  if (known.size && (!host || known.has(host))) return picture ? "unsure" : "link";
+  // 转成文字时，链接和前面的字隔着空格，图片是贴着的
+  return picture || (known.size && glued) ? "picture" : "unsure";
+}
+
+/**
+ * 正文里的网址换成它真正通向的网站：长长一串看不出真假，也不给点。文字写着一家、通向另一家的，两个都写出来，标「不一样」。
+ * 图片的地址去掉；分不清是图片还是链接的只写通向哪里，不标。
+ */
+export function plainLinks(text: string, linkHosts: string | null | undefined = ""): string {
+  const known = new Set((linkHosts ?? "").toLowerCase().split(/\s+/).filter(Boolean));
+  return text.replace(LINK, (all: string, boxed: string | undefined, full: string | undefined, fullTo: string | undefined, site: string | undefined, siteTo: string | undefined, at: number) => {
+    const to = boxed ?? fullTo ?? siteTo;
+    const own = site ?? (full ? `（链接：${hostOf(full)}）` : "");
+    if (!to) return own;
+    const open = at + all.lastIndexOf("[");
+    const kind = kindOf(to, known, open > 0 && /\S/.test(text[open - 1]!));
+    if (kind === "picture") return own;
+    const goes = hostOf(to);
     const said = full ? hostOf(full) : site ? hostOf(`http://${site}`) : goes;
-    return `${site ? `${site} ` : ""}（链接：${goes}${sameSite(goes, said) ? "" : `，和文字写的 ${said} 不一样`}）`;
+    const same = sameSite(goes, said);
+    // 分不清的：前面的网址和它各写各的
+    if (kind === "unsure" && full && !same) return `${own}（链接：${goes}）`;
+    return `${site ? `${site} ` : ""}（链接：${goes}${same || kind === "unsure" ? "" : `，和文字写的 ${said} 不一样`}）`;
   });
 }
+
+/** 有没有标「不一样」的 */
+export const hasMismatch = (text: string): boolean => /（链接：[^（）]*，和文字写的 [^（）]* 不一样）/.test(text);
+/** 有这种标记时写在原信下面：正规公司也常这样发 */
+export const MISMATCH_NOTE = "标了「不一样」不一定是假的，有的公司发信会用中转网址。拿不准就自己打开官网进去。";

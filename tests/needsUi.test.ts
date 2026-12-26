@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BoardToday, TodoItem } from "../shared/contracts/stock.ts";
 import type { MailRef } from "../shared/contracts/mailRef.ts";
+import { MISMATCH_NOTE } from "../shared/domain/mailLinks.ts";
 import { hideLinks, NEEDS_SAFETY } from "../shared/domain/needsAction.ts";
 import { ReviewQueue } from "../src/components/ReviewQueue.tsx";
 import { MailLinks } from "../src/components/MailLinks.tsx";
@@ -103,6 +104,7 @@ describe("打开原信", () => {
     expect([...html.matchAll(/href="([^"]*)"/g)].every((m) => m[1] === "https://mail.qq.com/")).toBe(true);
     expect(html).toContain("请补充清关资料 （链接：bad.example）");
     expect(html).toContain("上传 （链接：bad.example），或打开 www.myus.example （链接：bad.example，和文字写的 www.myus.example 不一样）");
+    expect(html).toContain(MISMATCH_NOTE);
   });
 
   it("没记下发件人的写明；别的信不写提醒，网址一样只写网站", () => {
@@ -111,6 +113,9 @@ describe("打开原信", () => {
     expect(html).not.toContain(NEEDS_SAFETY);
     expect(html).not.toMatch(URL_RE);
     expect(html).toContain("（链接：bad.example）");
+    // 没有标「不一样」的，不写那句说明
+    const plain = stored(false);
+    expect(open({ mail: letter("s1") }, { ...plain, source: { ...plain.source, rawText: "DEMO 点这里 [https://bad.example/up]" } })).not.toContain(MISMATCH_NOTE);
   });
 
   it("原文没取到，手上有的标题、备注也不带网址", () => {

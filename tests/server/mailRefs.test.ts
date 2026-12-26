@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { MailRefs } from "../../shared/contracts/mailRef.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { orders, reviewItems, sourceRecords } from "../../server/db/schema.ts";
+import { orderPackages, orders, packageLegs, packages, reviewItems, sourceRecords } from "../../server/db/schema.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { boxesOf } from "../../server/services/mailIngest/mailRefs.ts";
 import { call } from "./googleFake.ts";
@@ -69,6 +69,36 @@ it("按订单查：建单的那封、写着这个订单号的、人归过来的�
   const made = (id: string) => got[id]!.filter((m) => m.made).map((m) => m.id);
   expect(made(a)).toEqual([born]);
   expect(made(b)).toEqual([byHand]);
+});
+
+it("没归到这一单、但信里写着它单号的也找出来，标「信里写着」；归给它的不重复、不改标", async () => {
+  const own = async (orderNo: string, v: Partial<typeof orders.$inferInsert> = {}) => (await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo, status: "已下单", ...v }).returning())[0]!.id;
+  const [a, split, shop, short] = [await own("250-9811111-1000001"), await own("250-9822222-1000002-2"), await own("20269901-12", { platform: "DEMO 商店" }), await own("9833333")];
+  const [box] = await db.insert(packages).values({ carrier: "DEMO", trackingNo: "400000009911" }).returning();
+  await db.insert(orderPackages).values({ orderId: a, packageId: box!.id });
+  await db.insert(packageLegs).values([{ packageId: box!.id, seq: 1, trackingNo: "DEMOJP99887766", closedAt: new Date() }, { packageId: box!.id, seq: 2, trackingNo: "400000009911" }]);
+
+  const born = await mail("01", { rawText: "注文番号 250-9811111-1000001", processResult: { action: "order_created", orderId: a } });
+  const title = await mail("02", { subject: "DEMO 250-9811111-1000001 発送", rawText: null, processResult: { action: "review_enqueued" } });
+  const now = await mail("03", { rawText: "伝票番号：4000-0000-9911です", processResult: { action: "order_created", orderId: "00000000-0000-4000-8000-000000000000" } });
+  const before = await mail("04", { rawText: "运单demojp99887766", processResult: { action: "review_enqueued" } });
+  await mail("05", { rawText: "250-9811111-1000001", processStatus: "ignored" });
+  // 前后还连着字母数字的是另一个号；太短的不找
+  await mail("06", { rawText: "1250-9811111-1000001 250-9811111-10000012 X400000009911 4000000099110 DEMOJP998877665 9833333" });
+  const whole = await mail("07", { rawText: "https://shop.example/o?id=250-9822222-1000002&x=1" });
+  // 别家的「-12」「-13」可能是两个订单，不知道是不是拆的就不去尾巴
+  await mail("08", { rawText: "20269901-13" });
+  const plain = await mail("09", { rawText: "订单 20269901 已发货" });
+
+  const got = (await get(`orders=${a},${split},${shop},${short}`)).body.orders;
+  expect(got[a]!.map((m) => [m.id, m.made ?? false, m.named ?? false])).toEqual([[before, false, true], [now, false, true], [title, false, true], [born, true, false]]);
+  expect(got[split]!.map((m) => m.id)).toEqual([whole]);
+  expect(got[shop]).toEqual([]);
+  expect(got[short]).toEqual([]);
+
+  // 看板上另有一张「号」的，才知道是拆的
+  await own("20269901", { platform: "DEMO 商店" });
+  expect((await get(`orders=${shop}`)).body.orders[shop]!.map((m) => m.id)).toEqual([plain]);
 });
 
 it("帮手一律 403：标题里可能写着金额；成员和管理员能看", async () => {

@@ -67,6 +67,10 @@ describe("组件", () => {
     expect(out).toContain("另外 2 封");
     expect(html(createElement(OrderMails, { mails: [], wrap }))).toBe("");
     expect(leadMail([mail("新"), mail("旧")])!.id).toBe("旧");
+    // 只写着单号的排在归给这一单的后面，标明是怎么找出来的
+    const named = mail("写着", { named: true });
+    expect(leadMail([mail("新"), named])!.id).toBe("新");
+    expect(html(createElement(OrderMails, { mails: [named], wrap }))).toContain("信里写着这个单号 · 2026-12-20 10:00");
   });
 });
 
@@ -78,6 +82,10 @@ it("原信的正文：没有能点的东西，假链接写出真去处", () => {
   // 存成网页的信，去掉标签以后还看得出真去处
   expect(originalText('<p>打开 <a class="b" href=\'https://evil.example/up?k=1\'><b>www.shop.example</b>\n</a>上传</p>')).toBe("打开 www.shop.example （链接：evil.example，和文字写的 www.shop.example 不一样） 上传");
   expect(originalText('<div><a name="top">DEMO</a> <a href="mailto:a@shop.example">写信</a> <a href="https://shop.example/x">没写完</div>')).toBe("DEMO 写信 没写完");
+  // 收信时转成文字的：按记下的域名分清图片和链接
+  const sent = "https://www.shop.example/a [https://evil.example/r?k=1][https://img.example/open?u=2]";
+  expect(originalText(sent, "evil.example")).toBe("（链接：evil.example，和文字写的 www.shop.example 不一样）");
+  expect(originalText(sent, null)).not.toContain("不一样");
   expect(originalText(null)).toBe("这封信没存原文。");
   expect(originalText("body { a:b } ".repeat(14))).toContain("读不出正文");
 });

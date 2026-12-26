@@ -6,6 +6,7 @@ import { MAIL_PROVIDERS, webmailOf } from "../../../shared/mailProviders.ts";
 import type { AppDb } from "../../db/client.ts";
 import { reviewItems, sourceRecords } from "../../db/schema.ts";
 import { mailAccounts } from "../appSettings.ts";
+import { mailsByNumber } from "./mailNumbers.ts";
 
 const COLUMNS = {
   id: sourceRecords.id,
@@ -46,7 +47,7 @@ export async function mailRefs(db: AppDb, ids: readonly string[]): Promise<Map<s
   return new Map(refsOf(await db.select(COLUMNS).from(sourceRecords).where(inArray(sourceRecords.id, [...ids]))).map((m) => [m.id, m]));
 }
 
-/** 每一单收到过的信，新的在前：处理时算给它的、写着它订单号的，和核实队列里人归给它的。 */
+/** 每一单收到过的信，新的在前：处理时算给它的、核实队列里人归给它的；没归给它、但写着它单号的也找出来，标 named。 */
 export async function mailsOfOrders(db: AppDb, orderIds: readonly string[]): Promise<Map<string, MailRef[]>> {
   const out = new Map<string, MailRef[]>(orderIds.map((id) => [id, []]));
   if (!orderIds.length) return out;
@@ -73,5 +74,13 @@ export async function mailsOfOrders(db: AppDb, orderIds: readonly string[]): Pro
       list.push(made ? { ...refs[i]!, made: true } : refs[i]!);
     }
   });
+  const named = await mailsByNumber(db, orderIds);
+  const more = await mailRefs(db, [...new Set([...named.values()].flatMap((ids) => [...ids]))]);
+  for (const [id, mails] of named) {
+    const list = out.get(id)!;
+    const have = new Set(list.map((m) => m.id));
+    list.push(...[...mails].filter((m) => !have.has(m)).map((m): MailRef => ({ ...more.get(m)!, named: true })));
+    list.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  }
   return out;
 }
