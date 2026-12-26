@@ -99,6 +99,8 @@ export async function ensurePackageLeg(db: AppDb, packageId: string) {
     .insert(packageLegs)
     .values({
       packageId,
+      // 补建的第一段从建包裹时算起，已经有的轨迹都是它的
+      createdAt: pkg.createdAt,
       seq: 1,
       carrier: pkg.carrier,
       trackingNo: pkg.trackingNo,

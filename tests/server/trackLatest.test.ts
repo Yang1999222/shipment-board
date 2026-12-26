@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { packagePhase } from "../../shared/domain/packageLight.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { packageLegs, packages } from "../../server/db/schema.ts";
+import { events, packageLegs, packages } from "../../server/db/schema.ts";
 import { addFollowupLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { appendPackageEvent } from "../../server/services/orders.ts";
 import { trackingSinceByPackageIds } from "../../server/services/orders/queries.ts";
@@ -92,4 +92,13 @@ it("第二段入仓以后，最新动态也照第二段的", async () => {
   await db.update(packageLegs).set({ stage: "at_warehouse", closedAt: new Date() }).where(eq(packageLegs.packageId, id));
   expect(await query([1, "到达仓库"])).toBe("到达仓库");
   expect(await query([4, "已到达上海转运中心"])).toBe("到达仓库");
+});
+
+it("还没有段的旧包裹：查件时才补建第一段，已有的轨迹照样算", async () => {
+  const [old] = await db.insert(packages).values({ trackingNo: "DEMO-LATEST-9", carrier: "Demo Post", stage: "in_transit", createdAt: new Date(ago(200)) }).returning();
+  await db.insert(events).values({ objectType: "package", objectId: old!.id, occurredAt: new Date(ago(20)), receivedAt: new Date(ago(19)), summary: "进口清关处理中" });
+  fake.events = [{ time: ago(90), description: "派送中" }];
+  await refreshPackageTrack(db, old!.id, { force: true });
+  expect((await db.select().from(packages).where(eq(packages.id, old!.id)))[0]!.latestSummary).toBe("进口清关处理中");
+  expect((await trackingSinceByPackageIds(db, [old!.id])).size).toBe(0);
 });
