@@ -1,4 +1,5 @@
 /** v3 库存单位（一件货）的状态和分类（需求 §3.2）。物流位置和销售状态是两条互不影响的线。 */
+import { memoText } from "./memo.ts";
 
 export type StockPlace = "transit" | "warehouse" | "inhand";
 export type SaleState = "unlisted" | "listed" | "sold" | "written_off";
@@ -51,9 +52,7 @@ export function skuKey(v: unknown): string {
 }
 
 /** 同款判断用的名字。 */
-export function nameKey(v: string): string {
-  return v.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-}
+export const nameKey = memoText((v) => v.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim());
 
 /** 一行里有几件装在这个包裹里 */
 export type BoxShare = { packageId: string; quantity: number };

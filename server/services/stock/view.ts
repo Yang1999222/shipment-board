@@ -1,9 +1,9 @@
 /**
- * v3 库存总表的读（M14）：一次把所有件拼成 StockUnitView，按写入计数 + 北京日期缓存；
+ * v3 库存总表的读（M14）：一次把所有件拼成 StockUnitView，用到的表（VIEW_TABLES）和北京日期没变就一直用这份；
  * 筛选、分页、首页三个数、待处理、汇总都从这一份里算，数字不会各说各话。
  * 这里返回的都带成本和利润，出接口前由路由过 projectForRole。
  */
-import { and, asc, desc, eq, gte, inArray, min, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, min, sql } from "drizzle-orm";
 import type {
   OrderCosts,
   ArrivalDate, BoardToday, Capital, CostLine, GroupProfit, MonthProfit, SalesPage, SalesSummary, SaleView, StockPackage, StockPage, StockQuery, StockUnitDetail, StockUnitView, TodoGroup, TodoItem, UnitCost,
@@ -13,23 +13,24 @@ import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, carrierName, nameLabels, platformKey } from "../../../shared/domain/names.ts";
-import { staleHours, staleText } from "../../../shared/domain/packageLight.ts";
+import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
+import { keep } from "../../db/keep.ts";
 import {
-  aiSummaries, brands, categories, events, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderItems, orderPackages, orders, packages, saleLines, sales, salesChannels, stockMoves, stockSettings, stockUnits,
+  aiSummaries, brands, categories, events, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderPackages, orders, saleLines, sales, salesChannels, stockMoves, stockSettings,
 } from "../../db/schema.ts";
-import { writeEpoch } from "../../db/writeEpoch.ts";
 import { actorName } from "../../identity.ts";
 import { trackTimesByPackageIds } from "../lastTrack.ts";
 import { asFieldLocks } from "../orders/writes.ts";
 import { transitStats } from "../eta.ts";
-import { forwarderName, listPackageForwarding } from "../forwarding.ts";
+import { FORWARDING_TABLES, forwarderName, listPackageForwarding } from "../forwarding.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
 import { inboundDays } from "../inboundDay.ts";
 import { needsTodos } from "../mailIngest/needsAction.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
 import { ensureStock } from "./reconcile.ts";
+import { itemRows, linkRows, orderRows, packageRows, unitRows } from "./rows.ts";
 
 export type SaleRow = typeof sales.$inferSelect & { channelName: string | null; unitIds: string[] };
 export type StockData = {
@@ -41,21 +42,29 @@ export type StockData = {
   unsoldDays: number;
 };
 
-const cache = new WeakMap<object, { epoch: number; day: string; value: Promise<StockData> }>();
+const ROUTE_TABLES = [...FORWARDING_TABLES, "package_inbound"];
+const TRACK_TABLES = ["packages", "package_legs", "events"];
+const INBOUND_TABLES = ["packages", "package_inbound", "events"];
+/** 拼件看的表。多读了一张就要加进来。 */
+export const VIEW_TABLES = [
+  ...new Set([
+    ...ROUTE_TABLES, ...TRACK_TABLES, ...INBOUND_TABLES, "stock_units", "order_items", "listings", "brands", "categories", "order_categories", "media_images", "sales", "sale_lines", "sales_channels", "stock_settings",
+  ]),
+];
 
-/** 对账 → 读全部件。数据没变就是上次那份，调用方不要改它。 */
+/** 写着以后时间的轨迹（承运商时区写错了、预告），到时间才算数（lastTrack.ts）：有几条已经到时间了。 */
+async function tracksDue(db: AppDb): Promise<number> {
+  const ahead = await keep(db, "future_tracks", ["events"], () => db.select({ at: events.occurredAt }).from(events).where(and(eq(events.objectType, "package"), gt(events.occurredAt, new Date(Date.now() + FUTURE_GRACE_MS)))));
+  const now = Date.now() + FUTURE_GRACE_MS;
+  return ahead.filter((e) => e.at.getTime() < now).length;
+}
+
+/** 对账 → 读全部件。用到的表没变就是上次那份，调用方不要改它。 */
 export async function loadStock(db: AppDb): Promise<StockData> {
   await ensureStock(db);
-  const epoch = writeEpoch(db);
+  const due = String(await tracksDue(db));
   const day = shanghaiDay();
-  const hit = cache.get(db);
-  if (hit && epoch !== null && hit.epoch === epoch && hit.day === day) return hit.value;
-  const value = build(db, day);
-  if (epoch !== null) {
-    cache.set(db, { epoch, day, value });
-    value.catch(() => cache.delete(db));
-  }
-  return value;
+  return keep(db, "stock_view", VIEW_TABLES, () => build(db, day, due), `${day} ${due}`);
 }
 
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -63,42 +72,42 @@ const orNull = (d: Date | null) => (d ? shanghaiDay(d) : null);
 
 const uniq = (list: ({ id: string; name: string } | null)[]) => [...new Map(list.filter((x) => x !== null).map((x) => [x.id, { id: x.id, name: x.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
 
-async function build(db: AppDb, day: string): Promise<StockData> {
-  const [rows, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, firstRows, inbound, fwd, stats, links] = await Promise.all([
-    db
-      .select({
-        u: stockUnits,
-        item: { name: orderItems.name },
-        o: { id: orders.id, orderNo: orders.orderNo, platform: orders.platform, orderedAt: orders.orderedAt, createdAt: orders.createdAt, amount: orders.amount, currency: orders.currency, fxRate: orders.fxRate, expected: orders.expectedDeliveryDate, systemEta: orders.systemEta, locks: orders.fieldLocks },
-        p: { stage: packages.stage, carrier: packages.carrier, trackingNo: packages.trackingNo, summary: packages.latestSummary, expected: packages.expectedDeliveryDate },
-      })
-      .from(stockUnits)
-      .innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId))
-      .innerJoin(orders, eq(orders.id, orderItems.orderId))
-      .leftJoin(packages, eq(packages.id, stockUnits.packageId)),
-    db.select().from(listings),
+async function build(db: AppDb, day: string, tracks: string): Promise<StockData> {
+  const forwarding = () => keep(db, "forwarding_of", FORWARDING_TABLES, () => listPackageForwarding(db));
+  const [unitList, itemList, orderList, packageList, linkList, listingRows, brandRows, categoryRows, orderCats, imageRows, saleRows, lineRows, channelRows, settings, firstRows, inbound, fwd, stats, routes, times] = await Promise.all([
+    unitRows(db),
+    itemRows(db),
+    orderRows(db),
+    packageRows(db),
+    linkRows(db),
+    keep(db, "listings", ["listings"], () => db.select().from(listings)),
     db.select({ id: brands.id, name: brands.name, unsoldDays: brands.unsoldDays }).from(brands),
     db.select({ id: categories.id, name: categories.name, parentId: categories.parentId, unsoldDays: categories.unsoldDays }).from(categories),
-    db.select({ orderId: orderCategories.orderId, categoryId: orderCategories.categoryId }).from(orderCategories),
-    db.select({ id: mediaImages.id, orderId: mediaImages.orderId }).from(mediaImages).where(eq(mediaImages.kind, "product")).orderBy(sql`${mediaImages.isMain} DESC`, asc(mediaImages.createdAt)),
-    db.select().from(sales).orderBy(desc(sales.soldAt), desc(sales.createdAt)),
-    db.select().from(saleLines),
+    keep(db, "order_categories", ["order_categories"], () => db.select({ orderId: orderCategories.orderId, categoryId: orderCategories.categoryId }).from(orderCategories)),
+    keep(db, "product_images", ["media_images"], () => db.select({ id: mediaImages.id, orderId: mediaImages.orderId }).from(mediaImages).where(eq(mediaImages.kind, "product")).orderBy(sql`${mediaImages.isMain} DESC`, asc(mediaImages.createdAt))),
+    keep(db, "sales", ["sales"], () => db.select().from(sales).orderBy(desc(sales.soldAt), desc(sales.createdAt))),
+    keep(db, "sale_lines", ["sale_lines"], () => db.select().from(saleLines)),
     db.select({ id: salesChannels.id, name: salesChannels.name }).from(salesChannels),
     db.select().from(stockSettings),
-    db.select({ id: events.objectId, at: min(events.occurredAt) }).from(events).where(eq(events.objectType, "package")).groupBy(events.objectId),
-    inboundDays(db),
-    listPackageForwarding(db),
+    keep(db, "first_tracks", ["events"], () => db.select({ id: events.objectId, at: min(events.occurredAt) }).from(events).where(eq(events.objectType, "package")).groupBy(events.objectId)),
+    keep(db, "inbound_days", INBOUND_TABLES, () => inboundDays(db)),
+    forwarding(),
     transitStats(db),
-    db
-      .select({ orderId: orderPackages.orderId, id: packages.id, stage: packages.stage, carrier: packages.carrier, trackingNo: packages.trackingNo, latest: packages.latestSummary })
-      .from(orderPackages)
-      .innerJoin(packages, eq(packages.id, orderPackages.packageId))
-      .orderBy(asc(orderPackages.createdAt), asc(orderPackages.packageId)),
+    keep(db, "routes_of", ROUTE_TABLES, async () => listPackageRoutes(db, await forwarding())),
+    keep(db, "track_times", TRACK_TABLES, async () => trackTimesByPackageIds(db, (await packageRows(db)).map((p) => p.id)), tracks),
   ]);
-  const [routes, times] = await Promise.all([
-    listPackageRoutes(db, fwd),
-    trackTimesByPackageIds(db, [...links.map((l) => l.id), ...rows.flatMap((r) => r.u.packageId ?? [])]),
-  ]);
+  const itemOf = new Map(itemList.map((i) => [i.id, i]));
+  const orderOf = new Map(orderList.map((o) => [o.id, o]));
+  const packageBy = new Map(packageList.map((p) => [p.id, p]));
+  const rows = unitList.flatMap((u) => {
+    const item = itemOf.get(u.orderItemId);
+    const o = item && orderOf.get(item.orderId);
+    return o ? [{ u, item, o, p: u.packageId ? packageBy.get(u.packageId) : undefined }] : [];
+  });
+  const links = linkList.flatMap((l) => {
+    const p = packageBy.get(l.packageId);
+    return p ? [{ orderId: l.orderId, id: p.id, stage: p.stage, carrier: p.carrier, trackingNo: p.trackingNo, latest: p.summary }] : [];
+  });
   const firstEvent = new Map(firstRows.map((r) => [r.id, r.at]));
   const packageOf = (p: { id: string; stage: string; carrier: string | null; trackingNo: string | null; latest: string | null }): StockPackage => ({
     id: p.id, carrier: carrierName(p.carrier) || null, stage: p.stage, trackingNo: p.trackingNo, latest: p.latest, lastEventAt: times.get(p.id)?.lastEventAt ?? null, trackingSince: times.get(p.id)?.trackingSince ?? null,
@@ -189,7 +198,9 @@ async function build(db: AppDb, day: string): Promise<StockData> {
       cost, profit, rowVersion: u.rowVersion,
     };
   });
-  units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq));
+  // 一单里同名的两行，件号也一样：按行号排，先后才固定
+  const lineOf = new Map(unitList.map((u) => [u.id, u.orderItemId]));
+  units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq || (lineOf.get(a.id)! < lineOf.get(b.id)! ? -1 : 1)));
   const facets = { sites: [...new Set(units.map((u) => u.platform))].filter(Boolean).sort(), brands: uniq(units.map((u) => u.brand)), categories: uniq(units.map((u) => u.category)) };
   return { day, facets, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, unsoldDays: globalUnsold };
 }

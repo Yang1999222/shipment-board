@@ -2,7 +2,8 @@
  * v3 库存对账（M14）：按订单、包裹、费用把 stock_units 对齐。
  *
  * 改订单、包裹、分配、费用的地方有四十多处，逐处发通知容易漏；所以不通知，读库存前先对一遍：
- * 数据没变过（写入计数和北京日期都一样）就直接返回，变过就整体核对，只写有变化的件。
+ * 这几张表没变过（STOCK_TABLES 的写入计数和北京日期都一样，也没有卖出到了转已实现的时间）就直接返回，
+ * 变过就整体核对，只写有变化的件。待办、标签、邮件记录写了不用重对；没变过的表也不重读（stock/rows.ts）。
  *
  * - 一行商品买几件就是几件；邮件重复识别出的同名行不重复算（shared/domain/stock.ts 的 foldRepeats）。
  * - 数量改少、订单取消：没动过的件去掉；已经上架、卖出、出库或卖过的留着，标 surplus 等人处理。
@@ -14,24 +15,29 @@
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lte, min } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
-import { foldRepeats, isApart, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
+import { foldRepeats, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import {
-  auditLogs, consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packages, saleLines, sales, stockMoves, stockSettings, stockUnits,
-} from "../../db/schema.ts";
-import { writeEpoch } from "../../db/writeEpoch.ts";
+import { keep } from "../../db/keep.ts";
+import { auditLogs, consolidationPackages, costEntries, orderItemAllocations, saleLines, sales, stockMoves, stockSettings, stockUnits } from "../../db/schema.ts";
+import { onlyReads, tablesEpoch } from "../../db/writeEpoch.ts";
 import { assignBrands } from "../brands.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
 import { trackTimesByPackageIds } from "../lastTrack.ts";
+import { itemRows as readItems, linkRows as readLinks, orderRows as readOrders, packageRows as readPackages, unitRows as readUnits, type StockUnitRow as Unit } from "./rows.ts";
 
-type Unit = typeof stockUnits.$inferSelect;
 type NewUnit = typeof stockUnits.$inferInsert;
 const CHUNK = 500;
 
-const done = new WeakMap<object, { epoch: number; day: string }>();
+/** 对账和认品牌（assignBrands）看的表。多读了一张就要加进来。 */
+export const STOCK_TABLES = [
+  "orders", "order_items", "order_packages", "order_item_allocations", "packages", "package_legs", "events", "consolidation_packages",
+  "cost_entries", "fx_rates", "stock_units", "stock_settings", "sales", "sale_lines", "brands", "product_brands",
+] as const;
+
+const done = new WeakMap<object, { epoch: number; day: string; /** 到这时有卖出该转已实现了 */ due: number }>();
 const locks = new WeakMap<object, Promise<void>>();
 
 /** 卖出后成本又变了的记录；前后值就是成本，看不到钱的角色不给看。 */
@@ -46,21 +52,31 @@ export function ensureStock(db: AppDb): Promise<void> {
     .then(async () => {
       const day = shanghaiDay();
       const last = done.get(db);
-      if (last && last.epoch === writeEpoch(db) && last.day === day) return;
+      if (last && last.epoch === tablesEpoch(db, STOCK_TABLES) && last.day === day && Date.now() < last.due) return;
       // 写过东西就再核对一遍；一直有别人在写时最多三遍，下次读再对
       for (let i = 0; i < 3; i++) {
-        const before = writeEpoch(db);
-        const changed = await reconcileStock(db);
-        const wrote = (await assignBrands(db)) || changed;
-        if (!wrote && before !== null && writeEpoch(db) === before) {
-          done.set(db, { epoch: before, day });
-          return;
+        const before = tablesEpoch(db, STOCK_TABLES);
+        const wrote = await onlyReads(STOCK_TABLES, async () => {
+          const changed = await reconcileStock(db);
+          return (await assignBrands(db)) || changed;
+        });
+        if (!wrote && before !== null) {
+          const due = await nextRealizeAt(db);
+          if (tablesEpoch(db, STOCK_TABLES) === before) return void done.set(db, { epoch: before, day, due });
         }
         if (!wrote) return;
       }
     });
   locks.set(db, run);
   return run;
+}
+
+const expectedSales = and(eq(sales.status, "expected"), eq(sales.source, "manual"), isNotNull(sales.shippedAt));
+
+/** 下一笔卖出什么时候满 N 天转已实现；没有等着的是 Infinity。 */
+async function nextRealizeAt(db: AppDb): Promise<number> {
+  const [[first], [s]] = await Promise.all([db.select({ at: min(sales.shippedAt) }).from(sales).where(expectedSales), db.select({ days: stockSettings.realizeDays }).from(stockSettings)]);
+  return first?.at ? first.at.getTime() + (s?.days ?? 10) * 86_400_000 : Infinity;
 }
 
 /** 要整块搬动库存的事（合并订单）排在对账后面做，做的时候不对账：对到一半商品被搬走会写错。里面不要再调 ensureStock。 */
@@ -115,18 +131,19 @@ function seatApart(items: readonly Row[], folded: ReadonlyMap<string, Row>, unit
 /** 整体核对一遍；写过库返回 true。 */
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;
-  const [orderRows, itemRows, linkRows, allocRows, pkgRows, boxRows, costRows, unitRows, lineRows, settingRows] = await Promise.all([
-    db.select({ id: orders.id, status: orders.status, orderedAt: orders.orderedAt, createdAt: orders.createdAt, currency: orders.currency, amount: orders.amount, fxRate: orders.fxRate }).from(orders).orderBy(sql`date_trunc('milliseconds', ${orders.createdAt})`, orders.id),
-    db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled, raw: orderItems.raw }).from(orderItems).orderBy(orderItems.id),
-    db.select({ orderId: orderPackages.orderId, packageId: orderPackages.packageId }).from(orderPackages).orderBy(orderPackages.orderId, orderPackages.packageId),
-    db.select({ itemId: orderItemAllocations.orderItemId, packageId: orderItemAllocations.packageId, quantity: orderItemAllocations.quantity }).from(orderItemAllocations).orderBy(orderItemAllocations.packageId),
-    db.select({ id: packages.id, stage: packages.stage }).from(packages),
-    db.select({ boxId: consolidationPackages.consolidationId, packageId: consolidationPackages.packageId, role: consolidationPackages.role }).from(consolidationPackages).orderBy(consolidationPackages.packageId),
-    db.select().from(costEntries),
-    db.select().from(stockUnits),
-    db.selectDistinct({ unitId: saleLines.stockUnitId }).from(saleLines),
+  const [orderRows, itemRows, links, allocRows, pkgRows, boxRows, costRows, unitRows, lineRows, settingRows] = await Promise.all([
+    readOrders(db),
+    readItems(db),
+    readLinks(db),
+    keep(db, "allocations", ["order_item_allocations"], () => db.select({ itemId: orderItemAllocations.orderItemId, packageId: orderItemAllocations.packageId, quantity: orderItemAllocations.quantity }).from(orderItemAllocations).orderBy(orderItemAllocations.packageId)),
+    readPackages(db),
+    keep(db, "box_packages", ["consolidation_packages"], () => db.select({ boxId: consolidationPackages.consolidationId, packageId: consolidationPackages.packageId, role: consolidationPackages.role }).from(consolidationPackages).orderBy(consolidationPackages.packageId)),
+    keep(db, "cost_entries", ["cost_entries"], () => db.select().from(costEntries)),
+    readUnits(db),
+    keep(db, "sold_units", ["sale_lines"], () => db.selectDistinct({ unitId: saleLines.stockUnitId }).from(saleLines)),
     db.select().from(stockSettings),
   ]);
+  const linkRows = [...links].sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.packageId < b.packageId ? -1 : 1));
   const fx = await loadFxIndex(db);
   const startedAt = settingRows[0]?.startedAt ?? now;
   const stageOf = new Map(pkgRows.map((p) => [p.id, p.stage]));
@@ -161,7 +178,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     if (!items.length) continue;
     const orderCancelled = /已取消|cancel/i.test(o.status);
     const day = orderDay(o);
-    const folded = new Map(orderCancelled ? [] : foldRepeats(items.map((it) => ({ ...it, boxes: allocOf.get(it.id) ?? [], apart: isApart(it.raw) })), (id) => stockedAs(unitsOf.get(id), soldBefore)).map((l) => [l.id, l]));
+    const folded = new Map(orderCancelled ? [] : foldRepeats(items.map((it) => ({ ...it, boxes: allocOf.get(it.id) ?? [] })), (id) => stockedAs(unitsOf.get(id), soldBefore)).map((l) => [l.id, l]));
     const wanted = new Map(items.map((it) => {
       const l = folded.get(it.id);
       return [it.id, l && !l.cancelled ? Math.min(999, Math.max(0, l.quantity)) : 0];
@@ -303,7 +320,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
   }
 
   const realizeBefore = new Date(now.getTime() - (settingRows[0]?.realizeDays ?? 10) * 86_400_000);
-  const due = await db.select({ id: sales.id }).from(sales).where(and(eq(sales.status, "expected"), eq(sales.source, "manual"), isNotNull(sales.shippedAt), lte(sales.shippedAt, realizeBefore)));
+  const due = await db.select({ id: sales.id }).from(sales).where(and(expectedSales, lte(sales.shippedAt, realizeBefore)));
 
   if (!create.length && !remove.length && !patches.size && !due.length) return false;
   await db.transaction(async (tx) => {

@@ -9,13 +9,14 @@ import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { normalizeCurrency } from "../fxRates.ts";
 import { keptOrders, mailAmounts } from "../mailIngest/amounts.ts";
+import { orderRows } from "../stock/rows.ts";
 import type { StockData } from "../stock/view.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 哪些单没登记金额：件的成本是空的，订单上也没有金额。最近下单在前，和亚马逊的订单页一个顺序。 */
 export async function unpricedOrders(db: AppDb, data: StockData): Promise<UnpricedOrders> {
-  const rows = new Map((await db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, currency: orders.currency }).from(orders)).map((o) => [o.id, o]));
+  const rows = new Map((await orderRows(db)).map((o) => [o.id, o]));
   const groups = new Map<string, StockData["units"]>();
   for (const u of data.units) if (!u.surplus) groups.set(u.orderId, [...(groups.get(u.orderId) ?? []), u]);
   const list: Omit<UnpricedOrder, "mailed">[] = [];

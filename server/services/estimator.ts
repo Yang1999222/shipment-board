@@ -11,7 +11,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { forwardingWarehouses, orderPackages, orders, packageLegs, packages } from "../db/schema.ts";
-import { writeEpoch } from "../db/writeEpoch.ts";
+import { keep } from "../db/keep.ts";
 import {
   PHASES,
   SEGMENTS,
@@ -25,7 +25,7 @@ import {
 } from "../../src/domain/segments.ts";
 import { carrierKey, carrierName, platformName } from "../../shared/domain/names.ts";
 import { MIN_SAMPLES, quantileDays, shanghaiDay, statsOf, type TransitStats } from "./eta.ts";
-import { forwarderName, listPackageForwarding } from "./forwarding.ts";
+import { FORWARDING_TABLES, forwarderName, listPackageForwarding } from "./forwarding.ts";
 
 const DAY = 86_400_000;
 /** 默认只看最近这么多天签收的。 */
@@ -70,14 +70,12 @@ async function originNamer(db: AppDb) {
   };
 }
 
-const sampleCache = new WeakMap<object, { epoch: number; value: Promise<Sample[]> }>();
+/** 多读了一张就要加进来。 */
+export const SAMPLE_TABLES = [...FORWARDING_TABLES, "forwarding_warehouses"];
 
-/** 所有已签收包裹的样本（写入计数不变就复用）。 */
-export async function deliverySamples(db: AppDb): Promise<Sample[]> {
-  const epoch = writeEpoch(db);
-  const hit = sampleCache.get(db);
-  if (hit && epoch != null && hit.epoch === epoch) return hit.value;
-  const value = (async () => {
+/** 所有已签收包裹的样本（用到的表没变就复用）。 */
+export function deliverySamples(db: AppDb): Promise<Sample[]> {
+  return keep(db, "delivery_samples", SAMPLE_TABLES, async () => {
     const found = await rows(
       db,
       // 只能以 SELECT 开头（server/db/writeEpoch.ts）。每个包裹一行，物流拼成 JSON，少传行。
@@ -116,10 +114,7 @@ export async function deliverySamples(db: AppDb): Promise<Sample[]> {
       });
     }
     return out;
-  })();
-  if (epoch != null) sampleCache.set(db, { epoch, value });
-  value.catch(() => sampleCache.delete(db));
-  return value;
+  });
 }
 
 export type RangeStats = { n: number; p25: number; p50: number; p75: number };

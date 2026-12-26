@@ -4,6 +4,7 @@ import type { TidySummary } from "../../shared/contracts/tidy.ts";
 import type { TidyItem, TidyKind } from "../../shared/domain/tidy.ts";
 import type { AppDb } from "../db/client.ts";
 import { reviewItems } from "../db/schema.ts";
+import { keep } from "../db/keep.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { listCategories } from "./categories.ts";
 import { forwarderFees } from "./forwarderFees.ts";
@@ -15,6 +16,8 @@ import { loadStock } from "./stock/view.ts";
 import { previewTidyNames } from "./tidyNames.ts";
 
 type Count = { total: number; extra?: number };
+/** 数「没有分类」看的表。多读了一张就要加进来。 */
+export const CATEGORY_TABLES = ["orders", "categories", "order_categories"];
 
 /** 顺序就是页面上的顺序。 */
 const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
@@ -33,7 +36,7 @@ const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
   }],
   ["price", async (db) => ({ total: (await unpricedOrders(db, await loadStock(db))).orders.length })],
   ["fee", async (db) => ({ total: (await forwarderFees(db)).length })],
-  ["category", async (db) => ({ total: (await listCategories(db)).uncategorized })],
+  ["category", async (db) => ({ total: await keep(db, "uncategorized", CATEGORY_TABLES, async () => (await listCategories(db)).uncategorized) })],
   ["review", async (db) => {
     const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(reviewItems).where(eq(reviewItems.status, "open"));
     // 要人去办的，首页「今天要处理」已经列了

@@ -11,7 +11,7 @@ import { eq, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, orderPackages, orders, packages } from "../db/schema.ts";
 import { carrierKey, carrierName } from "../../shared/domain/names.ts";
-import { writeEpoch } from "../db/writeEpoch.ts";
+import { keep } from "../db/keep.ts";
 import { currentActor } from "../identity.ts";
 import { lockOrder, orderGone } from "./orders/lock.ts";
 import { asFieldLocks } from "./orders/writes.ts";
@@ -53,14 +53,9 @@ export function statsOf(days: number[]): TransitStats | null {
 
 type StatsTable = { byCarrier: Map<string, TransitStats>; all: TransitStats | null };
 
-/** 写入计数没变就复用（读一次要扫所有已签收包裹的物流）。 */
-const statsCache = new WeakMap<object, { epoch: number; value: Promise<StatsTable> }>();
-
-export async function transitStats(db: AppDb): Promise<StatsTable> {
-  const epoch = writeEpoch(db);
-  const hit = statsCache.get(db);
-  if (hit && epoch != null && hit.epoch === epoch) return hit.value;
-  const value = (async () => {
+/** 包裹和轨迹没变就复用（读一次要扫所有已签收包裹的物流）。 */
+export function transitStats(db: AppDb): Promise<StatsTable> {
+  return keep(db, "transit_stats", ["packages", "events"], async () => {
     const found = await rows(
       db,
       sql`SELECT p.carrier,
@@ -89,10 +84,7 @@ export async function transitStats(db: AppDb): Promise<StatsTable> {
       if (s) byCarrier.set(k, s);
     }
     return { byCarrier, all: statsOf(all) };
-  })();
-  if (epoch != null) statsCache.set(db, { epoch, value });
-  value.catch(() => statsCache.delete(db));
-  return value;
+  });
 }
 
 /** Asia/Shanghai 的日期 YYYY-MM-DD。 */

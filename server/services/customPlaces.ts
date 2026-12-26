@@ -9,6 +9,7 @@
  */
 import { asc, eq, sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
+import { keep } from "../db/keep.ts";
 import { auditLogs, customPlaces } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
 import { eventPlace, isIgnoredWord, placeByKey, placeIn, setCustomPlaces, type CustomPlace } from "../../src/domain/places.ts";
@@ -56,6 +57,11 @@ export type PlaceWordsReport = {
   scanned: number;
   windowDays: number;
 };
+
+/** 多读了一张就要加进来。 */
+export const PLACE_WORD_TABLES = ["events", "packages", "custom_places"];
+/** 用到的表没变、同一天，就给上次那份。 */
+export const unknownPlaces = (db: AppDb, day: string) => keep(db, "unknown_places", PLACE_WORD_TABLES, () => placeWordsReport(db), day);
 
 export async function placeWordsReport(db: AppDb, nowMs = Date.now()): Promise<PlaceWordsReport> {
   await loadCustomPlaces(db);
