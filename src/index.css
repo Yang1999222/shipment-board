@@ -13674,6 +13674,7 @@ button.od-no:hover {
 
 .detail-images-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line);
@@ -13690,6 +13691,7 @@ button.od-no:hover {
   font: inherit;
   font-size: 0.8rem;
   font-weight: 650;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -13895,6 +13897,7 @@ button.od-thumb {
 .img-dialog {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 文件名再长也不把窗口撑宽 */
   gap: 14px;
   width: min(580px, 100%);
   max-height: calc(100vh - 32px);
@@ -14000,6 +14003,7 @@ button.od-thumb {
 
 .img-entries {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -14041,6 +14045,7 @@ button.od-thumb {
 
 .img-entry-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   gap: 6px;
   min-width: 0;
@@ -14331,6 +14336,17 @@ button.od-thumb {
 
   .img-lightbox-nav {
     width: 32px;
+  }
+}
+
+/* 电脑上侧栏压在这两个窗口上面（v3.4.2，开着也能点侧栏）：让出它的宽度，不然左箭头、标题被盖住 */
+@media (min-width: 901px) {
+  .app-shell:not([data-sidebar-collapsed="true"]) .img-lightbox {
+    padding-left: calc(var(--sidebar-width) + 20px);
+  }
+
+  .app-shell:not([data-sidebar-collapsed="true"]) .img-dialog-layer {
+    padding-left: calc(var(--sidebar-width) + 16px);
   }
 }
 

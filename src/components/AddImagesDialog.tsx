@@ -446,7 +446,7 @@ export function AddImagesDialog({
                     </span>
                   )}
                 </div>
-                {kind === "product" && !e.error && e.status !== "done" ? (
+                {kind === "product" && !problem(e) && e.status !== "done" ? (
                   <label className="img-entry-main-pick">
                     <input
                       type="checkbox"
