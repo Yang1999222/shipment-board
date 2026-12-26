@@ -2,7 +2,7 @@
  * 商品 / 运单图片（v2.13.0）。
  *
  * 浏览器先把图缩好（长边 ≤ 2560 px）并做一张缩略图（≤ 320 px），用 base64 放在 JSON 里传上来；
- * 这里只认 JPEG / PNG / WEBP（看文件头，不信文件名），大小、张数有上限。
+ * 这里只认 JPEG / PNG / WEBP（看文件头，不信文件名），大小、张数有上限。单据和发票还收 PDF，原样存，没有缩略图。
  * 商品图挂在订单（和商品行）上，每个商品行（没有商品行时整单）只有一张主图；
  * 入库实拍 / 签收照片挂在包裹上。
  */
@@ -13,11 +13,14 @@ import { mediaImages, orderItems, orderPackages, orders } from "../db/schema.ts"
 
 /**
  * product 商品图 · inbound 入库实拍 · delivery 签收照片（这两种挂在包裹上）·
- * v2.32.0 新增订单的单据图：label 面单 · order_shot 订单截图 · other 其他（挂在订单上，包裹可选）。
+ * v2.32.0 新增订单的单据图：label 面单 · order_shot 订单截图 · other 其他（挂在订单上，包裹可选）· invoice 发票（同单据）。
  */
-export const IMAGE_KINDS = ["product", "inbound", "delivery", "label", "order_shot", "other"] as const;
+export const IMAGE_KINDS = ["product", "inbound", "delivery", "label", "order_shot", "other", "invoice"] as const;
 /** 必须指定包裹的类别。 */
 const PACKAGE_KINDS: readonly string[] = ["inbound", "delivery"];
+/** 单据和发票：是订单的，包裹没了也要留着；只有它们能放 PDF。 */
+export const DOC_KINDS: readonly string[] = ["label", "order_shot", "other", "invoice"];
+export const PDF_TYPE = "application/pdf";
 export type ImageKind = (typeof IMAGE_KINDS)[number];
 
 /** 一张图（缩过之后）最大 10 MB；缩略图 512 KB；一单最多 100 张。 */
@@ -54,6 +57,8 @@ export function sniffImage(buf: Uint8Array): "image/jpeg" | "image/png" | "image
     return "image/webp";
   return null;
 }
+
+export const isPdf = (buf: Uint8Array) => Buffer.from(buf.subarray(0, 5)).toString("latin1") === "%PDF-";
 
 /** 严格的 base64（允许 data: 前缀）；不合法返回 null。 */
 export function decodeBase64(raw: unknown, maxBytes: number): Buffer | null | "too_large" {
@@ -130,16 +135,19 @@ export async function readImageBytes(
   db: AppDb,
   id: string,
   variant: "full" | "thumb",
-): Promise<{ mimeType: string; bytes: Buffer } | null> {
+): Promise<{ mimeType: string; bytes: Buffer; fileName: string | null } | null> {
   const [r] = await db
-    .select({ mimeType: mediaImages.mimeType, data: mediaImages.data, thumb: mediaImages.thumb })
+    .select({ mimeType: mediaImages.mimeType, data: mediaImages.data, thumb: mediaImages.thumb, fileName: mediaImages.fileName })
     .from(mediaImages)
     .where(eq(mediaImages.id, id));
   if (!r) return null;
+  const pdf = r.mimeType === PDF_TYPE || isPdf(r.data);
+  // PDF 没有缩略图：不能把整份 PDF 当缩略图给出去
+  if (pdf && variant === "thumb") return null;
   const src = variant === "thumb" && r.thumb ? r.thumb : r.data;
   const bytes = Buffer.from(src);
   // 缩略图格式可能和原图不同（浏览器统一做成 JPEG / WEBP）：按文件头报类型。
-  return { mimeType: sniffImage(bytes) || r.mimeType, bytes };
+  return { mimeType: pdf ? PDF_TYPE : sniffImage(bytes) || r.mimeType, bytes, fileName: r.fileName };
 }
 
 export type AddImageInput = {
@@ -200,13 +208,16 @@ export async function addImage(db: AppDb, input: AddImageInput): Promise<{ ok: t
   if (PACKAGE_KINDS.includes(kind) && !packageId) return fail(400, "invalid_field", "入库实拍 / 签收照片要指定是哪个包裹");
 
   const data = decodeBase64(input.data, MAX_IMAGE_BYTES);
-  if (data === "too_large" || (data && data.length > MAX_IMAGE_BYTES)) return fail(413, "too_large", "图片超过 10 MB");
-  if (!data) return fail(400, "invalid_field", "没有收到图片内容");
-  const mimeType = sniffImage(data);
-  if (!mimeType) return fail(415, "unsupported_type", "只支持 JPG、PNG、WEBP 图片");
+  const takesPdf = DOC_KINDS.includes(kind);
+  if (data === "too_large" || (data && data.length > MAX_IMAGE_BYTES)) return fail(413, "too_large", `${takesPdf ? "文件" : "图片"}超过 10 MB`);
+  if (!data) return fail(400, "invalid_field", `没有收到${takesPdf ? "文件" : "图片"}内容`);
+  const pdf = isPdf(data);
+  if (pdf && !takesPdf) return fail(415, "unsupported_type", "PDF 只能放在单据或发票里");
+  const mimeType = pdf ? PDF_TYPE : sniffImage(data);
+  if (!mimeType) return fail(415, "unsupported_type", takesPdf ? "只支持 JPG、PNG、WEBP 图片和 PDF" : "只支持 JPG、PNG、WEBP 图片");
 
   let thumb: Buffer | null = null;
-  if (input.thumb != null && input.thumb !== "") {
+  if (!pdf && input.thumb != null && input.thumb !== "") {
     const t = decodeBase64(input.thumb, MAX_THUMB_BYTES);
     if (t === "too_large" || (t && t.length > MAX_THUMB_BYTES)) return fail(413, "too_large", "缩略图太大");
     if (!t || !sniffImage(t)) return fail(415, "unsupported_type", "缩略图格式不对");
@@ -217,7 +228,7 @@ export async function addImage(db: AppDb, input: AddImageInput): Promise<{ ok: t
     .select({ n: sql<number>`count(*)::int` })
     .from(mediaImages)
     .where(eq(mediaImages.orderId, order.id))) as [{ n: number }];
-  if (n >= MAX_IMAGES_PER_ORDER) return fail(409, "too_many", `这一单已经有 ${MAX_IMAGES_PER_ORDER} 张图片了`);
+  if (n >= MAX_IMAGES_PER_ORDER) return fail(409, "too_many", `这一单已经有 ${MAX_IMAGES_PER_ORDER} 个图片和附件了`);
 
   const fileName = typeof input.fileName === "string" ? input.fileName.replace(/[\p{Cc}]/gu, "").trim().slice(0, 200) || null : null;
   // upload | paste | url（从链接获取）| import（表格导入）
@@ -245,8 +256,8 @@ export async function addImage(db: AppDb, input: AddImageInput): Promise<{ ok: t
         isMain,
         fileName,
         mimeType,
-        width: dim(input.width),
-        height: dim(input.height),
+        width: pdf ? null : dim(input.width),
+        height: pdf ? null : dim(input.height),
         byteSize: data.length,
         data,
         thumb,

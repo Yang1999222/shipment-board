@@ -3,7 +3,7 @@
  *
  *   GET    /api/images?orderId=…          → {images}（不带字节）
  *   GET    /api/images/main-thumbs?orderIds=a,b → {thumbs: {orderId: imageId}}（v2.16.0，列表缩略图）
- *   GET    /api/images/:id/full | /thumb  → 图片本身
+ *   GET    /api/images/:id/full | /thumb  → 图片或 PDF 本身（PDF 没有缩略图，/thumb 回 404）
  *   POST   /api/images                    {orderId, orderItemId?, packageId?, kind, fileName?, data, thumb?, width?, height?, isMain?, source?}
  *   POST   /api/images/fetch-url          {url} → {image: {mimeType, data(base64), fileName, url}}（v2.14.0，不存，只取回来给浏览器缩图）
  *   POST   /api/images/:id/main           设为主图
@@ -20,6 +20,7 @@ import {
   listOrderImages,
   MAX_IMAGE_BYTES,
   MAX_THUMB_BYTES,
+  PDF_TYPE,
   readImageBytes,
   removeImage,
   setMainImage,
@@ -30,6 +31,18 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UPLOAD_BODY_LIMIT = Math.ceil(((MAX_IMAGE_BYTES + MAX_THUMB_BYTES) * 4) / 3) + 64 * 1024;
 
 const notFound = { ok: false, code: "not_found", message: "图片不存在" };
+
+/**
+ * PDF 在新标签里打开，用浏览器自带的阅读器。sandbox 下能看也能下载（Chromium 156、Firefox 153 实测），所以没有比图片放宽。
+ */
+const PDF_CSP = "default-src 'none'; sandbox; frame-ancestors 'none'";
+
+/** 只在新标签里显示，不强制下载；存下来用原来的文件名，一定带 .pdf。名字里什么字都可能有，全部转码。 */
+export function pdfDisposition(fileName: string | null): string {
+  const clean = (fileName ?? "").replace(/\p{C}/gu, "").replace(/[\\/]/g, "_").trim() || "附件";
+  const name = /\.pdf$/i.test(clean) ? clean : `${clean}.pdf`;
+  return `inline; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+}
 
 /** 图片本身（原图 / 缩略图）。 */
 function serveImage(variant: "full" | "thumb", pattern: RegExp): Route {
@@ -48,7 +61,9 @@ function serveImage(variant: "full" | "thumb", pattern: RegExp): Route {
       res.setHeader("Content-Length", String(img.bytes.length));
       // 图片 id 不会换内容：浏览器可以一直缓存（private：要登录才看得到）。
       res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
-      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      const pdf = img.mimeType === PDF_TYPE;
+      res.setHeader("Content-Security-Policy", pdf ? PDF_CSP : "default-src 'none'; sandbox");
+      if (pdf) res.setHeader("Content-Disposition", pdfDisposition(img.fileName));
       res.end(img.bytes);
     },
   };
