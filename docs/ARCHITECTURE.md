@@ -93,9 +93,9 @@
 | 进程 | 端口 | 职责 |
 |------|------|------|
 | `vite` | 43123 | 静态页 + HMR；把 `/api/*` 原样（保留 Host）转到 API；同样执行请求防护 |
-| `tsx server/index.ts` | 43125 | 订单 / 任务 / 核实 / 邮件 / 轨迹；进程内定时：日同步、每日备份（含异地） |
+| `node dist-ssr/server.mjs`（开发、打包不成时 `tsx server/index.ts`） | 43125 | 订单 / 任务 / 核实 / 邮件 / 轨迹；进程内定时：日同步、每日备份（含异地） |
 
-个人日常：双击 `启动看板.bat`（或 `npm run launch`）→ `scripts/launch.mjs`：已在运行就只开浏览器；依赖缺失或是别的系统装的就 `npm install`；`src/` 比 `dist/` 新就 `vite build`；然后单进程托管 `dist/` 并打开浏览器。`创建桌面快捷方式.bat` 在桌面放一个「物流看板」快捷方式。v2.62.0 起快捷方式带 `--background`：窗口里只做上面的检查，然后用一个隐藏、独立的启动器进程（`BOARD_BACKGROUND=1`，输出写 `data/launcher.log`）托管服务端，看板能打开后窗口退出；后台启动器照样处理页面发起的重启（75）和升级（76）。设置 →「关于与诊断」的「关闭看板」调 `POST /api/shutdown`（`lifecycle.scheduleStop`，只在 `BOARD_SUPERVISED` 时有效），服务端以 0 退出，启动器随之退出。
+个人日常：双击 `启动看板.bat`（或 `npm run launch`）→ `scripts/launch.mjs`：已在运行就只开浏览器；依赖缺失或是别的系统装的就 `npm install`；`src/` 比 `dist/` 新就 `vite build`；服务端有改动就重新打包；然后单进程托管 `dist/` 并打开浏览器。页面和服务端都是现成的，就不再试跑打包工具、逐个核对依赖（v3.9.1）。`创建桌面快捷方式.bat` 在桌面放一个「物流看板」快捷方式。v2.62.0 起快捷方式带 `--background`：窗口里只做上面的检查，然后用一个隐藏、独立的启动器进程（`BOARD_BACKGROUND=1`，输出写 `data/launcher.log`）托管服务端，看板能打开后窗口退出；后台启动器照样处理页面发起的重启（75）和升级（76）。设置 →「关于与诊断」的「关闭看板」调 `POST /api/shutdown`（`lifecycle.scheduleStop`，只在 `BOARD_SUPERVISED` 时有效），服务端以 0 退出，启动器随之退出。
 
 正式运行：`npm run start`（构建后单进程托管 `dist/`），或 `docker compose up -d`（`Dockerfile` 两段构建：构建段跑 `npm run build`，运行段只装生产依赖，用 `node --experimental-transform-types server/index.ts` 启动；`data/`、`backups/` 挂卷）。
 
@@ -360,6 +360,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 | 区域 | 位置 |
 |------|------|
 | 领域单测 | `tests/domain/*` |
+| 服务端打包（v3.9.1） | `scripts/lib/serverBundle.mjs`：用 esbuild 把 `server/` 和用到的包合成 `dist-ssr/server.mjs`（PGlite 除外，它要从自己的文件夹读 wasm）。`import.meta.url` 换成指回原来源码的地址，所以数据文件夹、项目文件夹还是原来的位置。`server.json` 记下每个用到的源码文件的时间和大小，变了一个就重新打包；换上之前先用 `BOARD_LOAD_ONLY=1` 真的加载一遍（不碰设置和数据）。打包不成就照旧用 tsx。手动打包：`npm run build:server`。测试 `tests/server/serverBundle.test.ts` |
 | 启动器装依赖 | `scripts/launch.mjs` 的 `dependenciesWork`：缺依赖、或 v2.66.5 起已装版本和 `package-lock.json` 不一致（`scripts/lib/staleDeps.mjs`，测试 `tests/staleDeps.test.ts`）就 `npm install`，装完还原 npm 改写的 lockfile（v2.66.3） |
 | 仓库不放真实资料 | `tests/repoHygiene.test.ts`：（v2.66.6 加：邮政格式运单号只许编造写法）数据目录 / 快照 / 数据库 / 设置文件不进 git，大文件拦截，邮件样本必须标 `desensitized`；v2.66.1 起再查文字：数字开头的 QQ / 网易邮箱（真账号）和带真实 ID 的 Notion 链接都不许出现（占位 `0000…`、`0123456789abcdef…` 除外）。只认格式，认不出名字和真单号，新增样本仍要用编造的值 |
 | API / 服务 | `tests/server/*` |
