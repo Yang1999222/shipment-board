@@ -34,6 +34,7 @@ describe("口岸清关统计", () => {
   }
 
   it("needs 5 cleared packages per port, then gives the median", async () => {
+    // 从到口岸那条算起，和状态灯一样
     for (let i = 0; i < 4; i++) await pkg(`DEMO-CP-${i}`, [[0, "宁波 口岸货站 到达"], [2, "宁波 海关清关中"], [2 + 24 * (i + 1), "海关放行"]]);
     // 还在清关的不算样本
     await pkg("DEMO-CP-OPEN", [[0, "宁波 海关清关中"]]);
@@ -45,7 +46,7 @@ describe("口岸清关统计", () => {
     await pkg("DEMO-CP-4", [[0, "宁波 海关清关中"], [120, "宁波 鄞州 营业点 派送中"]]);
     r = await call(db, "GET", "/api/customs/ports");
     expect(r.json.samples).toBe(5);
-    expect(r.json.ports.ningbo).toMatchObject({ key: "ningbo", label: "宁波", n: 5, p50Hours: 72, p75Hours: 96 });
+    expect(r.json.ports.ningbo).toMatchObject({ key: "ningbo", label: "宁波", n: 5, p50Hours: 74, p75Hours: 98 });
     expect(Array.isArray(r.json.customPlaces)).toBe(true);
   });
 });

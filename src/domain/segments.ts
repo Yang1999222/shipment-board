@@ -3,9 +3,11 @@
  *
  * 物流是自由文字，没有分段标记。这里按两样东西找分界：
  *  1. 运输段（package_legs）：第 1 段结束 = 到仓；第 2 段起的第一条 = 离开转运仓。
- *  2. 关键词：入库 / 到仓、出库 / 航班、清关 / 海关、放行、派送。
+ *  2. 关键词：入库 / 到仓、出库 / 航班、派送；清关到了哪由 packageLight.ts 的 customsState 判断，和状态灯一样。
  * 找不到的分界就留空，那一段不计入统计（宁可少算，不硬猜）。
  */
+
+import { customsState, inCustoms } from "../../shared/domain/packageLight.ts";
 
 export type SegmentKey = "inbound" | "handover" | "international" | "customs" | "domestic";
 
@@ -32,9 +34,7 @@ export const WAREHOUSE_IN_RE =
   /入库|入仓|到仓|仓库已?签收|仓库已?收货|转运仓.{0,6}(签收|收货|到达)|到达.{0,6}(转运)?仓库|arrived at (the )?warehouse|warehouse received|received (at|by) (the )?warehouse|checked in at warehouse/i;
 export const DEPART_RE =
   /出库|打包完成|已打包|交航|航班|起飞|装机|已发往.{0,8}(中国|国内)|国际.{0,4}(发出|运输|转运)|departed (the )?(warehouse|origin|country)|export|flight|depart(ed)? from (origin|warehouse)/i;
-export const CUSTOMS_RE = /清关|海关|报关|进口|customs|clearance|import/i;
-export const CUSTOMS_DONE_RE = /清关完成|清关成功|已清关|放行(?!中)|海关已?放(?!行中)|released|cleared|clearance (complete|completed|finished)/i;
-export const DOMESTIC_RE = /派送|派件|投递|快递员|快递小哥|out for delivery|with courier|驿站|代收点/i;
+const DOMESTIC_RE = /派送|派件|投递|快递员|快递小哥|out for delivery|with courier|驿站|代收点/i;
 
 export type Milestones = {
   start: number | null;
@@ -45,8 +45,13 @@ export type Milestones = {
   end: number | null;
 };
 
-const firstAfter = (evs: TrackEvent[], re: RegExp, after: number | null, skip?: RegExp) =>
-  evs.find((e) => (after == null || e.at >= after) && re.test(e.summary) && !(skip && skip.test(e.summary)))?.at ?? null;
+const firstAfter = (evs: TrackEvent[], is: (summary: string) => boolean, after: number | null) =>
+  evs.find((e) => (after == null || e.at >= after) && is(e.summary))?.at ?? null;
+
+const arrives = (s: string) => WAREHOUSE_IN_RE.test(s);
+const departs = (s: string) => DEPART_RE.test(s);
+/** 国内派送。「清关完成后将安排派送」还在清关，不算 */
+export const delivering = (s: string) => DOMESTIC_RE.test(s) && !inCustoms(s);
 
 /** 找各分界的时间（毫秒）；找不到 null。`delivered` 时最后一条算送达。 */
 export function findMilestones(input: TrackEvent[], opts: { delivered: boolean }): Milestones {
@@ -58,24 +63,24 @@ export function findMilestones(input: TrackEvent[], opts: { delivered: boolean }
   const multiLeg = legs.size > 1;
 
   // 到仓：关键词优先；有多段时第 1 段最后一条也算。
-  let warehouseIn = firstAfter(evs, WAREHOUSE_IN_RE, null);
+  let warehouseIn = firstAfter(evs, arrives, null);
   if (warehouseIn == null && multiLeg) {
     const leg1 = evs.filter((e) => e.legSeq === 1);
     if (leg1.length) warehouseIn = leg1[leg1.length - 1]!.at;
   }
   // 离开转运仓：到仓之后的出库 / 航班；多段时第 2 段的第一条也算。
-  let depart = warehouseIn != null ? firstAfter(evs, DEPART_RE, warehouseIn + 1, WAREHOUSE_IN_RE) : null;
+  let depart = warehouseIn != null ? firstAfter(evs, (s) => departs(s) && !arrives(s), warehouseIn + 1) : null;
   if (depart == null && multiLeg) {
     const later = evs.find((e) => (e.legSeq ?? 0) >= 2 && (warehouseIn == null || e.at > warehouseIn));
     if (later) depart = later.at;
   }
-  if (depart == null && warehouseIn == null) depart = firstAfter(evs, DEPART_RE, null);
+  if (depart == null && warehouseIn == null) depart = firstAfter(evs, departs, null);
   const afterDepart = depart ?? warehouseIn ?? start;
-  const customsStart = firstAfter(evs, CUSTOMS_RE, afterDepart);
+  const customsStart = firstAfter(evs, (s) => customsState(s) != null, afterDepart);
   let customsDone: number | null = null;
   if (customsStart != null) {
-    const done = evs.filter((e) => e.at >= customsStart && CUSTOMS_DONE_RE.test(e.summary));
-    customsDone = done.length ? done[done.length - 1]!.at : firstAfter(evs, DOMESTIC_RE, customsStart + 1);
+    const done = evs.filter((e) => e.at >= customsStart && customsState(e.summary, true) === "done");
+    customsDone = done.length ? done[done.length - 1]!.at : firstAfter(evs, delivering, customsStart + 1);
   }
   const clip = (t: number | null) => (t != null && end != null && t > end ? end : t);
   return { start, warehouseIn: clip(warehouseIn), depart: clip(depart), customsStart: clip(customsStart), customsDone: clip(customsDone), end };

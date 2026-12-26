@@ -20,7 +20,8 @@ const ports = (n: number, hours: number[]) => {
 describe("customsWindow", () => {
   it("finds the clearance start, the port and no release yet", () => {
     const w = customsWindow(inCustoms, { delivered: false })!;
-    expect(w.start).toBe(T0 + 44 * H);
+    // 从到口岸那条算起：灯从那条开始就写「清关中」
+    expect(w.start).toBe(T0 + 40 * H);
     expect(w.done).toBeNull();
     expect(w.port?.key).toBe("ningbo");
   });
@@ -88,7 +89,7 @@ describe("detailFocus", () => {
 
   it("customs within the usual time → wait", () => {
     const f = detailFocus({ ...base, events: inCustoms, nowMs: T0 + 56 * H, portStats: ports(12, [24, 48, 60]) })!;
-    expect(f.detail).toBe("清关已 12 小时，宁波口岸近 12 票清关中位数 2 天。");
+    expect(f.detail).toBe("清关已 16 小时，宁波口岸近 12 票清关中位数 2 天。");
     expect(f.next).toEqual({ action: "wait", hint: "通常 2.5 天 内放行，再等等" });
     expect(f.tone).toBe("normal");
   });

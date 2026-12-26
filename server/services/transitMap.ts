@@ -14,7 +14,7 @@ import type { AppDb } from "../db/client.ts";
 import { forwardingWarehouses } from "../db/schema.ts";
 import { writeEpoch } from "../db/writeEpoch.ts";
 import { eventPlace, placeByKey, placeIn, type Place } from "../../src/domain/places.ts";
-import { CUSTOMS_DONE_RE, CUSTOMS_RE, DOMESTIC_RE, findMilestones, type TrackEvent } from "../../src/domain/segments.ts";
+import { delivering, findMilestones, type TrackEvent } from "../../src/domain/segments.ts";
 import { carrierKey, carrierName } from "../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { shanghaiDay, transitStats } from "./eta.ts";
@@ -105,7 +105,7 @@ function parseEvents(raw: unknown): Ev[] {
 /** 按物流判断地图上的状态。 */
 export function mapPhaseOf(evs: TrackEvent[], opts: { forwarded: boolean; stage: string }): MapPhase {
   const last = evs[evs.length - 1];
-  if (last && DOMESTIC_RE.test(last.summary)) return "domestic";
+  if (last && delivering(last.summary)) return "domestic";
   const m = findMilestones(evs, { delivered: false });
   if (m.customsDone != null) return "domestic";
   if (m.customsStart != null) return "customs";
@@ -113,7 +113,6 @@ export function mapPhaseOf(evs: TrackEvent[], opts: { forwarded: boolean; stage:
     if (opts.stage === "at_warehouse") return "warehouse";
     if (m.depart == null) return m.warehouseIn != null ? "warehouse" : "inbound";
   }
-  if (last && CUSTOMS_RE.test(last.summary) && !CUSTOMS_DONE_RE.test(last.summary)) return "customs";
   return "intl";
 }
 
