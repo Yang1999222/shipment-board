@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { MailFix } from "../../../shared/contracts/stock.ts";
 import { fetchMailFixes, lookText, MAIL_CHECK_KEY, resolveMailFixes } from "../../lib/stockApi.ts";
+import { useMailRefs } from "../../lib/mailRefs.ts";
+import { OrderMails } from "../OrderMails.tsx";
 import { Drawer, Thumb } from "./parts.tsx";
 
 const useMailFixes = (enabled = true) => useQuery({ queryKey: MAIL_CHECK_KEY, queryFn: fetchMailFixes, enabled, staleTime: 60_000 });
@@ -36,6 +38,7 @@ export function MailCheckDrawer({ onClose, onDone, onKept, onOpenOrder }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const fixes = q.data ?? [];
+  const { orders: mailsOf } = useMailRefs({ orders: fixes.map((f) => f.orderId) });
   const picked = fixes.filter((f) => canFix(f) && !off.has(f.orderId)).map((f) => f.orderId);
   const send = async (body: { apply: string[] } | { keep: string[] }, done: (n: number) => void) => {
     setBusy(true);
@@ -70,6 +73,7 @@ export function MailCheckDrawer({ onClose, onDone, onKept, onOpenOrder }: {
                 {changesOf(f).map((c) => <small key={c.what} className="trade-fix-line"><em>{c.what}</em>{c.from ? <><s>{c.from}</s> → </> : null}<b>{c.to}</b></small>)}
                 {(f.looks ?? []).map((l) => <small key={`看 ${l.name}`} className="trade-fix-line">{lookText(l, canFix(f) || f.looks!.length > 1)}</small>)}
                 {f.looks?.length && onOpenOrder ? <button type="button" className="od-link trade-fix-open" disabled={busy} onClick={() => onOpenOrder(f.orderId)}>打开这张单</button> : null}
+                <OrderMails mails={mailsOf[f.orderId]} />
               </span>
               <button type="button" className="od-link" disabled={busy} onClick={() => void send({ keep: [f.orderId] }, () => { onKept?.(); void q.refetch(); })}>{canFix(f) ? "不用改" : "就是这样"}</button>
             </li>

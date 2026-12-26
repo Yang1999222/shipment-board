@@ -55,6 +55,7 @@ it("按订单查：建单的那封、写着这个订单号的、人归过来的�
   const born = await mail("01", { processResult: { action: "order_created", orderId: a } });
   const both = await mail("03", { processResult: { action: "order_known", orderIds: [a, b] } });
   const settled = await mail("05", { processResult: { action: "review_enqueued" } });
+  const dated = await mail("04", { processResult: { action: "ignored", arrivalOrderId: a } });
   const other = await mail("06", { processResult: { action: "order_updated", orderId: b } });
   const byHand = await mail("07", { processResult: { action: "review_enqueued" } });
   await db.insert(reviewItems).values([
@@ -62,7 +63,7 @@ it("按订单查：建单的那封、写着这个订单号的、人归过来的�
     { reason: "extract_fail", sourceRecordId: byHand, status: "resolved", resolution: { action: "confirm_create", targetOrderId: null, sideEffect: { orderId: b } } },
   ]);
   const { orders: got } = (await get(`orders=${a},${b},${empty}`)).body;
-  expect(got[a]!.map((m) => m.id)).toEqual([settled, both, born]);
+  expect(got[a]!.map((m) => m.id)).toEqual([settled, dated, both, born]);
   expect(got[b]!.map((m) => m.id)).toEqual([byHand, other, both]);
   expect(got[empty]).toEqual([]);
   const made = (id: string) => got[id]!.filter((m) => m.made).map((m) => m.id);

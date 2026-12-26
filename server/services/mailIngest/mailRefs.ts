@@ -52,18 +52,20 @@ export async function mailsOfOrders(db: AppDb, orderIds: readonly string[]): Pro
   if (!orderIds.length) return out;
   const v = sourceRecords.processResult;
   const linked = sql<string | null>`${v}->>'orderId'`;
+  /** 只拿它的到货日补过这一单（mailIngest/arrivals.ts） */
+  const dated = sql<string | null>`${v}->>'arrivalOrderId'`;
   const several = sql<string[] | null>`${v}->'orderIds'`;
   const settled = sql<string | null>`coalesce(${reviewItems.resolution}->'sideEffect'->>'orderId', ${reviewItems.resolution}->>'targetOrderId')`;
   const wanted = sql.join(orderIds.map((id) => sql`${id}`), sql`, `);
   const rows = await db
-    .select({ ...COLUMNS, linked, several, settled, action: sql<string | null>`${v}->>'action'`, answer: sql<string | null>`${reviewItems.resolution}->>'action'` })
+    .select({ ...COLUMNS, linked, dated, several, settled, action: sql<string | null>`${v}->>'action'`, answer: sql<string | null>`${reviewItems.resolution}->>'action'` })
     .from(sourceRecords)
     .leftJoin(reviewItems, and(eq(reviewItems.sourceRecordId, sourceRecords.id), isNotNull(reviewItems.resolution)))
-    .where(or(inArray(linked, [...orderIds]), sql`${several} ?| array[${wanted}]::text[]`, inArray(settled, [...orderIds])))
+    .where(or(inArray(linked, [...orderIds]), inArray(dated, [...orderIds]), sql`${several} ?| array[${wanted}]::text[]`, inArray(settled, [...orderIds])))
     .orderBy(desc(sourceRecords.receivedAt), sourceRecords.id);
   const refs = refsOf(rows);
   rows.forEach((r, i) => {
-    const owners = new Set([r.linked, r.settled, ...(Array.isArray(r.several) ? r.several : [])]);
+    const owners = new Set([r.linked, r.dated, r.settled, ...(Array.isArray(r.several) ? r.several : [])]);
     for (const id of owners) {
       const list = id ? out.get(id) : undefined;
       if (!list || list.some((m) => m.id === r.id)) continue;

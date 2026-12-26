@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { MailRef } from "../../shared/contracts/mailRef.ts";
-import { plainLinks, senderParts } from "../../shared/domain/mailLinks.ts";
+import { senderParts } from "../../shared/domain/mailLinks.ts";
 import { mailProvider } from "../../shared/domain/mailSources.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
 import {
   buildSourceOriginalFromReview,
   fetchSourceRecord,
-  readableMailBody,
+  originalText,
   sourceOriginalOfMail,
   type SourceOriginalView,
 } from "../lib/sourceOriginal.ts";
@@ -62,8 +62,7 @@ export function SourceOriginalPanel({
   /** 先用手上有的，取到原文再换。 */
   const view: SourceOriginalView = useMemo(() => {
     if (!src) return seed;
-    const readable = readableMailBody(src.rawText);
-    return { ...seed, kind: "mail", title: src.subject || seed.title, body: plainLinks(readable) || (src.rawText ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。") };
+    return { ...seed, kind: "mail", title: src.subject || seed.title, body: originalText(src.rawText) };
   }, [seed, src]);
   const from = senderParts(src?.sender ?? mail?.sender);
   const hosts = [...new Set((src?.linkHosts ?? "").split(/\s+/).filter(Boolean))];

@@ -2,8 +2,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ForwarderFee } from "../../../shared/contracts/forwarderFees.ts";
+import type { MailRef } from "../../../shared/contracts/mailRef.ts";
 import type { ForwarderMailKind } from "../../../shared/domain/forwarderMail.ts";
 import { fetchForwarderFees, FORWARDER_FEES_KEY, resolveForwarderFees } from "../../lib/forwarderFeesApi.ts";
+import { useMailRefs } from "../../lib/mailRefs.ts";
+import { MailLinks } from "../MailLinks.tsx";
 import { Drawer } from "../stock/parts.tsx";
 
 const KIND: Record<ForwarderMailKind, string> = { arrived: "到仓", payable: "待付款", paid: "已付款", shipped: "已发出" };
@@ -18,6 +21,7 @@ export function ForwarderFeeDrawer({ onClose, onDone }: { onClose: () => void; o
   const items = [...(q.data ?? [])].sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason)));
   const on = (f: ForwarderFee) => !f.reason && (picks[f.mailId] ?? sure(f));
   const picked = items.filter(on);
+  const { mails } = useMailRefs({ mails: items.map((f) => f.mailId) });
   const ready = items.filter((f) => !f.reason).length;
   const send = async (body: { apply: string[] } | { skip: string[] }) => {
     setBusy(true);
@@ -45,7 +49,7 @@ export function ForwarderFeeDrawer({ onClose, onDone }: { onClose: () => void; o
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
         {q.isLoading ? <p className="field-hint">正在找转运商的邮件…</p> : null}
         <ul className="trade-picked" aria-label="转运商邮件里的费用">
-          {items.map((f) => <FeeRow key={f.mailId} fee={f} checked={on(f)} busy={busy} onToggle={() => setPicks((p) => ({ ...p, [f.mailId]: !on(f) }))} onSkip={() => void send({ skip: [f.mailId] })} />)}
+          {items.map((f) => <FeeRow key={f.mailId} fee={f} mail={mails[f.mailId]} checked={on(f)} busy={busy} onToggle={() => setPicks((p) => ({ ...p, [f.mailId]: !on(f) }))} onSkip={() => void send({ skip: [f.mailId] })} />)}
         </ul>
         {q.data && !items.length ? <p className="trade-empty">没有要记的转运费。</p> : null}
         {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
@@ -54,7 +58,7 @@ export function ForwarderFeeDrawer({ onClose, onDone }: { onClose: () => void; o
   );
 }
 
-function FeeRow({ fee: f, checked, busy, onToggle, onSkip }: { fee: ForwarderFee; checked: boolean; busy: boolean; onToggle: () => void; onSkip: () => void }) {
+function FeeRow({ fee: f, mail, checked, busy, onToggle, onSkip }: { fee: ForwarderFee; mail: MailRef | undefined; checked: boolean; busy: boolean; onToggle: () => void; onSkip: () => void }) {
   const name = f.name || f.subject || "没有标题的邮件";
   const why = `fee-why-${f.mailId}`;
   return (
@@ -65,6 +69,7 @@ function FeeRow({ fee: f, checked, busy, onToggle, onSkip }: { fee: ForwarderFee
         <small>{[f.forwarder, `${f.day} 来信`, f.weightText].filter(Boolean).join(" · ")}</small>
         {f.trackingNos.length ? <small>单号 {f.trackingNos.join("、")}</small> : null}
         <small className="fee-line"><i className="trade-chip" data-tone={f.kind === "payable" ? "warn" : undefined}>{KIND[f.kind]}</i>{f.amount ? <b>{Number(f.amount).toLocaleString("zh-CN")} {f.currency}</b> : null}</small>
+        <MailLinks mail={mail} />
       </span>
       <button type="button" className="od-link" disabled={busy} onClick={onSkip} aria-label={`不用记：${name}`}>不用记</button>
       {f.reason || f.note ? <small id={why} className="fee-why">{f.reason ? `还不能记：${f.reason}` : f.note}</small> : null}

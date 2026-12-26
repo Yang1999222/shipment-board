@@ -2,6 +2,7 @@ import type { MailRef } from "../../shared/contracts/mailRef.ts";
 import type { ApiReviewItem } from "./reviewApi.ts";
 import { parseMailHintsFromNotes } from "./reviewCard.ts";
 import { boardFetch } from "./boardFetch.ts";
+import { plainLinks } from "../../shared/domain/mailLinks.ts";
 import { stripTags } from "../../shared/domain/stripTags.ts";
 
 export type SourceOriginalView = {
@@ -141,6 +142,11 @@ export function readableMailBody(raw: string | null | undefined): string {
     .trim();
   if (looksLikeCssOnly(out)) return "";
   return out;
+}
+
+/** 看原信时显示的正文：去掉排版，网址只写通向哪里。 */
+export function originalText(raw: string | null | undefined): string {
+  return plainLinks(readableMailBody(raw)) || (raw ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。");
 }
 
 /** 打开一封信时先显示的样子；正文另外去取。 */

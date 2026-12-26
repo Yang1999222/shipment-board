@@ -25,6 +25,9 @@ export function useMailRefs(ids: Ids, enabled = true): Omit<MailRefs, "ok"> {
   return (any && q.data) || NONE;
 }
 
+/** 几封里先给哪封：建单的那封，没有就是最早的（多半是确认信）。 */
+export const leadMail = (mails: readonly MailRef[] | undefined): MailRef | undefined => mails?.find((m) => m.made) ?? mails?.at(-1);
+
 /** 这个包裹最近的消息是不是信里来的：最新那封信比最后一条轨迹还新，或者还没有轨迹。 */
 export function newerMail(mails: readonly MailRef[] | undefined, eventAt: string | null | undefined): MailRef | undefined {
   const last = mails?.[0];
