@@ -107,6 +107,7 @@ describe("认得出过期", () => {
     write("package-lock.json", '{ "a": 1 }');
     expect(serverBundleReady(root)).toBe(false);
     await buildServerBundle(root);
+    expect(serverBundleReady(root)).toBe(true);
     rmSync(join(root, "shared/word.ts"));
     expect(serverBundleReady(root)).toBe(false);
   }, 60_000);

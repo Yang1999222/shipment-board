@@ -57,7 +57,7 @@ function reach(entry: string, seen = new Set<string>()): Set<string> {
   }
   return seen;
 }
-const names = (entry: string) => [...reach(entry)].map((f) => f.slice(resolve(".").length + 1));
+const names = (entry: string) => [...reach(entry)].map((f) => f.slice(resolve(".").length + 1).replaceAll("\\", "/"));
 
 describe("帮手不下载老板的页面", () => {
   it("外壳直接用到的文件里没有 App、老板的页面和读数据的代码", () => {

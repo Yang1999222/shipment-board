@@ -9,7 +9,7 @@
  * 不能放 dist/：那里的文件会当网页发出去。
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -49,21 +49,29 @@ export function serverBundleReady(root, dir) {
  * 重新打包。先写成临时文件、真的加载一遍没问题才换上去；不成就抛错，旧的包也删掉。
  * 返回 { files, bytes, ms }。
  */
-export async function buildServerBundle(root, dir) {
+export async function buildServerBundle(folder, dir) {
   const t0 = Date.now();
+  // 项目文件夹可能是个链接；node 加载时认的是真正的位置，相对路径要按那个算
+  const root = realpathSync(folder);
   const { js, info } = bundleFiles(root, dir);
   const tmp = `${js}.${process.pid}.mjs`;
   mkdirSync(dirname(js), { recursive: true });
   rmSync(info, { force: true });
   // esbuild 按系统装；从项目里找，不写死路径
   const { build } = createRequire(join(root, "package.json"))("esbuild");
-  /** 源码里用 import.meta.url 找数据文件夹、项目文件夹：合成一个文件以后也要指回原来的位置。 */
-  const keepUrls = {
-    name: "keep-import-meta-url",
+  /** 用到的源码 → 读它之前的时间和大小：打包期间又改了的，下次看就对不上，会重新打包。 */
+  const used = {};
+  const note = (path) => (used[path] = stamp(join(root, path)));
+  const ownFiles = {
+    name: "own-files",
     setup(b) {
-      b.onLoad({ filter: /\.(ts|mjs)$/ }, (args) => {
-        if (args.path.includes("node_modules")) return undefined;
+      b.onLoad({ filter: /.*/, namespace: "file" }, (args) => {
+        const path = relative(root, args.path).replaceAll("\\", "/");
+        if (path.includes("node_modules/")) return undefined;
+        note(path);
+        if (!/\.(ts|mjs)$/.test(args.path)) return undefined;
         const source = readFileSync(args.path, "utf8");
+        // 源码里用 import.meta.url 找数据文件夹、项目文件夹：合成一个文件以后也要指回原来的位置
         if (!source.includes("import.meta.url")) return undefined;
         const from = relative(dirname(js), args.path).replaceAll("\\", "/");
         return {
@@ -73,9 +81,8 @@ export async function buildServerBundle(root, dir) {
       });
     },
   };
-  const before = new Map();
-  const note = (path) => before.set(path, stamp(join(root, path)));
   try {
+    ALSO.forEach(note);
     const result = await build({
       absWorkingDir: root,
       entryPoints: ["server/index.ts"],
@@ -88,15 +95,11 @@ export async function buildServerBundle(root, dir) {
       metafile: true,
       logLevel: "silent",
       legalComments: "none",
-      plugins: [keepUrls],
+      plugins: [ownFiles],
       banner: {
         js: 'import { createRequire as __createRequire } from "node:module"; const __bundleUrl = import.meta.url; const require = __createRequire(__bundleUrl);',
       },
     });
-    const inputs = Object.keys(result.metafile.inputs);
-    for (const path of [...inputs.filter((p) => !p.includes("node_modules")), ...ALSO]) note(path);
-    // 打包期间源码又变了：这份不算数，下次再打
-    const changed = [...before].some(([path]) => statSync(join(root, path)).mtimeMs > t0);
     const tried = spawnSync(process.execPath, [tmp], {
       cwd: root,
       env: { ...process.env, BOARD_LOAD_ONLY: "1" },
@@ -106,16 +109,9 @@ export async function buildServerBundle(root, dir) {
     });
     if (tried.status !== 0) throw new Error(`打包好的服务端加载不了：${(tried.stderr || tried.error?.message || "").trim().slice(0, 600)}`);
     renameSync(tmp, js);
-    if (!changed) {
-      const made = {
-        format: FORMAT,
-        js: stamp(js),
-        external: Object.fromEntries(EXTERNAL.map((n) => [n, packageVersion(root, n)])),
-        inputs: Object.fromEntries(before),
-      };
-      writeFileSync(info, JSON.stringify(made));
-    }
-    return { files: inputs.length, bytes: statSync(js).size, ms: Date.now() - t0 };
+    const external = Object.fromEntries(EXTERNAL.map((n) => [n, packageVersion(root, n)]));
+    writeFileSync(info, JSON.stringify({ format: FORMAT, js: stamp(js), external, inputs: used }));
+    return { files: Object.keys(result.metafile.inputs).length, bytes: statSync(js).size, ms: Date.now() - t0 };
   } catch (err) {
     rmSync(tmp, { force: true });
     rmSync(js, { force: true });
