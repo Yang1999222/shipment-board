@@ -67,6 +67,8 @@ export function DetailFocusCard({
   const lastIso = new Date(last.at).toISOString();
   const syncedAt = meta.data?.lastTrackedAt || null;
   const site = carrierSite(shipment.carrier, shipment.trackingNo);
+  /** 「UPS 官网」这种名字，按钮里已经写了官网，不重复 */
+  const siteName = site?.label.replace(/\s*官网$/, "") ?? "";
   const f = forwardingFor(shipment, fwd.data);
   // 到了清关才会有国内段单号：清关中或已经转国内派送、走转运、还没填国内段单号
   const arrived = customsWindow(evs, { delivered: false }) != null;
@@ -131,9 +133,9 @@ export function DetailFocusCard({
                 href={site.url}
                 target="_blank"
                 rel="noreferrer noopener"
-                title={`在 ${site.label} 官网查这个单号`}
+                title={`在 ${siteName} 官网查这个单号`}
               >
-                去 {site.label} 官网查 ↗
+                去 {siteName} 官网查 ↗
               </a>
             ) : null}
             {canVerify ? (
