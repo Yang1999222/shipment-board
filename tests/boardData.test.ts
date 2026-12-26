@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   byId: vi.fn(async (ids: string[]) => ids.map((id) => ({ id, order: null as unknown }))),
   tasks: vi.fn(async (): Promise<unknown[]> => []),
   review: vi.fn(async (): Promise<unknown[]> => []),
+  today: vi.fn(async () => ({ todos: [] })),
+  stock: vi.fn(async () => ({ rows: [] })),
 }));
 
 vi.mock("../src/lib/ordersApi.ts", () => ({
@@ -22,6 +24,11 @@ vi.mock("../src/lib/orderPatch.ts", async (orig) => ({
   fetchOrdersById: api.byId,
 }));
 vi.mock("../src/lib/tasksApi.ts", () => ({ fetchOpenTasks: api.tasks }));
+vi.mock("../src/lib/stockApi.ts", async (orig) => ({
+  ...(await orig<typeof import("../src/lib/stockApi.ts")>()),
+  fetchToday: api.today,
+  fetchStock: api.stock,
+}));
 vi.mock("../src/lib/reviewApi.ts", () => ({ fetchOpenReviewItems: api.review }));
 
 const { boardDataActions, boardKeys, createBoardQueryClient, primeBoardData } = await import(
@@ -122,5 +129,19 @@ describe("primeBoardData (启动时直接开始读订单)", () => {
     expect(api.tasks).toHaveBeenCalledTimes(1);
     expect(api.review).toHaveBeenCalledTimes(1);
     expect(api.health).not.toHaveBeenCalled();
+  });
+
+  it("打开的是首页：三个数和货表排在整本台账前面要，key 和首页用的一样；别的页面不要", async () => {
+    const { HOME_STOCK, stockKey, TODAY_KEY } = await import("../src/lib/stockApi.ts");
+    const qc = createBoardQueryClient();
+    primeBoardData(qc, true);
+    await vi.waitFor(() => expect(qc.getQueryData(stockKey({ status: "instock", page: 1, size: 20 }))).toBeDefined());
+    expect(qc.getQueryData(TODAY_KEY)).toEqual({ todos: [] });
+    expect(api.stock).toHaveBeenCalledExactlyOnceWith(HOME_STOCK);
+    expect(api.stock.mock.invocationCallOrder[0]).toBeLessThan(api.orders.mock.invocationCallOrder[0]!);
+    vi.clearAllMocks();
+    primeBoardData(createBoardQueryClient());
+    expect(api.orders).toHaveBeenCalledTimes(1);
+    expect([api.today.mock.calls.length, api.stock.mock.calls.length]).toEqual([0, 0]);
   });
 });

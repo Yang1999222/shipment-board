@@ -4,6 +4,7 @@ import { guardBrowserRequest } from "./server/requestGuard.ts";
 import { authorizeBoardRequest, configuredBoardToken } from "./server/auth.ts";
 import { SECURITY_HEADERS } from "./server/http/securityHeaders.ts";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { OCR_BASE, ocrAssetFiles } from "./server/ocrAssets.ts";
 
 /**
@@ -34,6 +35,49 @@ function ocrAssetsPlugin(): Plugin {
     },
   };
 }
+/** 用到才加载、不跟着别的页面一起读的 */
+const ON_DEMAND = /\/(?:pinyin-pro|tesseract\.js)\//;
+
+/**
+ * 看板常装在机械硬盘上，每天第一次打开时每个文件都要现找，个数比大小更费时间，所以脚本合成几份：
+ *   index 入口，连同登录页、帮手也用的几个小组件 · trade 今天要处理、库存、卖出（帮手也用） · board 主界面其余的
+ *   · pages 别的页面（主界面出来以后在后台读） · sales-import 导入成交表（帮手也能用，不带上别的页面）
+ * 登录页、恢复模式、帮手页面各是各的，不下载看板。
+ */
+type ModuleGraph = { getModuleInfo: (id: string) => { importedIds: readonly string[]; dynamicallyImportedIds: readonly string[] } | null };
+function chunkOf() {
+  let of: Map<string, string> | null = null;
+  const src = (file: string) => fileURLToPath(new URL(`./src/${file}`, import.meta.url));
+  const plan = (g: ModuleGraph) => {
+    const reach = (ids: readonly string[], follow = false) => {
+      const seen = new Set<string>();
+      const todo = [...ids];
+      for (let id = todo.pop(); id; id = todo.pop()) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const m = g.getModuleInfo(id);
+        todo.push(...(m?.importedIds ?? []));
+        if (follow) todo.push(...(m?.dynamicallyImportedIds ?? []).filter((d) => !ON_DEMAND.test(d)));
+      }
+      return seen;
+    };
+    const out = new Map<string, string>();
+    const give = (name: string, ids: Iterable<string>) => { for (const id of ids) if (!out.has(id)) out.set(id, name); };
+    const app = [src("App.tsx")];
+    const everyPage = reach(app, true);
+    const others = ["helper/HelperShell.tsx", "pages/LoginPage.tsx", "pages/RecoveryPage.tsx"].map((f) => reach([src(f)]));
+    give("index", reach([fileURLToPath(new URL("./index.html", import.meta.url))]));
+    give("index", [...everyPage].filter((id) => others.some((s) => s.has(id))));
+    give("", others.flatMap((s) => [...s]));
+    give("trade", reach(["helper/HelperToday.tsx", "pages/StockPage.tsx", "pages/SalesPage.tsx"].map(src)));
+    give("board", reach(app));
+    give("sales-import", reach([src("components/SalesImportDialog.tsx")]));
+    give("pages", everyPage);
+    return out;
+  };
+  return (id: string, g: ModuleGraph) => (of ??= plan(g)).get(id) || null;
+}
+
 /**
  * Same Host allowlist / cross-site write checks as the API, applied at the Vite
  * edge as defence in depth (the API repeats them).
@@ -114,6 +158,11 @@ export default defineConfig({
     boardAuthGatePlugin(),
     ocrAssetsPlugin(),
   ],
+  build: {
+    // 字体写进样式里：少读六七个文件，字也不会先用别的字体再跳一下。.woff 只有很老的浏览器要，照旧单独放
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? true : undefined),
+    rolldownOptions: { output: { codeSplitting: { includeDependenciesRecursively: false, groups: [{ name: chunkOf() }] } } },
+  },
   server: {
     // Default loopback; set VITE_DEV_HOST=0.0.0.0 for remote port-forward.
     host: viteHost,

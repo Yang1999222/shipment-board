@@ -7,7 +7,7 @@ import type { TidyKind } from "../../shared/domain/tidy.ts";
 import { turnStarterOn } from "../lib/categoryStarter.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
-import { fetchStock, fetchToday, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
+import { fetchStock, fetchToday, HOME_STOCK, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
 import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
 import { completeTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
@@ -21,7 +21,7 @@ import { TodoPanel } from "./stock/TodoPanel.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
 import { useNow } from "../lib/useNow.ts";
 
-const ROWS = 20;
+const ROWS = HOME_STOCK.size!;
 
 /** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、AI 小结、每件一行总表。 */
 export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
@@ -38,7 +38,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   const today = useQuery({ queryKey: TODAY_KEY, queryFn: fetchToday, enabled: apiOnline, refetchInterval: 300_000 });
   const trade = useTrade({ notify, onOrdersChanged, onOpenShipment });
   const [page, setPage] = useState(1);
-  const ask: StockQuery = { status: "instock", page, size: ROWS };
+  const ask: StockQuery = { ...HOME_STOCK, page };
   const stock = useQuery({ queryKey: stockKey(ask), queryFn: () => fetchStock(ask), placeholderData: keepPreviousData, enabled: apiOnline });
   const d = today.data;
   const goStock = (q: StockQuery) => {

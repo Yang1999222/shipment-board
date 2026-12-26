@@ -15,7 +15,7 @@
  * `net` also lists every file and /api request; `prof` prints a CPU profile of the typing.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const throttle = Number(process.argv[2] || 1);
@@ -64,7 +64,8 @@ const out = { throttle, html_to_data_ms: at.data - at.html, html_to_stock_ms: at
 [out.first_api, out.first_api_kb] = sum(true, at.origin + at.stock);
 [out.settled_files, out.settled_file_kb] = sum(false, Infinity);
 const print = () => { for (const k of Object.keys(out)) if (typeof out[k] === "number") out[k] = Math.round(out[k]); console.log(JSON.stringify(out)); };
-if (process.argv[3] === "first") { print(); ws.close(); chrome.kill(); process.exit(0); }
+const finish = async () => { ws.close(); chrome.kill("SIGKILL"); await sleep(300); rmSync(prof, { recursive: true, force: true }); process.exit(0); };
+if (process.argv[3] === "first") { print(); await finish(); }
 out.open_ledger_ms = await ev(`__t(() => __nav('清单'))`);
 await sleep(300);
 const typing = [];
@@ -98,4 +99,4 @@ out.dom_nodes = await ev(`document.getElementsByTagName('*').length`);
 out.js_heap_mb = Math.round((await ev(`performance.memory ? performance.memory.usedJSHeapSize : 0`)) / 1048576);
 print();
 if (process.argv[3] === "net") for (const n of net.values()) console.log(String(Math.round(n.at - at.origin - at.html)).padStart(6), String(n.ms).padStart(7), "ms", String(Math.round(n.kb ?? 0)).padStart(5), "KB ", n.url.slice(0, 90));
-ws.close(); chrome.kill();
+await finish();

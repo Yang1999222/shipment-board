@@ -16,13 +16,13 @@ import { AiChatDrawer } from "./components/AiChatDrawer.tsx";
 import { WorldClock } from "./components/WorldClock.tsx";
 import { presetMapPackage } from "./lib/mapNav.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
-import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { startTransition, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeepPage } from "./app/KeepPage.tsx";
 import { lazyView } from "./app/lazyView.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HomeToday } from "./components/HomeToday.tsx";
 import { HomeFlowPanel } from "./components/HomeFlowPanel.tsx";
-import { fetchToday, TODAY_KEY, TRADE_KEY } from "./lib/stockApi.ts";
+import { fetchStock, fetchToday, HOME_STOCK, stockKey, TODAY_KEY, TRADE_KEY } from "./lib/stockApi.ts";
 import { BoardSidebar } from "./components/BoardSidebar.tsx";
 import { BoardTopBar } from "./components/BoardTopBar.tsx";
 import { DailySyncBar } from "./components/DailySyncBar.tsx";
@@ -50,54 +50,75 @@ import type { Shipment } from "./types.ts";
 /*
  * Pages other than 主界面 are split into their own files and loaded on first
  * use, so opening the board downloads and parses only the shell + home view.
- * After the first paint they are fetched in the background (preloadViews),
- * so switching pages normally does not wait.
+ * Once the first screen has its data they are fetched in the background
+ * (preloadViews), so switching pages normally does not wait. The build packs
+ * them into one file (vite.config.ts · chunkOf).
  */
-const DetailView = lazyView(() => import("./pages/DetailView.tsx"), (m) => m.DetailView);
-const TodayTasks = lazyView(() => import("./components/TodayTasks.tsx"), (m) => m.TodayTasks);
-const ReviewQueue = lazyView(() => import("./components/ReviewQueue.tsx"), (m) => m.ReviewQueue);
-const TrackWatchBoard = lazyView(
+const LAZY_VIEWS: { preload: () => Promise<void> }[] = [];
+/** 声明一个页面，同时记进后台预载的名单（手写名单时漏过「转运仓库」，第一次打开总要多等 0.3 秒）。 */
+const laterView: typeof lazyView = (load, pick) => {
+  const view = lazyView(load, pick);
+  LAZY_VIEWS.push(view);
+  return view;
+};
+const DetailView = laterView(() => import("./pages/DetailView.tsx"), (m) => m.DetailView);
+const TodayTasks = laterView(() => import("./components/TodayTasks.tsx"), (m) => m.TodayTasks);
+const ReviewQueue = laterView(() => import("./components/ReviewQueue.tsx"), (m) => m.ReviewQueue);
+const TrackWatchBoard = laterView(
   () => import("./components/TrackWatchBoard.tsx"),
   (m) => m.TrackWatchBoard,
 );
-const LedgerPage = lazyView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
-const StockPage = lazyView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
-const SalesPage = lazyView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
-const RecentUpdates = lazyView(
+const LedgerPage = laterView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
+const StockPage = laterView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
+const SalesPage = laterView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
+const RecentUpdates = laterView(
   () => import("./components/RecentUpdates.tsx"),
   (m) => m.RecentUpdates,
 );
-const ToolsPage = lazyView(() => import("./pages/ToolsPage.tsx"), (m) => m.ToolsPage);
-const ProvidersPage = lazyView(() => import("./pages/ProvidersPage.tsx"), (m) => m.ProvidersPage);
-const ForwardingPage = lazyView(() => import("./pages/ForwardingPage.tsx"), (m) => m.ForwardingPage);
-const WarehousesPage = lazyView(() => import("./pages/WarehousesPage.tsx"), (m) => m.WarehousesPage);
-const EstimatorPage = lazyView(() => import("./pages/EstimatorPage.tsx"), (m) => m.EstimatorPage);
-const TransitMapPage = lazyView(() => import("./pages/TransitMapPage.tsx"), (m) => m.TransitMapPage);
-const FxPage = lazyView(() => import("./pages/FxPage.tsx"), (m) => m.FxPage);
-const CalendarPage = lazyView(() => import("./pages/CalendarPage.tsx"), (m) => m.CalendarPage);
-const BillPage = lazyView(() => import("./pages/BillPage.tsx"), (m) => m.BillPage);
-const SettingsPage = lazyView(() => import("./pages/SettingsPage.tsx"), (m) => m.SettingsPage);
-const AiAnalysisPage = lazyView(() => import("./pages/AiAnalysisPage.tsx"), (m) => m.AiAnalysisPage);
-const AiAssistantPage = lazyView(() => import("./pages/AiAssistantPage.tsx"), (m) => m.AiAssistantPage);
-const SetupWizard = lazyView(() => import("./components/SetupWizard.tsx"), (m) => m.SetupWizard);
-const LAZY_VIEWS = [
-  DetailView, TodayTasks, ReviewQueue, TrackWatchBoard, LedgerPage, RecentUpdates,
-  StockPage, SalesPage, ToolsPage, ProvidersPage, ForwardingPage, FxPage, EstimatorPage, TransitMapPage, CalendarPage, BillPage, SettingsPage, SetupWizard, AiAnalysisPage, AiAssistantPage,
-];
+const ToolsPage = laterView(() => import("./pages/ToolsPage.tsx"), (m) => m.ToolsPage);
+const ProvidersPage = laterView(() => import("./pages/ProvidersPage.tsx"), (m) => m.ProvidersPage);
+const ForwardingPage = laterView(() => import("./pages/ForwardingPage.tsx"), (m) => m.ForwardingPage);
+const WarehousesPage = laterView(() => import("./pages/WarehousesPage.tsx"), (m) => m.WarehousesPage);
+const EstimatorPage = laterView(() => import("./pages/EstimatorPage.tsx"), (m) => m.EstimatorPage);
+const TransitMapPage = laterView(() => import("./pages/TransitMapPage.tsx"), (m) => m.TransitMapPage);
+const FxPage = laterView(() => import("./pages/FxPage.tsx"), (m) => m.FxPage);
+const CalendarPage = laterView(() => import("./pages/CalendarPage.tsx"), (m) => m.CalendarPage);
+const BillPage = laterView(() => import("./pages/BillPage.tsx"), (m) => m.BillPage);
+const SettingsPage = laterView(() => import("./pages/SettingsPage.tsx"), (m) => m.SettingsPage);
+const AiAnalysisPage = laterView(() => import("./pages/AiAnalysisPage.tsx"), (m) => m.AiAnalysisPage);
+const AiAssistantPage = laterView(() => import("./pages/AiAssistantPage.tsx"), (m) => m.AiAssistantPage);
+const SetupWizard = laterView(() => import("./components/SetupWizard.tsx"), (m) => m.SetupWizard);
+/** Fetch every page chunk (errors ignored: lazy() retries on use). */
+export const loadViews = () => Promise.all(LAZY_VIEWS.map((v) => v.preload().catch(() => {})));
 
-/** Fetch every page chunk once the browser is idle (errors ignored: lazy() retries on use). */
+/** The same, once the browser is idle. */
 function preloadViews(): void {
-  const run = () => {
-    for (const v of LAZY_VIEWS) v.preload().catch(() => {});
-  };
+  const run = () => void loadViews();
   if ("requestIdleCallback" in window) window.requestIdleCallback(run, { timeout: 3000 });
   else globalThis.setTimeout(run, 1500);
 }
 
 const RECENT_LIMIT = 8;
 
+/**
+ * 整本台账什么时候开始算。2000 单要算 0.1 秒，首页的三个数和货表用不着它：打开的是首页，就先让它们上屏，
+ * 台账（侧栏的数字、搜索、别的页面）随后在后台算。打开的是别的页面、已经换页，马上算；数据迟迟不来，最多等 1.5 秒。
+ */
+function useBookOpen(onHome: boolean, homeAnswered: boolean): boolean {
+  const [open, setOpen] = useState(!onHome);
+  const goods = useQuery({ queryKey: stockKey(HOME_STOCK), queryFn: () => fetchStock(HOME_STOCK), enabled: false });
+  const ready = !onHome || (homeAnswered && goods.isFetched);
+  useEffect(() => {
+    if (open) return;
+    const start = () => startTransition(() => setOpen(true));
+    const timer = window.setTimeout(start, ready ? 0 : 1500);
+    return () => window.clearTimeout(timer);
+  }, [open, ready]);
+  return open || !onHome;
+}
+
 export default function App() {
-  const { apiOnline, serverOrders, tasks, reviewItems, loadError, actions: data } =
+  const { apiOnline, serverOrders, ordersLoaded, tasks, reviewItems, loadError, actions: data } =
     useBoardData();
   const nav = useBoardNav();
   const [toolsOrderId, setToolsOrderId] = useState<string | null>(null);
@@ -136,10 +157,15 @@ export default function App() {
     if (apiOnline) void data.refreshStale();
   }, [spot, apiOnline, data]);
 
-  // Other pages: download in the background after the first paint.
+  // v3.1 首页的三个数和待处理；侧栏徽标也从这里来，几处数字一致
+  const queryClient = useQueryClient();
+  const today = useQuery({ queryKey: TODAY_KEY, queryFn: fetchToday, enabled: apiOnline, staleTime: 15_000 });
+  const bookOpen = useBookOpen(!nav.detailOpen && nav.boardView === "home", today.isFetched);
+
+  // Other pages: download in the background, after the first screen has its data.
   useEffect(() => {
-    preloadViews();
-  }, []);
+    if (bookOpen) preloadViews();
+  }, [bookOpen]);
 
   // Settings decide whether the first-run wizard shows; reread when the API comes back.
   // `#/preview/wizard` forces the Stitch _17 full-page gate for visual loop (even if setup done).
@@ -170,10 +196,10 @@ export default function App() {
   const shipments: Shipment[] = useMemo(
     // v2.37.0 标签名字和颜色挂到运单上（清单、我的转运、搜索都读 s.tags）；v2.47.0 货物分类挂到 s.category
     () =>
-      apiOnline
+      apiOnline && bookOpen
         ? attachCategories(attachTags(withStaleWatch(withArrivalKind(withSameNames(serverOrders.flatMap(apiOrderToShipmentsCached)), forwarding.data)), tagList.data), categoryList.data?.categories)
         : [],
-    [apiOnline, serverOrders, forwarding.data, tagList.data, categoryList.data],
+    [apiOnline, bookOpen, serverOrders, forwarding.data, tagList.data, categoryList.data],
   );
 
   // v2.17.2：清单筛选 / 计件、「最近更新」只在自己那页要即时；别的页用延后的那份，
@@ -191,17 +217,15 @@ export default function App() {
   const recentItems = useMemo(() => pickRecentUpdates(recentSource, RECENT_LIMIT), [recentSource]);
   // Sidebar badge = the 「轨迹停更」 chip on 物流动态检测 (Stitch _2), so the two numbers match.
   const trackWatchIssues = useStaleCount(shipments);
-  // v3.1 首页的三个数和待处理；侧栏徽标也从这里来，几处数字一致
-  const queryClient = useQueryClient();
-  const today = useQuery({ queryKey: TODAY_KEY, queryFn: fetchToday, enabled: apiOnline, staleTime: 15_000 });
   const todo = (kinds: string[]) => (today.data?.todos ?? []).reduce((n, t) => n + (kinds.includes(t.kind) ? t.total : 0), 0);
-  // 订单、包裹变了，库存跟着变
-  const firstOrders = useRef(serverOrders);
+  // 订单、包裹变了，库存跟着变。第一次读到的不算变：三个数和货表是同时去要的，别再要一遍
+  const lastOrders = useRef(ordersLoaded ? serverOrders : null);
   useEffect(() => {
-    if (firstOrders.current === serverOrders) return;
-    firstOrders.current = serverOrders;
-    void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
-  }, [serverOrders, queryClient]);
+    if (!ordersLoaded || lastOrders.current === serverOrders) return;
+    const first = !lastOrders.current;
+    lastOrders.current = serverOrders;
+    if (!first) void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
+  }, [serverOrders, ordersLoaded, queryClient]);
   const navCounts = {
     stock: todo(["check", "unlisted", "unsold"]),
     sales: todo(["toship"]),
@@ -219,8 +243,17 @@ export default function App() {
     nav.openDetail(pageId);
   }
 
-  /** 从库存、首页打开一单的运单详情 */
+  /** 从库存、首页打开一单的运单详情。刚打开看板、台账还没算好就点了：记着，算好马上打开 */
+  const [openSoon, setOpenSoon] = useState<{ orderId: string; packageId?: string } | null>(null);
+  const bookReady = (bookOpen && ordersLoaded) || Boolean(loadError);
+  useEffect(() => {
+    if (!bookReady || !openSoon) return;
+    setOpenSoon(null);
+    openOrder(openSoon.orderId, openSoon.packageId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookReady, openSoon]);
   function openOrder(orderId: string, packageId?: string) {
+    if (!bookReady) return setOpenSoon({ orderId, packageId });
     const hit = shipments.find((s) => s.serverOrderId === orderId && (!packageId || s.serverPackageId === packageId)) ?? shipments.find((s) => s.serverOrderId === orderId);
     if (hit) openShipment(hit.pageId || hit.id);
     else actions.notify("看板里没找到这一单（可能已删除）", "error");
