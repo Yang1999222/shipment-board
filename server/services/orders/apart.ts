@@ -3,7 +3,13 @@ import { eq } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs } from "../../db/schema.ts";
 
-export async function keptApart(db: AppDb): Promise<(a: string, b: string) => boolean> {
-  const sets = (await db.select({ diff: auditLogs.diff }).from(auditLogs).where(eq(auditLogs.action, "order.not_duplicate"))).map((r) => new Set((r.diff as { orderIds?: string[] } | null)?.orderIds ?? []));
+export async function apartGroups(db: AppDb): Promise<string[][]> {
+  return (await db.select({ diff: auditLogs.diff }).from(auditLogs).where(eq(auditLogs.action, "order.not_duplicate"))).map((r) => (r.diff as { orderIds?: string[] } | null)?.orderIds ?? []);
+}
+
+export function apartIn(groups: readonly string[][]): (a: string, b: string) => boolean {
+  const sets = groups.map((ids) => new Set(ids));
   return (a, b) => sets.some((ids) => ids.has(a) && ids.has(b));
 }
+
+export const keptApart = async (db: AppDb) => apartIn(await apartGroups(db));

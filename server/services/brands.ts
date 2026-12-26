@@ -14,6 +14,7 @@ import { nameKey } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, brands, orderItems, productBrands, stockSettings, stockUnits } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
+import { itemRows, unitRows } from "./stock/rows.ts";
 
 export type BrandFail = { ok: false; status: number; message: string; field?: string };
 const fail = (status: number, message: string, field?: string): BrandFail => ({ ok: false, status, message, ...(field ? { field } : {}) });
@@ -49,11 +50,14 @@ function nicer(a: string, b: string): boolean {
 
 /** 给每件货填品牌；写过库返回 true。 */
 export async function assignBrands(db: AppDb): Promise<boolean> {
-  const [units, brandRows, fixed] = await Promise.all([
-    db.select({ id: stockUnits.id, brandId: stockUnits.brandId, source: stockUnits.brandSource, name: orderItems.name }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId)),
+  const [all, items, brandRows, fixed] = await Promise.all([
+    unitRows(db),
+    itemRows(db),
     db.select().from(brands).orderBy(asc(brands.createdAt), asc(brands.id)),
     db.select({ key: productBrands.nameKey, brandId: productBrands.brandId }).from(productBrands),
   ]);
+  const nameOf = new Map(items.map((i) => [i.id, i.name]));
+  const units = all.flatMap((u) => (nameOf.has(u.orderItemId) ? [{ id: u.id, brandId: u.brandId, source: u.brandSource, name: nameOf.get(u.orderItemId)! }] : []));
   if (!units.length) return false;
   const guess = guesser(db, brandRows);
   const manual = new Map(fixed.map((f) => [f.key, f.brandId]));
@@ -106,7 +110,7 @@ export async function assignBrands(db: AppDb): Promise<boolean> {
 export async function listBrands(db: AppDb): Promise<BrandsData> {
   const [rows, units, [settings]] = await Promise.all([
     db.select().from(brands).orderBy(asc(brands.name)),
-    db.select({ brandId: stockUnits.brandId, surplus: stockUnits.surplus }).from(stockUnits),
+    unitRows(db),
     db.select({ unsoldDays: stockSettings.unsoldDays }).from(stockSettings),
   ]);
   const count = new Map<string | null, number>();

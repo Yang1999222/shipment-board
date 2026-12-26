@@ -1,15 +1,17 @@
 /** v3.7 平台、承运商写法统一：同一个名字的几种写法（大小写、空格、中文叫法）显示和存成一种。 */
 import { AMAZON_SITES, siteFromPlatform } from "./amazonSite.ts";
+import { memoText } from "./memo.ts";
 
 /** 看不见的字符和多余空白去掉，别的字不动。 */
 const trimmed = (s: string | null | undefined) => String(s ?? "").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
 const tidy = (s: string | null | undefined) => trimmed(String(s ?? "").normalize("NFKC"));
 
 /** 存库和显示用的名字：亚马逊四站统一成 Amazon.co.jp 这种，别的只去掉多余空白。 */
-export function platformName(raw: string | null | undefined): string {
+const platformOf = memoText((raw) => {
   const site = siteFromPlatform(tidy(raw));
   return site ? AMAZON_SITES[site].platform : tidy(raw);
-}
+});
+export const platformName = (raw: string | null | undefined): string => platformOf(String(raw ?? ""));
 
 /** 分组、筛选、比较用：「DemoShop」和「Demo Shop」是同一个。 */
 export const platformKey = (raw: string | null | undefined): string => platformName(raw).replace(/\s/g, "").toLowerCase();
@@ -47,10 +49,11 @@ const SUFFIX = /(?:快递|快遞|速递|速运|物流|express|logistics)$/;
 const CARRIER_BY_ALIAS = new Map(Object.entries(CARRIER_ALIASES).flatMap(([name, more]) => [name, ...more].map((a) => [letters(a), name] as const)));
 
 /** 存库和显示用的承运商名：认得出的统一成一种，认不出的只去掉多余空白。 */
-export function carrierName(raw: string | null | undefined): string {
-  const k = letters(String(raw ?? ""));
+const carrierOf = memoText((raw) => {
+  const k = letters(raw);
   return CARRIER_BY_ALIAS.get(k) ?? CARRIER_BY_ALIAS.get(k.replace(SUFFIX, "")) ?? trimmed(raw);
-}
+});
+export const carrierName = (raw: string | null | undefined): string => carrierOf(String(raw ?? ""));
 
 export const carrierKey = (raw: unknown): string => carrierName(raw == null ? "" : String(raw)).normalize("NFKC").replace(/\s/g, "").toLowerCase();
 

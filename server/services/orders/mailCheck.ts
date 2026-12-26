@@ -21,12 +21,14 @@ import { isSplitOnPurpose, sameOrderKey } from "../../../shared/domain/sameOrder
 import { foldRepeats, type Folded, type RepeatRow } from "../../../shared/domain/stock.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
+import { jsonRows } from "../../db/jsonRows.ts";
+import { keep } from "../../db/keep.ts";
 import { auditLogs, orderItems, orders, reviewItems, sourceRecords } from "../../db/schema.ts";
-import { writeEpoch } from "../../db/writeEpoch.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type Done, type StockFail } from "../actionResult.ts";
 import { MAIL_KEEP as KEEP, mailAmounts, storedMails, type StoredMail } from "../mailIngest/amounts.ts";
 import { isTrustedSender } from "../mailIngest/senders.ts";
+import { orderRows } from "../stock/rows.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
@@ -34,19 +36,10 @@ import { splitOrders } from "./splitOrders.ts";
 import { amountByHand, amountTouched, type MoneyMove } from "./touched.ts";
 import { asFieldLocks } from "./writes.ts";
 
-const cache = new WeakMap<object, { epoch: number; value: Promise<MailFix[]> }>();
+/** 按邮件核对看的表。多读了一张就要加进来。 */
+export const MAIL_CHECK_TABLES = ["orders", "order_items", "order_packages", "order_item_allocations", "packages", "package_legs", "source_records", "review_items", "audit_logs"];
 
-export function mailFixes(db: AppDb): Promise<MailFix[]> {
-  const epoch = writeEpoch(db);
-  const hit = cache.get(db);
-  if (hit && epoch !== null && hit.epoch === epoch) return hit.value;
-  const value = findFixes(db);
-  if (epoch !== null) {
-    cache.set(db, { epoch, value });
-    value.catch(() => cache.delete(db));
-  }
-  return value;
-}
+export const mailFixes = (db: AppDb): Promise<MailFix[]> => keep(db, "mail_fixes", MAIL_CHECK_TABLES, () => findFixes(db), process.env.MAIL_TRUSTED_SENDERS);
 
 type Head = { id: string; orderNo: string | null; platform: string; accountKey: string | null };
 /** 「不是重复的」记在这里（orders/duplicates.ts） */
@@ -128,12 +121,13 @@ const canFix = (f: MailFix) => f.lines.length > 0 || f.amount != null;
 /** 给了 `only` 就只看这几单。 */
 async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
   const into = await mergedInto(db, only);
-  const [heads, rows, logs] = await Promise.all([
-    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey }).from(orders),
-    db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, amount: orders.amount, currency: orders.currency, locks: orders.fieldLocks, status: orders.status }).from(orders).where(only && inArray(orders.id, only)),
-    db.select({ id: auditLogs.objectId, action: auditLogs.action, actor: auditLogs.actor, touched: amountTouched, byHand: amountByHand }).from(auditLogs)
-      .where(and(eq(auditLogs.objectType, "order"), or(inArray(auditLogs.action, ["order.create", KEEP]), amountTouched), only && inArray(auditLogs.objectId, [...only, ...[...into.values()].flatMap((m) => m.ids)]))),
+  const [heads, logs] = await Promise.all([
+    orderRows(db),
+    jsonRows(db, auditLogs, { id: auditLogs.objectId, action: auditLogs.action, actor: auditLogs.actor, touched: amountTouched, byHand: amountByHand }, {
+      where: and(eq(auditLogs.objectType, "order"), or(inArray(auditLogs.action, ["order.create", KEEP]), amountTouched), only && inArray(auditLogs.objectId, [...only, ...[...into.values()].flatMap((m) => m.ids)])),
+    }),
   ]);
+  const rows = only ? heads.filter((o) => only.includes(o.id)) : heads;
   const kept = new Set(logs.filter((l) => l.action === KEEP).map((l) => l.id));
   const byMail = new Set(logs.filter((l) => l.action === "order.create" && l.actor === "mail_job").map((l) => l.id));
   const touched = new Set(logs.filter((l) => l.touched).map((l) => l.id));

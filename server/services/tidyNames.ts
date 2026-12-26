@@ -7,7 +7,7 @@
  *   现在看不到、没法先合并的，照改，合并键先不换（后一种改完就会列到「重复的订单」里）。
  * - 手动锁定的字段也改写法（意思没变），锁还在。
  */
-import { asc, eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { NameConflict, TidyNames, TidyNamesResult } from "../../shared/contracts/tidyNames.ts";
 import { AMAZON_SITES, siteFromOrderNo } from "../../shared/domain/amazonSite.ts";
 import { isPlaceholderPlatform, nameLabels } from "../../shared/domain/names.ts";
@@ -16,32 +16,32 @@ import { sameOrderKey } from "../../shared/domain/sameOrder.ts";
 import { lockFields } from "../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { AppDb } from "../db/client.ts";
-import { auditLogs, consolidations, orderItems, orders, packageLegs, packages, productPresets } from "../db/schema.ts";
+import { jsonRows } from "../db/jsonRows.ts";
+import { keep } from "../db/keep.ts";
+import { auditLogs, consolidations, orders, packageLegs, packages, productPresets } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
 import { backfillMailAmounts } from "./mailIngest/amounts.ts";
-import { keptApart } from "./orders/apart.ts";
+import { apartGroups, apartIn } from "./orders/apart.ts";
 import { asFieldLocks } from "./orders/writes.ts";
 import { savedPlatform } from "./savedNames.ts";
+import { itemRows, packageRows } from "./stock/rows.ts";
 import { enqueueNotionMirrorJob } from "./syncJobs.ts";
 
 type OrderRow = Awaited<ReturnType<typeof readOrders>>[number];
 type OrderEdit = { row: OrderRow; platform: string; orderNo: string | null; mergeKey: string | null; picked: boolean };
 
 const readOrders = (db: AppDb) =>
-  db
-    .select({ id: orders.id, platform: orders.platform, orderNo: orders.orderNo, accountKey: orders.accountKey, mergeKey: orders.mergeKey, notes: orders.notes, fieldLocks: orders.fieldLocks, v: orders.rowVersion })
-    .from(orders)
-    .orderBy(asc(orders.createdAt), asc(orders.id));
+  jsonRows(db, orders, { id: orders.id, platform: orders.platform, orderNo: orders.orderNo, accountKey: orders.accountKey, mergeKey: orders.mergeKey, notes: orders.notes, fieldLocks: orders.fieldLocks, v: orders.rowVersion }, { orderBy: sql`${orders.createdAt}, ${orders.id}` });
 
 /** 算出要改什么，不写库。picks：用户给占位单选的平台。 */
-async function plan(db: AppDb, picks: Map<string, string>) {
+async function plan(db: AppDb, picks: Map<string, string>, groups: readonly string[][]) {
   const rows = await readOrders(db);
-  const items = await db.select({ orderId: orderItems.orderId, name: orderItems.name }).from(orderItems).orderBy(asc(orderItems.id));
+  const items = await itemRows(db);
   const itemOf = new Map<string, string>();
   for (const i of items) if (!itemOf.has(i.orderId)) itemOf.set(i.orderId, i.name);
   const titleOf = (o: OrderRow) => (itemOf.get(o.id) || o.notes || "没有商品名").slice(0, 120);
 
-  const apart = await keptApart(db);
+  const apart = apartIn(groups);
   const platformOf = nameLabels("platform", rows.map((o) => o.platform));
   const holders = new Map<string, Set<string>>();
   const hold = (key: string | null, id: string) => {
@@ -74,8 +74,8 @@ async function plan(db: AppDb, picks: Map<string, string>) {
     edits.push({ row, platform, orderNo, mergeKey, picked: pick !== undefined });
   }
 
-  const pkgs = await db.select({ id: packages.id, carrier: packages.carrier, no: packages.trackingNo }).from(packages);
-  const legs = await db.select({ id: packageLegs.id, packageId: packageLegs.packageId, carrier: packageLegs.carrier, no: packageLegs.trackingNo }).from(packageLegs);
+  const pkgs = (await packageRows(db)).map((p) => ({ id: p.id, carrier: p.carrier, no: p.trackingNo }));
+  const legs = await jsonRows(db, packageLegs, { id: packageLegs.id, packageId: packageLegs.packageId, carrier: packageLegs.carrier, no: packageLegs.trackingNo });
   const boxes = await db.select({ id: consolidations.id, carrier: consolidations.carrier }).from(consolidations);
   const carrierOf = nameLabels("carrier", [...pkgs, ...legs].map((r) => r.carrier));
   const respell = <T extends { carrier: string | null }>(list: T[]) => list.flatMap((r) => (r.carrier != null && carrierOf(r.carrier) !== r.carrier ? [{ ...r, from: r.carrier, to: carrierOf(r.carrier) || null }] : []));
@@ -106,9 +106,15 @@ function changesOf(p: Plan): TidyNames["changes"] {
     .sort((a, b) => rank[a.kind] - rank[b.kind] || b.count - a.count || (a.from < b.from ? -1 : 1));
 }
 
+/** 除了「分开留着」的几组（操作记录里的，另外比）看的表。多读了一张就要加进来。 */
+export const TIDY_NAME_TABLES = ["orders", "order_items", "packages", "package_legs", "consolidations"];
+
 export async function previewTidyNames(db: AppDb): Promise<TidyNames> {
-  const p = await plan(db, new Map());
-  return { ok: true, changes: changesOf(p), unknown: p.unknown, conflicts: p.conflicts, orders: p.edits.length };
+  const groups = await apartGroups(db);
+  return keep(db, "tidy_names", TIDY_NAME_TABLES, async () => {
+    const p = await plan(db, new Map(), groups);
+    return { ok: true, changes: changesOf(p), unknown: p.unknown, conflicts: p.conflicts, orders: p.edits.length };
+  }, JSON.stringify(groups));
 }
 
 export type TidyFail = { ok: false; status: number; message: string };
@@ -129,7 +135,7 @@ export async function applyTidyNames(db: AppDb, raw: unknown): Promise<TidyNames
     const tx = t as unknown as AppDb;
     const picks = new Map<string, string>();
     for (const [id, name] of wanted) picks.set(id, await savedPlatform(tx, name as string));
-    const p = await plan(tx, picks);
+    const p = await plan(tx, picks, await apartGroups(tx));
     const now = new Date();
     const actor = currentActor();
 

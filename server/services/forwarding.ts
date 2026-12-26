@@ -72,6 +72,9 @@ const MAIL_SUBJECT = "(my ?us|buy ?(&|and) ?ship|buyandship|jchere)";
  * 文字、各段信息，只把「可能有结果」的包裹传回来：手动指定、合箱、有第 2 段单号、不止一段、
  * 或文字里像是转运商。判断规则没变（tests/server/forwardingEquivalence.test.ts 对照旧实现）。
  */
+/** listPackageForwarding 看的表：邮件标题里也认转运商。多读了一张就要加进来。 */
+export const FORWARDING_TABLES = ["packages", "package_forwarding", "consolidation_packages", "consolidations", "order_packages", "orders", "package_legs", "events", "source_records"];
+
 export async function listPackageForwarding(db: AppDb): Promise<Map<string, PackageForwarding>> {
   const out = new Map<string, PackageForwarding>();
   const found = await rows(

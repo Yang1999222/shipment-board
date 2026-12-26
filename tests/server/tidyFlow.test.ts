@@ -17,7 +17,6 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, consolidationPackages, consolidations, fxRates, orderItems, orderPackages, orders, packages, reviewItems, sourceRecords } from "../../server/db/schema.ts";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { ROUTES } from "../../server/routes/index.ts";
-import { invalidateFxIndex } from "../../server/services/fxRates.ts";
 import { backfillMailAmounts } from "../../server/services/mailIngest/amounts.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { call } from "./googleFake.ts";
@@ -30,10 +29,8 @@ const open = async () => {
   ({ db, client } = await createMemoryDb());
   await applyMigrations(db);
   await db.insert(fxRates).values({ day: "2026-12-01", source: "history", fetchedAt: new Date(), rates: { USD: "1", CNY: "7", JPY: "140", EUR: "0.7", GBP: "0.5", HKD: "7" } });
-  invalidateFxIndex();
 };
 const close = async () => {
-  invalidateFxIndex();
   await client.close();
 };
 beforeEach(open, 60_000);

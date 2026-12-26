@@ -1,27 +1,26 @@
 /**
  * v2.46.0 各口岸清关用时（运单详情「当前焦点状态」卡拿来比）：
  * 扫最近 365 天有物流的包裹，用 `src/domain/detailFocus.ts` 的 `customsWindow` 找清关开始 / 放行和口岸，
- * 每个口岸取最近 30 票算中位数和 75 分位。按写入计数缓存。
+ * 每个口岸取最近 30 票算中位数和 75 分位。包裹、轨迹、地名没变，同一天就用上次的。
  */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
-import { writeEpoch } from "../db/writeEpoch.ts";
+import { keep } from "../db/keep.ts";
 import { customsWindow, portStatsFrom, type FocusEvent, type PortSample, type PortStat } from "../../src/domain/detailFocus.ts";
 import type { CustomPlace } from "../../src/domain/places.ts";
 import { loadCustomPlaces } from "./customPlaces.ts";
+import { shanghaiDay } from "./fxRates.ts";
 
 type Row = Record<string, unknown>;
 const HOUR = 3_600_000;
 
 export type CustomsPortsView = { ok: true; ports: Record<string, PortStat>; samples: number; customPlaces: CustomPlace[] };
 
-const cache = new WeakMap<object, { epoch: number; value: Promise<CustomsPortsView> }>();
+/** 多读了一张就要加进来。 */
+export const PORT_TABLES = ["events", "packages", "custom_places"];
 
-export async function customsPorts(db: AppDb, nowMs = Date.now()): Promise<CustomsPortsView> {
-  const epoch = writeEpoch(db);
-  const hit = cache.get(db);
-  if (hit && epoch != null && hit.epoch === epoch) return hit.value;
-  const value = (async (): Promise<CustomsPortsView> => {
+export function customsPorts(db: AppDb, nowMs = Date.now()): Promise<CustomsPortsView> {
+  return keep(db, "customs_ports", PORT_TABLES, async (): Promise<CustomsPortsView> => {
     const customPlaces = await loadCustomPlaces(db);
     const since = new Date(nowMs - 365 * 24 * HOUR);
     const r = (await db.execute(sql`
@@ -48,8 +47,5 @@ export async function customsPorts(db: AppDb, nowMs = Date.now()): Promise<Custo
       samples.push({ port: w.port.key, label: w.port.label, doneAt: w.done, hours: (w.done - w.start) / HOUR });
     }
     return { ok: true, ports: portStatsFrom(samples), samples: samples.length, customPlaces };
-  })();
-  if (epoch != null) cache.set(db, { epoch, value });
-  value.catch(() => cache.delete(db));
-  return value;
+  }, shanghaiDay(new Date(nowMs)));
 }
