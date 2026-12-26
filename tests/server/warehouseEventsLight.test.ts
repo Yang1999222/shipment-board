@@ -94,19 +94,19 @@ describe("换了后续单号", () => {
 });
 
 describe("旧单号的轨迹更晚，灯也不挂在它上面", () => {
-  it("新单号查到的比旧单号最后一条还早：灯在新单号上", async () => {
+  it("新单号查到的比旧单号最后一条还早：灯在新单号上，放第一条", async () => {
     const p = await inWarehouse();
     await nextLeg(p);
     await query(p, [5, "新单号：已揽收"]);
-    expect(await rows(p)).toEqual(["点 旧单号：派送中", "purple 新单号：已揽收", "点 旧单号：已揽收"]);
+    expect(await rows(p)).toEqual(["purple 新单号：已揽收", "点 旧单号：派送中", "点 旧单号：已揽收"]);
   });
 
-  it("旧单号有好几条更晚的：新单号那条照样露出来", async () => {
+  it("旧单号有好几条更晚的：新单号那条照样在第一条", async () => {
     const p = await inWarehouse();
     await query(p, [4, "旧单号：到站"], [3, "旧单号：出站"]);
     await nextLeg(p);
     await query(p, [40, "新单号：已下单"], [35, "新单号：已揽收"]);
-    expect(await rows(p)).toEqual(["点 旧单号：派送中", "点 旧单号：出站", "purple 新单号：已揽收"]);
+    expect(await rows(p)).toEqual(["purple 新单号：已揽收", "点 旧单号：派送中", "点 旧单号：出站"]);
   });
 
   it("第一段的单号填错改对了：没查到时不挂在错单号上，查到了挂在对的上", async () => {
@@ -114,6 +114,6 @@ describe("旧单号的轨迹更晚，灯也不挂在它上面", () => {
     expect((await setPackageTracking(db, p.id, { trackingNo: `${p.no}-FIXED` })).ok).toBe(true);
     expect(await rows(p)).toEqual(["点 旧单号：派送中", "点 旧单号：已揽收"]);
     await query(p, [5, "对的单号：已揽收"]);
-    expect(await rows(p)).toEqual(["点 旧单号：派送中", "purple 对的单号：已揽收", "点 旧单号：已揽收"]);
+    expect(await rows(p)).toEqual(["purple 对的单号：已揽收", "点 旧单号：派送中", "点 旧单号：已揽收"]);
   });
 });

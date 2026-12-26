@@ -25,6 +25,7 @@ import {
 import { writeEpoch } from "../../db/writeEpoch.ts";
 import { assignBrands } from "../brands.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
+import { trackTimesByPackageIds } from "../lastTrack.ts";
 
 type Unit = typeof stockUnits.$inferSelect;
 type NewUnit = typeof stockUnits.$inferInsert;
@@ -269,17 +270,14 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     });
   }
 
-  // 到手时间：取签收那条轨迹的时间，没有就用现在
+  // 到手时间：取签收那条轨迹的时间（只认现在这个单号的），没有就用现在
   const arrived = live.filter((l) => l.place === "inhand" && !l.unit?.receivedAt && l.packageId).map((l) => l.packageId!);
-  const signedAt = new Map<string, Date>();
-  if (arrived.length) {
-    const res = (await db.execute(sql`SELECT object_id, max(occurred_at) AS at FROM events WHERE object_type = 'package' GROUP BY object_id`)) as unknown as { rows: { object_id: string; at: string | Date | null }[] };
-    for (const r of res.rows) if (r.at) signedAt.set(r.object_id, new Date(r.at));
-  }
+  const lastTracks = await trackTimesByPackageIds(db, arrived);
 
   for (const l of live) {
     const cost = l.item == null ? null : l.item + l.fees;
-    const signed = l.packageId ? signedAt.get(l.packageId) : undefined;
+    const lastAt = l.packageId ? lastTracks.get(l.packageId)?.lastEventAt : null;
+    const signed = lastAt ? new Date(lastAt) : undefined;
     // 多出来的件订单已经不认它了：包裹、成本保持原样
     const next: Partial<Unit> = l.surplus ? { surplus: true } : {
       packageId: l.packageId, place: l.place, itemCostCny: centsText(l.item), feesCny: centsText(l.fees)!, costCny: centsText(cost),

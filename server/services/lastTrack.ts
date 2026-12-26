@@ -21,8 +21,8 @@ const lastLeg = (packageId: SQL) =>
 
 /** 收到得比这一段还早：错单号的 */
 const EARLY = sql`(e.package_leg_id = leg.id AND e.received_at < leg.created_at)`;
-/** 只剩第一段，却挂在别的段上：那一段删掉了，不是这个包裹的单号 */
-const DROPPED = sql`(leg.seq = 1 AND e.package_leg_id <> leg.id)`;
+/** 只剩第一段，轨迹挂的那一段已经删掉了：不是这个包裹的单号。段还在、是别的包裹的（合并后又恢复），照算 */
+const DROPPED = sql`(leg.seq = 1 AND e.package_leg_id <> leg.id AND NOT EXISTS (SELECT 1 FROM package_legs x WHERE x.id = e.package_leg_id))`;
 
 /**
  * 接在 `FROM packages p` 后面，每个包裹多一行 tt：
@@ -76,4 +76,17 @@ export async function newestOwnTrack(db: AppDb, packageId: string) {
         ORDER BY e.occurred_at DESC, e.received_at DESC LIMIT 1`,
   );
   return r ? { id: String(r.id), summary: String(r.summary), occurredAt: new Date(r.occurred_at!) } : null;
+}
+
+/**
+ * 现在这个单号查到已签收：件上的到手时间要是照别的单号记的（填错的单号写过「已签收」），清掉，
+ * 对账时（stock/reconcile.ts）照这个单号重新取。对账只在件变成到手时取一次时间，中间没退回过在途的不会自己改。
+ */
+export async function dropOtherArrival(db: AppDb, packageId: string) {
+  await db.execute(sql`
+    UPDATE stock_units u SET received_at = NULL WHERE u.package_id = ${packageId} AND u.received_at IS NOT NULL AND (
+      SELECT bool_or(${OWN} AND ${TRACK} AND ${past(Date.now())}) AND bool_or(e.occurred_at = u.received_at) AND NOT coalesce(bool_or(${OWN} AND e.occurred_at = u.received_at), false)
+      FROM events e JOIN ${lastLeg(sql`e.object_id`)}
+      WHERE e.object_type = 'package' AND e.object_id = u.package_id
+    )`);
 }

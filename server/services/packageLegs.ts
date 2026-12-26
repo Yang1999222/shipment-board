@@ -68,6 +68,7 @@ export async function newestTrackEvent(db: AppDb, packageId: string) {
 /**
  * 这次查件返回、时间线里早就有的轨迹，认到现在这一段。
  * 同一个单号重新填的（改错又改回来、拆箱后重新合箱、删掉再加），旧轨迹去重跳过，还挂在删掉的段上或算改单号以前收到的，不认就会说「新单号还没查到物流」。
+ * 挂在别的包裹的段上的也认回来：合并订单后查过件、再恢复合掉的单，轨迹搬回来了，段还是留下那个包裹的。
  */
 export async function claimTrackEvents(db: AppDb, packageId: string, seen: readonly { time: string; description: string }[]) {
   const prints = [...new Set(seen.map((e) => eventFingerprint(e)))];
@@ -84,7 +85,7 @@ export async function claimTrackEvents(db: AppDb, packageId: string, seen: reado
         inArray(events.fingerprint, prints),
         or(
           and(eq(events.packageLegId, leg.id), early),
-          and(isNotNull(events.packageLegId), sql`NOT EXISTS (SELECT 1 FROM package_legs l WHERE l.id = ${events.packageLegId})`),
+          and(isNotNull(events.packageLegId), sql`NOT EXISTS (SELECT 1 FROM package_legs l WHERE l.id = ${events.packageLegId} AND l.package_id = ${events.objectId})`),
           leg.seq === 1 ? and(isNull(events.packageLegId), early) : undefined,
         ),
       ),

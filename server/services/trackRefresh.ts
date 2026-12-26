@@ -15,7 +15,7 @@ import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
 import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
-import { trackTimesByPackageIds } from "./lastTrack.ts";
+import { dropOtherArrival, trackTimesByPackageIds } from "./lastTrack.ts";
 import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
 import {
   deriveRunStatus,
@@ -105,6 +105,7 @@ async function applyStageAndSummary(
   }
 
   await db.update(packages).set(patch).where(eq(packages.id, packageId));
+  if (stage === "delivered") await dropOtherArrival(db, packageId);
 
   const { mirrorPackageOntoOpenLeg } = await import("./packageLegs.ts");
   await mirrorPackageOntoOpenLeg(db, packageId, {

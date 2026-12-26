@@ -331,12 +331,11 @@ function RecentEvents({
   });
   if (q.isLoading) return <p className="wh-events-msg">读取轨迹…</p>;
   if (q.error) return <p className="wh-events-msg form-msg-error">{(q.error as Error).message}</p>;
-  const all = (q.data?.packageEvents?.find((e) => e.packageId === packageId)?.events || [])
+  // 最新那条放第一条：上一个单号有更晚的也不压在它上面；其余按时间
+  const events = (q.data?.packageEvents?.find((e) => e.packageId === packageId)?.events || [])
     .filter((e) => e.summary || e.rawText)
-    .sort((a, b) => Date.parse(b.occurredAt || "") - Date.parse(a.occurredAt || "") || 0);
-  // 上一个单号有好几条更晚的：最新那条排不进前 3，占第 3 个位置
-  const newest = all.findIndex((e) => e.latest);
-  const events = newest > 2 ? [...all.slice(0, 2), all[newest]!] : all.slice(0, 3);
+    .sort((a, b) => Number(b.latest ?? false) - Number(a.latest ?? false) || Date.parse(b.occurredAt || "") - Date.parse(a.occurredAt || "") || 0)
+    .slice(0, 3);
   if (!events.length) return <p className="wh-events-msg">还没有轨迹。</p>;
   const isFuture = (at: string | null | undefined) => Date.parse(at || "") > nowMs + FUTURE_GRACE_MS;
   // 换了单号还没查到：最新那条还是上一个单号的，灯不挂在它上面

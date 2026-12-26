@@ -70,9 +70,16 @@ describe("trackWatchBoard", () => {
       "no_events",
       "stale",
     ]);
+    // 日历事项、搜索里写的就是这句，和灯旁边的字一样
+    expect(report.items[2]!.reason).toBe("停更 72 小时");
     expect(trackWatchKindLabel("stale")).toBe("轨迹停更");
     expect(trackWatchKindLabel("no_tracking")).toBe("单号待回传");
     expect(summarizeTrackWatch(report)).toMatch(/需关注 3/);
+  });
+
+  it("停更 96 小时起按天写", () => {
+    const at = (h: number) => row({ id: `s${h}`, eventAt: new Date(now - h * 3_600_000).toISOString(), trackingNo: `DEMO-S${h}` });
+    expect(buildTrackWatchReport([at(95), at(96), at(250)], now).items.map((i) => i.reason).sort()).toEqual(["停更 10 天", "停更 4 天", "停更 95 小时"]);
   });
 
   it("does not mark warehouse holds as stale", () => {

@@ -4,14 +4,15 @@ import type { PGlite } from "@electric-sql/pglite";
 import { eq, sql } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, consolidationPackages, consolidations, costEntries, events, packageForwarding, packageLegs, packages } from "../../server/db/schema.ts";
+import { auditLogs, consolidationPackages, consolidations, costEntries, events, packageForwarding, packageLegs, packages, stockUnits } from "../../server/db/schema.ts";
 import { createBox, createSplit, listBoxes, undoBox, updateBox } from "../../server/services/consolidations.ts";
 import { addCost, packageCosts, removeCost, yearFees } from "../../server/services/costs.ts";
 import { listPackageForwarding } from "../../server/services/forwarding.ts";
 import { exportLedgerBackup, importLedgerBackup } from "../../server/services/ledgerBackup.ts";
 import { createOrder, getOrder } from "../../server/services/orders.ts";
-import { listPackageLegs, removeLastPackageLeg } from "../../server/services/packageLegs.ts";
+import { listPackageLegs, removeLastPackageLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { listPackageRoutes } from "../../server/services/packageRoute.ts";
+import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { deleteShipments, restoreTrash } from "../../server/services/trash.ts";
 import { pollActivePackages, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
 import { call } from "./googleFake.ts";
@@ -148,6 +149,56 @@ describe("合箱", () => {
       expect(legs[1]).toMatchObject({ trackingNo: "DEMORIGHT1", stage: "in_transit", closedAt: null });
     }
     expect((await getOrder(db, a.orderId))!.status).toBe("运输中");
+  });
+
+  // 错单号写的「已签收」比对的早、比对的晚都试
+  describe.each([["晚", "2026-12-20T02:00:00.000Z"], ["早", "2026-12-15T02:00:00.000Z"]])("错单号查到过已签收（比对的%s），改对以后到手时间照对的单号", (_name, wrongAt) => {
+    const signed = (time: string) => query.mockResolvedValue({ ok: true, status: "delivered", provider: "fake", events: [{ time, description: "已签收" }] });
+    const right = "2026-12-18T01:00:00.000Z";
+    const arrived = async (id: string) => {
+      await ensureStock(db);
+      const [u] = await db.select().from(stockUnits).where(eq(stockUnits.packageId, id));
+      return u!.receivedAt?.toISOString() ?? null;
+    };
+    const wrongBox = async () => {
+      const [a, b] = [await parcel(), await parcel()];
+      const box = ok(await createBox(db, { packageIds: [a.id, b.id], trackingNo: `DEMOSIGNWRONG${n}` }));
+      signed(wrongAt);
+      await refreshPackageTrack(db, a.id, { force: true });
+      expect(await arrived(a.id)).toBe(wrongAt);
+      ok(await updateBox(db, box.id, { trackingNo: `DEMOSIGNRIGHT${n}` }));
+      return a.id;
+    };
+
+    it("合箱的单号：先退回在途，对的后来才签收", async () => {
+      const id = await wrongBox();
+      expect(await arrived(id)).toBeNull();
+      signed(right);
+      await refreshPackageTrack(db, id, { force: true });
+      expect(await arrived(id)).toBe(right);
+    });
+
+    it("合箱的单号：对的早就签收了，库存中间没对过账", async () => {
+      const id = await wrongBox();
+      signed(right);
+      await refreshPackageTrack(db, id, { force: true });
+      expect(await arrived(id)).toBe(right);
+      // 再查一次、再对一次，不再变
+      await refreshPackageTrack(db, id, { force: true });
+      expect(await arrived(id)).toBe(right);
+    });
+
+    it("普通包裹的单号：还没查到对的，先留着原来的；查到了就换", async () => {
+      const p = await parcel({ stage: "in_transit" });
+      signed(wrongAt);
+      await refreshPackageTrack(db, p.id, { force: true });
+      expect(await arrived(p.id)).toBe(wrongAt);
+      await setPackageTracking(db, p.id, { trackingNo: `DEMOPLAINRIGHT${n}` });
+      expect(await arrived(p.id)).toBe(wrongAt);
+      signed(right);
+      await refreshPackageTrack(db, p.id, { force: true });
+      expect(await arrived(p.id)).toBe(right);
+    });
   });
 
   it("同单号一轮只查一次，结果写给箱里每个包裹", async () => {
