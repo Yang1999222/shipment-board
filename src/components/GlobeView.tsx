@@ -2,8 +2,8 @@
  * v2.45.0 运输地图 · 3D 地球（Stitch v1.7.1 `3d_5.md`）。
  *
  * 不引新依赖：Canvas 2D 逐像素反投影贴卫星图（NASA Blue Marble，public/earth-blue-marble-1024.jpg），
- * 加昼夜明暗和大气边缘；航线、地点、标签画在上面一层。地球那层只在镜头动了才重算，
- * 上面一层每帧画（方向光点一直在走）。状态只用颜色分，标记不闪。拖动旋转带惯性，滚轮平滑缩放，点线 / 点地点飞过去。
+ * 加昼夜明暗和大气边缘；航线、地点、标签画在上面一层。地球那层只在镜头动了才重算，在后台线程里算
+ * （lib/globePainter.ts），算好一张换一张；上面一层每帧画（方向光点一直在走），跟着已经换上的那张对位置。状态只用颜色分，标记不闪。拖动旋转带惯性，滚轮平滑缩放，点线 / 点地点飞过去。
  *
  * v2.51.0 补完（Stitch 3d_5 / 3d_6）：程序生成的云层（慢慢向东漂，可关）；总览的线按轨迹里报过的地点连；
  * 走过的航段上有方向光点；单包裹的站点用带引线的浮卡（停更的红卡），挤在一起的站点在右下角放大镜里看。
@@ -16,15 +16,12 @@ import {
   distToSegment,
   flyStep,
   greatCircle,
-  subsolar,
   toView,
   visible,
   wrapLon,
   DEG,
   GLOBE_PASSED,
   GLOBE_TONE,
-  cloudAlpha,
-  cloudField,
   crowdedGroup,
   leaderEnd,
   placeCard,
@@ -33,10 +30,12 @@ import {
   type Box,
   type Camera,
 } from "../domain/globe.ts";
+import { GLOBE_FILL, type GlobeShot } from "../domain/globePixels.ts";
 import { staleText } from "../../shared/domain/packageLight.ts";
 import { placeByKey } from "../domain/places.ts";
 import { isFullscreen } from "../lib/pageHidden.ts";
 import { stamp, type MapPrefs, type MapRow, type RouteStop } from "../lib/transitMapApi.ts";
+import { globePainter, type GlobePainter } from "../lib/globePainter.ts";
 import { buildOverviewPlan, type OverviewPlan } from "../lib/globePlan.ts";
 
 const onFullscreen = (changed: () => void) => {
@@ -45,17 +44,8 @@ const onFullscreen = (changed: () => void) => {
 };
 const mapIsFull = () => isFullscreen(".tm-map");
 
-const TEXTURE_URL = `${import.meta.env.BASE_URL}earth-blue-marble-1024.jpg`;
-/** 地球那层最多算这么多像素（再多拖动会卡） */
-const MAX_PIXELS = 420_000;
-
 const STALE = GLOBE_TONE.red;
 
-/** 云图大小（经度 × 纬度），第一次用到时生成一次 */
-const CLOUD_W = 512;
-const CLOUD_H = 256;
-let cloudCache: Uint8Array | null = null;
-const clouds = () => (cloudCache ??= cloudField(CLOUD_W, CLOUD_H));
 /** 云每秒向东漂多少度；每 0.25° 重算一次地球那层（约 5 秒一次） */
 const CLOUD_DRIFT = 0.05;
 const CLOUD_KEY = "wuliu-globe-clouds-v1";
@@ -72,34 +62,6 @@ export type GlobePick = { label: string; rows: MapRow[]; fx: number };
 type Hit =
   | { kind: "place"; x: number; y: number; r: number; label: string; rows: MapRow[] }
   | { kind: "line"; pts: [number, number][]; row: MapRow };
-
-/** canvas 留着给放大镜用浏览器的平滑缩放 */
-type Texture = { data: Uint8ClampedArray; w: number; h: number; canvas: HTMLCanvasElement };
-
-let textureCache: Promise<Texture> | null = null;
-function loadTexture(): Promise<Texture> {
-  if (!textureCache) {
-    textureCache = new Promise<Texture>((resolve, reject) => {
-      const img = new Image();
-      img.decoding = "async";
-      img.onload = () => {
-        const c = document.createElement("canvas");
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        const g = c.getContext("2d", { willReadFrequently: true });
-        if (!g) return reject(new Error("canvas 不可用"));
-        g.drawImage(img, 0, 0);
-        resolve({ data: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, canvas: c });
-      };
-      img.onerror = () => reject(new Error("卫星底图读不出来"));
-      img.src = TEXTURE_URL;
-    }).catch((e) => {
-      textureCache = null;
-      throw e;
-    });
-  }
-  return textureCache;
-}
 
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
@@ -169,10 +131,13 @@ export function GlobeView({
     idleUntil: 0,
     /** 自动旋转攒下、还没转的角度（度） */
     autoAcc: 0,
-    globeKey: "",
     hits: [] as Hit[],
-    tex: null as Texture | null,
+    painter: null as GlobePainter | null,
+    /** 正在算的那张；算好了放进 buf，连同它的镜头记在 shown */
+    asked: "",
+    busy: false,
     buf: null as HTMLCanvasElement | null,
+    shown: null as GlobeShot | null,
     size: { w: 0, h: 0, dpr: 1 },
     auto,
     clouds: cloudsOn,
@@ -182,7 +147,6 @@ export function GlobeView({
   st.current.auto = auto;
   if (st.current.clouds !== cloudsOn) {
     st.current.clouds = cloudsOn;
-    st.current.globeKey = "";
     st.current.dirty = true;
   }
 
@@ -213,10 +177,10 @@ export function GlobeView({
   // 底图
   useEffect(() => {
     let alive = true;
-    loadTexture()
-      .then((t) => {
+    globePainter()
+      .then((p) => {
         if (!alive) return;
-        st.current.tex = t;
+        st.current.painter = p;
         st.current.dirty = true;
         setFailed("");
       })
@@ -254,7 +218,6 @@ export function GlobeView({
       st.current.size = { w: Math.max(1, r.width), h: Math.max(1, r.height), dpr };
       c.width = Math.round(r.width * dpr);
       c.height = Math.round(r.height * dpr);
-      st.current.globeKey = "";
       st.current.dirty = true;
     };
     fit();
@@ -272,7 +235,12 @@ export function GlobeView({
       raf = requestAnimationFrame(frame);
       const s = st.current;
       const c = canvasRef.current;
-      if (!c || !s.tex) return;
+      if (!c) return;
+      if (!s.painter) {
+        // 地球还没准备好：等它出来了再飞，不然飞过来的过程看不到
+        if (s.fly) s.fly.t0 = now;
+        return;
+      }
       let moved = false;
       if (s.fly) {
         const t = (now - s.fly.t0) / s.fly.ms;
@@ -289,7 +257,7 @@ export function GlobeView({
           // v2.60.2：速度不变（每帧 0.06°），但攒够约 1 个屏幕像素才转一次。
           // 以前每帧都整球重画（地球半径约 190 px 时每帧只挪 0.2 px），打开地图主线程一直满负荷。
           s.autoAcc += 0.06;
-          const R = geometry().R;
+          const R = geometry(s.cam).R;
           if (R <= 0 || s.autoAcc * DEG * R >= 1) {
             s.cam = { ...s.cam, lon: wrapLon(s.cam.lon + s.autoAcc) };
             s.autoAcc = 0;
@@ -308,7 +276,8 @@ export function GlobeView({
       const flow = !still && (props.current.single ? props.current.stops.length > 1 : props.current.rows.length > 0);
       if (!moved && !s.dirty && !flow) return;
       s.dirty = false;
-      draw(c, now);
+      askGlobe(s.painter);
+      if (s.shown) draw(c, now, s.shown);
       const pct = Math.round(s.cam.zoom * 100);
       if (pct !== lastZoomShown) {
         lastZoomShown = pct;
@@ -319,104 +288,44 @@ export function GlobeView({
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  function geometry() {
+  function geometry(cam: Camera) {
     const { w, h } = st.current.size;
-    const R = Math.min(w, h) * 0.43 * st.current.cam.zoom;
+    const R = Math.min(w, h) * GLOBE_FILL * cam.zoom;
     return { w, h, cx: w / 2, cy: h / 2, R };
   }
 
-  /** 地球那层：镜头 / 尺寸 / 太阳（每分钟）变了才重算。 */
-  function paintGlobe(): HTMLCanvasElement {
+  /** 地球那层：镜头 / 尺寸 / 太阳（每分钟）变了才重算。上一张还没算好就先等它，回来时再按最新的镜头要。 */
+  function askGlobe(painter: GlobePainter) {
     const s = st.current;
-    const { w, h, cx, cy, R } = geometry();
-    const minute = Math.floor(Date.now() / 60_000);
-    const drift = s.clouds ? (reducedMotion() ? 0 : Math.floor((Date.now() / 1000) * CLOUD_DRIFT * 4) / 4) : -1;
-    const key = `${s.cam.lat.toFixed(3)}|${s.cam.lon.toFixed(3)}|${s.cam.zoom.toFixed(4)}|${w}x${h}|${minute}|${drift}`;
-    if (s.buf && s.globeKey === key) return s.buf;
-    s.globeKey = key;
-    const k = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
-    const bw = Math.max(1, Math.round(w * k));
-    const bh = Math.max(1, Math.round(h * k));
-    const buf = s.buf || document.createElement("canvas");
-    if (buf.width !== bw || buf.height !== bh) {
-      buf.width = bw;
-      buf.height = bh;
-    }
-    s.buf = buf;
-    const g = buf.getContext("2d")!;
-    const img = g.createImageData(bw, bh);
-    const out = img.data;
-    const tex = s.tex!;
-    const tw = tex.w;
-    const th = tex.h;
-    const td = tex.data;
-    const phi0 = s.cam.lat * DEG;
-    const s0 = Math.sin(phi0);
-    const c0 = Math.cos(phi0);
-    const lon0 = s.cam.lon * DEG;
-    const sun = subsolar(Date.now());
-    const sd = Math.sin(sun.lat * DEG);
-    const cd = Math.cos(sun.lat * DEG);
-    const ls = sun.lon * DEG;
-    const cf = drift >= 0 ? clouds() : null;
-    const kR = R * k;
-    const kcx = cx * k;
-    const kcy = cy * k;
-    const y0 = Math.max(0, Math.floor(kcy - kR));
-    const y1 = Math.min(bh - 1, Math.ceil(kcy + kR));
-    const x0 = Math.max(0, Math.floor(kcx - kR));
-    const x1 = Math.min(bw - 1, Math.ceil(kcx + kR));
-    for (let j = y0; j <= y1; j++) {
-      const y = (kcy - (j + 0.5)) / kR;
-      for (let i = x0; i <= x1; i++) {
-        const x = (i + 0.5 - kcx) / kR;
-        const rr = x * x + y * y;
-        if (rr > 1) continue;
-        const z = Math.sqrt(1 - rr);
-        const sinLat = z * s0 + y * c0;
-        const lam = lon0 + Math.atan2(x, z * c0 - y * s0);
-        const cosLat = Math.sqrt(Math.max(0, 1 - sinLat * sinLat));
-        let u = lam / (2 * Math.PI) + 0.5;
-        u -= Math.floor(u);
-        const v = 0.5 - Math.asin(sinLat) / Math.PI;
-        const tx = Math.min(tw - 1, (u * tw) | 0);
-        const ty = Math.min(th - 1, Math.max(0, (v * th) | 0));
-        const ti = (ty * tw + tx) * 4;
-        // 昼夜：太阳高度决定亮度，分界处平滑过渡；边缘稍暗显得立体
-        const dot = sinLat * sd + cosLat * cd * Math.cos(lam - ls);
-        const t = Math.min(1, Math.max(0, (dot + 0.12) / 0.32));
-        const day = t * t * (3 - 2 * t);
-        // 卫星图本身偏暗：白天提亮 35%，夜里留 30% 看得清大陆
-        const shade = (0.3 + 1.05 * day) * (0.74 + 0.26 * z);
-        const o = (j * bw + i) * 4;
-        let r0 = td[ti]! * shade;
-        let g0 = td[ti + 1]! * shade;
-        let b0 = td[ti + 2]! * shade + (1 - day) * 14;
-        if (cf) {
-          // 云：稀薄半透明，跟着昼夜变亮变暗
-          const a = cloudAlpha(cf, CLOUD_W, CLOUD_H, Math.asin(sinLat) / DEG, lam / DEG, drift) * 0.62;
-          if (a > 0.01) {
-            const lit = (40 + 215 * day) * (0.8 + 0.2 * z);
-            r0 = r0 * (1 - a) + lit * a;
-            g0 = g0 * (1 - a) + lit * a;
-            b0 = b0 * (1 - a) + (lit + 8) * a;
-          }
+    const { w, h } = s.size;
+    const at = Date.now();
+    const drift = s.clouds ? (reducedMotion() ? 0 : Math.floor((at / 1000) * CLOUD_DRIFT * 4) / 4) : -1;
+    const key = `${s.cam.lat.toFixed(3)}|${s.cam.lon.toFixed(3)}|${s.cam.zoom.toFixed(4)}|${w}x${h}|${Math.floor(at / 60_000)}|${drift}`;
+    if (s.busy || s.asked === key) return;
+    s.busy = true;
+    s.asked = key;
+    const shot: GlobeShot = { cam: s.cam, w, h, at, drift };
+    painter
+      .paint(shot)
+      .then((img) => {
+        const buf = (s.buf ??= document.createElement("canvas"));
+        if (buf.width !== img.width || buf.height !== img.height) {
+          buf.width = img.width;
+          buf.height = img.height;
         }
-        out[o] = Math.min(255, r0);
-        out[o + 1] = Math.min(255, g0);
-        out[o + 2] = Math.min(255, b0);
-        // 边缘抗锯齿
-        out[o + 3] = rr > 0.985 ? Math.max(0, Math.min(255, ((1 - rr) / 0.015) * 255)) : 255;
-      }
-    }
-    g.putImageData(img, 0, 0);
-    return buf;
+        buf.getContext("2d")!.putImageData(img, 0, 0);
+        s.shown = shot;
+        s.dirty = true;
+      })
+      .catch((e: Error) => setFailed(e.message))
+      .finally(() => (s.busy = false));
   }
 
-  function draw(c: HTMLCanvasElement, now: number) {
+  function draw(c: HTMLCanvasElement, now: number, shown: GlobeShot) {
     const s = st.current;
     const { dpr } = s.size;
-    const { w, h, cx, cy, R } = geometry();
+    const cam = shown.cam;
+    const { w, h, cx, cy, R } = geometry(cam);
     const g = c.getContext("2d")!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -432,11 +341,11 @@ export function GlobeView({
     g.beginPath();
     g.arc(cx, cy, R * 1.1, 0, Math.PI * 2);
     g.fill();
-    const buf = paintGlobe();
+    // 刚改了窗口大小、新的一张还没算好时，把手上这张按比例放在正中
+    const f = Math.min(w, h) / Math.min(shown.w, shown.h);
     g.imageSmoothingEnabled = true;
-    g.drawImage(buf, 0, 0, w, h);
+    g.drawImage(s.buf!, cx - (shown.w * f) / 2, cy - (shown.h * f) / 2, shown.w * f, shown.h * f);
 
-    const cam = s.cam;
     const P = (lat: number, lon: number, r = 1) => {
       const v = toView(lat, lon, cam, r);
       return { x: cx + R * v.x, y: cy - R * v.y, vis: visible(v), z: v.z };
@@ -724,7 +633,7 @@ export function GlobeView({
     stale: boolean,
   ) {
     const s = st.current;
-    const tex = s.tex;
+    const tex = s.painter?.earth;
     if (!tex || !group.length) return;
     const clat = group.reduce((n, x) => n + x.place.lat, 0) / group.length;
     const clon = group.reduce((n, x) => n + x.place.lon, 0) / group.length;
@@ -749,10 +658,10 @@ export function GlobeView({
       const sw = (spanLon / 360) * tex.w;
       const sh = (spanLat / 180) * tex.h;
       cg.filter = "brightness(1.18) saturate(1.1)";
-      cg.drawImage(tex.canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      cg.drawImage(tex.image, sx, sy, sw, sh, 0, 0, c.width, c.height);
       // 跨过 180° 经线时补上另一边
-      if (sx < 0) cg.drawImage(tex.canvas, sx + tex.w, sy, sw, sh, 0, 0, c.width, c.height);
-      if (sx + sw > tex.w) cg.drawImage(tex.canvas, sx - tex.w, sy, sw, sh, 0, 0, c.width, c.height);
+      if (sx < 0) cg.drawImage(tex.image, sx + tex.w, sy, sw, sh, 0, 0, c.width, c.height);
+      if (sx + sw > tex.w) cg.drawImage(tex.image, sx - tex.w, sy, sw, sh, 0, 0, c.width, c.height);
       s.inset = { key, img: c };
     }
     g.save();
@@ -879,7 +788,7 @@ export function GlobeView({
     if (!d.moved) c.setPointerCapture(e.pointerId);
     d.moved = true;
     c.style.cursor = "grabbing";
-    const { R } = geometry();
+    const { R } = geometry(s.cam);
     const dx = e.clientX - d.lastX;
     const dy = e.clientY - d.lastY;
     const dLon = -dx / R / DEG;
