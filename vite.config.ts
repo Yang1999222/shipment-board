@@ -4,7 +4,6 @@ import { guardBrowserRequest } from "./server/requestGuard.ts";
 import { authorizeBoardRequest, configuredBoardToken } from "./server/auth.ts";
 import { SECURITY_HEADERS } from "./server/http/securityHeaders.ts";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { OCR_BASE, ocrAssetFiles } from "./server/ocrAssets.ts";
 
 /**
@@ -44,39 +43,51 @@ const ON_DEMAND = /\/(?:pinyin-pro|tesseract\.js)\//;
  *   · pages 别的页面（主界面出来以后在后台读） · sales-import 导入成交表（帮手也能用，不带上别的页面）
  * 登录页、恢复模式、帮手页面各是各的，不下载看板。
  */
-type ModuleGraph = { getModuleInfo: (id: string) => { importedIds: readonly string[]; dynamicallyImportedIds: readonly string[] } | null };
-function chunkOf() {
-  let of: Map<string, string> | null = null;
-  const src = (file: string) => fileURLToPath(new URL(`./src/${file}`, import.meta.url));
-  const plan = (g: ModuleGraph) => {
-    const reach = (ids: readonly string[], follow = false) => {
-      const seen = new Set<string>();
-      const todo = [...ids];
-      for (let id = todo.pop(); id; id = todo.pop()) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const m = g.getModuleInfo(id);
-        todo.push(...(m?.importedIds ?? []));
-        if (follow) todo.push(...(m?.dynamicallyImportedIds ?? []).filter((d) => !ON_DEMAND.test(d)));
-      }
-      return seen;
-    };
-    const out = new Map<string, string>();
-    const give = (name: string, ids: Iterable<string>) => { for (const id of ids) if (!out.has(id)) out.set(id, name); };
-    const app = [src("App.tsx")];
-    const everyPage = reach(app, true);
-    const others = ["helper/HelperShell.tsx", "pages/LoginPage.tsx", "pages/RecoveryPage.tsx"].map((f) => reach([src(f)]));
-    give("index", reach([fileURLToPath(new URL("./index.html", import.meta.url))]));
-    give("index", [...everyPage].filter((id) => others.some((s) => s.has(id))));
-    give("", others.flatMap((s) => [...s]));
-    give("trade", reach(["helper/HelperToday.tsx", "pages/StockPage.tsx", "pages/SalesPage.tsx"].map(src)));
-    give("board", reach(app));
-    give("sales-import", reach([src("components/SalesImportDialog.tsx")]));
-    give("pages", everyPage);
-    return out;
+function chunkFiles(): { plugin: Plugin; name: (id: string) => string | null } {
+  const of = new Map<string, string>();
+  const plugin: Plugin = {
+    name: "board-chunk-files",
+    apply: "build",
+    buildEnd(error) {
+      if (error) return;
+      const ids = [...this.getModuleIds()];
+      // 从打包器认得的文件里找，不自己拼路径（Windows 的斜杠、链接过来的文件夹会对不上）
+      const at = (file: string) => {
+        const id = ids.find((x) => x.endsWith(file));
+        if (!id) throw new Error(`打包分文件：找不到 ${file}。改了文件名的话，vite.config.ts 的 chunkFiles 也要改`);
+        return id;
+      };
+      const reach = (from: string[], follow = false) => {
+        const seen = new Set<string>();
+        const todo = [...from];
+        for (let id = todo.pop(); id; id = todo.pop()) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const m = this.getModuleInfo(id);
+          todo.push(...(m?.importedIds ?? []));
+          if (follow) todo.push(...(m?.dynamicallyImportedIds ?? []).filter((d) => !ON_DEMAND.test(d)));
+        }
+        return seen;
+      };
+      of.clear();
+      const give = (name: string, list: Iterable<string>) => {
+        for (const id of list) if (!of.has(id)) of.set(id, name);
+      };
+      const app = [at("/src/App.tsx")];
+      const everyPage = reach(app, true);
+      const others = ["/src/helper/HelperShell.tsx", "/src/pages/LoginPage.tsx", "/src/pages/RecoveryPage.tsx"].map((f) => reach([at(f)]));
+      give("index", reach([at("/index.html")]));
+      give("index", [...everyPage].filter((id) => others.some((s) => s.has(id))));
+      give("", others.flatMap((s) => [...s]));
+      give("trade", reach(["/src/helper/HelperToday.tsx", "/src/pages/StockPage.tsx", "/src/pages/SalesPage.tsx"].map(at)));
+      give("board", reach(app));
+      give("sales-import", reach([at("/src/components/SalesImportDialog.tsx")]));
+      give("pages", everyPage);
+    },
   };
-  return (id: string, g: ModuleGraph) => (of ??= plan(g)).get(id) || null;
+  return { plugin, name: (id) => of.get(id) || null };
 }
+const chunks = chunkFiles();
 
 /**
  * Same Host allowlist / cross-site write checks as the API, applied at the Vite
@@ -157,11 +168,12 @@ export default defineConfig({
     browserGuardPlugin(),
     boardAuthGatePlugin(),
     ocrAssetsPlugin(),
+    chunks.plugin,
   ],
   build: {
     // 字体写进样式里：少读六七个文件，字也不会先用别的字体再跳一下。.woff 只有很老的浏览器要，照旧单独放
     assetsInlineLimit: (file) => (file.endsWith(".woff2") ? true : undefined),
-    rolldownOptions: { output: { codeSplitting: { includeDependenciesRecursively: false, groups: [{ name: chunkOf() }] } } },
+    rolldownOptions: { output: { codeSplitting: { includeDependenciesRecursively: false, groups: [{ name: chunks.name }] } } },
   },
   server: {
     // Default loopback; set VITE_DEV_HOST=0.0.0.0 for remote port-forward.

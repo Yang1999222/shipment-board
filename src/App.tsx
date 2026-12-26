@@ -52,7 +52,7 @@ import type { Shipment } from "./types.ts";
  * use, so opening the board downloads and parses only the shell + home view.
  * Once the first screen has its data they are fetched in the background
  * (preloadViews), so switching pages normally does not wait. The build packs
- * them into one file (vite.config.ts · chunkOf).
+ * them into one file (vite.config.ts · chunkFiles).
  */
 const DetailView = pageView(() => import("./pages/DetailView.tsx"), (m) => m.DetailView);
 const TodayTasks = pageView(() => import("./components/TodayTasks.tsx"), (m) => m.TodayTasks);

@@ -1,4 +1,4 @@
-/** 打包出来的文件分得对不对：看板常装在机械硬盘上，打开时少读几个文件比少读几 KB 更要紧（vite.config.ts · chunkOf）。 */
+/** 打包出来的文件分得对不对：看板常装在机械硬盘上，打开时少读几个文件比少读几 KB 更要紧（vite.config.ts · chunkFiles）。 */
 import { build, type Rolldown } from "vite";
 import { beforeAll, describe, expect, it } from "vitest";
 

@@ -172,7 +172,7 @@ shipment-status/
 
 **按需加载（v2.0.1）**：`App.tsx` 里主界面以外的页面都用 `src/app/lazyView.tsx` 的 `pageView` 声明（自动进预载名单）：第一次用到才下载，首页的数据上屏后、浏览器空闲时在后台全部预载；预载过的页面直接渲染，不闪「加载中…」。登录页、恢复页在 `src/app/gatePages.tsx`。入口先把要显示的那一屏读好再画（`main.tsx` 的 `open`；先画占位的话 React 会让它至少停 0.3 秒），直接打开别的页面时连那页一起读（`loadBoard`）。`main.tsx` 确认 API 在线后调用 `primeBoardData`，直接开始读订单 / 待办 / 核实；打开的是首页时，三个数和货表（`HOME_STOCK`）排在最前面读。整本台账等这两样上屏后再算（`App.tsx` 的 `useBookOpen`，打开的是别的页面就马上算）。
 
-**打包成几个文件**：看板常装在机械硬盘上，第一次打开时文件个数比大小更费时间，所以 `vite.config.ts` 的 `chunkOf` 把脚本合成几份：`index` 入口、`trade` 今天要处理 / 库存 / 卖出（帮手也用）、`board` 主界面其余的、`pages` 其他页面、`sales-import` 导入成交表。新页面自动归到 `pages`，不用登记。登录页、恢复模式、帮手页面不下载 `board` 和 `pages`。`.woff2` 字体写进样式里。`tests/bundle.test.ts` 数着首页要读几个文件，多了会报错。
+**打包成几个文件**：看板常装在机械硬盘上，第一次打开时文件个数比大小更费时间，所以 `vite.config.ts` 的 `chunkFiles` 把脚本合成几份：`index` 入口、`trade` 今天要处理 / 库存 / 卖出（帮手也用）、`board` 主界面其余的、`pages` 其他页面、`sales-import` 导入成交表。新页面自动归到 `pages`，不用登记。登录页、恢复模式、帮手页面不下载 `board` 和 `pages`。`.woff2` 字体写进样式里。`tests/bundle.test.ts` 数着首页要读几个文件，多了会报错。
 
 ### 3.1 页面与组件 (`src/components/`)
 
