@@ -1,4 +1,6 @@
 /** mail routes (moved verbatim from the old server/index.ts if-chain). */
+import type { MailRefs } from "../../shared/contracts/mailRef.ts";
+import { MAIL_REFS_MAX } from "../../shared/domain/mailLinks.ts";
 import { currentActor, currentIdentity } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
@@ -28,6 +30,7 @@ import {
   MAIL_PULL_RANGES,
   type MailPullRange,
 } from "../services/mailIngest.ts";
+import { mailRefs, mailsOfOrders } from "../services/mailIngest/mailRefs.ts";
 import { listMailForSample, mailSample } from "../services/mailSample.ts";
 import { isUuid } from "../services/trash.ts";
 import { checkWindow } from "../../src/domain/mailWindow.ts";
@@ -319,6 +322,16 @@ export const mailRoutes: Route[] = [
       });
       send(res, 200, { ok: true, sources: rows });
       return;
+    },
+  },
+  {
+    // v3.9 看板里提到的信：标题、发件人、怎么打开。没标 helper，帮手一律 403（标题里可能写着金额）
+    method: "GET",
+    pattern: "/api/mail/refs",
+    handle: async ({ res, url, db }) => {
+      const ids = (key: string) => [...new Set((url.searchParams.get(key) || "").split(",").filter(isUuid))].slice(0, MAIL_REFS_MAX);
+      const [mails, orders] = await Promise.all([mailRefs(db, ids("mails")), mailsOfOrders(db, ids("orders"))]);
+      send(res, 200, { ok: true, mails: Object.fromEntries(mails), orders: Object.fromEntries(orders) } satisfies MailRefs);
     },
   },
   {

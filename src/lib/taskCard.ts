@@ -20,8 +20,6 @@ export type TaskCardView = {
   searchText: string;
   hasTracking: boolean;
   sourceKind: ReviewCardView["sourceKind"] | "task";
-  mailboxUrl: string | null;
-  mailboxLabel: string | null;
 };
 
 function formatQueued(iso: string | null | undefined, nowMs: number): string {
@@ -94,8 +92,6 @@ export function buildTaskCard(
       reviewId,
       hasTracking: card.hasTracking,
       sourceKind: card.sourceKind,
-      mailboxUrl: card.mailboxUrl,
-      mailboxLabel: card.mailboxLabel,
       searchText: [task.title, title, card.searchText, task.type]
         .filter(Boolean)
         .join("\n")
@@ -113,8 +109,6 @@ export function buildTaskCard(
     trackingNo: "",
     platform: "",
     snippet: "",
-    mailboxUrl: null,
-    mailboxLabel: null,
     reviewId,
     hasTracking: false,
     sourceKind: "task",

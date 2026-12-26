@@ -1,0 +1,56 @@
+/** v3.9 一封信怎么打开：去哪家邮箱、是直接到那一封还是要自己搜；正文里的网址只留真实域名。 */
+import type { MailRef } from "../contracts/mailRef.ts";
+import { webmailOf } from "../mailProviders.ts";
+import { mailProvider } from "./mailSources.ts";
+
+/** /api/mail/refs 一次最多查几个；多了页面自己分几次 */
+export const MAIL_REFS_MAX = 100;
+
+/** direct = 网址直接到那一封（或搜好的结果）；不是的先复制标题，到邮箱里自己搜 */
+export type BoxLink = { id: string; name: string; url: string; direct: boolean };
+
+const GMAIL_SEARCH = "https://mail.google.com/mail/u/0/#search/";
+
+export function boxLinks(mail: Pick<MailRef, "boxes" | "messageId" | "subject">): BoxLink[] {
+  return mail.boxes.flatMap((id) => {
+    const p = mailProvider(id);
+    const home = webmailOf(p);
+    if (!p || !home) return [];
+    // 只有 Gmail 能用网址找信；QQ 等要带登录凭证才行，不能用
+    const find = id !== "gmail" ? "" : mail.messageId ? `rfc822msgid:${encodeURIComponent(mail.messageId)}` : encodeURIComponent(mail.subject.trim());
+    return [{ id, name: p.name.replace(/（.*）$/, ""), url: find ? GMAIL_SEARCH + find : home, direct: Boolean(find) }];
+  });
+}
+
+/** 发件人拆成地址和自己写的名字。名字能随便写，认真假要看地址。 */
+export function senderParts(sender: string | null | undefined): { address: string; name: string } | null {
+  const text = (sender ?? "").trim();
+  if (!text) return null;
+  const open = text.lastIndexOf("<");
+  const close = text.indexOf(">", open);
+  if (open < 0 || close < 0) return { address: text, name: "" };
+  return { address: text.slice(open + 1, close).trim(), name: text.slice(0, open).trim().replace(/^"|"$/g, "") };
+}
+
+/** 网址真正通向的域名；`https://shop.example@evil.example/` 是 evil.example，长得像的外文字母会变成 xn-- 开头。 */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname || "看不出的网址";
+  } catch {
+    return "看不出的网址";
+  }
+}
+
+// 域名里可以有外文字母（冒充的常这样写），后面的路径只认 ASCII：紧跟着的中文、日文是正文
+const URL_TEXT = "https?:\\/\\/[^\\s/<>\"'\\[\\]（）【】「」，。、]+(?:\\/(?:(?![()<>\"'\\[\\]])[\\x21-\\x7e])*)?";
+/** 「文字 [网址]」是 HTML 邮件转成文字时链接的写法：文字可能写着别家的网址，真去的是方括号里的。 */
+const LINK = new RegExp(`\\[(${URL_TEXT})\\]|(${URL_TEXT})(?:[ \\n]?\\[(${URL_TEXT})\\])?`, "gi");
+
+/** 正文里的网址换成它通向的域名：长长一串看不出真假，也不给点。写着一家、通向另一家的，两个都写出来。 */
+export function plainLinks(text: string): string {
+  return text.replace(LINK, (_, boxed?: string, bare?: string, real?: string) => {
+    const said = hostOf((boxed ?? bare)!);
+    const goes = real ? hostOf(real) : said;
+    return goes === said ? `（链接：${goes}）` : `（链接：${goes}，文字写的却是 ${said}）`;
+  });
+}

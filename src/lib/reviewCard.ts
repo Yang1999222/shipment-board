@@ -1,6 +1,5 @@
 import { shanghaiMinute } from "./shanghaiTime.ts";
 import { REVIEW_REASON_LABEL, type ApiReviewItem } from "./reviewApi.ts";
-import { buildMailboxOpenLink } from "./sourceOriginal.ts";
 
 export type ReviewSourceMail = {
   subject?: string | null;
@@ -27,8 +26,6 @@ export type ReviewCardView = {
   hasPlatform: boolean;
   snippet: string;
   searchText: string;
-  mailboxUrl: string | null;
-  mailboxLabel: string | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -206,12 +203,6 @@ export function buildReviewCard(
     .join("\n")
     .toLowerCase();
 
-  const mailbox = buildMailboxOpenLink({
-    source: sourceRaw || sourceMail?.source,
-    externalId: sourceMail?.externalId,
-    subject: subject || sourceMail?.subject || undefined,
-  });
-
   return {
     title: title.length > 72 ? `${title.slice(0, 71)}…` : title,
     platform,
@@ -229,8 +220,6 @@ export function buildReviewCard(
     hasPlatform,
     snippet,
     searchText,
-    mailboxUrl: mailbox?.url || null,
-    mailboxLabel: mailbox?.label || null,
   };
 }
 

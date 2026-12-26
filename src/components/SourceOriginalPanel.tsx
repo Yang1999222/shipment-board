@@ -1,15 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
+import type { MailRef } from "../../shared/contracts/mailRef.ts";
+import { plainLinks, senderParts } from "../../shared/domain/mailLinks.ts";
+import { mailProvider } from "../../shared/domain/mailSources.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
 import {
-  buildMailboxOpenLink,
   buildSourceOriginalFromReview,
   fetchSourceRecord,
   readableMailBody,
+  sourceOriginalOfMail,
   type SourceOriginalView,
 } from "../lib/sourceOriginal.ts";
 import { dateTimeFormat } from "../lib/intlCache.ts";
 import { boardKeys } from "../queries/boardData.ts";
+import { MailLinks } from "./MailLinks.tsx";
 
 function formatShanghai(iso: string | Date | null | undefined): string {
   if (!iso) return "";
@@ -28,16 +33,19 @@ function formatShanghai(iso: string | Date | null | undefined): string {
     .replace(/\//g, "-");
 }
 
+/** 看原信（mail），或看核实项的来源（review，Notion 导入的等）。原文里的网址只写通向哪里，不能点。 */
 export function SourceOriginalPanel({
+  mail,
   review,
   onClose,
   onOpenReview,
 }: {
-  review: Partial<ApiReviewItem> | null;
+  mail?: MailRef | null;
+  review?: Partial<ApiReviewItem> | null;
   onClose: () => void;
   onOpenReview?: (reviewItemId: string) => void;
 }) {
-  const seed = useMemo(() => buildSourceOriginalFromReview(review), [review]);
+  const seed = useMemo(() => (mail ? sourceOriginalOfMail(mail) : buildSourceOriginalFromReview(review)), [mail, review]);
   const sourceRecordId = seed.sourceRecordId || "";
   const record = useQuery({
     queryKey: boardKeys.sourceRecord(sourceRecordId),
@@ -47,87 +55,78 @@ export function SourceOriginalPanel({
     retry: false,
   });
   const loading = Boolean(sourceRecordId) && record.isPending;
-  const fetched = record.data;
-  const msg = record.isError
-    ? "拉取原文失败，已显示快照。"
-    : fetched && (!fetched.ok || !fetched.source)
-      ? fetched.message || "拉取原文失败，已显示快照。"
-      : "";
+  const src = record.data?.ok ? record.data.source : undefined;
+  const failed = record.isError || (record.data && !src);
+  const msg = failed ? record.data?.message || "原文没取到，关掉再打开试试。" : "";
 
-  /** The review snapshot, replaced by the mail itself once it is fetched. */
+  /** 先用手上有的，取到原文再换。 */
   const view: SourceOriginalView = useMemo(() => {
-    if (!fetched?.ok || !fetched.source) return seed;
-    const src = fetched.source;
+    if (!src) return seed;
     const readable = readableMailBody(src.rawText);
-    const body =
-      readable ||
-      seed.body ||
-      src.subject ||
-      "（原文未解析出可读正文；可能是截断的 HTML 样式）";
-    const mailbox = buildMailboxOpenLink({
-      source: src.source,
-      externalId: src.externalId,
-      subject: src.subject || seed.title,
-    });
-    return {
-      ...seed,
-      kind: "mail",
-      title: src.subject || seed.title,
-      body,
-      mailboxUrl: mailbox?.url || seed.mailboxUrl,
-      mailboxLabel: mailbox?.label || seed.mailboxLabel,
-      mailboxHint: mailbox?.hint || seed.mailboxHint,
-      meta: [
-        `来源 ${src.source}`,
-        src.receivedAt && `收到 ${formatShanghai(src.receivedAt)}`,
-        src.classification && `分类 ${src.classification}`,
-        src.externalId && `Message-ID ${src.externalId}`,
-        mailbox?.hint,
-        !readable && src.rawText ? "提示 原文偏样式/截断，已回退摘要" : "",
-      ].filter(Boolean) as string[],
-    };
-  }, [seed, fetched]);
+    return { ...seed, kind: "mail", title: src.subject || seed.title, body: plainLinks(readable) || (src.rawText ? "（原文只剩排版样式，读不出正文）" : "这封信没存原文。") };
+  }, [seed, src]);
+  const from = senderParts(src?.sender ?? mail?.sender);
+  const hosts = [...new Set((src?.linkHosts ?? "").split(/\s+/).filter(Boolean))];
+  const receivedAt = src?.receivedAt ?? mail?.at;
+  const box = mail?.boxes.length === 1 ? mailProvider(mail.boxes[0])?.name : undefined;
 
+  // 开在抽屉上面：Esc 只关这一层，焦点回到打开它的按钮
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const close = useRef(onClose);
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      prev?.focus?.();
+    };
+  }, []);
 
-  if (!review) return null;
+  if (!mail && !review) return null;
 
-  return (
+  return createPortal(
     <div
       className="source-overlay"
       role="presentation"
-      onClick={onClose}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div
-        className="source-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="source-original-title"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="source-panel" role="dialog" aria-modal="true" aria-labelledby="source-original-title">
         <div className="source-panel-head">
           <div>
             <p className="source-kind">
-              {view.kind === "mail"
-                ? "原邮件"
-                : view.kind === "notion"
-                  ? "Notion 原页快照"
-                  : "原文快照"}
+              {view.kind === "mail" ? "原邮件" : view.kind === "notion" ? "Notion 原页快照" : "原文快照"}
             </p>
             <h3 id="source-original-title">{view.title}</h3>
           </div>
-          <button type="button" className="btn-ghost" onClick={onClose}>
+          <button ref={closeRef} type="button" className="btn-ghost" onClick={onClose}>
             关闭
           </button>
         </div>
 
-        {view.meta.length ? (
+        {view.kind === "mail" ? (
+          <dl className="source-facts">
+            <div>
+              <dt>发件人</dt>
+              <dd>
+                {from ? <><b>{from.address}</b>{from.name ? <small>自称「{from.name}」</small> : null}</> : loading ? "…" : "没记下来（存得早的信没有这一项）"}
+              </dd>
+            </div>
+            {receivedAt ? <div><dt>收到</dt><dd>{formatShanghai(receivedAt)}{box ? ` · ${box}` : ""}</dd></div> : null}
+            {hosts.length ? <div><dt>链接通向</dt><dd>{hosts.slice(0, 6).join("、")}{hosts.length > 6 ? ` 等 ${hosts.length} 个网站` : ""}</dd></div> : null}
+          </dl>
+        ) : view.meta.length ? (
           <div className="source-meta">
             {view.meta.map((line) => (
               <span key={line}>{line}</span>
@@ -136,54 +135,36 @@ export function SourceOriginalPanel({
         ) : null}
 
         <div className="source-actions">
-          {view.mailboxUrl ? (
-            <a
-              className="btn-primary"
-              href={view.mailboxUrl}
-              target="_blank"
-              rel="noreferrer"
-              title={view.mailboxHint || undefined}
-            >
-              {view.mailboxLabel || "在邮箱中打开"}
-            </a>
-          ) : null}
+          {mail ? <MailLinks mail={mail} read={false} /> : null}
           {view.externalUrl ? (
-            <a
-              className="btn-secondary"
-              href={view.externalUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a className="btn-secondary" href={view.externalUrl} target="_blank" rel="noreferrer">
               {view.externalLabel || "打开原文件"}
             </a>
           ) : null}
           {view.reviewId && onOpenReview ? (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => onOpenReview(view.reviewId!)}
-            >
+            <button type="button" className="btn-secondary" onClick={() => onOpenReview(view.reviewId!)}>
               去核实队列
             </button>
           ) : null}
         </div>
-        {view.mailboxHint ? (
-          <p className="field-hint">{view.mailboxHint}</p>
-        ) : null}
 
-        {loading ? (
-          <p className="form-msg" role="status">
-            正在加载原文…
-          </p>
-        ) : null}
         {msg ? (
-          <p className="form-msg" role="status">
+          <p className="form-msg form-msg-error" role="alert">
             {msg}
           </p>
         ) : null}
-
-        <pre className="source-body">{view.body || "（无正文）"}</pre>
+        {loading ? (
+          <p className="form-msg" role="status">
+            正在打开原信…
+          </p>
+        ) : failed && mail ? null : (
+          <>
+            <pre className="source-body">{view.body || "（无正文）"}</pre>
+            {view.kind === "mail" ? <p className="field-hint">网址只写出它通向哪里，不能点。发件人的名字可以随便写，认真假看地址。</p> : null}
+          </>
+        )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
