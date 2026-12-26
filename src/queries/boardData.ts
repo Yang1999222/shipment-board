@@ -26,7 +26,7 @@ import {
   orderIdsForPackage,
 } from "../lib/orderPatch.ts";
 import { fetchOpenReviewItems, type ApiReviewItem } from "../lib/reviewApi.ts";
-import { TRADE_KEY } from "../lib/stockApi.ts";
+import { fetchStock, fetchToday, HOME_STOCK, stockKey, TODAY_KEY, TRADE_KEY } from "../lib/stockApi.ts";
 import { fetchOpenTasks, type ApiTask } from "../lib/tasksApi.ts";
 
 export const boardKeys = {
@@ -64,9 +64,14 @@ export function createBoardQueryClient(): QueryClient {
  * Boot already knows the API answers (main.tsx asked /api/health before
  * rendering). Record that and start the three board reads at once, so the
  * page does not wait for App to mount and ask /api/health a second time.
+ * 打开的是首页时，三个数和货表也先要：它们排在最前，不等整本台账算完。
  */
-export function primeBoardData(qc: QueryClient): void {
+export function primeBoardData(qc: QueryClient, home = false): void {
   qc.setQueryData(boardKeys.health, true);
+  if (home) {
+    void qc.prefetchQuery({ queryKey: TODAY_KEY, queryFn: fetchToday });
+    void qc.prefetchQuery({ queryKey: stockKey(HOME_STOCK), queryFn: () => fetchStock(HOME_STOCK) });
+  }
   void qc.prefetchQuery({ queryKey: boardKeys.orders, queryFn: fetchServerOrders });
   void qc.prefetchQuery({ queryKey: boardKeys.tasks, queryFn: fetchOpenTasks });
   void qc.prefetchQuery({ queryKey: boardKeys.review, queryFn: fetchOpenReviewItems });
@@ -194,6 +199,7 @@ export function useBoardData() {
   return {
     apiOnline,
     serverOrders: orders.data ?? NO_ORDERS,
+    ordersLoaded: orders.data !== undefined,
     tasks: tasks.data ?? NO_TASKS,
     reviewItems: review.data ?? NO_REVIEW,
     loadError,

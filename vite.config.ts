@@ -34,6 +34,61 @@ function ocrAssetsPlugin(): Plugin {
     },
   };
 }
+/** 用到才加载、不跟着别的页面一起读的 */
+const ON_DEMAND = /\/(?:pinyin-pro|tesseract\.js)\//;
+
+/**
+ * 看板常装在机械硬盘上，每天第一次打开时每个文件都要现找，个数比大小更费时间，所以脚本合成几份：
+ *   index 入口，连同登录页、帮手也用的几个小组件 · trade 今天要处理、库存、卖出（帮手也用） · board 主界面其余的
+ *   · pages 别的页面（主界面出来以后在后台读） · sales-import 导入成交表（帮手也能用，不带上别的页面）
+ * 登录页、恢复模式、帮手页面各是各的，不下载看板。
+ */
+function chunkFiles(): { plugin: Plugin; name: (id: string) => string | null } {
+  const of = new Map<string, string>();
+  const plugin: Plugin = {
+    name: "board-chunk-files",
+    apply: "build",
+    buildEnd(error) {
+      if (error) return;
+      const ids = [...this.getModuleIds()];
+      // 从打包器认得的文件里找，不自己拼路径（Windows 的斜杠、链接过来的文件夹会对不上）
+      const at = (file: string) => {
+        const id = ids.find((x) => x.endsWith(file));
+        if (!id) throw new Error(`打包分文件：找不到 ${file}。改了文件名的话，vite.config.ts 的 chunkFiles 也要改`);
+        return id;
+      };
+      const reach = (from: string[], follow = false) => {
+        const seen = new Set<string>();
+        const todo = [...from];
+        for (let id = todo.pop(); id; id = todo.pop()) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const m = this.getModuleInfo(id);
+          todo.push(...(m?.importedIds ?? []));
+          if (follow) todo.push(...(m?.dynamicallyImportedIds ?? []).filter((d) => !ON_DEMAND.test(d)));
+        }
+        return seen;
+      };
+      of.clear();
+      const give = (name: string, list: Iterable<string>) => {
+        for (const id of list) if (!of.has(id)) of.set(id, name);
+      };
+      const app = [at("/src/App.tsx")];
+      const everyPage = reach(app, true);
+      const others = ["/src/helper/HelperShell.tsx", "/src/pages/LoginPage.tsx", "/src/pages/RecoveryPage.tsx"].map((f) => reach([at(f)]));
+      give("index", reach([at("/index.html")]));
+      give("index", [...everyPage].filter((id) => others.some((s) => s.has(id))));
+      give("", others.flatMap((s) => [...s]));
+      give("trade", reach(["/src/helper/HelperToday.tsx", "/src/pages/StockPage.tsx", "/src/pages/SalesPage.tsx"].map(at)));
+      give("board", reach(app));
+      give("sales-import", reach([at("/src/components/SalesImportDialog.tsx")]));
+      give("pages", everyPage);
+    },
+  };
+  return { plugin, name: (id) => of.get(id) || null };
+}
+const chunks = chunkFiles();
+
 /**
  * Same Host allowlist / cross-site write checks as the API, applied at the Vite
  * edge as defence in depth (the API repeats them).
@@ -113,7 +168,13 @@ export default defineConfig({
     browserGuardPlugin(),
     boardAuthGatePlugin(),
     ocrAssetsPlugin(),
+    chunks.plugin,
   ],
+  build: {
+    // 字体写进样式里：少读六七个文件，字也不会先用别的字体再跳一下。.woff 只有很老的浏览器要，照旧单独放
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? true : undefined),
+    rolldownOptions: { output: { codeSplitting: { includeDependenciesRecursively: false, groups: [{ name: chunks.name }] } } },
+  },
   server: {
     // Default loopback; set VITE_DEV_HOST=0.0.0.0 for remote port-forward.
     host: viteHost,

@@ -1,9 +1,12 @@
 /**
  * 逐页打开（v2.17.1 起提交；第八轮用过同样的做法）：从主界面依次点开侧栏每一页，记
+ *   frame_ms  点击 → 页面框架画到屏幕上（不再是「加载中…」）
+ *   full_ms   点击 → 内容画出九成（按元素数算），列表这时已经看得到
  *   open_ms   点击 → 请求都回来、主线程空下来（最后一个请求 / 长任务结束的时间）
- *   long_ms   这期间 > 50 ms 的长任务合计
+ *   long_ms   这期间 > 50 ms 的长任务合计；max_ms 是其中最长的一个（期间点别的要等这么久）
  *   nodes     页面元素数
  *   api       这期间发出的 /api 请求数
+ * 第 1 轮是刷新后第一次打开，和后面几轮（页面还留在后台）差得多，分两张表记。
  *   UI_URL=http://127.0.0.1:43125/ node scripts/perf/page-bench.mjs [cpuThrottle=4] [rounds=3] [页面名过滤]
  * 只读，不写数据；要先 `npm run build` 并用生产模式起服务（见 docs/PERF.md）。
  */
@@ -52,6 +55,20 @@ const PROBE = `(() => {
     w.__pb.inflight++;
     return of(...a).finally(() => { w.__pb.inflight--; w.__pb.lastNet = performance.now(); });
   };
+  w.__pb.shown = [];
+  const main = () => document.getElementById('board-main');
+  const size = () => main()?.getElementsByTagName('*').length ?? 0;
+  w.__pb.size = size;
+  let due = false;
+  new MutationObserver(() => {
+    if (due || !main()) return;
+    due = true;
+    requestAnimationFrame(() => {
+      const n = size(), busy = [...main().querySelectorAll('.view-loading')].some((x) => x.offsetParent);
+      const c = new MessageChannel(); c.port1.onmessage = () => w.__pb.shown.push([performance.now(), n, busy]); c.port2.postMessage(0);
+      due = false;
+    });
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
   new PerformanceObserver((l) => { for (const e of l.getEntries()) w.__pb.longs.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true });
 })()`;
 
@@ -74,7 +91,7 @@ await cdp("Emulation.setCPUThrottlingRate", { rate: throttle });
 let animating = false;
 async function open(title) {
   animating = false;
-  const t0 = await ev(`(() => { window.__pb.longs = []; window.__pb.api = 0; window.__pb.lastNet = 0;
+  const t0 = await ev(`(() => { window.__pb.longs = []; window.__pb.api = 0; window.__pb.lastNet = 0; window.__pb.shown = []; window.__pb.was = window.__pb.size();
     const b = document.querySelector('.board-nav-item[title=' + JSON.stringify(${JSON.stringify(title)}) + ']'); const t = performance.now(); b.click(); return t; })()`);
   const deadline = Date.now() + 30_000;
   for (;;) {
@@ -89,7 +106,10 @@ async function open(title) {
   return ev(`new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => { const p = window.__pb;
     const lastLong = p.longs.reduce((m, [st, d]) => Math.max(m, st + d), 0);
     const end = Math.max(p.lastNet, lastLong, ${t0} + 16);
-    res({ open_ms: Math.round(end - ${t0}), long_ms: Math.round(p.longs.filter(([st]) => st >= ${t0}).reduce((a, [, d]) => a + d, 0)),
+    const seen = p.shown.filter(([at, , busy]) => at >= ${t0} && !busy), now = p.size(), nearly = Math.min(now, p.was + (now - p.was) * 0.9);
+    const since = (x) => Math.round((x ? x[0] : ${t0} + 16) - ${t0});
+    res({ frame_ms: since(seen[0]), full_ms: since(seen.find(([, n]) => n >= nearly)), max_ms: Math.round(Math.max(0, ...p.longs.filter(([st]) => st >= ${t0}).map(([, d]) => d))),
+      open_ms: Math.round(end - ${t0}), long_ms: Math.round(p.longs.filter(([st]) => st >= ${t0}).reduce((a, [, d]) => a + d, 0)),
       nodes: document.getElementsByTagName('*').length, api: p.api }); })))`).then((m) => ({ ...m, anim: animating }));
 }
 
@@ -102,10 +122,15 @@ for (let r = 0; r < rounds; r++) {
   }
 }
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
-console.log(`cpu ×${throttle} · ${rounds} 轮中位数`);
-console.log(["页面", "open_ms", "long_ms", "nodes", "api", ""].join("\t"));
-for (const [t, ms] of results) {
-  console.log([t, median(ms.map((m) => m.open_ms)), median(ms.map((m) => m.long_ms)), median(ms.map((m) => m.nodes)), median(ms.map((m) => m.api)), ms.some((m) => m.anim) ? "动画中（只计前 5 秒）" : ""].join("\t"));
+const COLS = ["frame_ms", "full_ms", "open_ms", "long_ms", "max_ms", "nodes", "api"];
+for (const [name, pick] of [["第一次打开", (ms) => ms.slice(0, 1)], [`再打开 · ${rounds - 1} 轮中位数`, (ms) => ms.slice(1)]]) {
+  if (name !== "第一次打开" && rounds < 2) break;
+  console.log(`cpu ×${throttle} · ${name}`);
+  console.log(["页面", ...COLS, ""].join("\t"));
+  for (const [t, all] of results) {
+    const ms = pick(all);
+    console.log([t, ...COLS.map((c) => median(ms.map((m) => m[c]))), ms.some((m) => m.anim) ? "动画中（只计前 5 秒）" : ""].join("\t"));
+  }
 }
 chrome.kill("SIGKILL");
 await sleep(300);

@@ -29,3 +29,13 @@ export function lazyView<P extends object, M>(
     preload: () => load().then((m) => void remember(m)),
   };
 }
+
+const pages: { preload: () => Promise<void> }[] = [];
+/** 看板的一个页面：声明时自动记进预载的名单（手写名单时漏过「转运仓库」，第一次打开总要多等 0.3 秒）。 */
+export const pageView: typeof lazyView = (load, pick) => {
+  const view = lazyView(load, pick);
+  pages.push(view);
+  return view;
+};
+/** 把看板的页面都读好（读不到的不管：用到时会再读一次）。 */
+export const loadPages = () => Promise.all(pages.map((v) => v.preload().catch(() => {})));
