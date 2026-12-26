@@ -47,7 +47,7 @@ export type LightPackage = {
   trackingSince?: string | null;
 };
 
-const CUSTOMS = /清关|通关|报关|海关|口岸|查验|放行|customs|clearance|zoll(?!stra(?:ß|ss)e)|通関|税関|輸入許可/i;
+const CUSTOMS = /清关|通关|报关|海关|口岸|查验|放行|进口|customs|clearance|\bimport(?!an)|zoll(?!stra(?:ß|ss)e)|通関|税関|輸入許可/i;
 const CUSTOMS_WORD = /清关|通关|报关|海关|查验|customs|clearance|zoll|通関|税関|輸入許可/i;
 /** 出口那头的口岸：还没到清关 */
 const ORIGIN_PORT = /(离开|驶离|始发|出口|起运).{0,6}口岸/;
@@ -133,13 +133,22 @@ const INTL = any(
   `(?:${ABROAD})(?:[^】，。；,;]{0,10}】[^，。；,;]{0,16}|[^，。；,;的发到达往至转]{0,8})(?:派送|揽收|营业点|网点)`,
 );
 
-/** 这条轨迹说的是正在清关（已经放行的不算）。拿不准的算还在清关：黄灯只是提醒，漏掉更糟。 */
-export function inCustoms(text: string | null | undefined): boolean {
-  const t = String(text || "").replace(/\s+/g, " ").replace(ELSEWHERE, " ");
-  if (!CUSTOMS.test(t)) return false;
-  if (CUSTOMS_DONE.test(t) && !CUSTOMS_WAIT.test(t)) return false;
-  return CUSTOMS_WORD.test(t) || !ORIGIN_PORT.test(t);
+/**
+ * 这句话说清关到了哪：in 正在清关，done 已经过了，null 没提清关（出口那头的也是）。
+ * 灯、详情的清关时间、地图、送达估算都用它。拿不准的算还在清关：黄灯只是提醒，漏掉更糟。
+ * begun：前面的轨迹已经提过清关。那以后只写「Released」「Cleared」的也算过了。
+ */
+export function customsState(text: string | null | undefined, begun = false): "in" | "done" | null {
+  const raw = String(text || "");
+  if (!begun && !CUSTOMS.test(raw)) return null;
+  const t = raw.replace(/\s+/g, " ").replace(ELSEWHERE, " ");
+  const said = CUSTOMS.test(t);
+  if ((said || begun) && CUSTOMS_DONE.test(t) && !CUSTOMS_WAIT.test(t)) return "done";
+  return said && (CUSTOMS_WORD.test(t) || !ORIGIN_PORT.test(t)) ? "in" : null;
 }
+
+/** 这条轨迹说的是正在清关（已经放行的不算）。 */
+export const inCustoms = (text: string | null | undefined): boolean => customsState(text) === "in";
 
 /** 包裹走到哪一步。先看记下的阶段，在路上的再看最新那条轨迹。 */
 export function packagePhase(p: Pick<LightPackage, "stage" | "latest">): PackagePhase {
