@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { stageChipFor } from "../lib/forwardingApi.ts";
-import { deleteNote, type DeletePreview } from "../../shared/domain/deletePreview.ts";
-import { inTransit, previewDelete } from "../lib/trashApi.ts";
+import { deleteNote } from "../../shared/domain/deletePreview.ts";
+import { inTransit, previewDelete, watchPreview, type PreviewState } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
 import { useNow } from "../lib/useNow.ts";
 import { StatusLight } from "./StatusLight.tsx";
@@ -26,16 +26,9 @@ export function DeleteShipmentsDialog({
   onCancel: () => void;
 }) {
   const [withBill, setWithBill] = useState(false);
-  /** null = 还在查；"error" = 没查到，照样能删 */
-  const [info, setInfo] = useState<DeletePreview | "error" | null>(null);
+  const [info, setInfo] = useState<PreviewState>(null);
   const first = useRef(shipments);
-  useEffect(() => {
-    let off = false;
-    void previewDelete(first.current).then((p) => !off && setInfo(p), () => !off && setInfo("error"));
-    return () => {
-      off = true;
-    };
-  }, []);
+  useEffect(() => watchPreview(previewDelete(first.current), setInfo), []);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const now = useNow();
@@ -50,8 +43,10 @@ export function DeleteShipmentsDialog({
   const n = shipments.length;
   const moving = shipments.filter(inTransit);
   const shown = shipments.slice(0, LIST_MAX);
-  const note = info && info !== "error" ? deleteNote(info, n) : "";
-  const askBill = info === "error" || Boolean(info?.orders);
+  const checking = info === null || info === "slow";
+  const known = checking || info === "error" ? null : info;
+  const note = known ? deleteNote(known, n) : "";
+  const askBill = info === "error" || Boolean(known?.orders);
   return (
     <div className="confirm-backdrop" onClick={busy ? undefined : onCancel}>
       <div
@@ -106,6 +101,7 @@ export function DeleteShipmentsDialog({
           删除后将停止物流跟踪，并从日历、运输地图和待办中移除。运单会在「最近删除」保留 <b>30</b> 天，可随时恢复。
         </p>
         {note ? <p className="del-text">{note}</p> : null}
+        {info === "slow" ? <p className="del-text" role="status">正在查包裹上记没记过税费、转运费…</p> : null}
         {info === "error" ? <p className="del-text">没查到包裹上记没记过税费、转运费。拿不准就先取消，再打开一次。</p> : null}
         {askBill ? <label className="del-bill">
           <input type="checkbox" checked={withBill} disabled={busy} onChange={(e) => setWithBill(e.target.checked)} />
@@ -122,9 +118,9 @@ export function DeleteShipmentsDialog({
           <button
             type="button"
             className="btn-danger btn-sm"
-            disabled={busy || !info}
-            aria-busy={busy || !info || undefined}
-            onClick={() => onConfirm({ withBill })}
+            disabled={busy || checking}
+            aria-busy={busy || checking || undefined}
+            onClick={() => onConfirm({ withBill: askBill && withBill })}
           >
             {busy ? "删除中…" : "删除"}
           </button>
