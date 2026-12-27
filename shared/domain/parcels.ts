@@ -130,6 +130,27 @@ export function linesTotal(lines: readonly { quantity: number; unitPrice: string
   return any ? cents / 100 : null;
 }
 
+/**
+ * 「这一单分过包裹」的记号，存在 order_items.raw 里：分配跟着包裹删光以后，靠它知道分过（orders/boxes.ts 写）。
+ * 里面是订单编号：合并时商品换到别的单上，就不算数了，拆开回来又算数。旧版不认，也不影响。
+ */
+export const isSplit = (raw: unknown, orderId: string): boolean => (raw as { split?: unknown } | null)?.split === orderId;
+
+/** 这一件已经到手、上架或卖出：没写进分配，也不挪它。 */
+export const staysPut = (u: { saleState: string; receivedAt: unknown }): boolean => u.saleState !== "unlisted" || Boolean(u.receivedAt);
+
+/**
+ * 没写进分配的货在哪个包裹里，null = 不知道。库存对账（stock/reconcile.ts）和「包裹和商品」卡片（orders/parcels.ts）都按这一条。
+ *
+ * - 整单从没分过（`split` 是 false）：只有一个没取消的包裹，就都在它里面；有几个，不知道在哪个。
+ * - 分过的：没分到的就是不知道在哪，不跟着剩下的那个包裹走。不然删掉一个包裹，没到的货会变成「在手」。
+ * - `sat`：不能挪的件（staysPut）原来坐在哪个包裹。分过的单，它们留在原处。
+ */
+export function looseParcel(o: { split: boolean; live: readonly string[]; sat?: string | null }): string | null {
+  if (!o.split) return o.live.length === 1 ? o.live[0]! : null;
+  return o.sat && o.live.includes(o.sat) ? o.sat : null;
+}
+
 /** GET /api/orders/:id/parcels：「包裹和商品」卡片要的全部 */
 export type ParcelLine = { id: string; name: string; quantity: number; unitPrice: string | null; cancelled: boolean };
 export type ParcelView = {

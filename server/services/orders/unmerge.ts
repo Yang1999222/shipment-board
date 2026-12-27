@@ -14,7 +14,7 @@ import { swapFeeKey } from "../feeKey.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { inTrash } from "../trashState.ts";
-import { keepApart } from "./boxes.ts";
+import { clearSplit, keepApart } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { CANCELLED, cancelState, settleSummary, splitCancels } from "./mailCancel.ts";
 import { amountTyped, moneyBeforeMails, type MoneyMove } from "./touched.ts";
@@ -55,6 +55,8 @@ export type MergeUndo = {
   later: string[];
   /** 保留的单合并前的状态（v3.7.1 起） */
   keepStatus?: string;
+  /** 保留的单自己分过包裹没有，不算合进来的单带来的（v3.11 起） */
+  split?: boolean;
   /** 合并前就取消了的商品行，几张单的都在（v3.7.1 起） */
   off?: string[];
   /** 它带来的、合着时永久删除了的包裹，单号是什么（v3.7.1 起） */
@@ -145,6 +147,8 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Ro
   const others = await stillMerged(tx, u);
   const all = [...others, ...(await sameTexts(tx, u))];
   await moveBack(tx, u, others);
+  // 保留的单自己没分过，是合着时别的单带来的分配删光了才记的
+  if (u.split === false && !others.length) await clearSplit(tx, u.keepId);
   if (u.keepStatus == null && !others.length) await closeGaps(tx, u);
   await swapBack(tx, u, all);
   await mailsBack(tx, u, others);

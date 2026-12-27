@@ -7,6 +7,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { and, eq, inArray } from "drizzle-orm";
+import { isSplit } from "../../../shared/domain/parcels.ts";
 import { withBoxes } from "./boxes.ts";
 import { withOrder } from "./lock.ts";
 import { backByPackage, CANCELLED, cancelState, heldLive, onlyInStatus, onTheWay, settleSummary } from "./mailCancel.ts";
@@ -93,6 +94,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
       : undefined,
     shipmentsCompleteConfirmed: Boolean(order?.fulfillmentConfirmedAt),
     allocations,
+    unplaced: !allocations && items.some((it) => isSplit(it.raw, orderId)),
   });
 
   await db

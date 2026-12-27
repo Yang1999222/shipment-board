@@ -12,7 +12,7 @@ import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { keepApart } from "./boxes.ts";
+import { dropShares, keepApart } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { resolveOrderRef } from "./queries.ts";
@@ -175,6 +175,10 @@ export async function unlinkPackageFromOrder(
     .set({ packageId: null })
     .where(and(eq(mediaImages.orderId, orderId), eq(mediaImages.packageId, packageId), inArray(mediaImages.kind, [...DOC_KINDS])));
 
+  // 分配跟着去掉：分开买的几行先记下来，不然件数会变少
+  await keepApart(db, packageId, orderId);
+  await dropShares(db, orderId, packageId);
+
   const stillLinked = await db
     .select()
     .from(orderPackages)
@@ -187,8 +191,6 @@ export async function unlinkPackageFromOrder(
       .where(
         and(eq(events.objectType, "package"), eq(events.objectId, packageId)),
       );
-    // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
-    await keepApart(db, packageId);
     await db.delete(packages).where(eq(packages.id, packageId));
     packageDeleted = true;
   }

@@ -48,7 +48,7 @@ import {
   taskLinks,
   tasks,
 } from "../db/schema.ts";
-import { dropSpareMarks, keepApart } from "./orders/boxes.ts";
+import { dropSpareMarks, keepApart, markSplit } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
 import { knowTwins, reviveShared } from "./orders/mailCancel.ts";
 import { broughtBy, rememberLinks, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
@@ -495,6 +495,7 @@ export async function deleteShipments(
         await keepApart(tx, packageId, packageShared ? t.orderId : undefined);
       }
       await removeRows(tx, payload, t.orderId, packageId, flags);
+      if (!orderDeleted && payload.orderItemAllocations?.length) await markSplit(tx, t.orderId);
       const keepBill = orderDeleted ? !opts.withBill : true;
       const stageBefore = cleanLabel(t.stageLabel) || (pkg ? STAGE_NAMES[pkg.stage] || pkg.stage : "待发货");
       const [row] = await tx
