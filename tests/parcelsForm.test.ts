@@ -42,7 +42,9 @@ describe("包裹和商品的编辑框", () => {
     const v = view();
     let f = addParcel(v, formOf(v), "new-1");
     f = moveAll(v, f, "a", "new-1");
-    f = setCount(setCount(f, "b", "p1", 1), "b", "new-1", 1);
+    // 改一边，另一边跟着
+    f = setCount(v, f, "b", "new-1", 1);
+    expect(f.put.b).toEqual({ p1: 1, "new-1": 1 });
     f = setNumber(f, "new-1", "demo 22");
     expect(placed(f, "b")).toBe(2);
     expect(bodyOf(v, f)).toEqual({
@@ -50,9 +52,18 @@ describe("包裹和商品的编辑框", () => {
       changed: true,
       body: { expectedVersion: 7, parcels: [{ id: "p1", items: [{ itemId: "b", quantity: 1 }] }, { trackingNo: "DEMO22", carrier: "", items: [{ itemId: "a", quantity: 1 }, { itemId: "b", quantity: 1 }] }] },
     });
-    expect(bodyOf(v, setCount(f, "b", "new-1", 2))).toMatchObject({ ok: false, message: expect.stringContaining("一共 2 件") });
+    expect(setCount(v, f, "b", "new-1", 9).put.b).toEqual({ p1: 0, "new-1": 2 });
+    expect(bodyOf(v, { ...f, put: { ...f.put, b: { p1: 2, "new-1": 1 } } })).toMatchObject({ ok: false, message: expect.stringContaining("一共 2 件") });
     // 不加了：东西回到第一个包裹
     expect(bodyOf(v, dropParcel(f, "new-1"))).toMatchObject({ ok: true, changed: false });
+  });
+
+  it("三个包裹：多了从最多的那个里拿，少了写没定，不猜", () => {
+    const v = view();
+    const f = { ...addParcel(v, addParcel(v, formOf(v), "x"), "y"), put: { b: { p1: 2 } } };
+    const g = setCount(v, f, "b", "x", 1);
+    expect(g.put.b).toEqual({ p1: 1, x: 1 });
+    expect(placed(setCount(v, g, "b", "x", 0), "b")).toBe(1);
   });
 
   it("还没有包裹的单：加的第一个装着全部；取消了的不算", () => {

@@ -299,7 +299,7 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
                   {form.parcels.map((p, i) => (
                     <label key={p.key}>
                       <span>包裹 {i + 1}</span>
-                      <input type="number" min={0} max={it.quantity} inputMode="numeric" value={String(form.put[it.id]?.[p.key] ?? 0)} onChange={(e) => set(setCount(form, it.id, p.key, Number(e.target.value)))} />
+                      <input type="number" min={0} max={it.quantity} inputMode="numeric" value={String(form.put[it.id]?.[p.key] ?? 0)} onChange={(e) => set(setCount(view, form, it.id, p.key, Number(e.target.value)))} />
                     </label>
                   ))}
                   {left ? <small data-bad={left < 0 ? "true" : undefined}>{left > 0 ? `还有 ${left} 件没定` : `多了 ${-left} 件`}</small> : null}

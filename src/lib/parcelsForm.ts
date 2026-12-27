@@ -95,8 +95,22 @@ export function moveAll(view: ParcelsView, form: ParcelsForm, itemId: string, ke
   return { ...form, put: { ...form.put, [itemId]: key ? { [key]: n } : {} } };
 }
 
-export function setCount(form: ParcelsForm, itemId: string, key: string, n: number): ParcelsForm {
-  return { ...form, put: { ...form.put, [itemId]: { ...form.put[itemId], [key]: Math.max(0, Math.trunc(n) || 0) } } };
+/**
+ * 几件的：这个包裹里放几件。本来都放好了的，别的包裹跟着让出来、补回去（只有两个包裹时），不用两边都改；
+ * 三个以上的，多出来的从放得最多的那个里拿，少了的不猜，写「还有几件没定」。
+ */
+export function setCount(view: ParcelsView, form: ParcelsForm, itemId: string, key: string, n: number): ParcelsForm {
+  const all = view.items.find((i) => i.id === itemId)?.quantity ?? 0;
+  const full = placed(form, itemId) >= all;
+  const put = { ...form.put[itemId], [key]: Math.min(all, Math.max(0, Math.trunc(n) || 0)) };
+  const others = form.parcels.map((p) => p.key).filter((k) => k !== key);
+  const sum = () => form.parcels.reduce((x, p) => x + (put[p.key] ?? 0), 0);
+  while (sum() > all) {
+    const most = others.reduce((x, k) => ((put[k] ?? 0) > (put[x] ?? 0) ? k : x));
+    put[most] = Math.max(0, (put[most] ?? 0) - (sum() - all));
+  }
+  if (full && others.length === 1) put[others[0]!] = all - put[key]!;
+  return { ...form, put: { ...form.put, [itemId]: put } };
 }
 
 export const placed = (form: ParcelsForm, itemId: string): number => form.parcels.reduce((n, p) => n + (form.put[itemId]?.[p.key] ?? 0), 0);
