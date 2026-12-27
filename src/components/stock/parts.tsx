@@ -97,8 +97,11 @@ export function useNarrow(): boolean {
   );
 }
 
-/** 右侧抽屉（手机上是全屏，底部按钮固定）。Esc 关闭，关掉后焦点回到原处。 */
-export function Drawer({ title, sub, onClose, children, foot, busy }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; busy?: boolean }) {
+/**
+ * 右侧抽屉（手机上是全屏，底部按钮固定）。Esc 关闭，关掉后焦点回到原处。
+ * error：没存上的原因，写在底部按钮上面——内容很长时放在正文末尾会落在屏幕外。
+ */
+export function Drawer({ title, sub, onClose, children, foot, busy, error }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; busy?: boolean; error?: string }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const close = useRef(onClose);
   useEffect(() => {
@@ -128,7 +131,12 @@ export function Drawer({ title, sub, onClose, children, foot, busy }: { title: R
           {sub ? <div className="od-head-meta">{sub}</div> : null}
         </header>
         <div className="od-body">{children}</div>
-        {foot ? <footer className="od-foot">{foot}</footer> : null}
+        {foot || error ? (
+          <footer className="od-foot">
+            {error ? <p className="form-msg form-msg-error sell-error" role="alert">{error}</p> : null}
+            {foot}
+          </footer>
+        ) : null}
       </aside>
     </div>
   );

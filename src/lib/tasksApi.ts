@@ -1,5 +1,5 @@
 import type { ApiReviewItem, ApiReviewSourceMail } from "./reviewApi.ts";
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import { dateTimeFormat } from "./intlCache.ts";
 
 export type ApiTask = {
@@ -83,7 +83,7 @@ export async function createTask(input: {
   trackingNo?: string;
   kind?: "work" | "goods";
 }): Promise<{ ok: boolean; task?: ApiTask; message?: string }> {
-  const res = await boardFetch("/api/tasks", {
+  const res = await boardSend("/api/tasks", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -105,18 +105,18 @@ export async function createTask(input: {
 }
 
 export async function completeTask(id: string) {
-  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" });
+  const res = await boardSend(`/api/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" });
   return (await res.json()) as { ok: boolean; message?: string };
 }
 
 export async function setTaskKind(id: string, kind: "work" | "goods") {
-  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/kind`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) });
+  const res = await boardSend(`/api/tasks/${encodeURIComponent(id)}/kind`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) });
   return (await res.json()) as { ok: boolean; message?: string };
 }
 
 /** 已完成的取消勾选 = 恢复成待完成（v2.10.0）。 */
 export async function reopenTask(id: string) {
-  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+  const res = await boardSend(`/api/tasks/${encodeURIComponent(id)}/reopen`, { method: "POST" });
   return (await res.json().catch(() => ({ ok: false, message: `服务端返回 ${res.status}` }))) as {
     ok: boolean;
     message?: string;
@@ -124,12 +124,12 @@ export async function reopenTask(id: string) {
 }
 
 export async function ignoreTask(id: string) {
-  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/ignore`, { method: "POST" });
+  const res = await boardSend(`/api/tasks/${encodeURIComponent(id)}/ignore`, { method: "POST" });
   return (await res.json()) as { ok: boolean; message?: string };
 }
 
 export async function setTaskDue(id: string, dueAt: string | null) {
-  const res = await boardFetch(`/api/tasks/${encodeURIComponent(id)}/due`, {
+  const res = await boardSend(`/api/tasks/${encodeURIComponent(id)}/due`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ dueAt }),

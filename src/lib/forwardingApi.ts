@@ -1,4 +1,4 @@
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import type { PackageLight, PackagePhase } from "../../shared/domain/packageLight.ts";
 import { homeColumnForShipment, type HomeColumnId } from "./homePipeline.ts";
 import { shipmentLight } from "./shipmentLight.ts";
@@ -95,7 +95,7 @@ export async function saveForwarding(
   forwarder: ForwarderId | null,
   warehouse: string,
 ): Promise<{ ok: boolean; message?: string }> {
-  const res = await boardFetch(`/api/forwarding/${encodeURIComponent(packageId)}`, {
+  const res = await boardSend(`/api/forwarding/${encodeURIComponent(packageId)}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ forwarder, warehouse }),
@@ -144,7 +144,7 @@ export function routeFor(s: Pick<Shipment, "serverPackageId">, data: ForwardingD
 
 /** 手动选直邮 / 转运；null = 改回自动判断。 */
 export async function saveRoute(packageId: string, route: PackageRoute | null): Promise<{ ok: boolean; message?: string }> {
-  const res = await boardFetch(`/api/forwarding/${encodeURIComponent(packageId)}/route`, {
+  const res = await boardSend(`/api/forwarding/${encodeURIComponent(packageId)}/route`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ route }),
@@ -172,13 +172,13 @@ export type AddPackageReply =
   | { ok: false; code: string; message: string; field?: string; packageId?: string; orderId?: string | null };
 
 export async function addPackage(body: AddPackageBody): Promise<AddPackageReply> {
-  const res = await boardFetch("/api/forwarding/add-package", {
+  const res = await boardSend("/api/forwarding/add-package", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   const json = (await res.json().catch(() => ({}))) as AddPackageReply;
-  if (!res.ok && !("code" in json)) return { ok: false, code: "http", message: `服务端返回 ${res.status}` };
+  if (!res.ok && !("code" in json)) return { ok: false, code: "http", message: (json as { message?: string }).message || `服务端返回 ${res.status}` };
   return json;
 }
 
@@ -208,7 +208,7 @@ export async function saveInbound(
   packageId: string,
   patch: { weightKg?: number | string | null; inboundAt?: string | null },
 ): Promise<{ ok: boolean; message?: string; inbound?: PackageInbound }> {
-  const res = await boardFetch(`/api/forwarding/${encodeURIComponent(packageId)}/inbound`, {
+  const res = await boardSend(`/api/forwarding/${encodeURIComponent(packageId)}/inbound`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),

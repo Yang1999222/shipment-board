@@ -69,7 +69,7 @@ export function BrandPicker({ unitIds, brand, label, onSaved }: {
         ))}
       </datalist>
       <button type="submit" className="btn-secondary btn-sm" disabled={busy || !name.trim() || name.trim() === brand?.name}>
-        保存
+        {busy ? "保存中…" : "保存"}
       </button>
       <button type="button" className="tm-link" disabled={busy} onClick={() => void save({ brandId: null })}>
         不标品牌

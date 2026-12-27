@@ -5,13 +5,15 @@ import { cancelSale, patchSale, realizeSale, returnSale } from "../../lib/stockA
 import type { TradeActions } from "./useTrade.tsx";
 import { Drawer, Profit, SaleChip, Thumb, yuan } from "./parts.tsx";
 
+const formOf = (s: SaleView) => ({ price: s.price, platformFee: s.platformFee, shippingFee: s.shippingFee, soldDay: s.soldDay, externalOrderNo: s.externalOrderNo ?? "", note: s.note ?? "" });
+
 /** 一笔卖出：利润怎么算的；改、发货、取消、退货退回、交易成功。 */
 export function SaleDrawer({ sale: initial, trade, onClose }: { sale: SaleView; trade: TradeActions; onClose: () => void }) {
   const [s, setS] = useState(initial);
   const [mode, setMode] = useState<"view" | "edit" | "return" | "cancel">("view");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [f, setF] = useState({ price: s.price, platformFee: s.platformFee, shippingFee: s.shippingFee, soldDay: s.soldDay, externalOrderNo: s.externalOrderNo ?? "", note: s.note ?? "" });
+  const [f, setF] = useState(() => formOf(s));
   const [check, setCheck] = useState(true);
   const live = s.status === "expected" || s.status === "realized";
 
@@ -21,7 +23,7 @@ export function SaleDrawer({ sale: initial, trade, onClose }: { sale: SaleView; 
     try {
       const next = await job();
       setS(next);
-      setF({ price: next.price, platformFee: next.platformFee, shippingFee: next.shippingFee, soldDay: next.soldDay, externalOrderNo: next.externalOrderNo ?? "", note: next.note ?? "" });
+      setF(formOf(next));
       setMode("view");
       trade.changed(done);
     } catch (e) {
@@ -29,25 +31,31 @@ export function SaleDrawer({ sale: initial, trade, onClose }: { sale: SaleView; 
     }
     setBusy(false);
   }
+  /** 不改了：填的退回原样，上次没存上的原因也一起收掉 */
+  const back = () => {
+    setMode("view");
+    setF(formOf(s));
+    setError("");
+  };
   const money = (k: "price" | "platformFee" | "shippingFee", label: string) => <label className="field"><span>{label}</span><input inputMode="decimal" autoComplete="off" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
 
   const foot =
     mode === "edit" ? (
-      <><button type="button" className="btn-ghost" disabled={busy} onClick={() => setMode("view")}>不改了</button><button type="button" className="btn-primary" disabled={busy} onClick={() => void run(() => patchSale(s.id, { rowVersion: s.rowVersion, ...f }), "已保存")}>保存</button></>
+      <><button type="button" className="btn-ghost" disabled={busy} onClick={back}>不改了</button><button type="button" className="btn-primary" disabled={busy} onClick={() => void run(() => patchSale(s.id, { rowVersion: s.rowVersion, ...f }), "已保存")}>{busy ? "保存中…" : "保存"}</button></>
     ) : mode === "return" ? (
-      <><button type="button" className="btn-ghost" disabled={busy} onClick={() => setMode("view")}>返回</button><button type="button" className="btn-primary" disabled={busy} onClick={() => void run(() => returnSale(s.id, { platformFee: f.platformFee || "0", shippingFee: f.shippingFee || "0", needsCheck: check }), "货已退回库存")}>货收到了，退回库存</button></>
+      <><button type="button" className="btn-ghost" disabled={busy} onClick={back}>返回</button><button type="button" className="btn-primary" disabled={busy} onClick={() => void run(() => returnSale(s.id, { platformFee: f.platformFee || "0", shippingFee: f.shippingFee || "0", needsCheck: check }), "货已退回库存")}>{busy ? "保存中…" : "货收到了，退回库存"}</button></>
     ) : mode === "cancel" ? (
-      <><button type="button" className="btn-ghost" disabled={busy} onClick={() => setMode("view")}>返回</button><button type="button" className="btn-danger" disabled={busy} onClick={() => void run(() => cancelSale(s.id), "已取消卖出")}>确认取消卖出</button></>
+      <><button type="button" className="btn-ghost" disabled={busy} onClick={back}>返回</button><button type="button" className="btn-danger" disabled={busy} onClick={() => void run(() => cancelSale(s.id), "已取消卖出")}>{busy ? "正在取消…" : "确认取消卖出"}</button></>
     ) : live ? (
       <>
         <button type="button" className="btn-ghost" onClick={() => setMode("edit")}>修改</button>
         {s.shippedDay ? <button type="button" className="btn-secondary" onClick={() => setMode("return")}>退货退回</button> : <button type="button" className="btn-secondary" onClick={() => setMode("cancel")}>取消卖出</button>}
-        {!s.shippedDay ? <button type="button" className="btn-primary" onClick={() => trade.open({ kind: "ship", sales: [s] })}>记发货</button> : trade.full && s.status === "expected" ? <button type="button" className="btn-primary" disabled={busy} onClick={() => void run(() => realizeSale(s.id), "已记成交易成功")}>交易成功</button> : null}
+        {!s.shippedDay ? <button type="button" className="btn-primary" onClick={() => trade.open({ kind: "ship", sales: [s] })}>记发货</button> : trade.full && s.status === "expected" ? <button type="button" className="btn-primary" disabled={busy} onClick={() => void run(() => realizeSale(s.id), "已记成交易成功")}>{busy ? "保存中…" : "交易成功"}</button> : null}
       </>
     ) : null;
 
   return (
-    <Drawer title={s.units.length > 1 ? `组合卖出 ${s.units.length} 件` : "卖出"} sub={<><span>{[s.channel?.name, `${s.soldDay} 成交`, s.source === "import" ? "表格导入" : ""].filter(Boolean).join(" · ")}</span><SaleChip status={s.status} shipped={Boolean(s.shippedDay)} /></>} onClose={onClose} busy={busy} foot={foot}>
+    <Drawer title={s.units.length > 1 ? `组合卖出 ${s.units.length} 件` : "卖出"} sub={<><span>{[s.channel?.name, `${s.soldDay} 成交`, s.source === "import" ? "表格导入" : ""].filter(Boolean).join(" · ")}</span><SaleChip status={s.status} shipped={Boolean(s.shippedDay)} /></>} onClose={onClose} busy={busy} error={error} foot={foot}>
       <ul className="trade-picked" aria-label="卖出的件">
         {s.units.map((u) => (
           <li key={u.id}>
@@ -81,7 +89,6 @@ export function SaleDrawer({ sale: initial, trade, onClose }: { sale: SaleView; 
         </ul>
       )}
       {mode === "view" && (s.externalOrderNo || s.note) ? <p className="od-note">{[s.externalOrderNo ? `平台订单号 ${s.externalOrderNo}` : "", s.note].filter(Boolean).join(" · ")}</p> : null}
-      {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
     </Drawer>
   );
 }

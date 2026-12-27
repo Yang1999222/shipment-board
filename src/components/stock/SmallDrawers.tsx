@@ -14,6 +14,7 @@ export function WriteOffDrawer({ units, onClose, onDone }: { units: StockUnitVie
   const [error, setError] = useState("");
   const submit = async () => {
     setBusy(true);
+    setError("");
     try {
       await writeOffUnits(units.map((u) => u.id), reason, note);
       onDone();
@@ -23,12 +24,11 @@ export function WriteOffDrawer({ units, onClose, onDone }: { units: StockUnitVie
     }
   };
   return (
-    <Drawer title={`手动出库 ${units.length} 件`} onClose={onClose} busy={busy} foot={<button type="button" className="btn-primary" disabled={busy} onClick={() => void submit()}>确认出库</button>}>
+    <Drawer title={`手动出库 ${units.length} 件`} onClose={onClose} busy={busy} error={error} foot={<button type="button" className="btn-primary" disabled={busy} onClick={() => void submit()}>{busy ? "保存中…" : "确认出库"}</button>}>
       <div className="trade-form">
         <p className="od-muted">丢了、自用、送人的货：不再算库存和占用资金。之后可以撤销。</p>
         <fieldset className="trade-channels"><legend>原因</legend><div className="wh-seg">{WRITE_OFF_REASONS.map((r) => <button key={r} type="button" aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}</div></fieldset>
         <label className="field"><span>备注（可不填）</span><input value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </div>
     </Drawer>
   );
@@ -46,6 +46,7 @@ export function FillCostDrawer({ units, onClose, onDone }: { units: StockUnitVie
     const items = orders.flatMap((g, i) => (rows[i]!.amount.trim() ? [{ orderId: g[0]!.orderId, ...rows[i]! }] : []));
     if (!items.length) return setError("至少填一单的金额");
     setBusy(true);
+    setError("");
     try {
       onDone((await fillOrderCosts(items)).changed);
     } catch (e) {
@@ -54,7 +55,7 @@ export function FillCostDrawer({ units, onClose, onDone }: { units: StockUnitVie
     }
   };
   return (
-    <Drawer title="补填采购金额" onClose={onClose} busy={busy} foot={<button type="submit" form="trade-cost" className="btn-primary" disabled={busy}>保存</button>}>
+    <Drawer title="补填采购金额" onClose={onClose} busy={busy} error={error} foot={<button type="submit" form="trade-cost" className="btn-primary" disabled={busy}>{busy ? "保存中…" : "保存"}</button>}>
       <form id="trade-cost" className="trade-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <p className="od-muted">填整单实际付的钱（含运费和预收的税），会折成人民币（{RATE_DAY_NOTE}），再分到每一件。不知道的先空着。</p>
         <ul className="trade-picked" aria-label="没填金额的订单">
@@ -69,7 +70,6 @@ export function FillCostDrawer({ units, onClose, onDone }: { units: StockUnitVie
             </li>
           ))}
         </ul>
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   );

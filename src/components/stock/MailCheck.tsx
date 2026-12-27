@@ -40,11 +40,11 @@ export function MailCheckDrawer({ onClose, onDone, onKept, onOpenOrder }: {
   const fixes = q.data ?? [];
   const { orders: mailsOf } = useMailRefs({ orders: fixes.map((f) => f.orderId) });
   const picked = fixes.filter((f) => canFix(f) && !off.has(f.orderId)).map((f) => f.orderId);
-  const send = async (body: { apply: string[] } | { keep: string[] }, done: (n: number) => void) => {
+  const send = async (body: { apply: string[] } | { keep: string[] }, done: (n: number) => unknown) => {
     setBusy(true);
     setError("");
     try {
-      done((await resolveMailFixes(body)).changed);
+      await done((await resolveMailFixes(body)).changed);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -57,7 +57,8 @@ export function MailCheckDrawer({ onClose, onDone, onKept, onOpenOrder }: {
       title="按邮件核对"
       onClose={onClose}
       busy={busy}
-      foot={<button type="button" className="btn-primary" disabled={busy || !picked.length} onClick={() => void send({ apply: picked }, (n) => onDone(`已按邮件改好 ${n} 单`))}>按邮件改 {picked.length} 单</button>}
+      error={error}
+      foot={<button type="button" className="btn-primary" disabled={busy || !picked.length} onClick={() => void send({ apply: picked }, (n) => onDone(`已按邮件改好 ${n} 单`))}>{busy ? "正在改…" : `按邮件改 ${picked.length} 单`}</button>}
     >
       <div className="trade-form">
         <p className="od-muted">件数和少记的商品只查自动收邮件建的单；金额只补没填的，和自动建单时只记了商品价、漏了税和运费的；你自己填过的不会列出来。信里写的比单上同名几行加起来少的，只提一句，不会自动减。每单改了什么会记在操作记录里。</p>
@@ -75,12 +76,11 @@ export function MailCheckDrawer({ onClose, onDone, onKept, onOpenOrder }: {
                 {f.looks?.length && onOpenOrder ? <button type="button" className="od-link trade-fix-open" disabled={busy} onClick={() => onOpenOrder(f.orderId)}>打开这张单</button> : null}
                 <OrderMails mails={mailsOf[f.orderId]} />
               </span>
-              <button type="button" className="od-link" disabled={busy} onClick={() => void send({ keep: [f.orderId] }, () => { onKept?.(); void q.refetch(); })}>{canFix(f) ? "不用改" : "就是这样"}</button>
+              <button type="button" className="od-link" disabled={busy} onClick={() => void send({ keep: [f.orderId] }, () => { onKept?.(); return q.refetch(); })}>{canFix(f) ? "不用改" : "就是这样"}</button>
             </li>
           ))}
         </ul>
         {q.data && !fixes.length ? <p className="od-muted">都对上了。</p> : null}
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </div>
     </Drawer>
   );

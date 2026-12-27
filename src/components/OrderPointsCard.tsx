@@ -87,6 +87,8 @@ export function OrderPointsCard({
       }
       setEditing(false);
       onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }

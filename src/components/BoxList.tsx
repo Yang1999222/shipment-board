@@ -122,13 +122,18 @@ function BoxCard({
     }
   }
 
+  const [dropping, setDropping] = useState("");
   async function dropCost(id: string) {
+    if (dropping) return;
+    setDropping(id);
     try {
       await removeCost(id);
       await refresh(false);
       notify?.("已删除这笔费用");
     } catch (e) {
       notify?.((e as Error).message, "error");
+    } finally {
+      setDropping("");
     }
   }
 
@@ -171,8 +176,8 @@ function BoxCard({
             转运费 <b>{costText(c)}</b>
           </span>
           <small>{[c.paidDay, c.note].filter(Boolean).join(" · ")}</small>
-          <button type="button" className="fwd-link" onClick={() => void dropCost(c.id)}>
-            删除
+          <button type="button" className="fwd-link" disabled={Boolean(dropping)} onClick={() => void dropCost(c.id)}>
+            {dropping === c.id ? "正在删…" : "删除"}
           </button>
         </p>
       ))}
@@ -195,6 +200,7 @@ function BoxCard({
           onSubmit={async (body) => {
             await addCost("consolidations", b.id, body);
             setOpen(null);
+            notify?.("已记下这笔转运费");
             await refresh(false);
           }}
         />

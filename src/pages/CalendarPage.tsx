@@ -436,6 +436,7 @@ function DayPanel({
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [msg, setMsg] = useState("");
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState<Partial<Record<CalKind, boolean>>>({});
   // 待办关联的文档（v2.8.0）：一次取回全部（数量不多），按待办分。
   const idsKey = items
@@ -465,15 +466,17 @@ function DayPanel({
   async function submit(e: FormEvent) {
     e.preventDefault();
     const t = title.trim();
-    if (!t) return;
-    const res = await createTask({ title: t, dueAt: `${day}T09:00:00+08:00` });
+    if (!t || saving) return;
+    setSaving(true);
+    setMsg("");
+    const res = await createTask({ title: t, dueAt: `${day}T09:00:00+08:00` }).catch((err: Error) => ({ ok: false, message: err.message }));
+    setSaving(false);
     if (!res.ok) {
       setMsg(res.message || "新建失败");
       return;
     }
     setTitle("");
     setAdding(false);
-    setMsg("");
     await onTasksChanged();
   }
 
@@ -498,6 +501,7 @@ function DayPanel({
           </button>
         ) : null}
       </header>
+      {msg ? <p className="form-msg form-msg-error" role="alert">{msg}</p> : null}
       {adding ? (
         <form className="cal-add" onSubmit={(e) => void submit(e)}>
           <input
@@ -507,12 +511,11 @@ function DayPanel({
             onChange={(e) => setTitle(e.target.value)}
             aria-label="待办内容"
           />
-          <button type="submit" className="btn-primary btn-sm" disabled={!title.trim()}>
-            添加
+          <button type="submit" className="btn-primary btn-sm" disabled={saving || !title.trim()}>
+            {saving ? "添加中…" : "添加"}
           </button>
         </form>
       ) : null}
-      {msg ? <p className="form-msg form-msg-error">{msg}</p> : null}
       {groups.length ? (
         groups.map((g) => {
           const shown = open[g.kind] ? g.list : g.list.slice(0, PANEL_GROUP_MAX);

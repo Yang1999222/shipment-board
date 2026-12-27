@@ -3342,7 +3342,8 @@ h1 {
   position: fixed;
   left: 50%;
   bottom: max(20px, env(safe-area-inset-bottom));
-  z-index: 60;
+  /* 高过确认框（80）：删除没成功时框还开着，原因不能压在灰底下面 */
+  z-index: 90;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 24px));
   pointer-events: none;
@@ -29514,6 +29515,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .sell-error {
   flex: 1 0 100%;
   margin: 0;
+}
+
+.od-foot:has(> .sell-error) {
+  flex-wrap: wrap;
 }
 
 .trade-picked > .price-row.sell-row > .sell-boxes {

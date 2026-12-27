@@ -706,8 +706,12 @@ export function AddPackageDrawer({
             </div>
           </section>
 
+        </div>
+
+        <footer className="od-foot ap-foot">
+          {/* 放在按钮上面：表单长，写在末尾会被按钮栏挡住 */}
           {error ? (
-            <p className="form-msg form-msg-error ap-error" role="alert">
+            <p className="form-msg form-msg-error ap-error sell-error" role="alert">
               {error}
               {exists?.pageId ? (
                 <button type="button" className="od-link" onClick={() => onOpenExisting(exists.pageId)}>
@@ -716,9 +720,6 @@ export function AddPackageDrawer({
               ) : null}
             </p>
           ) : null}
-        </div>
-
-        <footer className="od-foot ap-foot">
           {!order ? (
             <label className="ap-keep">
               <input type="checkbox" checked={keepPreset} onChange={(e) => setKeepPreset(e.target.checked)} />

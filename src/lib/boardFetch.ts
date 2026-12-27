@@ -23,11 +23,20 @@ const EVENT_OF: Record<string, string> = { helper_forbidden: HELPER_ONLY_EVENT, 
 
 let announced = false;
 
+/** 连不上看板时写给人看的话（浏览器自己的是英文「Failed to fetch」）。 */
+export const OFFLINE_TEXT = "连不上看板，请确认看板还开着，再试一次";
+
 export async function boardFetch(
   input: string,
   init?: RequestInit,
 ): Promise<Response> {
-  const res = await fetch(input, { ...init, credentials: "same-origin" });
+  let res: Response;
+  try {
+    res = await fetch(input, { ...init, credentials: "same-origin" });
+  } catch (err) {
+    // 连不上是 TypeError；自己取消的（AbortError）照原样抛
+    throw err instanceof TypeError ? new Error(OFFLINE_TEXT, { cause: err }) : err;
+  }
   if (res.status === 401 && !announced && typeof window !== "undefined") {
     announced = true;
     window.dispatchEvent(new Event(LOGIN_REQUIRED_EVENT));
@@ -43,4 +52,20 @@ export async function boardFetch(
       .catch(() => {});
   }
   return res;
+}
+
+/**
+ * 保存用：给「返回 ok / message」的那些接口。连不上时不抛错，给一个失败的回应，
+ * 和「服务端说没存上」走同一条路——按钮放开、原因写出来，填的内容还在。
+ */
+export async function boardSend(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await boardFetch(input, init);
+  } catch (err) {
+    if ((err as Error)?.name === "AbortError") throw err;
+    return new Response(JSON.stringify({ ok: false, message: (err as Error)?.message || OFFLINE_TEXT }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
+  }
 }

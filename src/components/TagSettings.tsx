@@ -42,7 +42,7 @@ export function ColorPicker({ value, onChange, label, disabled }: { value: strin
   );
 }
 
-export function TagSettings({ onChanged }: { onChanged?: () => void | Promise<void> }) {
+export function TagSettings({ onChanged, onNotify }: { onChanged?: () => void | Promise<void>; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
   const qc = useQueryClient();
   const q = useTags();
   const tags = q.data || [];
@@ -50,6 +50,8 @@ export function TagSettings({ onChanged }: { onChanged?: () => void | Promise<vo
   const [color, setColor] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  /** 结果写在底部提示条里：这一页很长，写在固定的一处常常在屏幕外 */
+  const say = (text: string, warn = false) => (onNotify ? onNotify(text, warn ? "error" : "ok") : setMsg({ text, warn }));
   const [editing, setEditing] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
@@ -79,8 +81,8 @@ export function TagSettings({ onChanged }: { onChanged?: () => void | Promise<vo
     const r = await job();
     if (r.ok) {
       await refresh(ordersToo);
-      setMsg({ text: ok(r as Extract<T, { ok: true }>) });
-    } else setMsg({ text: r.message || "没有保存", warn: true });
+      say(ok(r as Extract<T, { ok: true }>));
+    } else say(r.message || "没有保存", true);
     setBusy(false);
     return r.ok ? r : null;
   }

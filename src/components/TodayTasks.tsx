@@ -69,6 +69,12 @@ type TaskCta = { label: string; run: () => void };
  * 视图标签（全部 / 今天 / 待完成 / 已完成）+「待完成」「已完成」两组。勾选完成，
  * 已完成的取消勾选恢复；每行有日期、关联包裹（小图 + 单号 + 商品）、说明和入口。
  */
+const RowFailed = ({ text }: { text: string }) => (
+  <p className="form-msg form-msg-error" role="alert">
+    {text}
+  </p>
+);
+
 export function TodayTasks({
   tasks,
   reviewItems = [],
@@ -109,7 +115,8 @@ export function TodayTasks({
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const inFlight = useRef(new Set<string>());
-  const [msg, setMsg] = useState("");
+  /** 哪一条没改成、为什么：写在那一条里面。清单有几十条时，写在页尾看不到 */
+  const [failed, setFailed] = useState<{ id: string; text: string } | null>(null);
   /** Task just made with 「新建事项」: pinned to the top and highlighted so it is visible at once. */
   const [justCreated, setJustCreated] = useState<string | null>(null);
   const [originalReview, setOriginalReview] = useState<Partial<ApiReviewItem> | null>(null);
@@ -255,8 +262,8 @@ export function TodayTasks({
     e.preventDefault();
     if (!title.trim() || saving) return;
     setSaving(true);
+    setFailed(null);
     setCreateErr("");
-    setMsg("");
     try {
       const result = await createTask({
         title: title.trim(),
@@ -287,27 +294,33 @@ export function TodayTasks({
     }
   }
 
-  async function runAction(id: string, action: "complete" | "ignore" | "due", dueAt?: string | null) {
+  /** 改一条、它还留在原处的（截止时间、工作 / 货物、恢复）：做完之前这一条点不了第二次 */
+  async function change(id: string, job: () => Promise<{ ok: boolean; message?: string }>, done?: () => void) {
     if (inFlight.current.has(id)) return;
     inFlight.current.add(id);
-    setMsg("");
-    if (action === "due") {
-      setBusyIds((prev) => withId(prev, id));
-      try {
-        const result = await setTaskDue(id, dueAt ?? null);
-        if (!result.ok) {
-          setMsg(result.message || "操作失败");
-          return;
-        }
-        await onChanged();
-      } catch (err) {
-        setMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        inFlight.current.delete(id);
-        setBusyIds((prev) => withoutId(prev, id));
+    setBusyIds((prev) => withId(prev, id));
+    setFailed(null);
+    try {
+      const r = await job();
+      if (!r.ok) {
+        setFailed({ id, text: r.message || "没改成" });
+        return;
       }
-      return;
+      done?.();
+      await onChanged();
+    } catch (err) {
+      setFailed({ id, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      inFlight.current.delete(id);
+      setBusyIds((prev) => withoutId(prev, id));
     }
+  }
+
+  async function runAction(id: string, action: "complete" | "ignore" | "due", dueAt?: string | null) {
+    if (action === "due") return change(id, () => setTaskDue(id, dueAt ?? null));
+    if (inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    setFailed(null);
 
     const snapshot = liveTasks.find((t) => t.id === id);
     setLeaving((prev) => withId(prev, id));
@@ -316,9 +329,9 @@ export function TodayTasks({
     try {
       const result = action === "complete" ? await completeTask(id) : await ignoreTask(id);
       ok = result.ok;
-      if (!ok) setMsg(result.message || "操作失败");
+      if (!ok) setFailed({ id, text: result.message || "没改成" });
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      setFailed({ id, text: err instanceof Error ? err.message : String(err) });
     }
     await animation;
     if (!ok) {
@@ -347,27 +360,11 @@ export function TodayTasks({
     }
   }
 
-  async function reopen(id: string) {
-    if (inFlight.current.has(id)) return;
-    inFlight.current.add(id);
-    setBusyIds((prev) => withId(prev, id));
-    setMsg("");
-    try {
-      const r = await reopenTask(id);
-      if (!r.ok) {
-        setMsg(r.message || "恢复失败");
-        return;
-      }
+  const reopen = (id: string) =>
+    change(id, () => reopenTask(id), () => {
       setReopened((prev) => withId(prev, id));
       setSessionDone((prev) => prev.filter((t) => t.id !== id));
-      await onChanged();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      inFlight.current.delete(id);
-      setBusyIds((prev) => withoutId(prev, id));
-    }
-  }
+    });
 
   function cancelCreate() {
     setShowCreate(false);
@@ -444,7 +441,7 @@ export function TodayTasks({
                 aria-expanded={showCreate}
                 onClick={() => {
                   setShowCreate(true);
-                  setMsg("");
+                  setFailed(null);
                 }}
               >
                 <SymbolIcon name="add" /> 新建事项
@@ -565,6 +562,7 @@ export function TodayTasks({
                             ) : null}
                             <MailLinks mail={mail} />
                           </div>
+                          {failed?.id === task.id ? <RowFailed text={failed.text} /> : null}
                         </div>
                         <div className="nt-actions">
                           {cta ? (
@@ -589,7 +587,7 @@ export function TodayTasks({
                                 disabled={busy}
                                 onClick={(e) => {
                                   e.currentTarget.closest("details")?.removeAttribute("open");
-                                  void setTaskKind(task.id, taskKind(task) === "work" ? "goods" : "work").then((r) => (r.ok ? onChanged() : setMsg(r.message || "没改成")), (err: Error) => setMsg(err.message));
+                                  void change(task.id, () => setTaskKind(task.id, taskKind(task) === "work" ? "goods" : "work"));
                                 }}
                               >
                                 算作{TASK_KIND_LABEL[taskKind(task) === "work" ? "goods" : "work"]}待办
@@ -698,6 +696,7 @@ export function TodayTasks({
                               </span>
                               <PackageChip ship={ship} trackingNo={ship?.trackingNo || card.trackingNo} nowMs={nowMs} />
                             </div>
+                            {failed?.id === task.id ? <RowFailed text={failed.text} /> : null}
                           </div>
                           <div className="nt-actions">
                             {ship && onOpenShipment ? (
@@ -726,12 +725,6 @@ export function TodayTasks({
           ) : null}
         </>
       )}
-
-      {msg ? (
-        <p className="form-msg" role="status">
-          {msg}
-        </p>
-      ) : null}
 
       {originalReview ? (
         <SourceOriginalPanel
