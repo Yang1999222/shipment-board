@@ -267,9 +267,10 @@ export function useOrderActions({
         if (result.order?.id) await data.patchOrders([result.order.id]);
         else await data.refreshOrders();
         onCreated?.();
+        const waiting = input.parcels?.filter((p) => !p.trackingNo?.trim()).length ?? 0;
         return {
           ok: true,
-          message: "订单已保存。",
+          message: input.parcels ? `订单已保存，一共 ${input.parcels.length} 个包裹${waiting ? `，${waiting} 个还没有单号` : ""}。` : "订单已保存。",
           // v2.32.0 新增订单里的图片传到这一单
           orderId: result.order?.id,
           orderItemId: result.order?.items?.[0]?.id ?? null,

@@ -1,0 +1,127 @@
+/** 「包裹和商品」编辑框里的状态（v3.11.0）：字都是人打的原样，存的时候才变成 ParcelsIn。 */
+import { checkParcels, linesTotal, priceText, trackingText, type ParcelIn, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { guessCarrier } from "./tracking.ts";
+
+export type ParcelRow = { key: string; id?: string; trackingNo: string; carrier: string; boxed: boolean };
+export type ParcelsForm = {
+  amount: string;
+  currency: string;
+  /** 每样一件多少钱 */
+  prices: Record<string, string>;
+  parcels: ParcelRow[];
+  /** 每样在每个包裹里几件：put[商品][包裹的 key] */
+  put: Record<string, Record<string, number>>;
+  /** 实付跟着单价走：本来就等于加起来的数（或空着）、人没单独改过实付 */
+  follow: boolean;
+};
+
+/** "400.0000" → "400"；空的是空字 */
+export const plain = (v: string | null | undefined): string => (v == null || v === "" ? "" : Number.isFinite(Number(v)) ? String(Number(v)) : v);
+const same = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
+/** 按现在填的单价加起来；有一样没填、看不懂就是 null */
+export function formTotal(view: ParcelsView, form: ParcelsForm): number | null {
+  return linesTotal(view.items.map((i) => ({ quantity: i.quantity, cancelled: i.cancelled, unitPrice: priceText(form.prices[i.id]) })));
+}
+
+/** 实付和商品加起来差多少；算不出是 null */
+export function amountGap(view: ParcelsView, form: ParcelsForm): number | null {
+  const total = formTotal(view, form);
+  const amount = priceText(form.amount);
+  if (total == null || amount == null) return null;
+  const gap = Math.round((Number(amount) - total) * 100) / 100;
+  return same(gap, 0) ? 0 : gap;
+}
+
+/** 有的填了单价、有的没填：成本只能平均分 */
+export function pricesMixed(items: readonly { cancelled: boolean; price: string | null | undefined }[]): boolean {
+  const live = items.filter((i) => !i.cancelled);
+  const known = live.filter((i) => i.price).length;
+  return known > 0 && known < live.length;
+}
+
+export function formOf(view: ParcelsView): ParcelsForm {
+  const put: ParcelsForm["put"] = {};
+  for (const p of view.parcels) for (const s of p.items) (put[s.itemId] ??= {})[p.id] = s.quantity;
+  const form: ParcelsForm = {
+    amount: plain(view.amount),
+    currency: view.currency ?? "",
+    prices: Object.fromEntries(view.items.map((i) => [i.id, plain(i.unitPrice)])),
+    parcels: view.parcels.map((p) => ({ key: p.id, id: p.id, trackingNo: p.trackingNo ?? "", carrier: p.carrier ?? "", boxed: p.boxed })),
+    put,
+    follow: false,
+  };
+  return { ...form, follow: !form.amount || amountGap(view, form) === 0 };
+}
+
+const allIn = (view: ParcelsView, key: string): ParcelsForm["put"] => Object.fromEntries(view.items.filter((i) => !i.cancelled).map((i) => [i.id, { [key]: i.quantity }]));
+
+export function setPrice(view: ParcelsView, form: ParcelsForm, itemId: string, text: string): ParcelsForm {
+  const next = { ...form, prices: { ...form.prices, [itemId]: text } };
+  const total = formTotal(view, next);
+  return next.follow && total != null ? { ...next, amount: String(total) } : next;
+}
+
+/** 「按商品加起来」：实付改成加起来的数，之后再改单价也跟着走 */
+export function takeTotal(view: ParcelsView, form: ParcelsForm): ParcelsForm {
+  const total = formTotal(view, form);
+  return total == null ? form : { ...form, amount: String(total), follow: true };
+}
+
+/** 第一个包裹：商品都在里面；后面加的先空着，由人选 */
+export function addParcel(view: ParcelsView, form: ParcelsForm, key: string): ParcelsForm {
+  return { ...form, parcels: [...form.parcels, { key, trackingNo: "", carrier: "", boxed: false }], put: form.parcels.length ? form.put : allIn(view, key) };
+}
+
+/** 去掉刚加、还没存的那个；它里面的东西回到第一个包裹 */
+export function dropParcel(form: ParcelsForm, key: string): ParcelsForm {
+  const parcels = form.parcels.filter((p) => p.key !== key);
+  const first = parcels[0]?.key;
+  const put = Object.fromEntries(
+    Object.entries(form.put).map(([item, { [key]: back = 0, ...rest }]) => [item, first && back ? { ...rest, [first]: (rest[first] ?? 0) + back } : rest]),
+  );
+  return { ...form, parcels, put };
+}
+
+/** 改单号时承运商跟着单号认；认不出就留着原来写的 */
+export function setNumber(form: ParcelsForm, key: string, trackingNo: string): ParcelsForm {
+  const guess = guessCarrier(trackingText(trackingNo))?.name;
+  return { ...form, parcels: form.parcels.map((p) => (p.key === key ? { ...p, trackingNo, carrier: guess || p.carrier } : p)) };
+}
+
+/** 一件的：整个挪到那个包裹；空 = 还没定 */
+export function moveAll(view: ParcelsView, form: ParcelsForm, itemId: string, key: string): ParcelsForm {
+  const n = view.items.find((i) => i.id === itemId)?.quantity ?? 0;
+  return { ...form, put: { ...form.put, [itemId]: key ? { [key]: n } : {} } };
+}
+
+export function setCount(form: ParcelsForm, itemId: string, key: string, n: number): ParcelsForm {
+  return { ...form, put: { ...form.put, [itemId]: { ...form.put[itemId], [key]: Math.max(0, Math.trunc(n) || 0) } } };
+}
+
+export const placed = (form: ParcelsForm, itemId: string): number => form.parcels.reduce((n, p) => n + (form.put[itemId]?.[p.key] ?? 0), 0);
+
+/** 要存的内容：只带改了的；不对的说哪里不对。`changed` 是 false 就不用存。 */
+export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: ParcelsIn; changed: boolean } | { ok: false; message: string } {
+  const old = formOf(view);
+  const was = new Map(old.parcels.map((p) => [p.key, p]));
+  const parcels = form.parcels.map((p): ParcelIn => {
+    const o = was.get(p.key);
+    const items = view.items.flatMap((i) => (form.put[i.id]?.[p.key] ? [{ itemId: i.id, quantity: form.put[i.id]![p.key]! }] : []));
+    return {
+      ...(p.id ? { id: p.id } : {}),
+      ...(!o || trackingText(o.trackingNo) !== trackingText(p.trackingNo) ? { trackingNo: p.trackingNo } : {}),
+      ...(!o || o.carrier !== p.carrier.trim() ? { carrier: p.carrier.trim() } : {}),
+      items,
+    };
+  });
+  const prices = view.items.filter((i) => form.prices[i.id]?.trim() !== old.prices[i.id]).map((i) => ({ itemId: i.id, unitPrice: form.prices[i.id] ?? "" }));
+  const money = {
+    ...(form.amount.trim() !== old.amount ? { amount: form.amount } : {}),
+    ...(form.currency !== old.currency ? { currency: form.currency || null } : {}),
+  };
+  const checked = checkParcels({ expectedVersion: view.rowVersion, ...money, ...(prices.length ? { prices } : {}), parcels }, view.items, view.parcels.map((p) => p.id));
+  if (!checked.ok) return checked;
+  const moved = view.items.some((i) => form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (old.put[i.id]?.[p.key] ?? 0)));
+  return { ok: true, body: checked.value, changed: moved || prices.length > 0 || Object.keys(money).length > 0 || parcels.some((p) => !p.id || p.trackingNo !== undefined || p.carrier !== undefined) };
+}

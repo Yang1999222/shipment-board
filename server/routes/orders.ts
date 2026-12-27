@@ -4,6 +4,7 @@ import { autoTagOrders } from "../services/tags.ts";
 import { backfillOrderRates } from "../services/bill.ts";
 import { fillOrderDays } from "../services/mailIngest/orderDays.ts";
 import { setOrderPoints } from "../services/orderPoints.ts";
+import { type CheckedParcel, checkNewParcels, newOrderLines } from "../../shared/domain/newParcels.ts";
 import { checkOrderFields } from "../../src/domain/orderInput.ts";
 import { currentActor } from "../identity.ts";
 import type { Route } from "../http/router.ts";
@@ -31,6 +32,8 @@ import {
   unlinkPackageFromOrder,
   type OrderListView,
 } from "../services/orders.ts";
+import { readParcels, saveParcels } from "../services/orders/parcels.ts";
+import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 import { isUuid } from "../services/trash.ts";
 import type { AppDb } from "../db/client.ts";
 import { noteBoardListRead } from "../http/orderListWarmer.ts";
@@ -114,6 +117,20 @@ export const ordersRoutes: Route[] = [
         send(res, 400, { ok: false, code: "invalid_field", field: fields.field, message: fields.message });
         return;
       }
+      // v3.11.0 一次填几个包裹：商品写在各自的包裹里，和 items / package 只能用一种
+      let parcels: CheckedParcel[] | undefined;
+      let proposed = body;
+      if (body.parcels != null) {
+        const checked = body.items != null || body.package != null ? { ok: false as const, message: "填了 parcels 就不要再填 items 和 package" } : checkNewParcels(body.parcels, fields.currency);
+        if (!checked.ok) {
+          send(res, 400, { ok: false, code: "invalid_field", field: "parcels", message: checked.message });
+          return;
+        }
+        parcels = checked.parcels;
+        fields.currency ??= checked.currency;
+        // 进核实队列的，那边按 items 和 package 列出来
+        proposed = { ...body, currency: fields.currency, parcels, items: newOrderLines(parcels).map((l) => ({ name: l.name, quantity: l.quantity, unitPrice: l.unitPrice ?? undefined })), package: parcels.find((p) => p.trackingNo) };
+      }
       const result = await createOrder(db, {
         platform: body.platform,
         accountKey: body.accountKey as string | undefined,
@@ -127,6 +144,7 @@ export const ordersRoutes: Route[] = [
         expectedDeliveryDate: fields.expectedDeliveryDate ?? undefined,
         items: body.items as CreateOrderItems,
         package: body.package as CreateOrderPackage,
+        parcels,
         actor: currentActor(),
       });
       if (result.conflict === "duplicate_merge_key") {
@@ -135,7 +153,7 @@ export const ordersRoutes: Route[] = [
           candidates: result.existing
             ? [{ id: result.existing.id, mergeKey: result.existing.mergeKey }]
             : [],
-          proposed: body,
+          proposed,
           actor: currentActor(),
         });
         send(res, 409, {
@@ -151,7 +169,7 @@ export const ordersRoutes: Route[] = [
         const review = await createReviewItem(db, {
           reason: "ambiguous_merge_key",
           candidates: (result.existingIds || []).map((id) => ({ id })),
-          proposed: body,
+          proposed,
           actor: currentActor(),
         });
         send(res, 409, {
@@ -234,6 +252,26 @@ export const ordersRoutes: Route[] = [
       });
       send(res, result.ok ? 200 : 400, result);
       return;
+    },
+  },
+  // v3.11.0 一单几个包裹：各自的单号、装着哪几件、每件多少钱。带价格，帮手看不到
+  {
+    method: "GET",
+    pattern: /^\/api\/orders\/([^/]+)\/parcels$/,
+    handle: async ({ res, db, match }) => {
+      const r = isUuid(match[1]) ? await readParcels(db, match[1]) : ({ ok: false, status: 404, message: "订单不存在" } as const);
+      send(res, r.ok ? 200 : r.status, r);
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/api\/orders\/([^/]+)\/parcels$/,
+    handle: async ({ req, res, db, match }) => {
+      const r = isUuid(match[1]) ? await saveParcels(db, match[1], await readBody(req)) : ({ ok: false, status: 404, message: "订单不存在" } as const);
+      if (!r.ok) return send(res, r.status, r);
+      // 新单号马上各查一次，不等它
+      for (const id of r.tracked) void refreshPackageTrackAfterLink(db, id, { actor: currentActor() });
+      send(res, 200, { ok: true, view: r.view, added: r.added, tracked: r.tracked, order: await getOrder(db, match[1]) });
     },
   },
   {

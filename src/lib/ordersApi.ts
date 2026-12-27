@@ -141,6 +141,7 @@ function mapStatusToStage(status?: string): string | undefined {
 
 export function confirmedInputToApiBody(input: ConfirmedOrderInput) {
   const platform = input.platform?.trim() || "本地录入";
+  const parcels = input.parcels?.length ? input.parcels : undefined;
   return {
     platform,
     orderNo: input.orderNo?.trim() || undefined,
@@ -151,11 +152,12 @@ export function confirmedInputToApiBody(input: ConfirmedOrderInput) {
     notes: input.itemNote,
     remark: input.remark?.trim() || undefined,
     expectedDeliveryDate: input.eta || undefined,
-    items: input.itemNote
+    parcels,
+    items: input.itemNote && !parcels
       ? [{ name: input.itemNote, quantity: input.quantity && input.quantity > 0 ? Math.floor(input.quantity) : 1 }]
       : undefined,
     package:
-      input.trackingNo || input.carrier
+      !parcels && (input.trackingNo || input.carrier)
         ? {
             carrier: input.carrier,
             trackingNo: input.trackingNo,

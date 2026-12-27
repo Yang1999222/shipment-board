@@ -548,7 +548,7 @@ export function ShipmentDetailPage({
             onOpenCalendar={onOpenCalendar}
             onOpenForwarding={onOpenForwarding}
           />
-          <DetailStitchBody shipment={display} light={light} nowMs={nowMs} events={events} orderEvents={orderEvents} loading={loading} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} />
+          <DetailStitchBody shipment={display} light={light} nowMs={nowMs} events={events} orderEvents={orderEvents} loading={loading} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} siblingPackages={siblingPackages} onSelectSibling={onSelectSibling} onOrderRead={onOrderRead} />
           <details
             className="detail-ops-fold"
             open={opsOpen}
