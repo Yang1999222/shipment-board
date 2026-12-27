@@ -2,7 +2,7 @@
  * 运单详情「编辑」框的存法。一次保存分三步：订单信息、运单号（承运商跟着它）、状态。
  * 前一步存进去、后一步没成时，说得清哪样存了，再点保存只存剩下的。
  */
-import { carrierKey, platformName } from "../../shared/domain/names.ts";
+import { carrierKey, platformName, realCarrier } from "../../shared/domain/names.ts";
 import { normalizeTrackingNo } from "../../shared/domain/tracking.ts";
 import { parseAmountText, parseLooseDay } from "../domain/orderInput.ts";
 import {
@@ -54,7 +54,7 @@ export function formFrom(detail: ApiOrderDetail, packageId: string | undefined):
     amount: trimZeros(detail.amount),
     currency: detail.currency || "",
     eta: (eta || "").slice(0, 10),
-    carrier: pkg?.carrier || "",
+    carrier: realCarrier(pkg?.carrier, pkg?.trackingNo),
     trackingNo: pkg?.trackingNo || "",
     stage: pkg?.stage || "pending_ship",
   };

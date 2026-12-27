@@ -132,13 +132,17 @@ export function ShipmentDetailPage({
   };
   const top = useRef<HTMLElement>(null);
 
-  /** 编辑框存完了：先关框、回到最上面，再去更新这一页；更新慢、没更新出来都不耽误。 */
-  function afterSave(text: string, order?: ApiOrder) {
+  /** 关掉编辑框，回到这一单的最上面，提示就在那里。 */
+  function closeEdit(text: string) {
     setEditing(false);
-    if (order) onOrderRead?.(order);
+    setSavedNote({ orderId: shipment?.serverOrderId, text });
     if (top.current?.offsetParent) window.scrollTo({ top: 0, behavior: "instant" });
     else onNotify?.(text); // 等的时候已经去了别的页面
-    if (order) setSavedNote({ orderId: shipment?.serverOrderId, text });
+  }
+  /** 存完了：先关框，再去更新这一页；更新慢、没更新出来都不耽误。 */
+  function afterSave(text: string, order?: ApiOrder) {
+    closeEdit(text);
+    if (order) onOrderRead?.(order);
     else void rereadSaved(text);
   }
   async function rereadSaved(text: string) {
@@ -428,10 +432,7 @@ export function ShipmentDetailPage({
         <ShipmentEditPanel
           key={editOf.pageId || editOf.id}
           shipment={editOf}
-          onClose={(note) => {
-            setEditing(false);
-            setSavedNote(note ? { orderId: editOf.serverOrderId, text: note } : null);
-          }}
+          onClose={(note) => (note ? closeEdit(note) : setEditing(false))}
           onSaved={afterSave}
           onFailed={afterFail}
         />

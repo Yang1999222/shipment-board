@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEEP_PAGES, keepPages, nextPlace, readPlace, sameSpot, spotKey, type KeptPage, type Place } from "../src/lib/boardPlace.ts";
+import { KEEP_PAGES, keepPages, nextPlace, readPlace, renameKept, sameSpot, spotKey, type KeptPage, type Place } from "../src/lib/boardPlace.ts";
 import { markFreshPage, takeFreshPage } from "../src/lib/freshPage.ts";
 import { presetStock, takeStockPreset } from "../src/lib/stockApi.ts";
 import { presetMapPackage, takeMapPackage } from "../src/lib/mapNav.ts";
@@ -51,6 +51,15 @@ describe("去过的页面留在后台", () => {
     const l = visit([], "home", "stock", "sales", "ledger", "fx", "tasks", "bill");
     expect(l.map((p) => p.id)).toEqual(["home", "sales", "ledger", "fx", "tasks", "bill"]);
     expect(l).toHaveLength(KEEP_PAGES);
+  });
+
+  it("这一单换了编号（第一次填运单号）：还是同一份，不重新打开；别的不动", () => {
+    const a = keepPages(visit([], "home", "ledger"), at("ledger", "none"), DAY);
+    const renamed = renameKept(a, "none", "p1");
+    expect(keepPages(renamed, at("ledger", "p1"), DAY)).toBe(renamed);
+    expect(key(renamed, "detail")).toBe(key(a, "detail"));
+    expect(renamed.filter((p) => p.id !== "detail")).toEqual(a.filter((p) => p.id !== "detail"));
+    expect(renameKept(a, "other", "p1")).toEqual(a);
   });
 
   it("详情只留最近一单；同一单回来还是原来那份", () => {
