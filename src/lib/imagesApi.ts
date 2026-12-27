@@ -105,10 +105,12 @@ export async function fetchMainThumbs(orderIds: string[]): Promise<MainThumbs> {
   return (await res.json()) as MainThumbs;
 }
 
-/** 这一行的缩略图：分过的包裹先用它自己装的那几样的图，没有再用整单的主图。 */
+/** 这一行的缩略图：分过的包裹先用它自己装的那几样的图，没有再用整单的主图；那张是别的商品的，就不显示图，免得认错货。 */
 export function thumbOf(s: Pick<Shipment, "serverOrderId" | "packed">, t: MainThumbs | undefined): string | undefined {
   const own = s.packed?.itemIds.find((id) => t?.items?.[id]);
-  return own ? t!.items![own] : s.serverOrderId ? t?.thumbs?.[s.serverOrderId] : undefined;
+  if (own) return t!.items![own];
+  const main = s.serverOrderId ? t?.thumbs?.[s.serverOrderId] : undefined;
+  return main && s.packed && Object.values(t?.items ?? {}).includes(main) ? undefined : main;
 }
 
 export async function setMainImage(id: string) {

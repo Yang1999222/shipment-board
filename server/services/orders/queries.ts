@@ -10,8 +10,7 @@ import { events, orderItems, orderPackages, orders, packageLegs, packages } from
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { tagIdsByOrder } from "../tags.ts";
-import type { PackedItem } from "../../../shared/domain/packed.ts";
-import { contentsOf } from "./boxes.ts";
+import { packedOf } from "./boxes.ts";
 import { orderGone } from "./lock.ts";
 import { maybeSameNo, maybeSameTracking, sameTracking, trackingText } from "./roughMatch.ts";
 import { categoryIdByOrder } from "../categories.ts";
@@ -37,7 +36,7 @@ export function stageToPackageView(stage: string): PackageStage {
  * 看板页面用到的列（`?view=board`，v1.9.2）：和 src/lib/ordersApi.ts 的 ApiOrder /
  * ApiPackage 对齐。少传的列：订单 anomalyFlags，包裹 carrierTrackingKey /
  * anomalyFlags / createdAt / updatedAt，商品 orderId / unitPrice / sku / cancelled / raw。
- * 一单分成几个包裹的，包裹的 contents（装着哪几样）两种都带。
+ * 一单分成几个包裹、分过的，两种都给包裹带上 contents（装着哪几样）或 left（还没分出去的）；别的包裹没有这两项。
  * 5000 单时 JSON 从 6.9 MB 降到约 4.9 MB，PGlite 传回的列也少了。
  * 不带 view 的请求（脚本、导出）照旧返回所有列。
  */
@@ -153,8 +152,7 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
     else itemsByOrder.set(item.orderId, [out]);
   }
 
-  // 没有一单分成几个包裹，就不用问哪件在哪个包裹（改一单时多半是这样）
-  const contents = linked.length > pkgsByOrder.size ? await contentsOf(db, scope && inArray(orderItems.orderId, scope)) : null;
+  const packed = await packedOf(db, linked.map((l) => ({ orderId: l.orderId, packageId: l.pkg.id, stage: l.pkg.stage })), scope && inArray(orderItems.orderId, scope));
   const times = await trackTimesByPackageIds(db, allPkgIds);
   const fx = await loadFxIndex(db);
   // v2.37.0 标签：只带 id，名字和颜色由 GET /api/tags 给
@@ -168,17 +166,14 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
     /** Amount in CNY at the rate of the order date (null: no amount / unknown currency). */
     amountCny: amountToCny(fx, order.amount, order.currency, orderDay(order), order.fxRate),
     items: itemsByOrder.get(order.id) || [],
-    packages: (pkgsByOrder.get(order.id) || []).map((pkg, _, all) => ({
+    packages: (pkgsByOrder.get(order.id) || []).map((pkg) => ({
       ...pkg,
       lastEventAt: times.get(pkg.id)?.lastEventAt ?? null,
       trackingSince: times.get(pkg.id)?.trackingSince ?? null,
-      ...withContents(all.length > 1 ? contents?.(order.id, pkg.id) : undefined),
+      ...packed(order.id, pkg.id),
     })),
   }));
 }
-
-/** 装着哪几样、几件（v3.11.0）。没分过的、一单就一个包裹的，连这一项都没有，列表不白白变大。 */
-const withContents = (contents: PackedItem[] | undefined): { contents?: PackedItem[] } => (contents ? { contents } : {});
 
 export async function getOrder(db: AppDb, id: string) {
   // Backfill full product titles from mail bodies (subject often truncates).
@@ -215,7 +210,7 @@ export async function getOrder(db: AppDb, id: string) {
     // latest = 最后轨迹：灯挂在这一条上
     packageEvents.push({ packageId: l.pkg.id, events: ev.map((e) => (e.id === times.get(l.pkg.id)?.lastEventId ? { ...e, latest: true } : e)) });
   }
-  const contents = linked.length > 1 ? await contentsOf(db, eq(orderItems.orderId, id)) : null;
+  const packed = await packedOf(db, linked.map((l) => ({ orderId: id, packageId: l.pkg.id, stage: l.pkg.stage })), eq(orderItems.orderId, id));
   const fx = await loadFxIndex(db);
   const tagMap = await tagIdsByOrder(db, [id]);
   const catMap = await categoryIdByOrder(db, [id]);
@@ -230,7 +225,7 @@ export async function getOrder(db: AppDb, id: string) {
       linkSource: l.linkSource,
       lastEventAt: times.get(l.pkg.id)?.lastEventAt ?? null,
       trackingSince: times.get(l.pkg.id)?.trackingSince ?? null,
-      ...withContents(contents?.(id, l.pkg.id)),
+      ...packed(id, l.pkg.id),
     })),
     timeline,
     packageEvents,

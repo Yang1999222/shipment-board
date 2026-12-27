@@ -9,7 +9,7 @@ import { mdTime } from "../lib/detailTimes.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
 import { StatusLight } from "./StatusLight.tsx";
-import { orderMoney, packedText } from "../lib/ticketTitle.ts";
+import { packedText } from "../lib/ticketTitle.ts";
 import { TagChips } from "./TagChips.tsx";
 import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
 import { RouteChip } from "./RouteChip.tsx";
@@ -54,13 +54,13 @@ function TrackCell({
   );
 }
 
-/** 整单的成本；有件没填就标出来，不当 0。分过包裹的标明「整单」：同一单的几行都是这个数，不能加起来。 */
+/** 整单的成本；有件没填就标出来，不当 0。一单几个包裹的标明「整单」：几行都是这个数，不标看着像花了两倍。 */
 function OrderCost({ cost: c, shipment }: { cost?: OrderCosts[string]; shipment: Shipment }) {
   if (!c) return <span className="track-none">—</span>;
   if (c.cost == null) return <span className="trade-missing">未填</span>;
   return (
     <span className="ledger-cost" title={c.approx ? "旧货按订单金额估的，不含后来的税费和运费" : undefined}>
-      {orderMoney(shipment, `${c.approx ? "约 " : ""}${yuan(c.cost)}`)}
+      {(shipment.packageTotal ?? 1) > 1 ? "整单 " : ""}{c.approx ? "约 " : ""}{yuan(c.cost)}
       {c.units > 1 ? <small>{c.units} 件{c.uncosted ? `，${c.uncosted} 件没填` : ""}</small> : null}
     </span>
   );
@@ -214,7 +214,7 @@ export function LedgerTable({
                   <button
                     type="button"
                     className="summary-link"
-                    title={[title, routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
+                    title={[title, shipment.packed?.left && "这个包裹还没分到商品，写的是这一单还没分出去的", routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
                     onClick={() => onSelect?.(shipment)}
                   >
                     <span className="summary-name-line">
@@ -223,7 +223,7 @@ export function LedgerTable({
                     </span>
                     <span className="summary-route">
                       {route ? <RouteChip view={route} /> : null}
-                      {packed ? `装 ${packed} · ` : null}
+                      {packed ? `${packed} · ` : null}
                       {routeLine(shipment)}
                     </span>
                   </button>

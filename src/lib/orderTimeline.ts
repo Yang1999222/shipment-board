@@ -1,5 +1,5 @@
 import type { Shipment, ShipmentStep } from "../types.ts";
-import type { PackedItem } from "../../shared/domain/packed.ts";
+import type { Packed } from "../../shared/domain/packed.ts";
 import { packedView, resolveTicketTitle } from "./ticketTitle.ts";
 import { dateTimeFormat } from "./intlCache.ts";
 
@@ -22,7 +22,7 @@ export type ApiOrderDetail = {
   rowVersion?: number;
   notes?: string | null;
   items?: { id?: string; name?: string | null; quantity?: number | null }[];
-  packages?: { id: string; contents?: PackedItem[] }[];
+  packages?: ({ id: string } & Packed)[];
   packageEvents?: { packageId: string; events: ApiTimelineEvent[] }[];
   timeline?: ApiTimelineEvent[];
 };
@@ -117,8 +117,7 @@ export function enrichShipmentWithOrderDetail(
   // 分过的包裹只写它自己装的；重读后不再是分开的，换回整单的
   const packed = packedView(
     (detail.items || []).map((it) => ({ id: it.id ?? "", name: String(it.name || "") })),
-    detail.packages?.find((p) => p.id === shipment.serverPackageId)?.contents,
-    detail.packages?.length ?? 0,
+    detail.packages?.find((p) => p.id === shipment.serverPackageId),
   );
 
   const base: Shipment = {
