@@ -174,10 +174,12 @@ export async function letGo(db: Pick<AppDb, "select" | "update">, moves: readonl
         .from(stockUnits)
         .where(and(inArray(stockUnits.orderItemId, [...ids]), eq(stockUnits.packageId, packageId), eq(stockUnits.surplus, false)))
         .orderBy(exists(db.select({ id: saleLines.stockUnitId }).from(saleLines).where(eq(saleLines.stockUnitId, id))), exists(db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), eq(costEntries.scopeId, id)))), desc(stockUnits.seq));
-      // 以前分多了的，单子上写的比真坐在里面的多
-      const n = Math.min(loose, had - stay, units.length - stay);
-      loose -= Math.min(loose, had - stay);
-      const out = units.filter((u) => u.saleState === "unlisted" && !u.checkedAt).slice(0, Math.max(0, n));
+      const real = Math.max(0, units.length - stay);
+      // 以前分多了的，单子上写的比真坐在里面的多：多写的那几件本来就没有，先从名额里扣掉
+      loose -= Math.min(loose, Math.max(0, had - stay - real));
+      const out = units.filter((u) => u.saleState === "unlisted" && !u.checkedAt).slice(0, Math.min(loose, real));
+      // 卖出、上架的没拿动，不占名额：名额留给别的包裹里拿得动的
+      loose -= out.length;
       if (out.length) await db.update(stockUnits).set({ packageId: null, receivedAt: null }).where(inArray(stockUnits.id, out.map((u) => u.id)));
     }
   }

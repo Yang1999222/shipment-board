@@ -3,14 +3,14 @@
  *
  * 每一轮只由种子决定（编号也由种子生成），出错时打印种子和做过的步骤，单独重跑：
  *   PARCEL_FUZZ_SEED=123 npx vitest run tests/server/orderParcelsFuzz.test.ts
- * 多跑：PARCEL_FUZZ_ROUNDS=500（从 PARCEL_FUZZ_FROM 开始，默认 1）；跑完列出每种问题出现几次、哪一轮最先出现。
+ * 多跑：PARCEL_FUZZ_ROUNDS=500（从 PARCEL_FUZZ_FROM 开始，默认 1），每轮更长：PARCEL_FUZZ_STEPS=20；跑完列出每种问题出现几次、哪一轮最先出现。
  */
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asc, eq } from "drizzle-orm";
 import type { SaleView } from "../../shared/contracts/stock.ts";
-import type { ParcelsIn, ParcelsView } from "../../shared/domain/parcels.ts";
-import { foldRepeats, nameKey } from "../../shared/domain/stock.ts";
+import { isSplit, staysPut, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { foldRepeats, nameKey, placeOfStage, slowestPlace } from "../../shared/domain/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { costEntries, orderItemAllocations, orderItems, orderPackages, orders, packages, salesChannels, sourceRecords, stockUnits } from "../../server/db/schema.ts";
@@ -25,9 +25,9 @@ import { call } from "./googleFake.ts";
 vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: async () => ({ ok: false, provider: "fake", events: [] }) }));
 
 const ONLY = process.env.PARCEL_FUZZ_SEED ? Number(process.env.PARCEL_FUZZ_SEED) : null;
-const ROUNDS = ONLY ? 1 : Number(process.env.PARCEL_FUZZ_ROUNDS || 18);
+const ROUNDS = ONLY ? 1 : Number(process.env.PARCEL_FUZZ_ROUNDS || 15);
 const FROM = ONLY ?? Number(process.env.PARCEL_FUZZ_FROM || 1);
-const STEPS = 9;
+const STEPS = Number(process.env.PARCEL_FUZZ_STEPS || 9);
 
 const NO = "250-9800001-1000001";
 const NAMES = ["DEMO 保温杯 480ml", "DEMO 折叠台灯 暖光", "DEMO 收纳盒 大号", "DEMO 录音笔 黑", "DEMO 麦克风 银"];
@@ -111,7 +111,7 @@ async function bought(orderId: string): Promise<Record<string, number>> {
   return Object.fromEntries(Object.entries(out).sort());
 }
 
-type World = { r: Dice; id: string; letters: number; numbers: number; /** 卖出、上架着的件 → 该是什么状态 */ used: Map<string, string>; trash: string[] };
+type World = { r: Dice; id: string; letters: number; numbers: number; /** 卖出、上架着的件 → 该是什么状态 */ used: Map<string, string>; trash: string[]; /** 上一次看时在手的件 */ inhand: Set<string>; /** 两张单正合着：恢复后件回到合并前的样子 */ merging: boolean };
 
 /** 照现在的包裹算，这一单该是什么状态；只看不写 */
 async function statusNow(orderId: string): Promise<string | undefined> {
@@ -137,6 +137,7 @@ async function check(w: World) {
     const rows = await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, o.id)).orderBy(asc(orderItems.id)));
     const boxes = links.filter((l) => l.orderId === o.id).map((l) => l.packageId);
     const lines = foldRepeats(rows);
+    const split = rows.some((x) => x.boxes.length || isSplit(x.raw, o.id));
     const own = (ids: string[]) => units.filter((u) => ids.includes(u.orderItemId) && !u.surplus);
     for (const key of new Set(lines.map((l) => nameKey(l.name)))) {
       const mine = lines.filter((l) => nameKey(l.name) === key);
@@ -151,6 +152,11 @@ async function check(w: World) {
         const here = have.filter((u) => u.packageId === p).length;
         must(here >= n, "分在包裹里的件，库存没算在那个包裹", () => `「${key}」分了 ${n} 件，库存在那里的 ${here} 件`);
       }
+      // 分过的单，没分到那个包裹、却算在里面的，只能是到过手、上架、卖出的
+      if (split) for (const p of new Set(have.map((u) => u.packageId))) {
+        const inside = p ? have.filter((u) => u.packageId === p) : [];
+        must(inside.length - (put.get(p!) ?? 0) <= inside.filter(staysPut).length, "没选包裹的货，算到了一个包裹里", () => `「${key}」在 ${p} 里有 ${inside.length} 件，分了 ${put.get(p!) ?? 0} 件`);
+      }
     }
     for (const l of lines) {
       const put = rows.filter((x) => x.id === l.id || l.repeats.includes(x.id)).flatMap((x) => x.boxes);
@@ -159,6 +165,13 @@ async function check(w: World) {
       must(put.every((b) => boxes.includes(b.packageId)), "③ 分到了不在这一单上的包裹", () => `「${l.name}」`);
     }
     const mine = own(rows.map((x) => x.id));
+    // 货在哪：选了包裹的跟着包裹；没选的，没分过的单按最慢的包裹算，分过的算在途，原来就在手的还在手
+    const signed = /已签收|已完成/.test(o.status);
+    const slow = split ? null : slowestPlace(boxes.filter((b) => stage.get(b) !== "cancelled").map((b) => placeOfStage(stage.get(b))));
+    for (const u of mine) {
+      const want = u.packageId ? placeOfStage(stage.get(u.packageId)) : (slow ?? (signed || (split && u.place === "inhand" && w.inhand.has(u.id)) ? "inhand" : "transit"));
+      must(u.place === want, u.packageId ? "件的位置和包裹不一样" : split ? "没选包裹的货，位置不对" : "没分过的单，货的位置不对", () => `${u.id} 该是 ${want}，写着 ${u.place}（订单${o.status}，包裹 ${boxes.map((b) => stage.get(b)).join("、")}）`);
+    }
     if (o.amount != null && mine.length) paidCents += Math.round(Number(o.amount) * 100);
     else if (mine.some((u) => u.itemCostCny == null)) known = false;
     else paidCents += Math.round(lines.reduce((n, l) => n + Number(l.unitPrice ?? l.lent ?? 0) * (l.cancelled ? 0 : l.quantity), 0) * 100);
@@ -182,8 +195,11 @@ async function check(w: World) {
   for (const [id, state] of w.used) {
     const u = units.find((x) => x.id === id);
     must(Boolean(u) && u!.saleState === state, "⑥ 卖出、上架过的件不对", () => `${id} 该是 ${state}，现在 ${u?.saleState ?? "没了"}`);
-    must(!u!.surplus, "⑥ 卖出、上架过的件成了多出来的", () => id);
+    // 卖了又取消的，件数改少时可以算多出来的；正卖着、上架着的不行
+    must(state === "unlisted" || !u!.surplus, "⑥ 卖出、上架着的件成了多出来的", () => id);
   }
+  for (const u of live) if (u.place === "inhand") w.inhand.add(u.id);
+  else if (!w.merging) w.inhand.delete(u.id);
   // ⑦ 照打开时的样子存回去
   for (const o of await db.select({ id: orders.id }).from(orders)) {
     const before = await picture(true);
@@ -272,7 +288,7 @@ async function save(w: World): Promise<string> {
       const [got, asked] = [p.items.map((s) => [nameOf.get(s.itemId), s.quantity] as const), (body.parcels[i]?.items ?? []).map((s) => [named.get(s.itemId), s.quantity] as const)].map((list) => list.reduce((n, [x, q]) => (x === name ? n + q : n), 0)) as [number, number];
       // 上架、卖出的件拿出来了也留在原处，所以可以多出这几件
       const stay = units.filter((u) => u.name === name && u.packageId === p.id && u.state !== "unlisted").length;
-      must(got === asked || (got > asked && got <= stay), "存完分的和要的不一样", () => `第 ${i + 1} 个包裹的「${name}」要 ${asked} 件，写着 ${got} 件\n    改之前 ${brief(v)}\n    存 ${JSON.stringify(body)}\n    存完 ${brief(now)}\n    件 ${was.件.join("\n       ")}`);
+      must(got >= asked && got - asked <= stay, "存完分的和要的不一样", () => `第 ${i + 1} 个包裹的「${name}」要 ${asked} 件，写着 ${got} 件\n    改之前 ${brief(v)}\n    存 ${JSON.stringify(body)}\n    存完 ${brief(now)}\n    件 ${was.件.join("\n       ")}`);
     }
   }
   const want = { ...items };
@@ -360,6 +376,7 @@ async function mergeAndBack(w: World): Promise<string> {
   const merged = await done("POST", "/api/orders/merge", { keepId: keep, dropIds: [drop], itemsFrom }, /没有合并|放不下|先/);
   const said = [`合并（留${keep === w.id ? "原来的" : "录重的"}，件数照${itemsFrom === w.id ? "原来的" : "录重的"}）`];
   if (merged) {
+    w.merging = true;
     await check(w);
     const real = w.id;
     w.id = keep;
@@ -376,6 +393,7 @@ async function mergeAndBack(w: World): Promise<string> {
     said.push("恢复");
     if (!touched) alike("合并再恢复，和原来不一样", await picture(), before);
     await check(w);
+    w.merging = false;
   } else said.push("没让合");
   // 录重的那张删掉，接着做别的
   const boxes = await boxesOf(twin!.id);
@@ -480,7 +498,7 @@ async function round(seed: number, log: string[]) {
   await client.exec(`TRUNCATE orders, packages, cost_entries, sales, listings, deleted_shipments, audit_logs, source_records, review_items, consolidations CASCADE; UPDATE fuzz_seed SET n = ${seed}; ALTER SEQUENCE fuzz_seq RESTART`);
   const r = dice(seed);
   const [o] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: NO, mergeKey: `Amazon.co.jp｜${NO}`, status: "运输中", currency: "CNY", amount: r.pick([null, "1000", "1000", "88.88"]) }).returning();
-  const w: World = { r, id: o!.id, letters: 0, numbers: 0, used: new Map(), trash: [] };
+  const w: World = { r, id: o!.id, letters: 0, numbers: 0, used: new Map(), trash: [], inhand: new Set(), merging: false };
   // 大多是几样不同的商品；有时有同名的两行（读重了，或者分开买的）
   const names = NAMES.slice(0, r.int(1, 3));
   if (r.chance(0.2)) names.push(names[0]!);
@@ -504,6 +522,13 @@ async function round(seed: number, log: string[]) {
     log[log.length - 1] = said;
     await check(w);
   }
+  // 还在「最近删除」里的，最后都恢复：删了以后又做过别的，最容易对不上
+  if (!w.trash.length) return;
+  log.push(`最后恢复 ${w.trash.length} 个包裹`);
+  const was = await bought(w.id);
+  await bringBack(w, w.trash);
+  alike("恢复包裹，件数变了", await bought(w.id), was);
+  await check(w);
 }
 
 it(`随机做 ${ROUNDS} 轮，每轮 ${STEPS} 步`, async () => {
