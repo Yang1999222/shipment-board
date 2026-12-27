@@ -7,7 +7,7 @@
  *   加起来比信里写的整单还多的，不知道该减哪行：只叫人看一眼（looks），不能点「改」。
  * - 金额空着的：拿得准的平时已经自动补了（mailIngest/amounts.ts），这里是剩下的。
  * - 金额少记的：邮件自动建的单，以前只记了商品价、漏了税和运费。没人碰过金额、登记的正好等于
- *   确认信里单价乘件数的合计、而信里写的实付更高，才列。人填的和信里不一样，不提示。
+ *   确认信里单价乘件数的合计（或者漏记了几样、正好等于记下的那几样的合计），而信里写的实付更高，才列。人填的和信里不一样，不提示。
  * - 没有确认信、分几箱发的：金额是从信里来的、只记了其中几箱的合计，列出加起来的数。
  * - 点过「不用改」的单不再列。同一个订单号分开留着几张单的也不列：信里写的是整单，不知道哪件是哪张的。
  */
@@ -86,6 +86,14 @@ function goodsTotal(reads: MailRead[]): number | null {
   return lines.length && lines.every((l) => l.unitPrice != null) ? cents(lines.reduce((n, l) => n + l.unitPrice! * l.quantity, 0)) : null;
 }
 
+/** 单上现在记着的那几样，照信里的单价加起来：漏记了几样的单，金额多半也只记了这几样的。有一样对不上、没写单价就不知道。 */
+function ownTotal(reads: MailRead[], listed: OrderLine[], own: Folded<RepeatRow>[]): number | null {
+  if (!own.length || !reads.some((r) => r.confirmed)) return null;
+  const hits = [...countLines(own, listed)].flatMap(([l, c]) => (c ? [{ price: l.unitPrice, ...c }] : []));
+  if (new Set(hits.flatMap((h) => h.rows)).size !== own.length || hits.some((h) => h.price == null)) return null;
+  return cents(hits.reduce((n, h) => n + h.price! * h.had, 0));
+}
+
 /** 几箱里有一箱以上写了合计 */
 const boxed = (reads: StoredMail[]) => !reads.some((r) => r.confirmed) && new Set(reads.flatMap((r) => (r.trackingNo && r.money.length ? [r.trackingNo] : []))).size > 1;
 /** 登记的数正好是其中几箱加起来的，不是全部：后来的几箱还没算进去。 */
@@ -154,8 +162,9 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
     const [live, dropped] = [own, foldRepeats((droppedOf.get(o.id) ?? []).map((i) => ({ ...i, cancelled: false })))].map((rows) => countLines(rows, all, false));
     const listed = all.filter((l) => live!.get(l) || !dropped!.get(l));
     const { lines, amount, more } = may.get(o.id)!;
-    // 旧版本自动建的单，有的只记了商品价，漏了税和运费
-    const asks = !asFieldLocks(o.locks).amount?.locked && ((amount && (o.amount == null || cents(Number(o.amount)) === goodsTotal(reads))) || (more && boxed(reads)));
+    // 旧版本自动建的单，有的只记了商品价，漏了税和运费；有的漏记了几样，金额也只有记下的那几样的
+    const low = o.amount != null && [goodsTotal(reads), ownTotal(reads, listed, own)].includes(cents(Number(o.amount)));
+    const asks = !asFieldLocks(o.locks).amount?.locked && ((amount && (o.amount == null || low)) || (more && boxed(reads)));
     return { o, listed, own, asks, more, lines: lines ? linesOff(listed, own, Boolean(asFieldLocks(o.locks).itemName?.locked)) : [], looks: lines ? looksOff(listed, own) : [] };
   });
   // 金额按件数改好以后的样子看：只有发货信时，信里的件数够整单才当整单实付。不然改完件数，同一单又冒出来要再点一次

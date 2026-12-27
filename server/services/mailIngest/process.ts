@@ -11,6 +11,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
+import { packFromMails, tellsParcel } from "../orders/mailParcels.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
 import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
@@ -157,6 +158,8 @@ export async function processSourceRecord(db: AppDb, id: string) {
         await fillFromMail(tx, id);
         await fillOrderDays(tx, id);
       }
+      // 件数跟着信改好了，再分哪件在哪个包裹
+      if (done.ok && done.action === "order_updated" && done.orderId) await packFromMails(tx, done.orderId);
       return done;
     });
   } catch (err) {
@@ -429,6 +432,9 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     return { ok: true as const, action: "review_enqueued" as const, reviewItemId, matchReason: reason };
   };
 
+  // 看板里有「待填单号」的包裹：商家发货信里的单号填进去
+  const fillEmpty = tellsParcel(row) ? (proposed.items ?? []) : undefined;
+
   // 取消信要先认准是哪张：「号」和「号-2」都在的，不能默认是整号那张
   const cancelling = extracted.statusHint === "已取消";
   const pieces = cancelling && several.length ? [...new Set([...several, ...splitPieces(ref, matchExisting).map((o) => o.id)])] : several;
@@ -448,6 +454,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
           package: proposed.package,
+          fillEmpty,
           actor: "mail_job",
           matchReason,
         });
@@ -493,6 +500,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
             stage?: "in_transit";
           }
         | undefined,
+      fillEmpty,
       actor: "mail_job",
       matchReason: decision.reason,
     });
