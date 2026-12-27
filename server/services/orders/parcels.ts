@@ -12,6 +12,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { setPackageTracking } from "../packageLegs.ts";
+import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { markApart, withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
@@ -189,6 +190,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
       diff: { assigned, shares: assigned ? [...shares].map(([packageId, items]) => ({ packageId, items })) : undefined, prices, added, tracked },
     });
     await refreshOrderStatus(db, orderId);
+    await enqueueNotionMirrorJob(db, orderId);
   }
   return { ok: true, view: viewOf((await readAll(db, orderId))!), tracked, added };
 }
