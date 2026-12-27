@@ -34,6 +34,7 @@ import {
 } from "../services/orders.ts";
 import { readParcels, saveParcels } from "../services/orders/parcels.ts";
 import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
+import { ensureStock } from "../services/stock/reconcile.ts";
 import { isUuid } from "../services/trash.ts";
 import type { AppDb } from "../db/client.ts";
 import { noteBoardListRead } from "../http/orderListWarmer.ts";
@@ -62,6 +63,9 @@ type CreateOrderPackage = {
     | "cancelled"
     | "unknown";
 };
+
+/** 「包裹和商品」照库存里的件说哪件在哪个包裹：读之前先对账。对不上不耽误读和存。 */
+const seatStock = (db: AppDb) => ensureStock(db).catch((err) => console.error("[包裹和商品] 对账失败", err instanceof Error ? err.message : err));
 
 /** 备注 must be text; null clears it. Objects / arrays / numbers are refused. */
 function isRemarkValue(value: unknown): value is string | null {
@@ -261,6 +265,7 @@ export const ordersRoutes: Route[] = [
     method: "GET",
     pattern: /^\/api\/orders\/([^/]+)\/parcels$/,
     handle: async ({ res, db, match }) => {
+      if (isUuid(match[1])) await seatStock(db);
       const r = isUuid(match[1]) ? await readParcels(db, match[1]) : ({ ok: false, status: 404, message: "订单不存在" } as const);
       send(res, r.ok ? 200 : r.status, r);
     },
@@ -269,11 +274,16 @@ export const ordersRoutes: Route[] = [
     method: "PUT",
     pattern: /^\/api\/orders\/([^/]+)\/parcels$/,
     handle: async ({ req, res, db, match }) => {
-      const r = isUuid(match[1]) ? await saveParcels(db, match[1], await readBody(req)) : ({ ok: false, status: 404, message: "订单不存在" } as const);
+      const body = await readBody(req);
+      if (isUuid(match[1])) await seatStock(db);
+      const r = isUuid(match[1]) ? await saveParcels(db, match[1], body) : ({ ok: false, status: 404, message: "订单不存在" } as const);
       if (!r.ok) return send(res, r.status, r);
+      // 件刚换了包裹：对完账再读，不然页面上还显示在原来的包裹里
+      await seatStock(db);
+      const now = await readParcels(db, match[1]!);
       // 新单号马上各查一次，不等它
       for (const id of r.tracked) void refreshPackageTrackAfterLink(db, id, { actor: currentActor() });
-      send(res, 200, { ok: true, view: r.view, added: r.added, tracked: r.tracked, order: await getOrder(db, match[1]) });
+      send(res, 200, { ok: true, view: now.ok ? now.view : r.view, added: r.added, tracked: r.tracked, order: await getOrder(db, match[1]) });
     },
   },
   {

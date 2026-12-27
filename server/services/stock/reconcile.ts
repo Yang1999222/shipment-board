@@ -241,6 +241,8 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
         const i = u?.packageId ? boxes.indexOf(u.packageId) : -1;
         if (u && i >= 0) seats.set(u, boxes.splice(i, 1)[0]!);
       }
+      // 空位子先给原来在别的包裹里、这回没位子了的：给了没有包裹的那件，它到过手就会留在原处，那个包裹多出一件
+      for (const { u } of slots) if (u?.packageId && linked.includes(u.packageId) && !seats.has(u) && boxes.length) seats.set(u, boxes.shift()!);
       slots.forEach(({ u, seq, fresh }, i) => {
         const packageId = (u && seats.get(u)) ?? boxes.shift() ?? looseParcel({ split, live: linked, sat: u && staysPut(u) ? u.packageId : null });
         // 到过手的，包裹删掉了也还在手上
