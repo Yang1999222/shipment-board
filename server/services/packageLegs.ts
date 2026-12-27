@@ -6,9 +6,9 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "dri
 import type { PackageStage } from "../../src/domain/types.ts";
 import { eventFingerprint } from "../../src/lib/eventDedupe.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
-import { carrierName } from "../../shared/domain/names.ts";
+import { carrierName, realCarrier } from "../../shared/domain/names.ts";
 import { newestOwnTrack } from "./lastTrack.ts";
-import { savedCarrier } from "./savedNames.ts";
+import { carrierForNumber, savedCarrier } from "./savedNames.ts";
 import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
 import type { AppDb } from "../db/client.ts";
 import {
@@ -224,7 +224,7 @@ export async function openPackageLeg(
     .where(eq(packageLegs.packageId, packageId));
 
   const stage = asStage(input.stage || "in_transit");
-  const carrier = await savedCarrier(db, input.carrier);
+  const carrier = await savedCarrier(db, input.carrier, input.trackingNo);
   const carrierTrackingKey = buildTrackingKey(
     carrier,
     input.trackingNo,
@@ -317,7 +317,7 @@ export async function setPackageTracking(
     return { ok: false as const, message: "包裹不存在" };
   }
 
-  const carrier = (await savedCarrier(db, input.carrier !== undefined ? input.carrier : pkg.carrier)) || null;
+  const carrier = (await carrierForNumber(db, input.carrier !== undefined ? input.carrier : realCarrier(pkg.carrier, pkg.trackingNo), trackingNo)) || null;
   const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
   const stage =
     input.stage != null
@@ -396,7 +396,7 @@ export function readNextTracking(input: { trackingNo?: unknown; carrier?: unknow
   if (trackingNo.length > 64 || !/^[A-Z0-9-]+$/.test(trackingNo)) {
     return { error: "单号只能是字母、数字和短横线，最多 64 位" };
   }
-  const carrier = carrierName(String(input.carrier ?? "").trim().slice(0, 60) || guessCarrier(trackingNo)?.name);
+  const carrier = realCarrier(String(input.carrier ?? "").trim().slice(0, 60), trackingNo) || carrierName(guessCarrier(trackingNo)?.name);
   return { trackingNo, carrier };
 }
 

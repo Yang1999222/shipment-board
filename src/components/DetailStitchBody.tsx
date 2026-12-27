@@ -323,7 +323,7 @@ export function DetailStitchBody({
               {
                 id: "current",
                 seq: 1,
-                carrier: shipment.carrier || null,
+                carrier: (shipment.carrierName ?? shipment.carrier) || null,
                 trackingNo: shipment.trackingNo || null,
                 stage: shipment.packageStage || "in_transit",
                 origin: null,

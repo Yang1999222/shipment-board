@@ -36,6 +36,7 @@ export function ServerTrackPanel({
 }: {
   packageId: string;
   trackingNo?: string;
+  /** 存着的承运商（Shipment.carrierName），没填就是空；不要传带单号的 Shipment.carrier */
   carrier?: string;
   status?: string;
   filterTag?: string;
@@ -250,12 +251,7 @@ export function ServerTrackPanel({
         }
         submitLabel={missingTrack ? "加入运单" : "保存运单号"}
         initialTrackingNo={liveTrackingNo}
-        initialCarrier={(() => {
-          const raw = String(carrier || "")
-            .split("·")[0]
-            ?.trim();
-          return !raw || raw === "—" ? "" : raw;
-        })()}
+        initialCarrier={carrier || ""}
         busy={savingTrack}
         onSubmit={async ({ trackingNo: nextTrack, carrier: nextCarrier }) => {
           setSavingTrack(true);

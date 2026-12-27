@@ -1,5 +1,5 @@
 /** packages routes (moved verbatim from the old server/index.ts if-chain). */
-import { carrierName } from "../../shared/domain/names.ts";
+import { realCarrier } from "../../shared/domain/names.ts";
 import { currentActor } from "../identity.ts";
 import type { Route } from "../http/router.ts";
 import { readBody, send } from "../http/respond.ts";
@@ -148,7 +148,7 @@ export const packagesRoutes: Route[] = [
     handle: async ({ res, db, match }) => {
       const legsListMatch = match;
       const rows = await listPackageLegs(db, legsListMatch[1]!);
-      send(res, 200, { ok: true, legs: rows.map((l) => ({ ...l, carrier: carrierName(l.carrier) || null })) });
+      send(res, 200, { ok: true, legs: rows.map((l) => ({ ...l, carrier: realCarrier(l.carrier, l.trackingNo) || null })) });
       return;
     },
   },

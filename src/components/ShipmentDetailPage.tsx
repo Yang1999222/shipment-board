@@ -300,7 +300,7 @@ export function ShipmentDetailPage({
           onSelect: () => {
             downloadText(
               trackFileName(display.trackingNo),
-              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrier }, exported),
+              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrierName ?? display.carrier }, exported),
             );
             onNotify?.(`已导出 ${exported.length} 条${events.length ? "轨迹" : "订单记录"}`);
           },

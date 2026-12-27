@@ -14,6 +14,7 @@ const COMMON_CARRIERS = [
   "日本邮政",
   "黑猫（Yamato）",
   "佐川急便",
+  "ECMS（易客满）",
 ] as const;
 
 export function CarrierChips({

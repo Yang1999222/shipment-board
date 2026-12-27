@@ -2,6 +2,7 @@
  * v3.7 旧数据统一写法。只在用户点了才改，全部在一个事务里，改了什么写进操作记录。
  *
  * - 平台、承运商：认得出的改成统一写法；认不出、只差大小写空格的，改成用得最多的那种。
+ * - 承运商一格里写成了运单号的（v3.9.1 以前页面会这么存）：按单号认出来的改成它，认不出就清空。
  * - 「本地录入」「邮件导入」不是平台：订单号看得出站点的给建议，选了才改。
  * - 改完会和另一单撞成同一个键的不改，列出来让人先合并。说过「不是重复的」，和「重复的订单」里
  *   现在看不到、没法先合并的，照改，合并键先不换（后一种改完就会列到「重复的订单」里）。
@@ -10,9 +11,10 @@
 import { eq, sql } from "drizzle-orm";
 import type { NameConflict, TidyNames, TidyNamesResult } from "../../shared/contracts/tidyNames.ts";
 import { AMAZON_SITES, siteFromOrderNo } from "../../shared/domain/amazonSite.ts";
-import { isPlaceholderPlatform, nameLabels } from "../../shared/domain/names.ts";
+import { isPlaceholderPlatform, nameLabels, realCarrier } from "../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../shared/domain/sameOrder.ts";
+import { guessCarrier } from "../../shared/domain/tracking.ts";
 import { lockFields } from "../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { AppDb } from "../db/client.ts";
@@ -76,9 +78,14 @@ async function plan(db: AppDb, picks: Map<string, string>, groups: readonly stri
 
   const pkgs = (await packageRows(db)).map((p) => ({ id: p.id, carrier: p.carrier, no: p.trackingNo }));
   const legs = await jsonRows(db, packageLegs, { id: packageLegs.id, packageId: packageLegs.packageId, carrier: packageLegs.carrier, no: packageLegs.trackingNo });
-  const boxes = await db.select({ id: consolidations.id, carrier: consolidations.carrier }).from(consolidations);
+  const boxes = await db.select({ id: consolidations.id, carrier: consolidations.carrier, no: consolidations.trackingNo }).from(consolidations);
   const carrierOf = nameLabels("carrier", [...pkgs, ...legs].map((r) => r.carrier));
-  const respell = <T extends { carrier: string | null }>(list: T[]) => list.flatMap((r) => (r.carrier != null && carrierOf(r.carrier) !== r.carrier ? [{ ...r, from: r.carrier, to: carrierOf(r.carrier) || null }] : []));
+  const respell = <T extends { carrier: string | null; no: string | null }>(list: T[]) =>
+    list.flatMap((r) => {
+      if (r.carrier == null) return [];
+      const to = carrierOf(r.carrier && !realCarrier(r.carrier, r.no) ? guessCarrier(r.no ?? "")?.name : r.carrier);
+      return to !== r.carrier ? [{ ...r, from: r.carrier, to: to || null }] : [];
+    });
   return { edits, conflicts, unknown, platformOf, pkgs: respell(pkgs), legs: respell(legs), boxes: respell(boxes) };
 }
 

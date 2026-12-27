@@ -63,7 +63,8 @@ function toRow(s: Shipment, issue: TrackWatchItem | undefined, nowMs: number): R
   const carrierRaw = String(s.carrier || "").trim();
   const carrierBits = carrierRaw.split(" · ").map((p) => p.trim()).filter(Boolean);
   const providerFromCarrier = carrierBits.find((bit) => PROVIDER_NAME_RE.test(bit));
-  const carrierName =
+  // 看板里的单直接用存着的承运商；没填就是「—」，不拿运单号顶上
+  const carrierName = s.carrierName !== undefined ? s.carrierName || "—" :
     carrierBits.find((bit) => !PROVIDER_NAME_RE.test(bit)) ||
     carrierBits[0] ||
     "—";
@@ -73,7 +74,7 @@ function toRow(s: Shipment, issue: TrackWatchItem | undefined, nowMs: number): R
     platform: s.platform || "—",
     route: routeLine(s),
     carrier: carrierName,
-    providerHint: providerFromCarrier || "",
+    providerHint: s.carrierName !== undefined ? "" : providerFromCarrier || "",
     trackingNo: String(s.trackingNo || "").trim(),
     packageId: s.serverPackageId,
     orderId: s.serverOrderId,

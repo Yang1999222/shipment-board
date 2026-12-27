@@ -167,7 +167,7 @@ function PackagePanels({
         key={packageId}
         packageId={packageId}
         trackingNo={shipment.trackingNo}
-        carrier={shipment.carrier}
+        carrier={shipment.carrierName}
         status={shipment.status}
         filterTag={shipment.filterTag}
         stage={shipment.packageStage}

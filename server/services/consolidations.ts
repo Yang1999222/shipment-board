@@ -7,7 +7,7 @@ import { consolidateGate } from "../../src/domain/consolidationPreview.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { PackageStage } from "../../src/domain/types.ts";
 import type { BoxPackage, BoxView } from "../../shared/domain/boxes.ts";
-import { carrierName } from "../../shared/domain/names.ts";
+import { carrierName, realCarrier } from "../../shared/domain/names.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import type { AppDb } from "../db/client.ts";
@@ -402,7 +402,7 @@ export async function createSplit(
   const actor = input.actor || currentActor();
   const outboundIds: string[] = [];
   for (const part of partSpecs) {
-    const carrier = (await savedCarrier(db, part.carrier || parent.carrier || input.forwarder)) || null;
+    const carrier = (await savedCarrier(db, realCarrier(part.carrier, part.trackingNo) || realCarrier(parent.carrier, parent.trackingNo) || input.forwarder)) || null;
     const [child] = await db
       .insert(packages)
       .values({

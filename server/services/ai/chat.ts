@@ -9,7 +9,7 @@
  */
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { carrierName, platformName } from "../../../shared/domain/names.ts";
+import { carrierName, platformName, realCarrier } from "../../../shared/domain/names.ts";
 import { packagePhase, STALE_AFTER_MS, staleHours } from "../../../shared/domain/packageLight.ts";
 import type { AppDb } from "../../db/client.ts";
 import { packages } from "../../db/schema.ts";
@@ -234,7 +234,7 @@ function pkgView(r: PkgRow, privacy: AiPrivacy, nowMs: number) {
   const quietH = last ? Math.floor((nowMs - last.getTime()) / 3_600_000) : null;
   return {
     trackingNo: r.tracking_no,
-    carrier: carrierName(r.carrier) || null,
+    carrier: realCarrier(r.carrier, r.tracking_no) || null,
     stage: packageStageLabel(r.stage),
     latest: r.latest_summary ? inlineUntrusted(redactText(r.latest_summary, privacy).slice(0, 160)) : null,
     lastEventAt: last ? md(last) : null,
