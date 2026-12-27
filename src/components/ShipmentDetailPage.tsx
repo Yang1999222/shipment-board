@@ -16,6 +16,7 @@ import { OrderCategoryPicker } from "./OrderCategoryPicker.tsx";
 import { FieldLockNotes } from "./FieldLockNotes.tsx";
 import { OrderRemark } from "./OrderRemark.tsx";
 import { OrderTagPicker } from "./OrderTagPicker.tsx";
+import { orderMoney } from "../lib/ticketTitle.ts";
 import { ShipmentDetail } from "./ShipmentDetail.tsx";
 import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
 import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
@@ -402,7 +403,7 @@ export function ShipmentDetailPage({
               ) : null}
             </div>
             <p className="detail-stitch-meta">
-              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", display.amount]
+              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", orderMoney(display, display.amount)]
                 .filter((v) => v && v !== "—")
                 .join(" · ")}
             </p>

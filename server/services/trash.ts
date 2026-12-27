@@ -48,7 +48,7 @@ import {
   taskLinks,
   tasks,
 } from "../db/schema.ts";
-import { dropSpareMarks, keepApart } from "./orders/boxes.ts";
+import { dropSpareMarks, keepApart, packedNames } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
 import { knowTwins, reviveShared } from "./orders/mailCancel.ts";
 import { broughtBy, rememberLinks, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
@@ -409,14 +409,16 @@ function billOf(order: Record<string, unknown> | undefined, title: string): Reco
   };
 }
 
-export async function titleFor(tx: Exec, orderId: string): Promise<{ title: string; platform: string | null } | null> {
+/** 最近删除里写的名字；删的是一单里的一个包裹、又分过的，写它自己装的。 */
+export async function titleFor(tx: Exec, orderId: string, packageId?: string | null): Promise<{ title: string; platform: string | null } | null> {
   const [o] = await tx
     .select({ platform: orders.platform, orderNo: orders.orderNo, notes: orders.notes })
     .from(orders)
     .where(eq(orders.id, orderId));
   if (!o) return null;
   const [item] = await tx.select({ name: orderItems.name }).from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
-  const title = item?.name || o.notes?.split(/[；;\n]/)[0]?.trim() || o.orderNo || o.platform || "未命名运单";
+  const own = packageId ? (await packedNames(tx, [orderId]))(orderId, packageId)?.join("、") : null;
+  const title = own || item?.name || o.notes?.split(/[；;\n]/)[0]?.trim() || o.orderNo || o.platform || "未命名运单";
   return { title: String(title).slice(0, 120), platform: o.platform };
 }
 
@@ -450,7 +452,7 @@ export async function deleteShipments(
   const run = db.transaction(async (tx) => {
     for (const t of targets) {
       const packageId = t.packageId || null;
-      const head = await titleFor(tx, t.orderId);
+      const head = await titleFor(tx, t.orderId, packageId);
       if (!head) {
         missing.push(t);
         continue;

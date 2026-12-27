@@ -10,7 +10,7 @@ import { shipmentLight } from "../lib/shipmentLight.ts";
 import { useNow } from "../lib/useNow.ts";
 import { StatusLight } from "./StatusLight.tsx";
 import { useQuery } from "@tanstack/react-query";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import {
   EMPTY_RESULT,
   RANK_TYPO,
@@ -87,7 +87,6 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
     enabled: thumbOrderIds.length > 0,
     staleTime: 60_000,
   });
-  const thumbOf = (s: Shipment) => (s.serverOrderId ? thumbs.data?.[s.serverOrderId] : undefined);
   const pendingKey = useRef<string | null>(null);
   const hitsRef = useRef(hits);
   const queryRef = useRef(query);
@@ -263,8 +262,8 @@ export function GlobalSearch({ shipments, tasks, reviewItems, orders, onOpenShip
                 <>
                   <StatusLight light={light} />
                   <span className="gs-thumb" aria-hidden="true">
-                    {thumbOf(h.shipment) ? (
-                      <img src={imageUrl(thumbOf(h.shipment)!, "thumb")} alt="" loading="lazy" />
+                    {thumbOf(h.shipment, thumbs.data) ? (
+                      <img src={imageUrl(thumbOf(h.shipment, thumbs.data)!, "thumb")} alt="" loading="lazy" />
                     ) : (
                       [...(h.shipment.name || "?")][0]
                     )}

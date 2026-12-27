@@ -7,6 +7,8 @@
  * - 第一次照旧整张查，但把每一单的 JSON 分开存着；
  * - 之后只看 order_list_changes（触发器记的「哪些订单变了」，见 migrate.ts 0007），
  *   只重查这几单、只重新转这几单的 JSON，再按原顺序拼起来；
+ * - 「哪件在哪个包裹」（order_item_allocations）没有触发器：改它的地方要么在同一个事务里也改了订单、
+ *   商品行、包裹联系（触发器记得到），要么调 noteOrderListChange 记一笔；
  * - 记录里有 NULL（汇率变了）或一次变动太多，就整张重查；
  * - 只用在不带筛选的看板列表；带筛选的、`view=full` 的照旧直接查。
  *
@@ -16,6 +18,7 @@
  */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
+import { orderListChanges } from "../../db/schema.ts";
 import { listOrders, listOrdersByIds } from "./queries.ts";
 
 /** 一次变动超过这么多单就整张重查（导入、批量操作）。 */
@@ -121,6 +124,11 @@ export async function orderDataVersion(db: AppDb): Promise<string> {
   );
   const row = (res as unknown as { rows: { v: string; is_called: boolean }[] }).rows[0];
   return row ? `${row.v}:${row.is_called ? 1 : 0}` : "0";
+}
+
+/** 这几单在列表里要重查：改了触发器看不见的东西（order_item_allocations）时，在同一个事务里记一笔。 */
+export async function noteOrderListChange(db: Pick<AppDb, "insert">, orderIds: readonly string[]): Promise<void> {
+  if (orderIds.length) await db.insert(orderListChanges).values(orderIds.map((orderId) => ({ orderId })));
 }
 
 /** 测试用：丢掉这个库的快照。 */

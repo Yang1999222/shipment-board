@@ -1,5 +1,6 @@
 import type { Shipment, ShipmentStep } from "../types.ts";
-import { resolveTicketTitle } from "./ticketTitle.ts";
+import type { PackedItem } from "../../shared/domain/packed.ts";
+import { packedView, resolveTicketTitle } from "./ticketTitle.ts";
 import { dateTimeFormat } from "./intlCache.ts";
 
 export type ApiTimelineEvent = {
@@ -20,7 +21,8 @@ export type ApiOrderDetail = {
   fieldLocks?: Record<string, unknown> | null;
   rowVersion?: number;
   notes?: string | null;
-  items?: { name?: string | null; quantity?: number | null }[];
+  items?: { id?: string; name?: string | null; quantity?: number | null }[];
+  packages?: { id: string; contents?: PackedItem[] }[];
   packageEvents?: { packageId: string; events: ApiTimelineEvent[] }[];
   timeline?: ApiTimelineEvent[];
 };
@@ -112,6 +114,13 @@ export function enrichShipmentWithOrderDetail(
       ? [resolved.product]
       : shipment.products || [];
 
+  // 分过的包裹只写它自己装的；重读后不再是分开的，换回整单的
+  const packed = packedView(
+    (detail.items || []).map((it) => ({ id: it.id ?? "", name: String(it.name || "") })),
+    detail.packages?.find((p) => p.id === shipment.serverPackageId)?.contents,
+    detail.packages?.length ?? 0,
+  );
+
   const base: Shipment = {
     ...shipment,
     orderStatus,
@@ -131,6 +140,8 @@ export function enrichShipmentWithOrderDetail(
       shipment.fieldLocks ||
       null,
     rowVersion: detail.rowVersion ?? shipment.rowVersion ?? 1,
+    packed: undefined,
+    ...packed,
   };
 
   if (!shipment.serverPackageId) return base;
