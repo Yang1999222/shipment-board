@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { guessCarrier, normalizeTrackingNo } from "../lib/tracking.ts";
 import { CarrierChips } from "./CarrierChips.tsx";
 
@@ -10,6 +10,7 @@ export function ManualTrackingForm({
   initialTrackingNo = "",
   initialCarrier = "",
   busy = false,
+  said,
   onSubmit,
 }: {
   title: string;
@@ -18,6 +19,8 @@ export function ManualTrackingForm({
   initialTrackingNo?: string;
   initialCarrier?: string;
   busy?: boolean;
+  /** 存完说的话，写在按钮下面 */
+  said?: ReactNode;
   onSubmit: (input: {
     trackingNo: string;
     carrier: string;
@@ -87,7 +90,9 @@ export function ManualTrackingForm({
         <p className="form-msg" role="status">
           {localMsg}
         </p>
-      ) : null}
+      ) : (
+        said
+      )}
     </form>
   );
 }
