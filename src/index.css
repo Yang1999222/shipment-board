@@ -9,7 +9,7 @@ html[data-theme="sand"] {
   --surface-2: #f1f4f3;
   --ink: #181c1c;
   --muted: #3e4947;
-  --faint: #6e7977;
+  --faint: #66716f;
   --line: #bdc9c6;
   --line-strong: #6e7977;
   --accent: #0f766e;
@@ -46,7 +46,7 @@ html[data-theme="ocean"] {
   --surface-2: #e8eef8;
   --ink: #1a2d44;
   --muted: #4d5d6a;
-  --faint: #617484;
+  --faint: #5b6d7c;
   --line: #cfdce6;
   --line-strong: #b3c5d3;
   --accent: #225da8;
@@ -1622,9 +1622,8 @@ h1 {
 }
 
 .detail-sibling-chip {
-  display: inline-grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 6px 10px;
+  display: inline-flex;
+  gap: 10px;
   align-items: center;
   max-width: 100%;
   padding: 7px 10px;
@@ -12959,8 +12958,8 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .fwd-tab[aria-selected="true"] .fwd-tab-n {
-  background: color-mix(in srgb, var(--on-accent) 20%, transparent);
-  color: var(--on-accent);
+  background: var(--on-accent);
+  color: var(--accent);
 }
 
 .fwd-filters {
@@ -18922,7 +18921,7 @@ html[data-theme="ink"] .tm-page {
 .gs-row mark {
   padding: 0;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: inherit;
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -30121,5 +30120,109 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 @media (max-width: 800px) {
   .add-parcel {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---- v3.11.0 走查：占位字看得清；手机宽度上按钮、勾选框至少 40px 高 ---- */
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+.detail-sibling-index,
+.detail-sibling-status {
+  flex: none;
+}
+
+.add-section > .section-label h2 {
+  white-space: nowrap;
+}
+
+/* 商品名放不下就写两行：只露五个字时，一单的几个包裹分不出来 */
+.fwd-c-item .fwd-name-line strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* 勾选框外面一圈也能点 */
+.pick-hit {
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .detail-sibling-chip,
+  .add-section .tab,
+  .oi-drop-btns .btn-secondary,
+  .track-watch-filter,
+  .track-watch-track-row .btn-ghost,
+  .fwd-tab,
+  .fwd-stages button,
+  .fwd-stale,
+  .fwd-search,
+  .fwd-platform select,
+  .fwd-no .copy-btn,
+  .fwd-act-row .fwd-link,
+  .wh-seg button,
+  .recent-event-cta,
+  .ledger-stitch .ledger-table .btn-complete,
+  .ledger-stitch .ledger-table .summary-detail-link {
+    min-height: 40px;
+  }
+
+  .oi-rules summary {
+    padding-block: 10px;
+  }
+
+  .fwd-act-row .more-menu-btn,
+  .ledger-copy,
+  .pick-hit {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* 单号夹在一行字里：能点的地方变高，行距不变 */
+  button.recent-event-track {
+    min-height: 40px;
+    margin-block: -10px;
+  }
+
+  /* 两个按钮并排，行不变高 */
+  .ledger-stitch .ledger-table .summary-actions {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .ledger-table .ledger-col-check {
+    padding-inline: 2px;
+  }
+
+  .ledger-table thead .pick-hit {
+    margin-block: -6px;
+  }
+
+  /* 卡片右上角的勾选框：往外扩，看着还在原来的地方 */
+  .fwd-table td.fwd-pick .pick-hit {
+    margin: -12px;
+  }
+
+  .add-section > .section-label {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-bottom: 8px;
+  }
+
+  /* 搜索里的订单：商品名自己占一行，不挤成一个字 */
+  .gs-one {
+    flex-wrap: wrap;
+  }
+
+  .gs-one code ~ strong {
+    flex: 1 0 100%;
+    order: -1;
   }
 }
