@@ -11,6 +11,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
+import { packFromMails } from "../orders/mailParcels.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
 import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
@@ -157,6 +158,8 @@ export async function processSourceRecord(db: AppDb, id: string) {
         await fillFromMail(tx, id);
         await fillOrderDays(tx, id);
       }
+      // 件数跟着信改好了，再分哪件在哪个包裹
+      if (done.ok && done.action === "order_updated" && done.orderId) await packFromMails(tx, done.orderId);
       return done;
     });
   } catch (err) {
