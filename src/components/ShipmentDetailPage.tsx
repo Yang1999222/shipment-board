@@ -470,7 +470,7 @@ export function ShipmentDetailPage({
                   title={sib.carrier || label}
                 >
                   <StatusLight light={sibLight} />
-                  {sib.trackingNo ? <span className="detail-sibling-index">#{index + 1}</span> : null}
+                  {sib.trackingNo ? <span className="detail-sibling-index">#{sib.packageNo ?? index + 1}</span> : null}
                   <span className="detail-sibling-track">{label}</span>
                   <span className="detail-sibling-status" data-stale={sibLight.staleHours != null ? "true" : undefined}>
                     {sibLight.text}

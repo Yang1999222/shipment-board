@@ -31,7 +31,11 @@ export async function unitsOfItems(db: AppDb, itemIds: string[]): Promise<{ used
 
 export type UsedUnit = { name: string; seq: number; why: "sold" | "listed" | "written_off" };
 
-/** 这一单里动过的件：卖过的（取消、退货的也算，利润要靠它算）、已上架、已出库。`packageId`：只看坐在这个包裹里的。 */
+/**
+ * 这一单里动过的件：卖过的（取消、退货的也算，记录要靠它留着）、已上架、已出库。
+ * `packageId`：订单还在、只拿掉这个包裹，只看坐在里面、现在还上架着、卖着、出了库的。取消、退货了的不算：
+ * 记录跟着件留下，利润不再用它的成本；算进来的话，照提示取消了卖出还是删不掉。
+ */
 export async function usedUnits(tx: Pick<AppDb, "select">, orderId: string, packageId?: string): Promise<UsedUnit[]> {
   const rows = await tx
     .select({
@@ -45,6 +49,7 @@ export async function usedUnits(tx: Pick<AppDb, "select">, orderId: string, pack
     .where(and(eq(orderItems.orderId, orderId), packageId ? eq(stockUnits.packageId, packageId) : undefined))
     .orderBy(orderItems.id, stockUnits.seq);
   return rows
+    .map((r) => ({ ...r, soldBefore: r.soldBefore && !packageId }))
     .filter((r) => r.soldBefore || r.state !== "unlisted")
     .map((r) => ({ name: r.name, seq: r.seq, why: r.soldBefore || r.state === "sold" ? "sold" : r.state === "listed" ? "listed" : "written_off" }));
 }
@@ -52,12 +57,12 @@ export async function usedUnits(tx: Pick<AppDb, "select">, orderId: string, pack
 const WHYS = ["listed", "written_off", "sold"] as const;
 const WHAT: Record<UsedUnit["why"], string> = { listed: "已上架", written_off: "已出库", sold: "有卖出记录" };
 const WHOLE_TODO: Record<UsedUnit["why"], string> = { listed: "已上架的先下架", written_off: "已出库的先撤销出库", sold: "有卖出记录的订单要留着算利润，不能删" };
-const PART_TODO: Record<UsedUnit["why"], string> = { listed: "下架", written_off: "撤销出库", sold: "撤销卖出" };
-const named = (list: readonly UsedUnit[]) => `${list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${WHAT[u.why]}）`).join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}`;
+const PART_TODO: Record<UsedUnit["why"], string> = { listed: "下架", written_off: "撤销出库", sold: "取消这笔卖出（发过货的点「退货退回」）" };
+const named = (list: readonly UsedUnit[], what = WHAT) => `${list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${what[u.why]}）`).join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}`;
 const whysOf = (list: readonly UsedUnit[]) => WHYS.filter((w) => list.some((u) => u.why === w));
 
 /** 整单删不了的原因。 */
 export const usedMessage = (list: readonly UsedUnit[]): string => `${named(list)}还在库存里用着。${whysOf(list).map((w) => WHOLE_TODO[w]).join("；")}。`;
 
 /** 订单还在、只拿掉一个包裹：里面有动过的件，拿掉以后利润和成本会变，先请人挪走。 */
-export const usedInBoxMessage = (list: readonly UsedUnit[]): string => `${named(list)}在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或${whysOf(list).map((w) => PART_TODO[w]).join("、")}。`;
+export const usedInBoxMessage = (list: readonly UsedUnit[]): string => `${named(list, { ...WHAT, sold: "已卖出" })}在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或${whysOf(list).map((w) => PART_TODO[w]).join("、")}。`;

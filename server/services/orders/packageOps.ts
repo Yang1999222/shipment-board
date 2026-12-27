@@ -157,7 +157,7 @@ export async function unlinkPackageFromOrder(
   // 件在哪个包裹先对齐；和「最近删除」同一条：里面有上架、卖出、出库的件，先挪走
   await ensureStock(db).catch((err) => console.error("[解绑包裹] 解绑之前对账失败", err instanceof Error ? err.message : err));
   const used = links.some((l) => l.orderId === orderId) ? await usedUnits(db, orderId, packageId) : [];
-  if (used.length) return { ok: false as const, message: `没有解绑：${usedInBoxMessage(used)}` };
+  if (used.length) return { ok: false as const, code: "stock_in_use" as const, message: `没有解绑：${usedInBoxMessage(used)}` };
   if (links.length === 1 && links[0]!.orderId === orderId) {
     // 解绑后包裹会一起删掉；挂在它上面的费用留着，账单和成本就对不上了
     const [cost] = await db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, packageId))).limit(1);
