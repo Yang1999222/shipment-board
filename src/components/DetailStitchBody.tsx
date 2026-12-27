@@ -6,6 +6,8 @@ import { DetailWarehousePicker } from "./DetailWarehousePicker.tsx";
 import { AiExplainCard } from "./AiExplainCard.tsx";
 import { EtaCard } from "./EtaCard.tsx";
 import { PackageCostsCard } from "./PackageCostsCard.tsx";
+import { OrderParcelsCard } from "./OrderParcelsCard.tsx";
+import type { ApiOrder } from "../lib/ordersApi.ts";
 import { DetailStockCard } from "./stock/DetailStockCard.tsx";
 import { ProductImagesCard } from "./ProductImagesCard.tsx";
 import { useQuery } from "@tanstack/react-query";
@@ -77,6 +79,9 @@ export function DetailStitchBody({
   onNewWarehouse,
   onOpenSettingsSection,
   onNotify,
+  siblingPackages,
+  onSelectSibling,
+  onOrderRead,
 }: {
   shipment: Shipment;
   /** 这个包裹的状态灯，和标题旁边的是同一盏 */
@@ -103,6 +108,10 @@ export function DetailStitchBody({
   /** v2.54.0 AI 解读「去设置 · AI 模型」「查看日志」 */
   onOpenSettingsSection?: (section: "ai" | "ailog") => void;
   onNotify?: Notify;
+  /** 同一单的几个包裹（含这一个） */
+  siblingPackages?: Shipment[];
+  onSelectSibling?: (pageId: string) => void;
+  onOrderRead?: (order: ApiOrder) => void;
 }) {
   const [legs, setLegs] = useState<LegRow[]>([]);
   /** v2.58.0 加 / 删后续单号后重新读运输段 */
@@ -408,6 +417,20 @@ export function DetailStitchBody({
             )
           ) : null}
         </section>
+
+        {shipment.serverOrderId ? (
+          <OrderParcelsCard
+            key={`parcels-${shipment.serverOrderId}`}
+            orderId={shipment.serverOrderId}
+            packageId={packageId}
+            siblings={siblingPackages?.length ? siblingPackages : [shipment]}
+            nowMs={nowMs}
+            onOpen={onSelectSibling}
+            onNotify={onNotify}
+            onOrderRead={onOrderRead}
+            onOrdersChanged={onOrdersChanged}
+          />
+        ) : null}
 
         {shipment.serverOrderId ? <DetailStockCard key={shipment.serverOrderId} orderId={shipment.serverOrderId} onNotify={onNotify} onOrdersChanged={onOrdersChanged} /> : null}
 

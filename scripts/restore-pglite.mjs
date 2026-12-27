@@ -15,11 +15,11 @@
  * password saved on the settings page; for another (older) password set
  * BACKUP_PASSWORD for this one run.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardBackupPassword, boardPgliteDir } from "./lib/storageHome.mjs";
-import { restoreSnapshotInto } from "./lib/restoreSnapshot.mjs";
+import { restoreFolderInto, restoreSnapshotInto } from "./lib/restoreSnapshot.mjs";
 import {
   acquireDataDirLock,
   releaseDataDirLock,
@@ -36,7 +36,7 @@ const src =
     : "";
 
 if (!src) {
-  console.error("用法：node scripts/restore-pglite.mjs --from <backup-dir>");
+  console.error("用法：node scripts/restore-pglite.mjs --from <backups/auto/pglite-….tar.gz 或 db:backup 的文件夹>");
   process.exit(1);
 }
 if (!existsSync(src)) {
@@ -57,52 +57,18 @@ try {
 
 try {
   mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-  if (src.endsWith(".tar.gz") || src.endsWith(".tgz") || src.endsWith(".tar.gz.enc")) {
-    // Unpacked and opened beside the current one first; the old folder is
-    // kept as <pglite>.before-restore.
-    const r = await restoreSnapshotInto(dest, src, { password: boardBackupPassword(root) });
-    if (!r.ok) {
-      console.error(r.message);
-      if (r.code) console.error("用别的密码打开：在 .env 里临时写 BACKUP_PASSWORD=<那时的备份密码>，再运行一次。");
-      process.exitCode = 1;
-    } else {
-      console.log(`快照已解开，订单 ${r.orders} 条${r.previous ? `；原来的数据保留在 ${r.previous}` : ""}`);
-    }
+  // 两种都先在旁边解开、打开看过，才换；原来的留在 <pglite>.before-restore
+  const packed = /\.(tar\.gz|tgz|tar\.gz\.enc)$/.test(src);
+  const r = packed ? await restoreSnapshotInto(dest, src, { password: boardBackupPassword(root) }) : await restoreFolderInto(dest, src);
+  if (r.ok) {
+    console.log(`备份已打开，订单 ${r.orders} 条${r.previous ? `；原来的数据保留在 ${r.previous}` : ""}`);
+    console.log(`已从 ${src} 恢复到 ${dest}`);
+    console.log("请重新启动 API（npm run server / npm run dev）并抽查订单与时间线。");
   } else {
-    const cleanDest = dest.replace(/[\\/]+$/, "");
-    const staging = `${cleanDest}.restoring`;
-    const previous = `${cleanDest}.before-restore`;
-    const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-    rmSync(staging, RM);
-    try {
-      cpSync(src, staging, { recursive: true });
-      try {
-        chmodSync(staging, 0o700);
-      } catch {
-        /* Windows */
-      }
-    } catch (err) {
-      rmSync(staging, RM);
-      throw err;
-    }
-    let kept = false;
-    if (existsSync(cleanDest)) {
-      rmSync(previous, RM);
-      renameSync(cleanDest, previous);
-      kept = true;
-    }
-    try {
-      renameSync(staging, cleanDest);
-    } catch (err) {
-      if (kept) renameSync(previous, cleanDest);
-      rmSync(staging, RM);
-      throw err;
-    }
+    console.error(r.message);
+    if (r.code) console.error("用别的密码打开：在 .env 里临时写 BACKUP_PASSWORD=<那时的备份密码>，再运行一次。");
+    process.exitCode = 1;
   }
-  if (!process.exitCode) console.log(`已从 ${src} 恢复到 ${dest}`);
-  console.log(
-    "请重新启动 API（npm run server / npm run dev）并抽查订单与时间线。",
-  );
 } finally {
   try {
     releaseDataDirLock(dest, { force: true });

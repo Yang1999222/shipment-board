@@ -12,7 +12,7 @@
  *   3. rename the new one into place
  * Any failure before step 3 leaves the current database untouched.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BackupPasswordError, ENC_SUFFIX, encryptBackup, readBackupFile } from "./backupCrypto.mjs";
 
@@ -60,36 +60,10 @@ async function openAndCount(dir, loadDataDir) {
   }
 }
 
-/**
- * @param {string} pgliteDir  the board's database folder
- * @param {string} file       a .tar.gz snapshot (or .tar.gz.enc)
- * @param {{ password?: string | null }} [opts]  needed for an encrypted one
- * @returns {Promise<{ ok: true, orders: number, previous: string | null } | { ok: false, message: string, code?: "password_needed" | "wrong_password" }>}
- */
-export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
-  const dir = pgliteDir.replace(/[\\/]+$/, "");
-  if (!existsSync(file)) return { ok: false, message: `找不到备份文件：${file}` };
-  const holder = lockHolder(dir);
-  if (holder) return { ok: false, message: `数据库正被另一个看板使用（进程 ${holder}），先关掉它再恢复。` };
-  let data;
-  try {
-    data = readBackupFile(file, opts.password);
-  } catch (err) {
-    if (err instanceof BackupPasswordError) return { ok: false, code: err.code, message: `${err.message}没有恢复，当前数据没动。` };
-    throw err;
-  }
+/** `<pglite>.restoring` 已经打开看过没问题：换上去，原来的留在 `<pglite>.before-restore`。 */
+function swapIn(dir, orders) {
   const staging = `${dir}.restoring`;
   const previous = `${dir}.before-restore`;
-  rmSync(staging, RM);
-  let orders;
-  try {
-    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
-    orders = await openAndCount(staging, new Blob([data]));
-  } catch (err) {
-    rmSync(staging, RM);
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, message: `备份文件打不开，没有恢复（当前数据没动）：${msg.slice(0, 200)}` };
-  }
   let kept = null;
   if (existsSync(dir)) {
     rmSync(previous, RM);
@@ -110,6 +84,65 @@ export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
     return { ok: false, message: `替换数据库失败，已恢复原样：${err instanceof Error ? err.message : String(err)}` };
   }
   return { ok: true, orders, previous: kept };
+}
+
+/**
+ * 从文件夹恢复（`npm run db:backup` 拷出来的那种）。先拷一份、打开数得出订单，才动现在的数据库：
+ * 以前不看是什么就换，拿台账 JSON 来「恢复」，数据库就没了。
+ * @param {string} pgliteDir
+ * @param {string} from
+ * @returns {Promise<{ ok: true, orders: number, previous: string | null } | { ok: false, message: string }>}
+ */
+export async function restoreFolderInto(pgliteDir, from) {
+  const dir = pgliteDir.replace(/[\\/]+$/, "");
+  if (!statSync(from, { throwIfNoEntry: false })?.isDirectory() || !existsSync(join(from, "PG_VERSION")))
+    return { ok: false, message: `这不是数据库备份，没有恢复（当前数据没动）：${from}\n能恢复的有两种：backups/auto 里的 pglite-….tar.gz（或 .tar.gz.enc），和 npm run db:backup 拷出来的文件夹。台账 JSON 只用来查账对数，不能恢复。` };
+  const holder = lockHolder(dir);
+  if (holder) return { ok: false, message: `数据库正被另一个看板使用（进程 ${holder}），先关掉它再恢复。` };
+  const staging = `${dir}.restoring`;
+  rmSync(staging, RM);
+  let orders;
+  try {
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    cpSync(from, staging, { recursive: true });
+    orders = await openAndCount(staging);
+  } catch (err) {
+    rmSync(staging, RM);
+    return { ok: false, message: `备份打不开，没有恢复（当前数据没动）：${(err instanceof Error ? err.message : String(err)).slice(0, 200)}` };
+  }
+  return swapIn(dir, orders);
+}
+
+/**
+ * @param {string} pgliteDir  the board's database folder
+ * @param {string} file       a .tar.gz snapshot (or .tar.gz.enc)
+ * @param {{ password?: string | null }} [opts]  needed for an encrypted one
+ * @returns {Promise<{ ok: true, orders: number, previous: string | null } | { ok: false, message: string, code?: "password_needed" | "wrong_password" }>}
+ */
+export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
+  const dir = pgliteDir.replace(/[\\/]+$/, "");
+  if (!existsSync(file)) return { ok: false, message: `找不到备份文件：${file}` };
+  const holder = lockHolder(dir);
+  if (holder) return { ok: false, message: `数据库正被另一个看板使用（进程 ${holder}），先关掉它再恢复。` };
+  let data;
+  try {
+    data = readBackupFile(file, opts.password);
+  } catch (err) {
+    if (err instanceof BackupPasswordError) return { ok: false, code: err.code, message: `${err.message}没有恢复，当前数据没动。` };
+    throw err;
+  }
+  const staging = `${dir}.restoring`;
+  rmSync(staging, RM);
+  let orders;
+  try {
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    orders = await openAndCount(staging, new Blob([data]));
+  } catch (err) {
+    rmSync(staging, RM);
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, message: `备份文件打不开，没有恢复（当前数据没动）：${msg.slice(0, 200)}` };
+  }
+  return swapIn(dir, orders);
 }
 
 /**

@@ -63,7 +63,7 @@ export function DetailView({
     return shipments
       .filter((s) => s.serverOrderId === orderId && s.serverPackageId)
       .slice()
-      .sort((a, b) => String(a.serverPackageId).localeCompare(String(b.serverPackageId)));
+      .sort((a, b) => (a.packageNo ?? 0) - (b.packageNo ?? 0));
   }, [shipments, shipment?.serverOrderId]);
 
   const orderId = shipment?.serverOrderId;
@@ -111,7 +111,7 @@ export function DetailView({
       onNewWarehouse={onNewWarehouse}
       onOpenSettingsSection={onOpenSettingsSection}
       embedded
-      localPanel={shipment ? <PackagePanels shipment={shipment} data={data} onOpen={onOpen} /> : null}
+      localPanel={shipment ? <PackagePanels shipment={shipment} data={data} /> : null}
       siblingPackages={siblings}
       onSelectSibling={onOpen}
       onConfirmFulfillment={shipment ? () => actions.confirmFulfillment(shipment) : undefined}
@@ -129,23 +129,10 @@ export function DetailView({
 }
 
 /** Track refresh for a package, or 「加包裹」 for an order without one. */
-function PackagePanels({
-  shipment,
-  data,
-  onOpen,
-}: {
-  shipment: Shipment;
-  data: BoardDataActions;
-  onOpen: (pageId: string) => void;
-}) {
+function PackagePanels({ shipment, data }: { shipment: Shipment; data: BoardDataActions }) {
   if (shipment.source !== "server") return null;
   const orderId = shipment.serverOrderId;
   const packageId = shipment.serverPackageId;
-  const openLinkedPackage = async (linkedPackageId: string) => {
-    if (!orderId) return;
-    await data.patchOrders([orderId]);
-    onOpen(`server-${orderId}-${linkedPackageId}`);
-  };
   // 第一个包裹：还是这一页，读到新的以后 onRenamed 会换编号，不用另开一页
   const refreshLinked = async () => {
     if (orderId) await data.patchOrders([orderId]);
@@ -156,33 +143,22 @@ function PackagePanels({
       <OrderAddPackagePanel
         key={orderId}
         orderId={orderId}
-        mode="first"
         onLinked={refreshLinked}
       />
     ) : null;
   }
   return (
-    <>
-      <ServerTrackPanel
-        key={packageId}
-        packageId={packageId}
-        trackingNo={shipment.trackingNo}
-        carrier={shipment.carrierName}
-        status={shipment.status}
-        filterTag={shipment.filterTag}
-        stage={shipment.packageStage}
-        lastEventAt={shipment.eventAt || null}
-        onRefreshed={() => data.patchOrdersForPackage(packageId, orderId)}
-        autoRefresh
-      />
-      {orderId ? (
-        <OrderAddPackagePanel
-          key={`${orderId}-another`}
-          orderId={orderId}
-          mode="another"
-          onLinked={openLinkedPackage}
-        />
-      ) : null}
-    </>
+    <ServerTrackPanel
+      key={packageId}
+      packageId={packageId}
+      trackingNo={shipment.trackingNo}
+      carrier={shipment.carrierName}
+      status={shipment.status}
+      filterTag={shipment.filterTag}
+      stage={shipment.packageStage}
+      lastEventAt={shipment.eventAt || null}
+      onRefreshed={() => data.patchOrdersForPackage(packageId, orderId)}
+      autoRefresh
+    />
   );
 }

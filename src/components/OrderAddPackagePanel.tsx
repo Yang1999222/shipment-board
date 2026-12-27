@@ -2,33 +2,25 @@ import { useState } from "react";
 import { linkServerOrderPackage } from "../lib/ordersApi.ts";
 import { ManualTrackingForm } from "./ManualTrackingForm.tsx";
 
-/** Detail-page entry to link a waybill package onto an order. */
+/** 还没有包裹的单：填单号加上第一个。再加的在「包裹和商品」（OrderParcelsCard）。 */
 export function OrderAddPackagePanel({
   orderId,
   onLinked,
-  mode = "first",
 }: {
   orderId: string;
   onLinked: (packageId: string) => void | Promise<void>;
-  /** first = empty order; another = add a second package on the same order. */
-  mode?: "first" | "another";
 }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
   const [formKey, setFormKey] = useState(0);
-  const isAnother = mode === "another";
 
   return (
     <div className="local-panel">
       <ManualTrackingForm
-        key={`${orderId}-${mode}-${formKey}`}
-        title={isAnother ? "再加一票运单" : "手动加入运单"}
-        hint={
-          isAnother
-            ? "同一订单可关联多个包裹；提交后会打开新包裹详情。"
-            : "此订单还没有包裹；填写运单号后会创建服务端包裹并关联到本单。"
-        }
-        submitLabel={isAnother ? "再加一票" : "加入运单"}
+        key={`${orderId}-${formKey}`}
+        title="手动加入运单"
+        hint="这一单还没有包裹，填上运单号就加进来。有几个包裹的，在上面「包裹和商品」里加。"
+        submitLabel="加入运单"
         busy={busy}
         said={
           said ? (
