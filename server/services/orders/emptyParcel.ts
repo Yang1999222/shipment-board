@@ -1,8 +1,9 @@
 /**
  * 发货信带来一个新单号：这一单里有「待填单号」的包裹，就填进去，不再多建一个（v3.11.0）。
+ * 写着前一段旧单号的信，说的是原来那个包裹，也不另建。
  * 选哪个见 shared/domain/mailParcels.ts 的 emptyBoxFor；这里只管读出来。人分好的商品不动。
  */
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { MailLine } from "../../../shared/domain/mailItems.ts";
 import { emptyBoxFor } from "../../../shared/domain/mailParcels.ts";
 import { carrierKey } from "../../../shared/domain/names.ts";
@@ -12,6 +13,14 @@ import { consolidationPackages, orderItems, orderPackages, packageLegs, packages
 import { savedCarrier } from "../savedNames.ts";
 import { withBoxes } from "./boxes.ts";
 import { trackingText } from "./roughMatch.ts";
+
+/** 这个单号是这一单哪个包裹用过的（包括前几段）；取消了的不算。 */
+export async function parcelOnceNumbered(db: AppDb, orderId: string, trackingNo?: string): Promise<string | undefined> {
+  const no = trackingText(trackingNo);
+  if (!no) return undefined;
+  const legs = await db.select({ id: packageLegs.packageId, no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId)).innerJoin(packages, eq(packages.id, packageLegs.packageId)).where(and(eq(orderPackages.orderId, orderId), ne(packages.stage, "cancelled"))).orderBy(asc(packages.createdAt), asc(packages.id));
+  return legs.find((l) => trackingText(l.no) === no)?.id;
+}
 
 /** 填进哪个包裹；没有合适的返回空的。要在锁着这一单的事务里调。 */
 export async function emptyParcelFor(db: AppDb, orderId: string, mail: { trackingNo: string; carrier?: string; items: readonly MailLine[] }): Promise<string | undefined> {

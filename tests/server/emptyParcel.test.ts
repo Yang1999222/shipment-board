@@ -216,12 +216,17 @@ describe("不是商家新发的包裹，不往里填", () => {
     expect((await seen()).slice(0, 2)).toEqual(want());
   });
 
-  it("第一个包裹换了后续单号，又来写着旧单号的信：不填进第二个", async () => {
+  it("第一个包裹换了后续单号，又来写着旧单号的信：不填进第二个，也不多建；走到哪了照后面那段的", async () => {
     await order({ trackingNo: T1, items: [[CUP, 1]] }, { items: [[LAMP, 1]] });
     expect(await addFollowupLeg(db, (await boxes())[0]!.id, { trackingNo: T3, carrier: "顺丰" })).toMatchObject({ ok: true });
     // 没列商品，看单号才知道
     await mail(T1, [], { kind: "签收" });
-    expect((await seen()).slice(0, 2)).toEqual([`${T3}｜${CUP} ×1`, `待填｜${LAMP} ×1`]);
+    expect(await seen()).toEqual([`${T3}｜${CUP} ×1`, `待填｜${LAMP} ×1`]);
+    expect((await boxes())[0]!.stage).toBe("in_transit");
+    // 那个包裹取消了的：又发来就是新的一个
+    await setStage(0, "cancelled");
+    await mail(T1, [[CUP, 1]]);
+    expect((await seen()).at(-1)).toBe(T1);
   });
 
   it("等着填后面一段单号的、旧做法合箱出库的，是转运商的单号", async () => {

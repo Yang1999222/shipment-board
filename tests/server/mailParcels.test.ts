@@ -1,5 +1,5 @@
 /** 发货信写了包裹里是哪几样：自动分好哪件在哪个包裹（v3.11.0）。单号、商品、信全是编的。 */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { and, eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
@@ -17,12 +17,14 @@ import { call } from "./googleFake.ts";
 let db: AppDb;
 let client: PGlite;
 let n = 0;
-beforeEach(async () => {
+beforeAll(async () => {
   process.env.FX_REFRESH = "0";
   ({ db, client } = await createMemoryDb());
   await applyMigrations(db);
 }, 60_000);
-afterEach(() => client.close());
+afterAll(() => client.close());
+// 每条测试从空的开始；重建一次数据库要一秒多，清空快得多
+beforeEach(() => client.exec("TRUNCATE orders, packages, source_records, audit_logs, consolidations, cost_entries, stock_units, sales, review_items, deleted_shipments CASCADE"));
 
 const NO = "250-9600001-1000001";
 const [CUP, LAMP, BOX] = ["DEMO 保温杯 480ml", "DEMO 折叠台灯 暖光", "DEMO 收纳盒 大号"] as const;
@@ -289,19 +291,27 @@ describe("不该动的不动", () => {
     expect(at.map((r) => `${r.name} ×${r.q}`).sort()).toEqual([`${LAMP} ×1`, `${CUP} ×1`].sort());
   });
 
-  it("换了后续单号，商家又来一封写旧单号的信、多挂了一个一样的包裹：商品还在原来那个里", async () => {
+  it("换了后续单号，商家又来写旧单号的信：不多建；以前多挂了一个一样的，商品还在原来那个里", async () => {
     await mail("确认", [[CUP, 1], [LAMP, 1]]);
     await ship(T1, [CUP, 1]);
     await ship(T2, [LAMP, 1]);
     const first = await boxId(T1);
     await addFollowupLeg(db, first, { trackingNo: "SF9600000000009", carrier: "顺丰" });
+    const want = [`${T2} ${LAMP} ×1`, `SF9600000000009 ${CUP} ×1`].sort();
+    await mail("派送", [[CUP, 1]], { track: T1 });
+    expect(await packed()).toEqual(want);
+    expect(await db.select().from(packages)).toHaveLength(2);
+    // 以前的版本会多挂一个
+    await linkPackage(db, (await order()).id, { trackingNo: T1, stage: "in_transit", linkSource: "auto" });
     await mail("签收", [[CUP, 1]], { track: T1 });
-    expect(await packed()).toEqual([`${T2} ${LAMP} ×1`, `SF9600000000009 ${CUP} ×1`].sort());
+    expect(await db.select().from(packages)).toHaveLength(3);
+    expect(await packed()).toEqual(want);
   });
 
-  it("只买了一件、走转运的也一样：多挂的那个不算，库存认原来那个包裹", async () => {
+  it("只买了一件、走转运的也一样：以前多挂的那个不算，库存认原来那个包裹", async () => {
     await ship(T1, [CUP, 1]);
     await addFollowupLeg(db, await boxId(T1), { trackingNo: "SF9600000000009", carrier: "顺丰" });
+    await linkPackage(db, (await order()).id, { trackingNo: T1, stage: "in_transit", linkSource: "auto" });
     await mail("签收", [[CUP, 1]], { track: T1 });
     expect(await spots()).toEqual([[CUP, "SF9600000000009", "transit"]]);
     await arrive("SF9600000000009");

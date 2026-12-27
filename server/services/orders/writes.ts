@@ -26,7 +26,7 @@ import { dropMailDay } from "./fillDays.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
-import { emptyParcelFor } from "./emptyParcel.ts";
+import { emptyParcelFor, parcelOnceNumbered } from "./emptyParcel.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
 import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
@@ -415,6 +415,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           .set({ stage, updatedAt: new Date() })
           .where(eq(packages.id, already.pkg.id));
       }
+    } else if ((linkedPackageId = await parcelOnceNumbered(db, orderId, input.package.trackingNo))) {
+      // 合过箱、换过后续单号的，商家的信还写着前一段的：说的是那个包裹，不另建；它现在走到哪了，不看前一段的
     } else {
       const pkg = await linkPackage(db, orderId, {
         carrier: input.package.carrier,
