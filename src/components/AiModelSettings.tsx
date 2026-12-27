@@ -7,6 +7,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AiStatusNotice } from "./AiStatusNotice.tsx";
+import type { Notify } from "./Toast.tsx";
 import {
   AI_SETTINGS_KEY,
   addAiProvider,
@@ -53,7 +54,7 @@ function draftOf(v: AiSettingsView): Draft {
   return { routes, privacy: { ...v.privacy }, monthly: String(v.budget.monthlyCny), summary: { ...v.summary } };
 }
 
-export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => void; onNotify?: Notify }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: AI_SETTINGS_KEY, queryFn: fetchAiSettings, staleTime: 5_000 });
   // 没动过时跟着服务端走；一改就记成本地草稿
@@ -379,7 +380,7 @@ function RegionTag({ region }: { region: AiRegion }) {
   );
 }
 
-function ProviderCard({ id, view, onApplied, onNotify }: { id: AiProviderId; view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+function ProviderCard({ id, view, onApplied, onNotify }: { id: AiProviderId; view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: Notify }) {
   const meta = cardMeta(id, view);
   const row = rowOf(id, view);
   const [editing, setEditing] = useState(false);
@@ -496,12 +497,15 @@ function ProviderCard({ id, view, onApplied, onNotify }: { id: AiProviderId; vie
             if (meta.custom && !window.confirm(`删除提供方「${meta.name}」？\n用到它的功能会改回默认模型。`)) return;
             if (!meta.custom && !window.confirm(id === "ollama" ? "清除 Ollama 的设置？\n\n清除后用到它的功能会停，直到重新填写。" : `清除 ${meta.name} 的 Key？\n\n清除后用到它的功能会停，直到重新填写。Key 在这里看不到原文，请确认别处还留着。`)) return;
             setBusy("clear");
+            setFormError("");
             try {
               onApplied(await clearAiProvider(id));
               setEditing(false);
-              setResult({ ok: true, text: id === "ollama" ? "设置已清除。" : "Key 已清除。" });
+              // 删掉的提供方整张卡片都没了，只能写在底部提示条
+              if (meta.custom) onNotify?.(`已删除提供方「${meta.name}」`);
+              else setResult({ ok: true, text: id === "ollama" ? "设置已清除。" : "Key 已清除。" });
             } catch (err) {
-              setResult({ ok: false, text: (err as Error).message });
+              setFormError((err as Error).message);
             } finally {
               setBusy("");
             }
@@ -513,7 +517,7 @@ function ProviderCard({ id, view, onApplied, onNotify }: { id: AiProviderId; vie
 }
 
 /** v2.59.0「＋ 添加提供方」：任何 OpenAI 兼容接口 */
-function AddProvider({ view, onApplied, onNotify }: { view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+function AddProvider({ view, onApplied, onNotify }: { view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: Notify }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "save">("");
   const [error, setError] = useState<string | null>(null);

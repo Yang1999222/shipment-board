@@ -425,6 +425,8 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **轮询不重叠（B4）**：查件上一轮未完成时跳过本轮。
 - **列表查询不逐行查库**：整表接口（如 `listOrders`）用批量查询 + 内存分组，禁止在循环里逐单查询（2000 单时会从 0.3 s 退化到 5 s）。
 - **操作后只刷新相关订单**：单个订单 / 包裹的写操作成功后用 `patchServerOrders` / `patchOrdersForPackage`（`src/lib/orderPatch.ts`）刷新受影响的订单；只有批量操作才整表 `refreshServerOrders`。结果统一用 `notify()` 弹底部提示（`Toast`）。
+- **等别的网站授权、弹出面板（v3.10.1）**：等授权用 `src/lib/stoppableWait.ts` 一段一段地等，点「不等了」马上停；按钮下面弹出的面板用 `src/lib/popLeft.ts` 算位置，不压侧栏、不出屏幕。
+- **能撤销的操作（v3.10.1）**：做完用 `notify(文字, "ok", ...undoToast(撤销))`；`Notify` 类型在 `src/components/Toast.tsx`，往下传时直接用它，不要另写参数类型，否则「撤销」按钮会丢。
 - **前端格式化器复用**：数字 / 日期格式化一律用 `src/lib/intlCache.ts` 的 `numberFormat` / `dateTimeFormat`，不要在渲染或循环里 `new Intl.*`。上海时间「YYYY-MM-DD HH:mm」用 `src/lib/shanghaiTime.ts` 的 `shanghaiMinute`（固定 +8，v2.6.1），卡片列表里不要逐张 `Intl.format`。
 - **大量可选项不要整列画出来**：几千个包裹 / 订单让人挑时用 `src/components/SearchPick.tsx`（搜索 + 只显示前 30 个，v2.6.1），不要 `<select>` 或勾选框列表全量渲染。  
 - **正式切换（G3）**：停写窗口内豁免 import preview/commit/reconcile/release；`GET|POST …/reconcile` 对账与确认；`POST …/release` 放行并可解冻；**T18** webhook/mail 停写期入队 `deferred_inbounds`，解冻自动冲刷；**T16** `GET /api/ledger/delta?since=`；本机草稿 `source=local_packages` 走同一批次；详见 `docs/G3_CUTOVER.md`。  

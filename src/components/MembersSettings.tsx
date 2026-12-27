@@ -9,8 +9,7 @@ import {
   type MemberRole,
 } from "../lib/membersApi.ts";
 import { MIN_PASSWORD, MyAccount } from "./MyAccount.tsx";
-
-type Notice = (text: string, tone?: "ok" | "error") => void;
+import type { Notify } from "./Toast.tsx";
 
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "管理员", member: "成员", helper: "帮手" };
 /** 选角色时的说明 */
@@ -28,7 +27,7 @@ const ROLE_OPTIONS: { role: MemberRole; label: string }[] = [
  * - 帮手 (v3.1): opens src/helper/HelperShell.tsx instead of the board; what they may read is decided on the server.
  * Members exist only on a board with an access password (BOARD_API_TOKEN).
  */
-export function MembersSettings({ authRequired, onNotify }: { authRequired: boolean; onNotify?: Notice }) {
+export function MembersSettings({ authRequired, onNotify }: { authRequired: boolean; onNotify?: Notify }) {
   const [me, setMe] = useState<Me | null>(null);
   const [lost, setLost] = useState(false);
 
@@ -60,7 +59,7 @@ export function MembersSettings({ authRequired, onNotify }: { authRequired: bool
   );
 }
 
-function MemberList({ myId, onNotify }: { myId?: string; onNotify?: Notice }) {
+function MemberList({ myId, onNotify }: { myId?: string; onNotify?: Notify }) {
   const [members, setMembers] = useState<Member[] | null>(null);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
