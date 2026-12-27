@@ -7,6 +7,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packages, stockUnits } from "../../server/db/schema.ts";
 import { createOrder } from "../../server/services/orders.ts";
+import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
@@ -150,6 +151,17 @@ describe("一单几个包裹", () => {
     await db.update(stockUnits).set({ saleState: "listed" }).where(eq(stockUnits.orderItemId, cam));
     expect(await why(o.id, { counts: [{ itemId: cam, quantity: 1 }], parcels: [{ id: o.first, items: [one(cam, 1)] }] })).toContain("件数不能少于 2");
     expect(await why(o.id, { newItems: [{ key: "new-1", name: "demo 相机", quantity: 1 }], parcels: [] })).toContain("已经有了");
+  });
+
+  it("件数以前多记了：改对以后，状态从「部分签收」变成「已签收」", async () => {
+    const o = await order([{ name: "DEMO 台灯", quantity: 7, unitPrice: 100 }], 100);
+    const id = (await view(o.id)).items[0]!.id;
+    await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, o.first));
+    await refreshOrderStatus(db, o.id);
+    const status = async () => (await db.select({ s: orders.status }).from(orders).where(eq(orders.id, o.id)))[0]!.s;
+    expect(await status()).toBe("部分签收");
+    await save(o.id, { counts: [{ itemId: id, quantity: 1 }], parcels: [{ id: o.first, items: [one(id, 1)] }] });
+    expect(await status()).toBe("已签收");
   });
 
   it("不对的都不存，一点都不留", async () => {

@@ -248,7 +248,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
       diff: { assigned, shares: assigned ? [...shares].map(([packageId, items]) => ({ packageId, items })) : undefined, counts: counted, items, prices, added, tracked },
     });
     // 只改价格的不重算状态：没有包裹的旧单，状态是人写的「已签收」，一算就变成待发货，货也跟着不在手了
-    if (assigned || added.length || tracked.length) await refreshOrderStatus(db, orderId);
+    if (assigned || added.length || tracked.length || ((counted.length || items.length) && pkgs.length)) await refreshOrderStatus(db, orderId);
     await enqueueNotionMirrorJob(db, orderId);
   }
   return { ok: true, view: viewOf((await readAll(db, orderId))!), tracked, added };
