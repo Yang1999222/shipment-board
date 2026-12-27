@@ -4,6 +4,7 @@ import { autoTagOrders } from "../services/tags.ts";
 import { backfillOrderRates } from "../services/bill.ts";
 import { fillOrderDays } from "../services/mailIngest/orderDays.ts";
 import { setOrderPoints } from "../services/orderPoints.ts";
+import { type CheckedParcel, checkNewParcels, newOrderLines } from "../../shared/domain/newParcels.ts";
 import { checkOrderFields } from "../../src/domain/orderInput.ts";
 import { currentActor } from "../identity.ts";
 import type { Route } from "../http/router.ts";
@@ -114,6 +115,20 @@ export const ordersRoutes: Route[] = [
         send(res, 400, { ok: false, code: "invalid_field", field: fields.field, message: fields.message });
         return;
       }
+      // v3.11.0 一次填几个包裹：商品写在各自的包裹里，和 items / package 只能用一种
+      let parcels: CheckedParcel[] | undefined;
+      let proposed = body;
+      if (body.parcels != null) {
+        const checked = body.items != null || body.package != null ? { ok: false as const, message: "填了 parcels 就不要再填 items 和 package" } : checkNewParcels(body.parcels, fields.currency);
+        if (!checked.ok) {
+          send(res, 400, { ok: false, code: "invalid_field", field: "parcels", message: checked.message });
+          return;
+        }
+        parcels = checked.parcels;
+        fields.currency ??= checked.currency;
+        // 进核实队列的，那边按 items 和 package 列出来
+        proposed = { ...body, currency: fields.currency, parcels, items: newOrderLines(parcels).map((l) => ({ name: l.name, quantity: l.quantity, unitPrice: l.unitPrice ?? undefined })), package: parcels.find((p) => p.trackingNo) };
+      }
       const result = await createOrder(db, {
         platform: body.platform,
         accountKey: body.accountKey as string | undefined,
@@ -127,6 +142,7 @@ export const ordersRoutes: Route[] = [
         expectedDeliveryDate: fields.expectedDeliveryDate ?? undefined,
         items: body.items as CreateOrderItems,
         package: body.package as CreateOrderPackage,
+        parcels,
         actor: currentActor(),
       });
       if (result.conflict === "duplicate_merge_key") {
@@ -135,7 +151,7 @@ export const ordersRoutes: Route[] = [
           candidates: result.existing
             ? [{ id: result.existing.id, mergeKey: result.existing.mergeKey }]
             : [],
-          proposed: body,
+          proposed,
           actor: currentActor(),
         });
         send(res, 409, {
@@ -151,7 +167,7 @@ export const ordersRoutes: Route[] = [
         const review = await createReviewItem(db, {
           reason: "ambiguous_merge_key",
           candidates: (result.existingIds || []).map((id) => ({ id })),
-          proposed: body,
+          proposed,
           actor: currentActor(),
         });
         send(res, 409, {

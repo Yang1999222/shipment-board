@@ -4,6 +4,7 @@
  * before this, "2026-12-10～12-12" as 下单时间 reached `new Date()` on the
  * server and the save failed with "Invalid time value".
  */
+import type { NewParcel } from "../../shared/domain/parcels.ts";
 import { normalizeCurrency } from "../fx/currencyCode.ts";
 
 const FULLWIDTH = /[０-９．，：／－]/g;
@@ -218,4 +219,6 @@ export type ConfirmedOrderInput = {
   status?: string;
   sourcePasteId?: string;
   allowDuplicateTracking?: boolean;
+  /** v3.11.0 两个包裹以上：商品、单号、承运商都写在各自的包裹里，不看上面那几项 */
+  parcels?: NewParcel[];
 };
