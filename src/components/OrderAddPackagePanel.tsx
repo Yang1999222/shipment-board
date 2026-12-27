@@ -14,7 +14,7 @@ export function OrderAddPackagePanel({
   mode?: "first" | "another";
 }) {
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
   const [formKey, setFormKey] = useState(0);
   const isAnother = mode === "another";
 
@@ -30,9 +30,16 @@ export function OrderAddPackagePanel({
         }
         submitLabel={isAnother ? "再加一票" : "加入运单"}
         busy={busy}
+        said={
+          said ? (
+            <p className={`form-msg ${said.bad ? "form-msg-error" : "form-msg-ok"}`} role={said.bad ? "alert" : "status"}>
+              {said.text}
+            </p>
+          ) : null
+        }
         onSubmit={async ({ trackingNo, carrier }) => {
           setBusy(true);
-          setMsg("");
+          setSaid(null);
           try {
             const result = await linkServerOrderPackage(orderId, {
               trackingNo,
@@ -40,24 +47,19 @@ export function OrderAddPackagePanel({
               stage: "in_transit",
             });
             if (!result.ok || !result.package?.id) {
-              setMsg(result.message || "加入运单失败");
+              setSaid({ text: result.message || "加入运单失败", bad: true });
               return;
             }
-            setMsg(result.message || `已加入运单 ${trackingNo}`);
+            setSaid({ text: result.message || `已加入运单 ${trackingNo}` });
             setFormKey((k) => k + 1);
             await onLinked(result.package.id);
           } catch (err) {
-            setMsg(err instanceof Error ? err.message : String(err));
+            setSaid({ text: err instanceof Error ? err.message : String(err), bad: true });
           } finally {
             setBusy(false);
           }
         }}
       />
-      {msg ? (
-        <p className="form-msg" role="status">
-          {msg}
-        </p>
-      ) : null}
     </div>
   );
 }

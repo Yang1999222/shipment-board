@@ -21,6 +21,7 @@ import { DetailRoutePicker } from "./DetailRoutePicker.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { useMailRefs } from "../lib/mailRefs.ts";
 import { OrderMails } from "./OrderMails.tsx";
+import type { Notify } from "./Toast.tsx";
 
 type LegRow = {
   id: string;
@@ -101,7 +102,7 @@ export function DetailStitchBody({
   onNewWarehouse?: () => void;
   /** v2.54.0 AI 解读「去设置 · AI 模型」「查看日志」 */
   onOpenSettingsSection?: (section: "ai" | "ailog") => void;
-  onNotify?: (text: string, tone?: "ok" | "error") => void;
+  onNotify?: Notify;
 }) {
   const [legs, setLegs] = useState<LegRow[]>([]);
   /** v2.58.0 加 / 删后续单号后重新读运输段 */

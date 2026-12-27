@@ -7,7 +7,7 @@ import { CHANNELS_KEY, fetchChannels, listUnits } from "../../lib/stockApi.ts";
 import { Drawer, Thumb, yuan } from "./parts.tsx";
 
 /** 上架：同款共用一个商家编码。选了几款就每款填一个价；已上架的再打开就是改价、改渠道。 */
-export function ListDrawer({ units, onClose, onDone }: { units: StockUnitView[]; onClose: () => void; onDone: (listed: number) => void }) {
+export function ListDrawer({ units, onClose, onDone, onEdited }: { units: StockUnitView[]; onClose: () => void; onDone: (listed: number) => void; /** 本来就在卖的，只改了价或渠道：编码没变，不用再看一遍 */ onEdited: (n: number) => void }) {
   const groups = groupBy(units, (u) => `${skuPrefix(u.platform)}|${nameKey(u.name)}`);
   const channels = useQuery({ queryKey: CHANNELS_KEY, queryFn: fetchChannels, staleTime: 60_000 });
   const usable = (channels.data ?? []).filter((c) => !c.disabled);
@@ -27,6 +27,7 @@ export function ListDrawer({ units, onClose, onDone }: { units: StockUnitView[];
     try {
       const out: ListUnitsResult["listings"] = [];
       for (const [i, g] of groups.entries()) out.push(...(await listUnits({ unitIds: g.map((u) => u.id), price: prices[i]!.trim() || null, channelIds })).listings);
+      if (editing) return onEdited(units.length);
       setMade(out);
       onDone(units.length);
     } catch (e) {
@@ -37,7 +38,7 @@ export function ListDrawer({ units, onClose, onDone }: { units: StockUnitView[];
 
   if (made.length) {
     return (
-      <Drawer title={editing ? "改好了" : "已上架"} onClose={onClose} foot={<button type="button" className="btn-primary" onClick={onClose}>完成</button>}>
+      <Drawer title="已上架" onClose={onClose} foot={<button type="button" className="btn-primary" onClick={onClose}>完成</button>}>
         <p className="od-muted">在平台发布商品时，把商家编码填进去；以后导入订单表格就能自动对上。闲鱼没有这个栏目，导入时手选。</p>
         <ul className="trade-picked" aria-label="商家编码">
           {made.map((l) => (

@@ -38,6 +38,7 @@ export function ToolsPage({
   actions,
   reviewItems = [],
   onOpenReview,
+  onOpenOrder,
   onOpenSettings,
 }: {
   apiOnline: boolean;
@@ -48,6 +49,7 @@ export function ToolsPage({
   actions: OrderActions;
   reviewItems?: ApiReviewItem[];
   onOpenReview?: (reviewItemId?: string) => void;
+  onOpenOrder?: (orderId: string, packageId?: string) => void;
   /** v2.20.0 邮件卡片「连接邮箱 / 重新授权 / 检查设置」→ 设置 · 数据接入 */
   onOpenSettings?: () => void;
 }) {
@@ -263,6 +265,7 @@ export function ToolsPage({
                 onConfirm={actions.createOrder}
                 initialMode="manual"
                 headingId="tools-manual-heading"
+                onOpenOrder={onOpenOrder}
               />
             ) : null}
             {!focus ? (

@@ -488,11 +488,12 @@ function ProviderCard({ id, view, onApplied }: { id: AiProviderId; view: AiSetti
           }}
           onClear={async () => {
             if (meta.custom && !window.confirm(`删除提供方「${meta.name}」？\n用到它的功能会改回默认模型。`)) return;
+            if (!meta.custom && !window.confirm(id === "ollama" ? "清除 Ollama 的设置？\n\n清除后用到它的功能会停，直到重新填写。" : `清除 ${meta.name} 的 Key？\n\n清除后用到它的功能会停，直到重新填写。Key 在这里看不到原文，请确认别处还留着。`)) return;
             setBusy("clear");
             try {
               onApplied(await clearAiProvider(id));
               setEditing(false);
-              setResult(null);
+              setResult({ ok: true, text: id === "ollama" ? "设置已清除。" : "Key 已清除。" });
             } catch (err) {
               setResult({ ok: false, text: (err as Error).message });
             } finally {

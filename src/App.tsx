@@ -607,6 +607,7 @@ export default function App() {
               actions={actions}
               onOpen={openShipment}
               onOpenView={nav.selectBoardView}
+              onOpenOrder={openOrder}
               onSynced={data.refreshAll}
             />
           ))}
@@ -629,6 +630,7 @@ export default function App() {
               data={data}
               actions={actions}
               reviewItems={reviewItems}
+              onOpenOrder={openOrder}
               onOpenReview={(reviewItemId) => {
                 if (reviewItemId) setFocusReviewId(reviewItemId);
                 nav.selectBoardView("review");

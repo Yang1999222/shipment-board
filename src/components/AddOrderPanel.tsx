@@ -56,6 +56,7 @@ export function AddOrderPanel({
   apiOnline = false,
   initialMode = "paste",
   headingId = "add-heading",
+  onOpenOrder,
 }: {
   existingShipments: Shipment[];
   onConfirm: (input: ConfirmedOrderInput) => void | Promise<ConfirmResult | void>;
@@ -63,6 +64,8 @@ export function AddOrderPanel({
   initialMode?: Mode;
   /** Unique when the panel shows on more than one page. */
   headingId?: string;
+  /** 存完以后「查看这一单」 */
+  onOpenOrder?: (orderId: string, packageId?: string) => void;
 }) {
   // v2.25.1 没提交的内容存成草稿（每个放表单的地方一份，用 headingId 区分）
   const draftKey = headingId;
@@ -76,6 +79,8 @@ export function AddOrderPanel({
   const [aiError, setAiError] = useState("");
   const [error, setError] = useState("");
   const [ok, setOk] = useState("");
+  /** 刚存的那一单；提示换掉时一起收 */
+  const [saved, setSaved] = useState<{ orderId: string; packageId?: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [sourceId, setSourceId] = useState<string | undefined>(restored.sourceId);
   // v2.32.0 新增订单 · 插入图片（确认写入前只在本机）
@@ -142,6 +147,7 @@ export function AddOrderPanel({
     setManualDate(todayDay());
     setError("");
     setOk("");
+    setSaved(null);
     setAiError("");
     setHadDraft(false);
     clearDraft(draftKey);
@@ -214,6 +220,7 @@ export function AddOrderPanel({
   function runHeuristic() {
     setError("");
     setOk("");
+    setSaved(null);
     setAiError("");
     const result = parsePasteHeuristic(paste);
     setCandidates(result.candidates);
@@ -265,6 +272,7 @@ export function AddOrderPanel({
   async function confirmCreate(linkExisting?: boolean, override?: { v: ManualValues; imgs: DraftImage[] }) {
     setError("");
     setOk("");
+    setSaved(null);
     if (saving) return;
     try {
       if (mode === "manual" || override) {
@@ -316,6 +324,7 @@ export function AddOrderPanel({
           setError(result.message);
           return;
         }
+        if (result?.orderId) setSaved({ orderId: result.orderId, packageId: result.packageId ?? undefined });
         setTrackingNo("");
         setItemNote("");
         setCarrier("");
@@ -403,6 +412,7 @@ export function AddOrderPanel({
         return;
       }
       setOk(result?.message || "已确认写入订单/包裹。");
+      if (result?.orderId) setSaved({ orderId: result.orderId, packageId: result.packageId ?? undefined });
       setCandidates((prev) => prev.filter((_, i) => i !== selectedIdx));
       setSelectedIdx(0);
     } catch (err) {
@@ -419,6 +429,7 @@ export function AddOrderPanel({
   async function handleOcrFill(vals: OcrFillValues, shot: { file: File; source: "upload" | "paste" }, submit: boolean): Promise<boolean> {
     setError("");
     setOk("");
+    setSaved(null);
     let imgs = images;
     let note = "";
     const hash = await fileHash(shot.file).catch(() => `${shot.file.name}:${shot.file.size}`);
@@ -843,6 +854,11 @@ export function AddOrderPanel({
       {ok ? (
         <p className="form-msg form-msg-ok" role="status">
           {ok}
+          {saved && onOpenOrder ? (
+            <button type="button" className="btn-secondary btn-sm add-form-view" onClick={() => onOpenOrder(saved.orderId, saved.packageId)}>
+              查看这一单
+            </button>
+          ) : null}
         </p>
       ) : null}
     </section>

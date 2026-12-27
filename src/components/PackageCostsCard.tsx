@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { COST_KIND_LABEL } from "../../shared/domain/costs.ts";
-import { addCost, BOXES_KEY, fetchPackageCosts, packageCostsKey, removeCost } from "../lib/boxesApi.ts";
+import { addCost, BOXES_KEY, fetchPackageCosts, packageCostsKey, removeCost, restoreCost } from "../lib/boxesApi.ts";
 import { costText } from "../lib/costText.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { CostForm } from "./CostForm.tsx";
+import { undoToast, type Notify } from "./Toast.tsx";
 
 /** v3 运单详情 · 后来的费用：补税、转运费。所在箱子的转运费也列出来（整箱金额，不分摊）。 */
-export function PackageCostsCard({ packageId, onNotify }: { packageId: string; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+export function PackageCostsCard({ packageId, onNotify }: { packageId: string; onNotify?: Notify }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: packageCostsKey(packageId), queryFn: () => fetchPackageCosts(packageId), staleTime: 30_000 });
   const [adding, setAdding] = useState(false);
@@ -20,13 +21,18 @@ export function PackageCostsCard({ packageId, onNotify }: { packageId: string; o
     try {
       await removeCost(id);
       await reload();
-      onNotify?.("已删除这笔费用", "ok");
+      onNotify?.("已删除这笔费用", "ok", ...undoToast(() => void putBack(id)));
     } catch (e) {
       onNotify?.((e as Error).message, "error");
     } finally {
       setDropping("");
     }
   }
+
+  const putBack = (id: string) =>
+    restoreCost(id)
+      .then(reload)
+      .then(() => onNotify?.("已放回这笔费用", "ok"), (e: Error) => onNotify?.(e.message, "error"));
 
   return (
     <section className="detail-stitch-legs" aria-labelledby="detail-costs-h">

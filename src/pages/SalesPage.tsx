@@ -6,6 +6,7 @@ import { PaginationBar } from "../components/PaginationBar.tsx";
 import { Profit, SaleChip, Thumb, useNarrow, yuan } from "../components/stock/parts.tsx";
 import { useTrade } from "../components/stock/useTrade.tsx";
 import { CHANNELS_KEY, fetchChannels, fetchSales, fetchSummary, salesKey, summaryKey, takeSalesPreset, type SalesQuery } from "../lib/stockApi.ts";
+import type { Notify } from "../components/Toast.tsx";
 
 const TABS = ["all", "toship", "expected", "realized", "returned", "cancelled"] as const;
 const TAB_LABEL = { ...SALE_STATUS_LABEL, all: "全部", toship: "待发货", expected: "还没实现" };
@@ -14,7 +15,7 @@ const SIZE = 50;
 /** 卖出：每笔一行，记发货、改、退货；上面是按月、渠道、品牌的利润。 */
 export function SalesPage({ apiOnline, notify, onOpenShipment, onOrdersChanged, importButton, full = true }: {
   apiOnline: boolean;
-  notify: (text: string, tone?: "error") => void;
+  notify: Notify;
   onOpenShipment?: (orderId: string, packageId?: string) => void;
   onOrdersChanged?: () => void;
   /** 「导入平台表格」的按钮和弹窗 */

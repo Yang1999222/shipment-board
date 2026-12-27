@@ -2953,6 +2953,10 @@ h1 {
   color: var(--success);
 }
 
+.add-form-view {
+  margin: 10px 0 0 10px;
+}
+
 .local-panel {
   margin-top: 16px;
   padding-top: 16px;

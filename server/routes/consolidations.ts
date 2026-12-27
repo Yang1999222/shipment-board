@@ -10,6 +10,7 @@
  *   GET    /api/packages/:id/costs              → {costs}（自己的 + 所在箱子的）
  *   POST   /api/packages/:id/costs              同上
  *   DELETE /api/costs/:id
+ *   POST   /api/costs/:id/restore      「撤销」：删掉的那笔原样放回
  */
 import { currentActor } from "../identity.ts";
 import { cachedRead } from "../http/readCache.ts";
@@ -17,7 +18,7 @@ import { readBody, send, sendPrepared } from "../http/respond.ts";
 import type { Route, RouteContext } from "../http/router.ts";
 import type { AppDb } from "../db/client.ts";
 import { createBox, createSplit, listBoxes, undoBox, updateBox } from "../services/consolidations.ts";
-import { addCost, packageCosts, removeCost } from "../services/costs.ts";
+import { addCost, packageCosts, removeCost, restoreCost } from "../services/costs.ts";
 import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 import { isUuid } from "../services/trash.ts";
 
@@ -106,6 +107,15 @@ export const consolidationRoutes: Route[] = [
     handle: async ({ res, db, match }) => {
       if (!isUuid(match[1])) return send(res, 404, { ok: false, message: "这笔费用已经删掉了" });
       const r = await removeCost(db, match[1]);
+      send(res, r.ok ? 200 : r.status, r);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/costs\/([^/]+)\/restore$/,
+    handle: async ({ res, db, match }) => {
+      if (!isUuid(match[1])) return send(res, 404, { ok: false, message: "没找到删掉的这笔费用，请重新记一笔" });
+      const r = await restoreCost(db, match[1]);
       send(res, r.ok ? 200 : r.status, r);
     },
   },

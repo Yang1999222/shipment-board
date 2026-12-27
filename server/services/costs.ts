@@ -70,16 +70,19 @@ export async function insertCost(db: AppDb, scopeType: CostScope, scopeId: strin
   return row!;
 }
 
+const ownerTable = (scope: unknown) => (scope === "consolidation" ? consolidations : scope === "package" ? packages : scope === "unit" ? stockUnits : null);
+const ownerGone = (scope: unknown): CostError => ({ ok: false, status: 404, message: scope === "consolidation" ? "这一箱不存在了" : scope === "unit" ? "这件货不存在了" : "包裹不存在" });
+
 export async function addCost(db: AppDb, scopeType: unknown, scopeId: string, body: Record<string, unknown>): Promise<{ ok: true; cost: CostView } | CostError> {
   const input = readCostInput(body);
   if (!input.ok) return input;
-  const table = scopeType === "consolidation" ? consolidations : scopeType === "package" ? packages : scopeType === "unit" ? stockUnits : null;
+  const table = ownerTable(scopeType);
   if (!table) return { ok: false, status: 400, message: "费用要记在一箱、一个包裹或一件货上" };
   const row = await db.transaction(async (tx) => {
     const [owner] = await tx.select({ id: table.id }).from(table).where(eq(table.id, scopeId));
     return owner ? insertCost(tx as unknown as AppDb, scopeType as CostScope, scopeId, input.value) : null;
   });
-  if (!row) return { ok: false, status: 404, message: scopeType === "consolidation" ? "这一箱不存在了" : scopeType === "unit" ? "这件货不存在了" : "包裹不存在" };
+  if (!row) return ownerGone(scopeType);
   return { ok: true, cost: costView(row, await loadFxIndex(db)) };
 }
 
@@ -98,6 +101,42 @@ export async function removeCost(db: AppDb, id: string): Promise<{ ok: true } | 
     return true;
   });
   return removed ? { ok: true } : { ok: false, status: 404, message: "这笔费用已经删掉了" };
+}
+
+/**
+ * 「撤销」删掉的一笔费用（v3.10.1）：删的时候整行记在操作记录里，原样放回去——
+ * 编号、付款日、锁定的汇率都不变。已经在的不再加一笔。
+ */
+export async function restoreCost(db: AppDb, id: string): Promise<{ ok: true; cost: CostView } | CostError> {
+  const done = await db.transaction(async (tx): Promise<{ row: CostRow } | CostError> => {
+    const [there] = await tx.select().from(costEntries).where(eq(costEntries.id, id));
+    if (there) return { row: there };
+    const [log] = await tx
+      .select({ diff: auditLogs.diff })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.action, "cost.remove"), sql`${auditLogs.diff}->>'id' = ${id}`))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+    const old = log?.diff as (Omit<CostRow, "paidAt" | "createdAt"> & { paidAt: string; createdAt: string }) | undefined;
+    const table = ownerTable(old?.scopeType);
+    if (!old || !table) return { ok: false, status: 404, message: "没找到删掉的这笔费用，请重新记一笔" };
+    const [owner] = await tx.select({ id: table.id }).from(table).where(eq(table.id, old.scopeId));
+    if (!owner) return ownerGone(old.scopeType);
+    const [row] = await tx
+      .insert(costEntries)
+      .values({ ...old, paidAt: new Date(old.paidAt), createdAt: new Date(old.createdAt) })
+      .returning();
+    await tx.insert(auditLogs).values({
+      actor: currentActor(),
+      action: "cost.restore",
+      objectType: old.scopeType,
+      objectId: old.scopeId,
+      summary: `放回${COST_KIND_LABEL[old.kind as CostKind] ?? "费用"} ${Number(old.amount)} ${old.currency}`,
+      diff: { costId: id },
+    });
+    return { row: row! };
+  });
+  return "row" in done ? { ok: true, cost: costView(done.row, await loadFxIndex(db)) } : done;
 }
 
 /** 一个包裹的费用：记在它身上的，加上它所在箱子的（整箱金额，不分摊）。 */

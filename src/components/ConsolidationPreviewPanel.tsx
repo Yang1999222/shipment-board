@@ -13,6 +13,7 @@ import { checkTrackingNo } from "../lib/legsApi.ts";
 import { parseCostAmount } from "../../shared/domain/costs.ts";
 import { BoxNumberFields } from "./BoxList.tsx";
 import { CurrencySelect } from "./CostForm.tsx";
+import type { Notify } from "./Toast.tsx";
 import {
   FORWARDER_TABS,
   FORWARDING_KEY,
@@ -62,7 +63,7 @@ export function ConsolidationPreviewPanel({
   onOpenWarehouse?: (warehouseId: string) => void;
   /** 合好了：重读订单，回列表 */
   onBoxed: () => Promise<unknown> | void;
-  notify?: (text: string) => void;
+  notify?: Notify;
 }) {
   const qc = useQueryClient();
   const nowMs = useNow();
@@ -119,10 +120,16 @@ export function ConsolidationPreviewPanel({
     if (!r.s.serverPackageId) return;
     setErr("");
     const res = await saveInbound(r.s.serverPackageId, patch);
+    const what = patch.weightKg !== undefined ? "重量" : "入仓日期";
+    const name = r.s.item || r.s.name || "这一票";
     if (!res.ok) {
-      setErr(res.message || "没存上");
+      // 清单长的时候，写在页尾看不到
+      const why = `「${name}」的${what}没存上：${res.message || "再试一次"}`;
+      if (notify) notify(why, "error");
+      else setErr(why);
       return;
     }
+    notify?.(`「${name}」的${what}已保存`);
     await qc.invalidateQueries({ queryKey: INBOUND_KEY });
   }
 

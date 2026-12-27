@@ -289,8 +289,9 @@ function ProviderDetail({
       setMsg({ tone: "ok", text: `之后查件都用「${p.name}」。` });
     });
 
-  const clearAll = () =>
-    run("clear", async () => {
+  const clearAll = () => {
+    if (!window.confirm(`清除「${p.name}」在本页保存的内容？\n\n密钥在这里看不到原文，清除后要重新填写。.env 里的不受影响。`)) return;
+    return run("clear", async () => {
       const next = await clearProviderFields(p.id);
       onCatalog(next);
       const fresh = next.providers.find((x) => x.id === p.id);
@@ -300,6 +301,7 @@ function ProviderDetail({
         text: "已清除在本页保存的内容（.env 里的不受影响）。",
       });
     });
+  };
 
   return (
     <div className="providers-detail">

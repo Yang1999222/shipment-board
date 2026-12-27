@@ -11,6 +11,7 @@ import { StockTable } from "../components/stock/StockTable.tsx";
 import { useTrade } from "../components/stock/useTrade.tsx";
 import { PaginationBar } from "../components/PaginationBar.tsx";
 import { CHANNELS_KEY, checkUnits, fetchChannels, fetchStock, receivePackages, stockKey, takeStockPreset, unlistUnits } from "../lib/stockApi.ts";
+import type { Notify } from "../components/Toast.tsx";
 
 const TABS: (StockStatus | "instock" | "all")[] = ["instock", "transit", "warehouse", "inhand", "listed", "sold", "written_off", "all"];
 const TAB_LABEL = { ...STOCK_STATUS_LABEL, instock: "在库", all: "全部" };
@@ -19,7 +20,7 @@ const SIZE = 50;
 /** 库存总表（R2.1–R2.4、R3.3）：每件货一行，勾选后批量上架、卖出、到手。 */
 export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, onOpenUncategorized, full = true }: {
   apiOnline: boolean;
-  notify: (text: string, tone?: "error") => void;
+  notify: Notify;
   onOrdersChanged?: () => void;
   onOpenShipment?: (orderId: string, packageId?: string) => void;
   /** 打开清单并筛出未分类的 */

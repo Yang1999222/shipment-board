@@ -13,7 +13,7 @@ export type ToastMessage = {
 };
 
 /** 能带「撤销」按钮的提示；tone 不写就是成功 */
-export type Notify = (text: string, tone?: "error", action?: ToastMessage["action"], extra?: Pick<ToastMessage, "durationMs" | "hint">) => void;
+export type Notify = (text: string, tone?: ToastMessage["tone"], action?: ToastMessage["action"], extra?: Pick<ToastMessage, "durationMs" | "hint">) => void;
 
 /** 「撤销」按钮：10 秒内能点回来 */
 export const undoToast = (run: () => void): [ToastMessage["action"], Pick<ToastMessage, "durationMs" | "hint">] => [{ label: "撤销", run }, { durationMs: 10_000, hint: "10 秒内可撤销" }];

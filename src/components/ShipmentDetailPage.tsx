@@ -21,6 +21,7 @@ import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
 import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
 import { downloadText, trackCsv, trackFileName } from "../lib/exportTrack.ts";
 import { useNow } from "../lib/useNow.ts";
+import type { Notify } from "./Toast.tsx";
 
 function canConfirmFulfillment(shipment: Shipment): boolean {
   if (shipment.source !== "server" || !shipment.serverOrderId) return false;
@@ -60,7 +61,7 @@ export function ShipmentDetailPage({
   /** v2.31.0 「⋯」菜单：标为已签收。 */
   onMarkDelivered?: () => void;
   /** 复制 / 导出的结果提示（页面底部提示条）。 */
-  onNotify?: (text: string, tone?: "ok" | "error") => void;
+  onNotify?: Notify;
   shipment: Shipment | null;
   onBack: () => void;
   /** e.g. 返回物流动态检测 / 返回主界面 */

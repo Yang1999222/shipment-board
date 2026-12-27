@@ -6,7 +6,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, consolidationPackages, consolidations, costEntries, events, packageForwarding, packageLegs, packages, stockUnits } from "../../server/db/schema.ts";
 import { createBox, createSplit, listBoxes, undoBox, updateBox } from "../../server/services/consolidations.ts";
-import { addCost, packageCosts, removeCost, yearFees } from "../../server/services/costs.ts";
+import { addCost, packageCosts, removeCost, restoreCost, yearFees } from "../../server/services/costs.ts";
 import { listPackageForwarding } from "../../server/services/forwarding.ts";
 import { exportLedgerBackup, importLedgerBackup } from "../../server/services/ledgerBackup.ts";
 import { createOrder, getOrder } from "../../server/services/orders.ts";
@@ -298,6 +298,37 @@ describe("合箱", () => {
     expect(await listBoxes(copy.db)).toEqual(await listBoxes(db));
     expect((await copy.db.select().from(costEntries)).length).toBe((await db.select().from(costEntries)).length);
     await copy.client.close();
+  });
+
+  it("删掉的费用点「撤销」：原样放回，编号、付款日、锁定的汇率都不变；连点两次还是一笔", async () => {
+    const a = await parcel();
+    const { cost } = ok(await addCost(db, "package", a.id, { kind: "import_tax", amount: "88.5", currency: "JPY", paidDay: "2026-12-01", note: "DEMO 补税" }));
+    await db.update(costEntries).set({ fxRate: "0.05" }).where(eq(costEntries.id, cost.id));
+    const row = async () => (await db.select().from(costEntries).where(eq(costEntries.id, cost.id)))[0];
+    const before = await row();
+    ok(await removeCost(db, cost.id));
+    expect(await row()).toBeUndefined();
+    expect(ok(await restoreCost(db, cost.id)).cost).toMatchObject({ id: cost.id, amount: "88.5", currency: "JPY", paidDay: "2026-12-01", note: "DEMO 补税" });
+    ok(await restoreCost(db, cost.id));
+    expect(await row()).toEqual(before);
+    expect(await packageCosts(db, a.id)).toHaveLength(1);
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, "cost.restore"))).toHaveLength(1);
+    // 删、撤销、再删：放回的是最后一次删的样子
+    ok(await removeCost(db, cost.id));
+    ok(await restoreCost(db, cost.id));
+    expect(await row()).toEqual(before);
+  });
+
+  it("撤销不了的说清楚：没删过的、包裹已经不在的", async () => {
+    expect(await restoreCost(db, "00000000-0000-4000-8000-000000000000")).toMatchObject({ ok: false, status: 404, message: expect.stringContaining("重新记一笔") });
+    const a = await parcel();
+    const { cost } = ok(await addCost(db, "package", a.id, { kind: "other", amount: "5", currency: "CNY" }));
+    expect((await call(db, "DELETE", `/api/costs/${cost.id}`)).status).toBe(200);
+    expect((await call(db, "POST", `/api/costs/${cost.id}/restore`)).status).toBe(200);
+    expect((await call(db, "DELETE", `/api/costs/${cost.id}`)).status).toBe(200);
+    await deleteShipments(db, [{ orderId: a.orderId, packageId: a.id }], { withBill: true, actor: "test" });
+    expect(await restoreCost(db, cost.id)).toMatchObject({ ok: false, status: 404, message: "包裹不存在" });
+    expect((await call(db, "POST", "/api/costs/nope/restore")).status).toBe(404);
   });
 
   it("接口", async () => {

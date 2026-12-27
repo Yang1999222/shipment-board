@@ -84,7 +84,7 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
   if (panel?.kind === "unit") node = <StockDrawer key={panel.id} id={panel.id} trade={actions} onClose={close} />;
   else if (panel?.kind === "sell") node = <SellDrawer units={panel.units} onClose={close} onDone={(s) => finish(`已记卖出 ${s.units.length} 件`)} />;
   else if (panel?.kind === "list")
-    node = <ListDrawer units={panel.units} onClose={close} onDone={() => { onSelectionDone?.(); changed(); }} />;
+    node = <ListDrawer units={panel.units} onClose={close} onDone={() => { onSelectionDone?.(); changed(); }} onEdited={(n) => finish(`已改好 ${n} 件的挂牌价和渠道`)} />;
   else if (panel?.kind === "writeoff") node = <WriteOffDrawer units={panel.units} onClose={close} onDone={() => finish(`已出库 ${panel.units.length} 件`)} />;
   else if (panel?.kind === "cost") node = <FillCostDrawer units={panel.units} onClose={close} onDone={(n) => finish(`已补 ${n} 单的金额`)} />;
   else if (panel?.kind === "ship") node = <ShipDrawer sales={panel.sales} onClose={close} onDone={(n) => finish(n > 1 ? `已记 ${n} 笔发货` : "已记发货")} />;
