@@ -9,7 +9,7 @@ import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { fetchParcels, parcelsKey, ParcelsStale, saveParcels } from "../lib/parcelsApi.ts";
-import { addParcel, amountGap, bodyOf, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCount, setNumber, setPrice, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
@@ -194,10 +194,12 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
     if (addOne) lastNo.current?.focus();
   }, [addOne]);
 
-  const live = view.items.filter((i) => !i.cancelled);
+  const now = shown(view, form);
+  const live = now.items.filter((i) => !i.cancelled);
+  const fresh = new Set(form.extra.map((x) => x.key));
   const many = form.parcels.length > 1;
-  const total = formTotal(view, form);
-  const gap = amountGap(view, form);
+  const total = formTotal(now, form);
+  const gap = amountGap(now, form);
   const set = (next: ParcelsForm) => {
     setForm(next);
     setError(null);
@@ -257,7 +259,7 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
           ))}
         </datalist>
         {form.parcels.length < MAX_PARCELS ? (
-          <button type="button" className="detail-leg-add" onClick={() => set(addParcel(view, form, newKey()))}>
+          <button type="button" className="detail-leg-add" onClick={() => set(addParcel(now, form, newKey()))}>
             ＋ 再加一个包裹
           </button>
         ) : null}
@@ -270,44 +272,67 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
           const at = form.parcels.find((p) => form.put[it.id]?.[p.key])?.key ?? "";
           return (
             <div key={it.id} className="parcel-edit-box">
-              <p className="parcel-edit-name">
-                {it.name}
-                {it.quantity > 1 ? <small> 共 {it.quantity} 件</small> : null}
-              </p>
-              <div className="parcel-edit-row">
-                <label className="field">
-                  <span>{it.quantity > 1 ? "一件多少钱" : "价格"}{form.currency ? `（${form.currency}）` : ""}</span>
-                  <input value={form.prices[it.id] ?? ""} inputMode="decimal" autoComplete="off" placeholder="没填" onChange={(e) => set(setPrice(view, form, it.id, e.target.value))} />
-                </label>
-                {many && it.quantity === 1 ? (
+              {fresh.has(it.id) ? (
+                <>
+                  <div className="parcel-head">
+                    <small>新加的商品</small>
+                    <button type="button" className="fwd-link" onClick={() => set(dropItem(form, it.id))}>
+                      不加了
+                    </button>
+                  </div>
                   <label className="field">
-                    <span>在哪个包裹</span>
-                    <select value={at} onChange={(e) => set(moveAll(view, form, it.id, e.target.value))}>
-                      <option value="">还没定</option>
-                      {form.parcels.map((p, i) => (
-                        <option key={p.key} value={p.key}>
-                          包裹 {i + 1}
-                          {p.trackingNo.trim() ? ` · ${p.trackingNo.trim().slice(-6)}` : ""}
-                        </option>
-                      ))}
-                    </select>
+                    <span>商品名称</span>
+                    <input value={it.name} autoComplete="off" autoFocus onChange={(e) => set({ ...form, extra: form.extra.map((x) => (x.key === it.id ? { ...x, name: e.target.value } : x)) })} />
                   </label>
-                ) : null}
+                </>
+              ) : (
+                <p className="parcel-edit-name">{it.name}</p>
+              )}
+              <div className="parcel-edit-row parcel-price-row">
+                <label className="field">
+                  <span>一件多少钱{form.currency ? `（${form.currency}）` : ""}</span>
+                  <input value={form.prices[it.id] ?? ""} inputMode="decimal" autoComplete="off" placeholder="没填" onChange={(e) => set(setPrice(now, form, it.id, e.target.value))} />
+                </label>
+                <label className="field">
+                  <span>件数</span>
+                  <input value={form.counts[it.id] ?? ""} inputMode="numeric" autoComplete="off" onChange={(e) => set(setQuantity(form, it.id, e.target.value))} />
+                </label>
               </div>
+              {many && it.quantity <= 1 ? (
+                <label className="field">
+                  <span>在哪个包裹</span>
+                  <select value={at} onChange={(e) => set(moveAll(now, form, it.id, e.target.value))}>
+                    <option value="">还没定</option>
+                    {form.parcels.map((p, i) => (
+                      <option key={p.key} value={p.key}>
+                        包裹 {i + 1}
+                        {p.trackingNo.trim() ? ` · ${p.trackingNo.trim().slice(-6)}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               {many && it.quantity > 1 ? (
-                <div className="parcel-counts" role="group" aria-label="每个包裹里几件">
+                <div className="parcel-counts" role="group" aria-label={`${it.name}：每个包裹里几件`}>
                   {form.parcels.map((p, i) => (
                     <label key={p.key}>
                       <span>包裹 {i + 1}</span>
-                      <input type="number" min={0} max={it.quantity} inputMode="numeric" value={String(form.put[it.id]?.[p.key] ?? 0)} onChange={(e) => set(setCount(view, form, it.id, p.key, Number(e.target.value)))} />
+                      <input type="number" min={0} max={it.quantity} inputMode="numeric" value={String(form.put[it.id]?.[p.key] ?? 0)} onChange={(e) => set(setCount(now, form, it.id, p.key, Number(e.target.value)))} />
                     </label>
                   ))}
-                  {left ? <small data-bad={left < 0 ? "true" : undefined}>{left > 0 ? `还有 ${left} 件没定` : `多了 ${-left} 件`}</small> : null}
                 </div>
+              ) : null}
+              {many && left ? (
+                <small className="parcel-left" data-bad={left < 0 ? "true" : undefined}>
+                  {left > 0 ? (it.quantity > 1 ? `还有 ${left} 件没定在哪个包裹` : "") : `分到包裹里的多了 ${-left} 件`}
+                </small>
               ) : null}
             </div>
           );
         })}
+        <button type="button" className="detail-leg-add" onClick={() => set(addItem(form, newKey()))}>
+          ＋ 加一样商品
+        </button>
         <div className="parcel-edit-row parcel-paid">
           <label className="field">
             <span>订单实付</span>
@@ -330,7 +355,7 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
           <p className="field-hint">
             商品加起来 {total}
             {gap == null ? "" : `，实付${gap > 0 ? "多" : "少"} ${Math.abs(gap)}（运费、税、优惠会差一点，正常）`}{" "}
-            <button type="button" className="fwd-link" onClick={() => set(takeTotal(view, form))}>
+            <button type="button" className="fwd-link" onClick={() => set(takeTotal(now, form))}>
               按商品加起来
             </button>
           </p>

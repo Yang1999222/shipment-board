@@ -30060,11 +30060,19 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   font: inherit;
 }
 
-.parcel-counts small {
+.parcel-price-row {
+  grid-template-columns: minmax(0, 1fr) 84px;
+}
+
+.parcel-left {
   color: var(--muted);
 }
 
-.parcel-counts small[data-bad="true"] {
+.parcel-left:empty {
+  display: none;
+}
+
+.parcel-left[data-bad="true"] {
   color: var(--danger);
 }
 

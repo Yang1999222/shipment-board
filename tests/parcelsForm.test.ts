@@ -1,7 +1,7 @@
 /** 「包裹和商品」编辑框：实付跟着单价走、挪包裹、只存改了的。数据是编造的。 */
 import { describe, expect, it } from "vitest";
 import type { ParcelsView } from "../shared/domain/parcels.ts";
-import { addParcel, amountGap, bodyOf, dropParcel, formOf, moveAll, placed, pricesMixed, setCount, setNumber, setPrice, takeTotal } from "../src/lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, setCount, setNumber, setPrice, setQuantity, shown, takeTotal } from "../src/lib/parcelsForm.ts";
 
 const view = (over: Partial<ParcelsView> = {}): ParcelsView => ({
   orderId: "o",
@@ -64,6 +64,33 @@ describe("包裹和商品的编辑框", () => {
     const g = setCount(v, f, "b", "x", 1);
     expect(g.put.b).toEqual({ p1: 1, x: 1 });
     expect(placed(setCount(v, g, "b", "x", 0), "b")).toBe(1);
+  });
+
+  it("改件数、补一样商品：在哪个包裹跟着算，实付不自己变，只写差多少", () => {
+    const v = view();
+    let f = setQuantity(formOf(v), "a", "2");
+    expect(f.put.a).toEqual({ p1: 2 });
+    expect(f.amount).toBe("400");
+    expect(amountGap(shown(v, f), f)).toBe(-300);
+    f = addItem(addParcel(shown(v, f), f, "box-2"), "new-9");
+    expect(f.put["new-9"]).toEqual({ "box-2": 1 });
+    f = { ...f, extra: [{ key: "new-9", name: "DEMO 三脚架" }] };
+    f = setPrice(shown(v, f), f, "new-9", "100");
+    expect(f.amount).toBe("800");
+    const b = bodyOf(v, f);
+    expect(b).toMatchObject({ ok: true, changed: true, body: { counts: [{ itemId: "a", quantity: 2 }], newItems: [{ key: "new-9", name: "DEMO 三脚架", quantity: 1, unitPrice: "100" }], amount: "800" } });
+    expect(b.ok && b.body.parcels[1]!.items).toEqual([{ itemId: "new-9", quantity: 1 }]);
+    // 名字和已有的一样、没写名字、件数不对：说清楚
+    expect(bodyOf(v, { ...f, extra: [{ key: "new-9", name: "demo 杯子" }] })).toMatchObject({ ok: false, message: expect.stringContaining("已经有了") });
+    expect(bodyOf(v, { ...f, extra: [{ key: "new-9", name: " " }] })).toMatchObject({ ok: false, message: expect.stringContaining("还没写名字") });
+    expect(bodyOf(v, setQuantity(f, "a", "0"))).toMatchObject({ ok: false, message: expect.stringContaining("件数不对") });
+    expect(bodyOf(v, dropItem(setQuantity(formOf(v), "a", "1"), "new-9"))).toMatchObject({ ok: true, changed: false });
+  });
+
+  it("两个包裹时件数改少：从多的那个里减", () => {
+    const v = view();
+    const f = setCount(v, addParcel(v, formOf(v), "x"), "b", "x", 1);
+    expect(setQuantity({ ...f, put: { ...f.put, b: { p1: 3, x: 1 } } }, "b", "2").put.b).toEqual({ p1: 1, x: 1 });
   });
 
   it("还没有包裹的单：加的第一个装着全部；取消了的不算", () => {
