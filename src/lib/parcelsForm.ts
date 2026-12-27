@@ -164,8 +164,8 @@ export function setQuantity(form: ParcelsForm, itemId: string, text: string): Pa
   const put = { ...was.put };
   const keys = usable(form);
   const used = keys.filter((k) => put[k]);
-  // 本来都在一个包裹里的、只有一个包裹的，加出来的也先放那里；删空了的先不动
-  const only = used.length === 1 && put[used[0]!]! >= was.all ? used[0] : keys.length === 1 ? keys[0] : undefined;
+  // 本来都在一个包裹里的，加出来的也先放那里；有几件没选在哪的不猜，剩一个包裹也不往里放。删空了的先不动
+  const only = used.length === 1 && put[used[0]!]! >= was.all ? used[0] : undefined;
   if (all && only) put[only] = all;
   else if (all) trim(put, keys, all);
   return { ...form, counts: { ...form.counts, [itemId]: text }, put: { ...form.put, [itemId]: put }, from: { ...form.from, [itemId]: was } };
