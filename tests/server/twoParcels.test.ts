@@ -186,7 +186,7 @@ describe("删掉一个包裹，里面的货", () => {
     await save(o, c.view, { [o.p2]: [o.items.水壶] });
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
     expect((await card(o)).in).toEqual({ p1: ["耳机"], p2: ["水壶"] });
-    const why = "「耳机」第 1 件（已卖出）在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或取消这笔卖出（发过货的点「退货退回」）。";
+    const why = "「耳机」第 1 件（已卖出）在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或点「取消卖出」（发过货的点「退货退回」）。";
     expect(await deleteShipments(db, [{ orderId: o.id, packageId: o.p1 }], { actor: "test" })).toEqual({ ok: false, code: "stock_in_use", message: `没有删除：${why}` });
     expect(await call(db, "DELETE", `/api/orders/${o.id}/packages/${o.p1}`)).toMatchObject({ status: 409, json: { ok: false, code: "stock_in_use", message: `没有解绑：${why}` } });
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
