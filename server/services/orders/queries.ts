@@ -100,6 +100,13 @@ export async function listOrdersByIds(db: AppDb, ids: string[], view: OrderListV
   return buildOrderList(db, inArray(orders.id, ids), view);
 }
 
+/** 人点「完成 / 已到手」签收的包裹：只有这些能撤销，承运商签收的不能（undoCompletePackage 同一条）。 */
+async function doneByHand(db: AppDb, packageIds: readonly string[]): Promise<Set<string>> {
+  if (!packageIds.length) return new Set();
+  const some = packageIds.length <= 500 ? inArray(events.objectId, [...packageIds]) : undefined;
+  return new Set((await db.selectDistinct({ id: events.objectId }).from(events).where(and(eq(events.objectType, "package"), eq(events.eventType, "user_complete"), some))).map((r) => r.id));
+}
+
 async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderListView) {
   const board = view === "board";
   // The board view selects fewer columns; the row type is the same for the
@@ -152,6 +159,7 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
   }
 
   const times = await trackTimesByPackageIds(db, allPkgIds);
+  const byHand = await doneByHand(db, linked.flatMap((l) => (l.pkg.stage === "delivered" ? [l.pkg.id] : [])));
   const fx = await loadFxIndex(db);
   // v2.37.0 标签：只带 id，名字和颜色由 GET /api/tags 给
   const tagMap = await tagIdsByOrder(db, where ? rows.map((r) => r.id) : "all");
@@ -168,6 +176,7 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
       ...pkg,
       lastEventAt: times.get(pkg.id)?.lastEventAt ?? null,
       trackingSince: times.get(pkg.id)?.trackingSince ?? null,
+      ...(pkg.stage === "delivered" && byHand.has(pkg.id) ? { doneByHand: true as const } : {}),
     })),
   }));
 }
@@ -195,6 +204,7 @@ export async function getOrder(db: AppDb, id: string) {
     .orderBy(desc(events.occurredAt));
   const pkgIds = linked.map((l) => l.pkg.id);
   const times = await trackTimesByPackageIds(db, pkgIds, { withId: true });
+  const byHand = await doneByHand(db, pkgIds);
   const packageEvents = [];
   for (const l of linked) {
     const ev = await db
@@ -221,6 +231,7 @@ export async function getOrder(db: AppDb, id: string) {
       linkSource: l.linkSource,
       lastEventAt: times.get(l.pkg.id)?.lastEventAt ?? null,
       trackingSince: times.get(l.pkg.id)?.trackingSince ?? null,
+      ...(l.pkg.stage === "delivered" && byHand.has(l.pkg.id) ? { doneByHand: true as const } : {}),
     })),
     timeline,
     packageEvents,

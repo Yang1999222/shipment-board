@@ -18,6 +18,7 @@ import {
   setPackageTracking,
   addFollowupLeg,
   removeLastPackageLeg,
+  sameNumberInOrder,
 } from "../services/packageLegs.ts";
 import {
   getPackageTrackMeta,
@@ -201,6 +202,8 @@ export const packagesRoutes: Route[] = [
     handle: async ({ req, res, db, match }) => {
       const trackingMatch = match;
       const body = (await readBody(req)) as Record<string, unknown>;
+      const taken = UUID_RE.test(trackingMatch[1]!) ? await sameNumberInOrder(db, trackingMatch[1]!, String(body.trackingNo || "")) : null;
+      if (taken) return send(res, 400, { ok: false, message: taken });
       const result = await setPackageTracking(db, trackingMatch[1]!, {
         trackingNo: String(body.trackingNo || ""),
         carrier:

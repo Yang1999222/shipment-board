@@ -47,6 +47,8 @@ export interface Shipment {
   eventAt: string;
   /** 换上当前单号的时间（合箱发出、填后续单号）；停更从它和 eventAt 里晚的那个算起 */
   trackingSince?: string | null;
+  /** 人点「完成 / 已到手」签收的：清单上才有「撤销」 */
+  doneByHand?: boolean;
   eta: string;
   /** eta 是到转运仓的日期（走转运的，withArrivalKind 标的）；没有这一项就是送到手的 */
   etaAt?: "warehouse";

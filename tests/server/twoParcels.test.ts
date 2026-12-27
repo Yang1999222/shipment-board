@@ -7,10 +7,15 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { orderItemAllocations, orderItems, orders, packages, stockUnits } from "../../server/db/schema.ts";
 import { replaceOrderAllocations } from "../../server/services/allocations.ts";
-import { confirmOrderFulfillment, createOrder, linkPackage, refreshOrderStatus, unlinkPackageFromOrder } from "../../server/services/orders.ts";
+import { completePackage, confirmOrderFulfillment, createOrder, linkPackage, refreshOrderStatus, undoCompletePackage, unlinkPackageFromOrder } from "../../server/services/orders.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
+import { listOrdersByIds } from "../../server/services/orders/queries.ts";
+import { addCost } from "../../server/services/costs.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
+import { todayForRole } from "../../server/services/stock/redact.ts";
+import { boardToday } from "../../server/services/stock/view.ts";
 import { deleteShipments, restoreTrash } from "../../server/services/trash.ts";
+import { call } from "./googleFake.ts";
 
 const query = vi.hoisted(() => vi.fn());
 vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: query }));
@@ -173,7 +178,7 @@ describe("删掉一个包裹，里面的货", () => {
     expect((await card(o)).in).toEqual({ p1: [] });
   });
 
-  it("上架、卖出、验过货的件：删掉包裹、从包裹里拿出来，都不动它们的状态", async () => {
+  it("上架、卖出、出库的件：从包裹里拿出来也不动；包裹里有它就不让删、不让解绑", async () => {
     const o = await two();
     await where(o);
     await db.update(stockUnits).set({ saleState: "sold", soldAt: new Date() }).where(eq(stockUnits.orderItemId, o.items.耳机));
@@ -181,10 +186,19 @@ describe("删掉一个包裹，里面的货", () => {
     await save(o, c.view, { [o.p2]: [o.items.水壶] });
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
     expect((await card(o)).in).toEqual({ p1: ["耳机"], p2: ["水壶"] });
+    const why = "「耳机」第 1 件（有卖出记录）在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或撤销卖出。";
+    expect(await deleteShipments(db, [{ orderId: o.id, packageId: o.p1 }], { actor: "test" })).toEqual({ ok: false, code: "stock_in_use", message: `没有删除：${why}` });
+    expect(await unlinkPackageFromOrder(db, o.id, o.p1)).toEqual({ ok: false, message: `没有解绑：${why}` });
+    expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
+    // 两个一起选上，是整单删：照整单的说法，只说一遍
+    const both = await deleteShipments(db, [o.p1, o.p2].map((packageId) => ({ orderId: o.id, packageId })), { actor: "test" });
+    expect(both).toMatchObject({ ok: false, message: "没有删除：「耳机」第 1 件（有卖出记录）还在库存里用着。有卖出记录的订单要留着算利润，不能删。" });
+    // 没有动过的那个包裹照样能删；挪走以后，原来那个也能删
+    const t = await drop(o, o.p2);
+    await back(t);
+    await save(o, (await card(o)).view, { [o.p2]: [o.items.耳机, o.items.水壶] });
     await drop(o, o.p1);
-    expect(await where(o)).toEqual({ 耳机: "inhand - 到过手", 水壶: "transit p2" });
-    const [u] = await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items.耳机));
-    expect(u).toMatchObject({ saleState: "sold", surplus: false });
+    expect((await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items.耳机)))[0]).toMatchObject({ saleState: "sold", packageId: o.p2, surplus: false });
   });
 
   it("升级前就到手、没写进分配的件：不变回在途，卡片和库存写的一样", async () => {
@@ -201,5 +215,77 @@ describe("删掉一个包裹，里面的货", () => {
     const o = await two();
     await db.update(packages).set({ stage: "cancelled" }).where(and(eq(packages.id, o.p2)));
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit -" });
+  });
+
+  describe("首页「没选包裹」", () => {
+    const todo = async (o: Two) => {
+      const board = await boardToday(db);
+      return board.todos.find((t) => t.kind === "place")!.items.filter((i) => i.orderId === o.id);
+    };
+    it("两个包裹到了一个、货还没选：一单一条，点开的是到了的那个", async () => {
+      const o = await two([]);
+      const [hit, ...more] = await todo(o);
+      expect(more).toEqual([]);
+      expect(hit).toMatchObject({ packageId: o.p1, detail: "2 个包裹到了 1 个，这 2 件还没选在哪个里面" });
+      expect(hit!.title).toMatch(/等 2 件$/);
+      // 选好一件，还剩一件；都选好就没有了
+      await replaceOrderAllocations(db, o.id, { allocations: [{ orderItemId: o.items.耳机, packageId: o.p1, quantity: 1 }] });
+      expect(await todo(o)).toMatchObject([{ title: "水壶" }]);
+      await replaceOrderAllocations(db, o.id, { allocations: [{ orderItemId: o.items.耳机, packageId: o.p1, quantity: 1 }, { orderItemId: o.items.水壶, packageId: o.p2, quantity: 1 }] });
+      expect(await todo(o)).toEqual([]);
+    });
+    it("一个都没到的、只有一个包裹的、都到齐的，不提醒", async () => {
+      const none = await two([]);
+      await db.update(packages).set({ stage: "in_transit" }).where(eq(packages.id, none.p1));
+      expect(await todo(none)).toEqual([]);
+      const one = await two();
+      await drop(one, one.p2);
+      expect(await todo(one)).toEqual([]);
+      expect(await todo(await two([], "delivered"))).toEqual([]);
+    });
+    it("帮手选不了，看不到", async () => {
+      await two([]);
+      const board = await boardToday(db);
+      expect(board.todos.find((t) => t.kind === "place")!.total).toBeGreaterThan(0);
+      expect(todayForRole(board, "helper").todos.map((t) => t.kind)).not.toContain("place");
+    });
+  });
+
+  it("删除前先看一眼：只删一个包裹说费用，不算整单；两个都选才算整单", async () => {
+    const o = await two();
+    await addCost(db, "package", o.p2, { kind: "import_tax", amount: "60", currency: "CNY" });
+    const see = async (...ids: string[]) => {
+      const r = await call(db, "POST", "/api/shipments/delete/preview", { items: ids.map((packageId) => ({ orderId: o.id, packageId })) });
+      return r.json.preview;
+    };
+    expect(await see(o.p2)).toEqual({ orders: 0, fees: [{ kind: "import_tax", currency: "CNY", amount: "60.00" }] });
+    expect(await see(o.p1)).toEqual({ orders: 0, fees: [] });
+    expect(await see(o.p1, o.p2)).toEqual({ orders: 1, fees: [] });
+    expect((await call(db, "POST", "/api/shipments/delete/preview", { items: [] })).status).toBe(400);
+  });
+
+  it("改运单号：不能改成同一单另一个包裹在用的，空格、大小写不同也认得", async () => {
+    const o = await two();
+    const no = (await db.select().from(packages).where(eq(packages.id, o.p1)))[0]!.trackingNo!;
+    const put = (trackingNo: string) => call(db, "POST", `/api/packages/${o.p2}/tracking`, { trackingNo });
+    expect(await put(` ${no.toLowerCase().slice(0, 4)} ${no.toLowerCase().slice(4)}`)).toMatchObject({ status: 400, json: { message: expect.stringContaining("已经有一个包裹在用这个单号") } });
+    expect((await put(`${no}X`)).status).toBe(200);
+  });
+
+  it("还在路上的有几个：取消的不算", async () => {
+    const o = await two();
+    expect((await card(o)).view.waiting).toBe(1);
+    await db.update(packages).set({ stage: "cancelled" }).where(eq(packages.id, o.p2));
+    expect((await card(o)).view.waiting).toBe(0);
+  });
+
+  it("清单上的「撤销」：人点过完成的才有，承运商签收的没有；撤销后也没有", async () => {
+    const o = await two();
+    const flags = async () => Object.fromEntries((await listOrdersByIds(db, [o.id], "board"))[0]!.packages.map((p) => [p.id === o.p1 ? "p1" : "p2", (p as { doneByHand?: boolean }).doneByHand ?? false]));
+    expect(await flags()).toEqual({ p1: false, p2: false });
+    await completePackage(db, o.p2, { actor: "test" });
+    expect(await flags()).toEqual({ p1: false, p2: true });
+    await undoCompletePackage(db, o.p2, { actor: "test" });
+    expect(await flags()).toEqual({ p1: false, p2: false });
   });
 });
