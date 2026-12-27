@@ -37,7 +37,7 @@ describe("最近更新 · 商品主图", () => {
   it("shows the main image with a small kind badge; rows without one keep the icon", () => {
     const items: RecentUpdateItem[] = pickRecentUpdates([ship("a", "ord-1"), ship("b", "ord-2"), ship("c")]);
     const qc = new QueryClient();
-    qc.setQueryData([...MAIN_THUMBS_KEY, "ord-1,ord-2"], { "ord-1": "img-9" });
+    qc.setQueryData([...MAIN_THUMBS_KEY, "ord-1,ord-2"], { thumbs: { "ord-1": "img-9" } });
     const html = renderToStaticMarkup(
       createElement(QueryClientProvider, { client: qc }, createElement(RecentUpdates, { items, apiOnline: true })),
     );

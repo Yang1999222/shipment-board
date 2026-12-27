@@ -1,3 +1,5 @@
+import { packedGoods, type PackedItem } from "../../shared/domain/packed.ts";
+import type { Shipment } from "../types.ts";
 import { isPlausibleItemName } from "./displayName.ts";
 import { numberFormat } from "./intlCache.ts";
 
@@ -32,6 +34,38 @@ export function resolveTicketTitle(input: {
   const title = raw.length <= max ? raw : `${raw.slice(0, max - 1)}…`;
   return { title, product };
 }
+
+/** 分过的包裹这一行怎么写：只写它自己装的几样、几件。没分过的返回 null，照旧写整单的。 */
+export function packedView(
+  items: readonly { id: string; name: string }[] | undefined,
+  contents: readonly PackedItem[] | undefined,
+  packages: number,
+): Required<Pick<Shipment, "name" | "item" | "products" | "expectedItemUnits" | "packed">> | null {
+  const goods = packedGoods(items ?? [], contents, packages);
+  if (!goods) return null;
+  const products = goods.map((g) => g.item.name.trim() || "未命名商品");
+  const names = products.map((p) => extractProductName(p) || p);
+  const units = goods.reduce((n, g) => n + g.quantity, 0);
+  const more = goods.length > 1 ? ` 等 ${goods.length} 样` : "";
+  const max = 48 - more.length;
+  const first = names[0]!;
+  return {
+    name: (first.length <= max ? first : `${first.slice(0, max - 1)}…`) + more,
+    item: names.join("、"),
+    products,
+    expectedItemUnits: units,
+    packed: { itemIds: goods.map((g) => g.item.id), units },
+  };
+}
+
+/** 「2 样 3 件」；没分过的是空的 */
+export function packedText(s: Pick<Shipment, "packed">): string {
+  const p = s.packed;
+  return p ? `${p.itemIds.length > 1 ? `${p.itemIds.length} 样 ` : ""}${p.units} 件` : "";
+}
+
+/** 分过的包裹旁边写金额：钱是整单的，同一单的几行都是这个数，标明了才不会一行一行加起来。 */
+export const orderMoney = (s: Pick<Shipment, "packed">, money: string): string => (s.packed && money ? `整单 ${money}` : money);
 
 // Built once: called for every order on each list build.
 const MONEY_0DP = numberFormat("zh-CN", { minimumFractionDigits: 0, maximumFractionDigits: 0 });

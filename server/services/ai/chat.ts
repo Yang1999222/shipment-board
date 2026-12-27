@@ -26,6 +26,7 @@ import { budgetNow, usdToCny, writeLog } from "./run.ts";
 import { shanghaiToIso } from "../../../src/lib/aiExplain.ts";
 import type { AnalysisData } from "../../../src/lib/aiAnalysis.ts";
 import { purchaseSummary, summaryForModel } from "./analysis.ts";
+import { packedNames } from "../orders/boxes.ts";
 import { inlineUntrusted } from "./untrusted.ts";
 import { isStockTool, runStockTool, STOCK_TOOL_LABEL, STOCK_TOOL_SOURCE, STOCK_TOOLS } from "./stockTools.ts";
 import type { AiCite, ResultTable } from "../../../shared/contracts/aiStock.ts";
@@ -166,6 +167,7 @@ export function analysisSystem(nowMs = Date.now()): string {
 
 type PkgRow = {
   id: string;
+  order_id: string | null;
   tracking_no: string | null;
   carrier: string | null;
   stage: string;
@@ -194,7 +196,7 @@ const PKG_FROM = sql`FROM packages p
   ) o ON true`;
 
 const pkgSelect = (nowMs: number) => sql`
-  SELECT p.id, p.tracking_no, p.carrier, p.stage, p.latest_summary, p.anomaly_flags,
+  SELECT p.id, o.id AS order_id, p.tracking_no, p.carrier, p.stage, p.latest_summary, p.anomaly_flags,
     tt.last_at, tt.since AS tracking_since,
     COALESCE(o.expected_delivery_date::text, p.expected_delivery_date::text) AS eta,
     COALESCE((o.field_locks->'expectedDeliveryDate'->>'locked')::boolean, false) AS eta_manual,
@@ -221,9 +223,11 @@ async function pickOpen(db: AppDb, nowMs: number, want: (p: ReturnType<typeof li
   return list.filter((r) => want(lightOf(r))).map((r) => r.id);
 }
 
-/** 查包裹，并标出预计日期说的是到仓还是到手（和库存总表、运单详情同一口径）。 */
+/** 查包裹，商品名换成它自己装的（没分过的是整单第一件），并标出预计日期说的是到仓还是到手（和库存总表、运单详情同一口径）。 */
 async function pkgRows(db: AppDb, q: ReturnType<typeof sql>): Promise<PkgRow[]> {
-  const list = await rows<PkgRow>(db, q);
+  const found = await rows<PkgRow>(db, q);
+  const names = await packedNames(db, found.flatMap((r) => r.order_id ?? []));
+  const list = found.map((r) => ({ ...r, product: (r.order_id && names(r.order_id, r.id)?.join("、")) || r.product }));
   if (!list.some((r) => r.eta && !r.eta_manual)) return list;
   const routes = await listPackageRoutes(db);
   return list.map((r) => (r.eta && !r.eta_manual && routes[r.id]?.route === "forwarding" ? { ...r, to_warehouse: true } : r));

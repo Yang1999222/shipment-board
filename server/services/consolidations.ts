@@ -25,6 +25,7 @@ import { currentActor } from "../identity.ts";
 import { costView, insertCost, readCostInput } from "./costs.ts";
 import { forwarderName, listPackageForwarding } from "./forwarding.ts";
 import { loadFxIndex } from "./fxRates.ts";
+import { packedNames } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders.ts";
 import { legWithTracking, listPackageLegs, openPackageLeg, readNextTracking, removeLastPackageLeg } from "./packageLegs.ts";
 import { isUuid } from "./trash.ts";
@@ -313,6 +314,7 @@ export async function listBoxes(db: AppDb): Promise<BoxView[]> {
         .where(inArray(packageLegs.packageId, [...new Set(members.map((m) => m.id))]))
         .orderBy(asc(packageLegs.seq))
     : [];
+  const names = await packedNames(db, members.flatMap((m) => m.orderId ?? []));
   return boxes
     .map((b): BoxView => {
       const own = new Map<string, BoxPackage>();
@@ -323,7 +325,7 @@ export async function listBoxes(db: AppDb): Promise<BoxView[]> {
         own.set(m.id, {
           id: m.id,
           orderId: m.orderId,
-          name: m.name || "（未命名商品）",
+          name: (m.orderId && names(m.orderId, m.id)?.join("、")) || m.name || "（未命名商品）",
           inboundNo: at > 0 ? mine[at - 1]!.trackingNo : m.trackingNo,
           stage: m.stage,
         });
