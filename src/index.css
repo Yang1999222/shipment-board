@@ -30077,6 +30077,25 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   font-size: 0.8125rem;
 }
 
+/* 东西多的单编辑框有好几屏高：保存、哪里不对一直贴在屏幕下边 */
+.parcel-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: 0 -14px -12px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  background: var(--surface);
+}
+
+/* 按 Tab 走到的格子不被上面的顶栏、下面的保存条盖住 */
+.parcel-edit fieldset :is(input, select, button) {
+  scroll-margin: 90px 0 120px;
+}
+
 /* 打开时光标放在整个编辑框上，不画框 */
 .parcel-edit:focus {
   outline: none;
