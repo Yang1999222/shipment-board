@@ -24,6 +24,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HomeToday } from "./components/HomeToday.tsx";
 import { HomeFlowPanel } from "./components/HomeFlowPanel.tsx";
 import { fetchStock, fetchToday, HOME_STOCK, stockKey, TODAY_KEY, TRADE_KEY } from "./lib/stockApi.ts";
+import { PARCELS_KEY } from "./lib/parcelsApi.ts";
 import { BoardSidebar } from "./components/BoardSidebar.tsx";
 import { BoardTopBar } from "./components/BoardTopBar.tsx";
 import { DailySyncBar } from "./components/DailySyncBar.tsx";
@@ -209,13 +210,15 @@ export default function App() {
   // Sidebar badge = the 「轨迹停更」 chip on 物流动态检测 (Stitch _2), so the two numbers match.
   const trackWatchIssues = useStaleCount(shipments);
   const todo = (kinds: string[]) => (today.data?.todos ?? []).reduce((n, t) => n + (kinds.includes(t.kind) ? t.total : 0), 0);
-  // 订单、包裹变了，库存跟着变。第一次读到的不算变：三个数和货表是同时去要的，别再要一遍
+  // 订单、包裹变了，库存和运单详情里的「包裹和商品」跟着变。第一次读到的不算变：三个数和货表是同时去要的，别再要一遍
   const lastOrders = useRef(ordersLoaded ? serverOrders : null);
   useEffect(() => {
     if (!ordersLoaded || lastOrders.current === serverOrders) return;
     const first = !lastOrders.current;
     lastOrders.current = serverOrders;
-    if (!first) void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
+    if (first) return;
+    void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
+    void queryClient.invalidateQueries({ queryKey: PARCELS_KEY });
   }, [serverOrders, ordersLoaded, queryClient]);
   const navCounts = {
     stock: todo(["check", "unlisted", "unsold"]),

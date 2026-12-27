@@ -55,6 +55,27 @@ export async function previewDelete(list: readonly Shipment[]): Promise<DeletePr
   return (await json<{ preview: DeletePreview }>(res, "查看")).preview;
 }
 
+/** null、"slow" = 还在查；"error" = 没查到，照样能删 */
+export type PreviewState = DeletePreview | "slow" | "error" | null;
+/**
+ * 删除框等这一眼的结果。过了 say 毫秒还没回来就说在等什么；过了 giveUp 毫秒不再等，按没查到算，「删除」放开——
+ * 请求没有时限，网断在半路上时按钮会一直灰着。晚到的结果照样用。返回的函数：框关掉了，不再管。
+ */
+export function watchPreview(asked: Promise<DeletePreview>, on: (v: PreviewState) => void, { say = 500, giveUp = 4000 } = {}): () => void {
+  let off = false;
+  const late = [setTimeout(() => on("slow"), say), setTimeout(() => on("error"), giveUp)];
+  const stop = () => late.forEach(clearTimeout);
+  const end = (v: PreviewState) => {
+    stop();
+    if (!off) on(v);
+  };
+  void asked.then(end, () => end("error"));
+  return () => {
+    off = true;
+    stop();
+  };
+}
+
 export async function fetchTrash(): Promise<{ ok: true; days: number; items: TrashEntry[] }> {
   const res = await boardFetch("/api/trash", { cache: "no-store" });
   return json(res, "读取最近删除");

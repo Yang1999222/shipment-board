@@ -6,7 +6,7 @@
  *
  * 另一个记号 split（里面是订单编号）：这一单分过包裹，可是分配一条都不剩了。不记的话，货会被当成从没分过，全算进剩下的那个包裹。
  */
-import { and, asc, eq, exists, inArray, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, notExists, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { apartMarks, foldRepeats, isApart, spareMarks, type BoxShare } from "../../../shared/domain/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
@@ -152,44 +152,33 @@ export async function dropShares(db: Pick<AppDb, "select" | "update" | "delete">
   if (gone.length) await markSplit(db, orderId);
 }
 
-/** 一样商品在每个包裹里几件：改之前、改之后。`ids` 是这样商品的几行；`quantity` 现在一共几件，件数刚减过的要给 */
-export type ShareMove = { ids: readonly string[]; from: ReadonlyMap<string, number>; to: ReadonlyMap<string, number>; quantity?: number };
+/** 一样商品在每个包裹里几件：改之前、改之后。`ids` 是这样商品的几行 */
+export type ShareMove = { ids: readonly string[]; from: ReadonlyMap<string, number>; to: ReadonlyMap<string, number> };
 
 /**
- * 人重新分了哪件在哪个包裹：库存里的件跟着挪。对账只会按序号补空位子，不知道挪走的是哪一件，还没定的会抢先坐进新的包裹。
- *
- * - 拿出来、还没说放哪的：不再算坐在那个包裹里，到手时间也不作数。上架、卖出、验过货的原地不动。
- * - 挪到别的包裹的：坐过去，到没到手由对账照那个包裹写。没动过的先挪。
- * - 件数减掉的：对账会去掉排在后面的几件（stock/reconcile.ts 的 keep，先后要一样）。先让它们站起来，对账之前打开卡片也不多算。
+ * 人把货从包裹里拿出来、还没说放哪的：不再算坐在那个包裹里，到手时间也不作数。
+ * 只挪到别的包裹的不用管，对账会跟着分配走。上架、卖出、验过货的原地不动。
+ * 件数减掉的也算在里面：对账先去掉没坐在包裹里的。卖过又退回来的、单独记过费用的，对账会留下（stock/reconcile.ts 的 keep），
+ * 所以最后才拿它们，不然留下的那件丢了到手时间。
  */
-export async function moveUnits(db: Pick<AppDb, "select" | "update">, moves: readonly ShareMove[]): Promise<void> {
+export async function letGo(db: Pick<AppDb, "select" | "update">, moves: readonly ShareMove[]): Promise<void> {
   const sum = (m: ReadonlyMap<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
-  for (const { ids, from, to, quantity = Infinity } of moves) {
-    if ([...from].every(([p, n]) => (to.get(p) ?? 0) >= n)) continue;
-    const { id, packageId: box, saleState, checkedAt, seq } = stockUnits;
-    const units = await db
-      .select({ id, box, saleState, checkedAt, seq, sold: exists(db.select({ id: saleLines.stockUnitId }).from(saleLines).where(eq(saleLines.stockUnitId, id))), fee: exists(db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), eq(costEntries.scopeId, id)))) })
-      .from(stockUnits)
-      .where(and(inArray(stockUnits.orderItemId, [...ids]), eq(stockUnits.surplus, false)));
-    const touched = (u: (typeof units)[number]) => Number(u.saleState !== "unlisted" || Boolean(u.sold));
-    units.sort((a, b) => touched(b) - touched(a) || (touched(a) ? 0 : Number(Boolean(b.fee)) - Number(Boolean(a.fee))) || a.seq - b.seq);
-    const up = units.slice(quantity).filter((u) => !touched(u) && u.box);
-    /** 留下的，先挪的在前 */
-    const staying = units.slice(0, quantity).reverse();
-    let loose = Math.min(sum(from), quantity) - sum(to);
-    const going: typeof units = [];
+  for (const { ids, from, to } of moves) {
+    let loose = sum(from) - sum(to);
     for (const [packageId, had] of from) {
-      const mine = staying.filter((u) => u.box === packageId);
-      const leave = Math.min(had, mine.length) - (to.get(packageId) ?? 0);
-      const free = mine.filter((u) => u.saleState === "unlisted" && !u.checkedAt).slice(0, Math.max(0, Math.min(loose, leave)));
-      loose -= free.length;
-      up.push(...free);
-      going.push(...mine.filter((u) => !free.includes(u)).slice(0, Math.max(0, leave - free.length)));
-    }
-    if (up.length) await db.update(stockUnits).set({ packageId: null, receivedAt: null }).where(inArray(stockUnits.id, up.map((u) => u.id)));
-    for (const [packageId, n] of to) {
-      const seats = going.splice(0, Math.max(0, n - (from.get(packageId) ?? 0)));
-      if (seats.length) await db.update(stockUnits).set({ packageId }).where(inArray(stockUnits.id, seats.map((u) => u.id)));
+      const stay = to.get(packageId) ?? 0;
+      if (Math.min(loose, had - stay) <= 0) continue;
+      const { id, saleState, checkedAt } = stockUnits;
+      const units = await db
+        .select({ id, saleState, checkedAt })
+        .from(stockUnits)
+        .where(and(inArray(stockUnits.orderItemId, [...ids]), eq(stockUnits.packageId, packageId), eq(stockUnits.surplus, false)))
+        .orderBy(exists(db.select({ id: saleLines.stockUnitId }).from(saleLines).where(eq(saleLines.stockUnitId, id))), exists(db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), eq(costEntries.scopeId, id)))), desc(stockUnits.seq));
+      // 以前分多了的，单子上写的比真坐在里面的多
+      const n = Math.min(loose, had - stay, units.length - stay);
+      loose -= Math.min(loose, had - stay);
+      const out = units.filter((u) => u.saleState === "unlisted" && !u.checkedAt).slice(0, Math.max(0, n));
+      if (out.length) await db.update(stockUnits).set({ packageId: null, receivedAt: null }).where(inArray(stockUnits.id, out.map((u) => u.id)));
     }
   }
 }

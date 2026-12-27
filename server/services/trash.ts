@@ -470,8 +470,12 @@ export async function deleteShipments(
         // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
         await keepApart(tx, packageId, packageShared ? t.orderId : undefined);
       }
+      // 状态本来就是照包裹算出来的，少了一个包裹再算一次；人手写的不动，恢复时也是这条（isSettled）
+      const settled = !orderDeleted && (await isSettled(tx as unknown as AppDb, t.orderId));
       await removeRows(tx, payload, t.orderId, packageId, flags);
       if (!orderDeleted && payload.orderItemAllocations?.length) await markSplit(tx, t.orderId);
+      // 剩下的包裹都是取消了的，不算：一算整单就变成已取消，货也跟着没了
+      if (settled && (await hasLiveBox(tx, t.orderId))) await refreshOrderStatus(tx as unknown as AppDb, t.orderId);
       const keepBill = orderDeleted ? !opts.withBill : true;
       const stageBefore = cleanLabel(t.stageLabel) || (pkg ? STAGE_NAMES[pkg.stage] || pkg.stage : "待发货");
       const [row] = await tx
@@ -615,6 +619,12 @@ async function goneBoxes(tx: Exec, r: TrashRow, payload: Payload, given: Readonl
   return new Set(missing);
 }
 
+/** 这一单还有没取消的包裹吗 */
+async function hasLiveBox(tx: Exec, orderId: string): Promise<boolean> {
+  const live = await tx.select({ id: packages.id }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(and(eq(orderPackages.orderId, orderId), ne(packages.stage, "cancelled"))).limit(1);
+  return live.length > 0;
+}
+
 /** 合掉的单更早删掉的、已取消的包裹，单独恢复会挂到保留的单上：那张单没有还在走的包裹时，整单会跟着变成已取消。 */
 async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Promise<void> {
   if (payload.packages?.find((p) => p.id === r.packageId)?.stage !== "cancelled") return;
@@ -622,8 +632,7 @@ async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Prom
   if (!from) return;
   const [keep] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, r.orderId));
   if (!keep || /已取消|cancel/i.test(keep.status)) return;
-  const live = await tx.select({ id: packages.id }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(and(eq(orderPackages.orderId, r.orderId), ne(packages.stage, "cancelled"))).limit(1);
-  if (!live.length) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张${named(from)}，再恢复它`);
+  if (!(await hasLiveBox(tx, r.orderId))) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张${named(from)}，再恢复它`);
 }
 
 /** 合掉的单搬回来之前：后来又合进同一单的、拿着它东西的，都要先回来。 */

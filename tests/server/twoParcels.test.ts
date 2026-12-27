@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { looseParcel, looseShares, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { orderItemAllocations, orderItems, orders, packages, stockUnits } from "../../server/db/schema.ts";
+import { orderItemAllocations, orderItems, orders, packages, sales, salesChannels, stockUnits } from "../../server/db/schema.ts";
 import { replaceOrderAllocations } from "../../server/services/allocations.ts";
 import { completePackage, confirmOrderFulfillment, createOrder, linkPackage, refreshOrderStatus, undoCompletePackage, unlinkPackageFromOrder } from "../../server/services/orders.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
@@ -186,7 +186,7 @@ describe("删掉一个包裹，里面的货", () => {
     await save(o, c.view, { [o.p2]: [o.items.水壶] });
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
     expect((await card(o)).in).toEqual({ p1: ["耳机"], p2: ["水壶"] });
-    const why = "「耳机」第 1 件（有卖出记录）在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或撤销卖出。";
+    const why = "「耳机」第 1 件（已卖出）在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或点「取消卖出」（发过货的点「退货退回」）。";
     expect(await deleteShipments(db, [{ orderId: o.id, packageId: o.p1 }], { actor: "test" })).toEqual({ ok: false, code: "stock_in_use", message: `没有删除：${why}` });
     expect(await call(db, "DELETE", `/api/orders/${o.id}/packages/${o.p1}`)).toMatchObject({ status: 409, json: { ok: false, code: "stock_in_use", message: `没有解绑：${why}` } });
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
@@ -199,6 +199,33 @@ describe("删掉一个包裹，里面的货", () => {
     await save(o, (await card(o)).view, { [o.p2]: [o.items.耳机, o.items.水壶] });
     await drop(o, o.p1);
     expect((await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items.耳机)))[0]).toMatchObject({ saleState: "sold", packageId: o.p2, surplus: false });
+  });
+
+  it.each(["取消卖出", "退货退回", "下架"])("照提示做了「%s」：那个包裹就能删，件和盈亏都不变，恢复后和删之前一样", async (how) => {
+    const o = await two();
+    await where(o);
+    const unit = async () => (await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items.耳机)))[0]!;
+    const [channel] = await db.select().from(salesChannels);
+    const { id } = await unit();
+    const send = async (path: string, body: unknown) => {
+      const r = await call(db, "POST", path, body);
+      expect(r.status, r.text).toBeLessThan(300);
+      return r.json;
+    };
+    const tries = () => deleteShipments(db, [{ orderId: o.id, packageId: o.p1 }], { actor: "test" });
+    const gain = async () => (await db.select().from(sales).where(eq(sales.id, saleId)).then((r) => r[0] && [r[0].status, r[0].platformFee, r[0].shippingFee])) ?? null;
+    let saleId = "00000000-0000-4000-8000-000000000000";
+    if (how === "下架") await send("/api/stock/list", { channelIds: [channel!.id], unitIds: [id], price: "300" });
+    else saleId = (await send("/api/sales", { channelId: channel!.id, unitIds: [id], price: "1500", ...(how === "退货退回" ? { shippedDay: "2026-12-20", shippingFee: "12" } : {}) })).sale.id;
+    expect(await tries()).toMatchObject({ ok: false, code: "stock_in_use", message: expect.stringContaining(how) });
+    if (how === "下架") await send("/api/stock/unlist", { unitIds: [id] });
+    else await send(`/api/sales/${saleId}/${how === "取消卖出" ? "cancel" : "return"}`, {});
+    const was = [await where(o), await gain(), (await unit()).id];
+    const gone = await tries();
+    expect(gone).toMatchObject({ ok: true });
+    expect([await where(o), await gain(), (await unit()).id]).toEqual([{ 耳机: "inhand - 到过手", 水壶: "transit p2" }, was[1], id]);
+    if (gone.ok) await back(gone.deleted[0]!.id);
+    expect([await where(o), await gain(), (await unit()).id]).toEqual(was);
   });
 
   it("升级前就到手、没写进分配的件：不变回在途，卡片和库存写的一样", async () => {

@@ -37,6 +37,13 @@ describe("库存的灯", () => {
     expect(stockLight(unit([], { place: "inhand" }), NOW)).toMatchObject({ color: "green", text: "已签收" });
   });
 
+  it("包裹都签收了、这件没选在哪个里面：不写已签收；已经在手的照旧", () => {
+    const left = unit([box({ stage: "delivered" })], { packageId: null });
+    expect(stockLight(left, NOW)).toMatchObject({ color: "gray", text: "没选包裹" });
+    expect(stockLight({ ...left, place: "inhand" }, NOW)).toMatchObject({ color: "green", text: "已签收" });
+    expect(stockLight(unit([box({ stage: "delivered" })]), NOW)).toMatchObject({ color: "green", text: "已签收" });
+  });
+
   it("有包裹没轨迹：空心，写明还没有轨迹", () => {
     const u = unit([box({ latest: null, lastEventAt: null })]);
     expect(stockLight(u, NOW).color).toBe("none");

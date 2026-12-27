@@ -4,7 +4,9 @@ import type { ApiOrder } from "./ordersApi.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { rebase, type ParcelsForm } from "./parcelsForm.ts";
 
-export const parcelsKey = (orderId: string) => ["order-parcels", orderId] as const;
+/** 所有单的「包裹和商品」：订单变了（删包裹、恢复、合并）一起作废 */
+export const PARCELS_KEY = ["order-parcels"] as const;
+export const parcelsKey = (orderId: string) => [...PARCELS_KEY, orderId] as const;
 
 /** 这一单在别处改过：要重新读过才能存 */
 export class ParcelsStale extends Error {}

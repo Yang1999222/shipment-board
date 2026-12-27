@@ -1,7 +1,8 @@
 /** 一单几个包裹：删除框、「包裹已齐」、费用分给谁，这几句什么时候出、怎么写。数据是编造的。 */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteNote, sumFees } from "../shared/domain/deletePreview.ts";
 import { feeGoesTo, type ParcelsView } from "../shared/domain/parcels.ts";
+import { watchPreview, type PreviewState } from "../src/lib/trashApi.ts";
 import { fulfillmentAsk, mayAskFulfillment } from "../src/lib/fulfillment.ts";
 
 type P = [id: string, stage: string, items: Record<string, number>];
@@ -24,6 +25,33 @@ describe("删除框里的费用", () => {
     const fees = sumFees([{ kind: "import_tax", currency: "CNY", amount: "60" }, { kind: "forwarding_fee", currency: "JPY", amount: "1200" }]);
     expect(deleteNote({ orders: 0, fees }, 1)).toBe("这个包裹记着进口税 60 CNY、转运费 1,200 JPY。订单还在，删掉后这笔钱不在账单和成本里，恢复运单时一起回来。");
     expect(deleteNote({ orders: 1, fees }, 3)).toMatch(/^其中有的包裹记着/);
+  });
+});
+
+describe("删除框等费用查回来", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const info = { orders: 0, fees: [] };
+  const later = (ms: number, bad = false) => new Promise<typeof info>((ok, no) => setTimeout(() => (bad ? no(new Error("断网")) : ok(info)), ms));
+  const seen = async (asked: Promise<typeof info>, closeAt?: number) => {
+    const got: PreviewState[] = [];
+    const close = watchPreview(asked, (v) => got.push(v));
+    if (closeAt !== undefined) setTimeout(close, closeAt);
+    await vi.advanceTimersByTimeAsync(20_000);
+    return got;
+  };
+  it("很快就回来、断网马上报错：不说在等", async () => {
+    expect(await seen(later(100))).toEqual([info]);
+    expect(await seen(later(100, true))).toEqual(["error"]);
+  });
+  it("慢：先说在等，回来了就换上；一直不回，过 4 秒放开按钮；晚到的照样用", async () => {
+    expect(await seen(later(2000))).toEqual(["slow", info]);
+    expect(await seen(new Promise(() => {}))).toEqual(["slow", "error"]);
+    expect(await seen(later(9000))).toEqual(["slow", "error", info]);
+  });
+  it("框关掉以后什么都不再动", async () => {
+    expect(await seen(later(2000), 100)).toEqual([]);
+    expect(await seen(later(9000), 1000)).toEqual(["slow"]);
   });
 });
 

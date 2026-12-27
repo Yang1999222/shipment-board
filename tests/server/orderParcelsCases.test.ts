@@ -532,6 +532,34 @@ describe("减件数碰上到手的货", () => {
     await less(o, 1);
     expect(await left(o)).toEqual(["包裹1 inhand 2026-12-05"]);
   });
+  it("一件验过货、一件记过费用，减到 1 件：到手日期还在，费用跟到留下的那件上", async () => {
+    const o = await three();
+    const [first, second] = (await units(o.id)).filter((u) => u.name === "DEMO A");
+    await db.update(stockUnits).set({ checkedAt: day }).where(eq(stockUnits.id, first!.id));
+    await db.insert(costEntries).values({ scopeType: "unit", scopeId: second!.id, kind: "other", amount: "10", currency: "CNY", paidAt: day });
+    await less(o, 1);
+    expect(await left(o)).toEqual(["包裹1 inhand 2026-12-05"]);
+    expect((await units(o.id)).filter((u) => u.name === "DEMO A").map((u) => Number(u.feesCny))).toEqual([10]);
+  });
+  it("以前分得比买的多：改对以后，在里面的几件到手日期都不变", async () => {
+    const o = await three(2);
+    await db.update(orderItemAllocations).set({ quantity: 3 }).where(eq(orderItemAllocations.orderItemId, o.items[0]!));
+    await save(o.id, { ...asIs(await view(o.id)), parcels: [{ id: o.boxes[0]!, items: [put(o.items[0]!, 2)] }] });
+    expect(await left(o)).toEqual(["包裹1 inhand 2026-12-05", "包裹1 inhand 2026-12-05"]);
+  });
+  it("没到手的排在前面：减掉的是没到的，到手的那件连日期都留着", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 3, unitPrice: "100" }], ["delivered", "in_transit"], { at: [[0, 0, 1]] });
+    const a = o.items[0]!;
+    await units(o.id);
+    await db.update(stockUnits).set({ packageId: null, receivedAt: null, place: "transit" }).where(eq(stockUnits.orderItemId, a));
+    await db.update(stockUnits).set({ packageId: o.boxes[0]!, receivedAt: day, place: "inhand" }).where(and(eq(stockUnits.orderItemId, a), eq(stockUnits.seq, 3)));
+    await save(o.id, { ...asIs(await view(o.id)), counts: [{ itemId: a, quantity: 2 }] });
+    expect((await left(o)).sort()).toEqual(["包裹0 transit 没到手", "包裹1 inhand 2026-12-05"]);
+    // 分在两个包裹里、去掉没到的那个
+    const v = await view(o.id);
+    await save(o.id, { ...asIs(v), counts: [{ itemId: a, quantity: 1 }] });
+    expect(await left(o)).toEqual(["包裹1 inhand 2026-12-05"]);
+  });
   it("减一件、又拿出来一件：剩下的一件在包裹里，一件不知道在哪", async () => {
     const o = await three();
     const v = await less(o, 2, 1);
@@ -668,5 +696,50 @@ describe("填着的时候，别处动了这一单（页面的存法接真的接�
     await refreshOrderStatus(db, o.id);
     await units(o.id);
     expect(await press(v, form)).toMatchObject({ done: { view: { items: expect.arrayContaining([expect.objectContaining({ quantity: 3 })]) } } });
+  });
+});
+
+describe("随机测试找出来的（orderParcelsFuzz）", () => {
+  const statusOf = async (id: string) => (await db.select({ status: orders.status }).from(orders).where(eq(orders.id, id)))[0]!.status;
+
+  it("到了的货挪走一件、拿出来一件：存完返回的，和重新打开看到的一样", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["delivered", "in_transit"], { at: [[0, 0, 2]] });
+    await units(o.id);
+    const saved = await save(o.id, { parcels: [{ id: o.boxes[0]!, items: [] }, { id: o.boxes[1]!, items: [put(o.items[0]!)] }] });
+    expect(saved.parcels.map((p) => p.items)).toEqual([[], [put(o.items[0]!)]]);
+    expect(await view(o.id)).toEqual(saved);
+  });
+
+  it("一个包裹拿出一件，另一个包裹的挪到第三个：到了的那件不留在原处", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["in_transit", "delivered", "in_transit"], { at: [[0, 0, 1], [0, 1, 1]] });
+    await units(o.id);
+    const saved = await save(o.id, { parcels: [{ id: o.boxes[0]!, items: [] }, { id: o.boxes[1]!, items: [] }, { id: o.boxes[2]!, items: [put(o.items[0]!)] }] });
+    expect(saved.parcels.map((p) => p.items)).toEqual([[], [], [put(o.items[0]!)]]);
+    expect((await units(o.id)).map((u) => [o.boxes.indexOf(u.packageId ?? ""), u.place]).sort()).toEqual([[-1, "transit"], [2, "transit"]]);
+  });
+
+  it("删掉一单里的一个包裹：状态照剩下的算，恢复以后回到原来；人写的状态不动，只剩取消了的包裹也不动", async () => {
+    const drop = async (id: string, packageId: string) => {
+      const r = await ok("POST", "/api/shipments/delete", { items: [{ orderId: id, packageId }] });
+      return (r.deleted as { id: string }[])[0]!.id;
+    };
+    const at: [number, number, number][] = [[0, 0, 1], [1, 1, 1]];
+    const o = await order([{ name: "DEMO A" }, { name: "DEMO B" }], ["delivered", "in_transit"], { at });
+    expect(await statusOf(o.id)).toBe("部分签收");
+    const gone = await drop(o.id, o.boxes[0]!);
+    expect(await statusOf(o.id)).toBe("运输中");
+    await ok("POST", "/api/trash/restore", { ids: [gone] });
+    expect(await statusOf(o.id)).toBe("部分签收");
+
+    const byHand = await order([{ name: "DEMO A" }, { name: "DEMO B" }], ["in_transit", "in_transit"], { at });
+    await db.update(orders).set({ status: "已完成" }).where(eq(orders.id, byHand.id));
+    await drop(byHand.id, byHand.boxes[0]!);
+    expect(await statusOf(byHand.id)).toBe("已完成");
+
+    const off = await order([{ name: "DEMO A" }], ["in_transit", "cancelled"]);
+    const was = await statusOf(off.id);
+    await drop(off.id, off.boxes[0]!);
+    expect(await statusOf(off.id)).toBe(was);
+    expect(await units(off.id)).toHaveLength(1);
   });
 });
