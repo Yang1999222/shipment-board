@@ -259,7 +259,7 @@ export function FxPage({
     if (!linked) return;
     setLocking(true);
     setLockMsg(null);
-    const res = await setServerOrderFxRate(linked.order.id, rate);
+    const res = await setServerOrderFxRate(linked.order.id, rate).catch((e: Error): Awaited<ReturnType<typeof setServerOrderFxRate>> => ({ ok: false, message: e.message }));
     setLocking(false);
     if (!res.ok) {
       setLockMsg({ ok: false, text: res.message || "写入失败" });

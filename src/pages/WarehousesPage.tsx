@@ -75,6 +75,8 @@ export function WarehousesPage({
   // v2.43.0 从我的转运「← 返回转运仓库」回来：选中原来的仓库
   const [selected, setSelected] = useState<string | null>(() => takeWarehouseSelected() ?? lastSelected);
   const [msg, setMsg] = useState("");
+  /** 有底部提示条就用它：仓库一多，写在页首的看不到 */
+  const say = (text: string, tone: "ok" | "error" = "ok") => (notify ? notify(text, tone) : setMsg(text));
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     lastFilter = filter;
@@ -112,12 +114,13 @@ export function WarehousesPage({
   }
 
   async function toggleActive(w: Warehouse) {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     const r = await updateWarehouse(w.id, { active: !w.active });
     setBusy(false);
-    setMsg(r.ok ? `${w.name} 已${w.active ? "停用" : "启用"}` : r.message);
+    say(r.ok ? `${w.name} 已${w.active ? "停用" : "启用"}` : r.message, r.ok ? "ok" : "error");
     if (r.ok) await refresh();
+    return r.ok;
   }
 
   if (mode.kind === "box") {
@@ -157,13 +160,13 @@ export function WarehousesPage({
         initial={editing}
         busy={busy}
         onCancel={() => setMode({ kind: "list" })}
-        onToggleActive={editing ? () => void toggleActive(editing).then(() => setMode({ kind: "list" })) : undefined}
+        onToggleActive={editing ? () => void toggleActive(editing).then((ok) => ok && setMode({ kind: "list" })) : undefined}
         onSaved={async (w, created) => {
           await refresh();
           setSelected(w.id);
           // 新建的仓库默认启用；停用的看不到，切到对应的状态。
           setFilter((f) => ({ ...f, status: w.active ? "active" : "disabled" }));
-          setMsg(created ? `已新建 ${w.name}（${w.code}）` : `已保存 ${w.name}`);
+          say(created ? `已新建 ${w.name}（${w.code}）` : `已保存 ${w.name}`);
           setMode({ kind: "list" });
         }}
       />

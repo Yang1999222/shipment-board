@@ -34,8 +34,12 @@ function RealizeDays() {
   const qc = useQueryClient();
   const [text, setText] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   if (!q.data) return null;
   const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMsg(null);
     try {
       await saveStockSettings({ unsoldDays: q.data.unsoldDays, realizeDays: Number(text) });
       await qc.invalidateQueries({ queryKey: TRADE_KEY });
@@ -44,6 +48,7 @@ function RealizeDays() {
     } catch (e) {
       setMsg({ text: (e as Error).message, warn: true });
     }
+    setBusy(false);
   };
   return (
     <form className="sch-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
@@ -51,7 +56,7 @@ function RealizeDays() {
         发货几天后算交易成功
         <input value={text ?? String(q.data.realizeDays)} inputMode="numeric" maxLength={3} onChange={(e) => setText(e.target.value)} />
       </label>
-      <button type="submit" className="btn-secondary btn-sm" disabled={text == null || !/^\d+$/.test(text)}>保存</button>
+      <button type="submit" className="btn-secondary btn-sm" disabled={busy || text == null || !/^\d+$/.test(text)}>{busy ? "保存中…" : "保存"}</button>
       <p className={msg ? (msg.warn ? "form-msg form-msg-warn" : "form-msg") : "field-hint"} role="status">{msg?.text ?? "到这天还没退货，就从预计利润转成已实现；也可以在卖出页手动点「交易成功」。"}</p>
     </form>
   );

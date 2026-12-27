@@ -31,7 +31,7 @@ import { ColorPicker } from "./TagSettings.tsx";
 
 type Result = { ok: boolean; message?: string };
 
-export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged?: () => void | Promise<void>; onOpenUncategorized?: () => void }) {
+export function CategorySettings({ onChanged, onOpenUncategorized, onNotify }: { onChanged?: () => void | Promise<void>; onOpenUncategorized?: () => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
   const qc = useQueryClient();
   const q = useCategories();
   const list = q.data?.categories || [];
@@ -43,6 +43,8 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
   const [drag, setDrag] = useState<{ id: string; parentId: string | null } | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  /** 结果写在底部提示条里：这一页很长，写在固定的一处常常在屏幕外 */
+  const say = (text: string, warn = false) => (onNotify ? onNotify(text, warn ? "error" : "ok") : setMsg({ text, warn }));
   const [newTop, setNewTop] = useState("");
   const [newChild, setNewChild] = useState("");
   const [form, setForm] = useState<{ id: string; name: string; words: string; auto: boolean; days: string } | null>(null);
@@ -67,8 +69,8 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
     if (r.ok) {
       await qc.invalidateQueries({ queryKey: CATEGORIES_KEY });
       if (ordersToo) await onChanged?.();
-      setMsg({ text: ok(r as Extract<T, { ok: true }>) });
-    } else setMsg({ text: r.message || "没有保存", warn: true });
+      say(ok(r as Extract<T, { ok: true }>));
+    } else say(r.message || "没有保存", true);
     setBusy(false);
     return r.ok ? r : null;
   }
@@ -195,7 +197,7 @@ export function CategorySettings({ onChanged, onOpenUncategorized }: { onChanged
               void fetchPresetPreview(true).then((r) => {
                 setBusy(false);
                 if (r.ok) setPreview(r);
-                else setMsg({ text: r.message, warn: true });
+                else say(r.message, true);
               });
             }}
           >

@@ -43,14 +43,21 @@ export function EtaCard({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [bad, setBad] = useState(false);
 
   if (!packageId) return null;
   const v = q.data;
   const today = shanghaiToday();
   const canEdit = Boolean(v?.orderId) && !v?.delivered;
 
+  const fail = (text: string) => {
+    setMsg(text);
+    setBad(true);
+  };
+
   async function after(text: string) {
     setMsg(text);
+    setBad(false);
     setEditing(false);
     await qc.invalidateQueries({ queryKey: etaKey(packageId) });
     await onChanged?.();
@@ -59,7 +66,7 @@ export function EtaCard({
   async function save() {
     if (!v?.orderId || busy) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(draft)) {
-      setMsg("请选一个日期");
+      fail("请选一个日期");
       return;
     }
     setBusy(true);
@@ -67,9 +74,9 @@ export function EtaCard({
       expectedDeliveryDate: draft,
       expectedVersion: v.rowVersion ?? undefined,
       reason: "detail_eta_manual",
-    });
+    }).catch((e: Error): Awaited<ReturnType<typeof patchServerOrderFields>> => ({ ok: false, message: e.message }));
     setBusy(false);
-    if (!r.ok) setMsg(r.conflict === "version_mismatch" ? "订单刚被改过，刷新后再试" : r.message || "保存失败");
+    if (!r.ok) fail(r.conflict === "version_mismatch" ? "订单刚被改过，刷新后再试" : r.message || "保存失败");
     else await after(`预计送达已设为 ${dayZh(draft)}，以后的邮件和同步不会改掉它`);
   }
 
@@ -78,7 +85,7 @@ export function EtaCard({
     setBusy(true);
     const r = await restoreSystemEta(v.orderId, v.rowVersion);
     setBusy(false);
-    if (!r.ok) setMsg(r.message || "恢复失败");
+    if (!r.ok) fail(r.message || "恢复失败");
     else await after("已恢复系统估算");
   }
 
@@ -186,14 +193,14 @@ export function EtaCard({
                     取消
                   </button>
                   <button type="button" className="btn-primary btn-sm" aria-busy={busy || undefined} disabled={busy} onClick={() => void save()}>
-                    保存
+                    {busy ? "保存中…" : "保存"}
                   </button>
                 </div>
               ) : null}
             </>
           )}
           {msg ? (
-            <p className="form-msg" role="status">
+            <p className={bad ? "form-msg form-msg-error" : "form-msg"} role={bad ? "alert" : "status"}>
               {msg}
             </p>
           ) : null}

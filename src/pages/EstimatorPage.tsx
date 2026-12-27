@@ -117,7 +117,7 @@ export function EstimatorPage({
       expectedDeliveryDate: r.likely,
       expectedVersion: picked.rowVersion ?? undefined,
       reason: "delivery_estimator",
-    });
+    }).catch((e: Error): Awaited<ReturnType<typeof patchServerOrderFields>> => ({ ok: false, message: e.message }));
     setBusy(false);
     if (!res.ok) {
       setMsg(res.conflict === "version_mismatch" ? "订单刚被改过，重新选一下这个订单再写" : res.message || "写入失败");

@@ -22,7 +22,7 @@ export function FieldLockNotes({
   const locked = Boolean(shipment.fieldLocks?.notes?.locked);
   const [draft, setDraft] = useState(shipment.note || "");
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const products = productLines(shipment);
 
   // New order data (another order, or a newer row version) resets the draft.
@@ -32,14 +32,19 @@ export function FieldLockNotes({
   if (draftSource !== sourceKey) {
     setDraftSource(sourceKey);
     setDraft(shipment.note || "");
-    setMsg("");
+  }
+  // 换了一单才清掉提示：保存后行版本会变，以前「已保存并锁定」跟着一起没了
+  const [msgOrder, setMsgOrder] = useState(orderId);
+  if (msgOrder !== orderId) {
+    setMsgOrder(orderId);
+    setMsg(null);
   }
 
   if (!orderId || shipment.source !== "server") return null;
 
   async function saveAndLock() {
     setBusy(true);
-    setMsg("");
+    setMsg(null);
     try {
       const result = await patchServerOrderFields(orderId!, {
         notes: draft,
@@ -47,13 +52,13 @@ export function FieldLockNotes({
         reason: "detail_notes_lock",
       });
       if (!result.ok) {
-        setMsg(result.message || "保存失败");
+        setMsg({ text: result.message || "保存失败", tone: "error" });
         return;
       }
-      setMsg("已保存并锁定备注（自动重跑不会覆盖）");
+      setMsg({ text: "已保存并锁定备注（自动重跑不会覆盖）", tone: "ok" });
       await onSaved?.();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      setMsg({ text: err instanceof Error ? err.message : String(err), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -61,7 +66,7 @@ export function FieldLockNotes({
 
   async function unlock() {
     setBusy(true);
-    setMsg("");
+    setMsg(null);
     try {
       const result = await patchServerOrderFields(orderId!, {
         unlock: ["notes"],
@@ -69,13 +74,13 @@ export function FieldLockNotes({
         reason: "detail_notes_unlock",
       });
       if (!result.ok) {
-        setMsg(result.message || "解锁失败");
+        setMsg({ text: result.message || "解锁失败", tone: "error" });
         return;
       }
-      setMsg("已解除备注锁");
+      setMsg({ text: "已解除备注锁", tone: "ok" });
       await onSaved?.();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      setMsg({ text: err instanceof Error ? err.message : String(err), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -150,8 +155,8 @@ export function FieldLockNotes({
         ) : null}
       </div>
       {msg ? (
-        <p className="form-msg" role="status">
-          {msg}
+        <p className={`form-msg form-msg-${msg.tone}`} role={msg.tone === "error" ? "alert" : "status"}>
+          {msg.text}
         </p>
       ) : null}
     </div>

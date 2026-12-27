@@ -87,7 +87,7 @@ export type PresetPreview = {
 };
 /** 加常用分类会加什么、大概归上多少单（只看，不改）。withKeywords = 同名分类也补上缺的关键词 */
 export const fetchPresetPreview = async (withKeywords = false) =>
-  readJson<PresetPreview>(await boardFetch(`/api/categories/presets${withKeywords ? "?keywords=1" : ""}`, { cache: "no-store" }), "查看常用分类");
+  readJson<PresetPreview>(await boardSend(`/api/categories/presets${withKeywords ? "?keywords=1" : ""}`, { cache: "no-store" }), "查看常用分类");
 export const addCategoryPresets = async (withKeywords = false) =>
   readJson<{ added: number; skipped: number; keywords: number; classified: number }>(
     await boardSend("/api/categories/presets", json("POST", withKeywords ? { keywords: true } : {})),

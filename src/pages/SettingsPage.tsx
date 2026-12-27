@@ -382,11 +382,11 @@ export function SettingsPage({
                     {item.id === "tags" ? (
                       <>
                         <h4 className="catset-section-h">货物分类（是什么）</h4>
-                        <CategorySettings onChanged={onOrdersChanged} onOpenUncategorized={onOpenUncategorized} />
+                        <CategorySettings onChanged={onOrdersChanged} onOpenUncategorized={onOpenUncategorized} onNotify={onNotify} />
                         <h4 className="catset-section-h">品牌和压货天数</h4>
-                        <BrandSettings />
+                        <BrandSettings onNotify={onNotify} />
                         <h4 className="catset-section-h">转运标签（怎么运）</h4>
-                        <TagSettings onChanged={onOrdersChanged} />
+                        <TagSettings onChanged={onOrdersChanged} onNotify={onNotify} />
                       </>
                     ) : null}
                     {item.id === "trash" ? (

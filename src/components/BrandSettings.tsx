@@ -10,7 +10,7 @@ import { createBrand, ignoreBrand, mergeBrand, refreshBrands, restoreBrand, save
 type Form = { id: string; name: string; aliases: string; days: string };
 const formOf = (b: BrandRow): Form => ({ id: b.id, name: b.name, aliases: b.aliases.join("、"), days: b.unsoldDays == null ? "" : String(b.unsoldDays) });
 
-export function BrandSettings() {
+export function BrandSettings({ onNotify }: { onNotify?: (text: string, tone?: "ok" | "error") => void } = {}) {
   const qc = useQueryClient();
   const q = useBrands();
   const d = q.data;
@@ -22,6 +22,8 @@ export function BrandSettings() {
   const [days, setDays] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  /** 结果写在底部提示条里：这一页很长，写在固定的一处常常在屏幕外 */
+  const say = (text: string, warn = false) => (onNotify ? onNotify(text, warn ? "error" : "ok") : setMsg({ text, warn }));
 
   const all = d?.brands ?? [];
   const word = find.trim().toLowerCase();
@@ -39,10 +41,10 @@ export function BrandSettings() {
     try {
       const r = await job();
       await refreshBrands(qc, r);
-      setMsg({ text: ok(r) });
+      say(ok(r));
       return r;
     } catch (e) {
-      setMsg({ text: e instanceof Error ? e.message : "没有保存", warn: true });
+      say(e instanceof Error ? e.message : "没有保存", true);
       return null;
     } finally {
       setBusy(false);
@@ -60,9 +62,9 @@ export function BrandSettings() {
       await saveUnsoldDays(Number(globalDays));
       await refreshBrands(qc);
       setDays(null);
-      setMsg({ text: `默认压货天数已改为 ${globalDays} 天` });
+      say(`默认压货天数已改为 ${globalDays} 天`);
     } catch (e) {
-      setMsg({ text: e instanceof Error ? e.message : "没有保存", warn: true });
+      say(e instanceof Error ? e.message : "没有保存", true);
     }
     setBusy(false);
   }
