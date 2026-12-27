@@ -46,6 +46,9 @@ const bad = (message: string): Bad => ({ ok: false, message });
 const short = (name: string) => (name.length > 24 ? `${name.slice(0, 24)}…` : name);
 export const trackingText = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, "").toUpperCase();
 
+/** 包裹取消了：里面以前分的不算，库存也不算在它里面 */
+const gone = (p: { stage?: string }) => p.stage === "cancelled";
+
 /** 单价：正数，最多 4 位小数；空 = 清空。看不懂返回 undefined。 */
 export function priceText(v: string | null | undefined): string | null | undefined {
   const t = String(v ?? "").trim();
@@ -62,23 +65,26 @@ export const isText = (v: unknown) => v == null || typeof v === "string";
 
 /**
  * 存之前核对：件数对得上、单号不重复、包裹和商品都是这一单的、只用一种币种。
- * `items` 是这一单的全部商品行，`packageIds` 是已经挂着的包裹，`currency` 是这一单现在的币种。
+ * `items` 是这一单的全部商品行，`packages` 是已经挂着的包裹，`currency` 是这一单现在的币种。
  */
-export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], packageIds: readonly string[], currency?: string | null): { ok: true; value: ParcelsIn } | Bad {
+export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], packages: readonly { id: string; stage?: string }[], currency?: string | null): { ok: true; value: ParcelsIn } | Bad {
   const itemOf = new Map(items.map((i) => [i.id, i]));
-  const mine = new Set(packageIds);
+  const mine = new Map(packages.map((p) => [p.id, p]));
   const list = Array.isArray(input?.parcels) ? input.parcels : null;
   if (!list) return bad("没有包裹信息");
   // 早就有二十多个的，还能改别的，只是不能再加
   const fresh = list.filter((p) => !p?.id).length;
   if (fresh && mine.size + fresh > MAX_PARCELS) return bad(`一单最多 ${MAX_PARCELS} 个包裹`);
   const okCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_COUNT;
+  if (input.counts != null && !Array.isArray(input.counts)) return bad("件数看不懂");
+  if (input.newItems != null && !Array.isArray(input.newItems)) return bad("新加的商品看不懂");
   const counts: NonNullable<ParcelsIn["counts"]> = [];
   for (const c of input.counts ?? []) {
     const item = itemOf.get(String(c?.itemId ?? ""));
     if (!item) return bad("有一样商品已经不在这一单里，刷新看看");
     const quantity = Number(c.quantity);
     if (item.cancelled) return bad(`「${short(item.name)}」已经取消了，件数改不了`);
+    if (counts.some((x) => x.itemId === item.id)) return bad(`「${short(item.name)}」的件数写了两遍`);
     if (!okCount(quantity)) return bad(`「${short(item.name)}」的件数不对，请填 1 到 ${MAX_COUNT} 的整数`);
     itemOf.set(item.id, { ...item, quantity });
     counts.push({ itemId: item.id, quantity });
@@ -86,6 +92,7 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
   const newItems: NonNullable<ParcelsIn["newItems"]> = [];
   if ((input.newItems?.length ?? 0) + items.length > MAX_ITEMS && input.newItems?.length) return bad(`一单最多 ${MAX_ITEMS} 样商品`);
   for (const n of input.newItems ?? []) {
+    if (!isText(n?.name) || !isText(n?.unitPrice)) return bad("新加的商品看不懂");
     const key = String(n?.key ?? "");
     const name = String(n?.name ?? "").trim().slice(0, 500);
     const quantity = Number(n?.quantity);
@@ -123,7 +130,8 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
       if (!item) return bad("有一样商品已经不在这一单里，刷新看看");
       if (!Number.isInteger(quantity) || quantity < 0) return bad(`「${short(item.name)}」的件数不对`);
       if (!quantity) continue;
-      sums.set(item.id, (sums.get(item.id) ?? 0) + quantity);
+      // 取消了的包裹里以前分的，不占件数：货不在它里面了
+      if (!id || !gone(mine.get(id)!)) sums.set(item.id, (sums.get(item.id) ?? 0) + quantity);
       const same = shares.find((x) => x.itemId === item.id);
       if (same) same.quantity += quantity;
       else shares.push({ itemId: item.id, quantity });
@@ -159,6 +167,10 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
     if (two) return two;
     out.amount = amount;
   }
+  for (const n of newItems) {
+    const two = clash(`「${short(n.name)}」的价格`, input.newItems!.find((x) => x.key === n.key)!.unitPrice);
+    if (two) return two;
+  }
   if (input.prices != null && !Array.isArray(input.prices)) return bad("价格看不懂");
   const prices: NonNullable<ParcelsIn["prices"]> = [];
   for (const p of input.prices ?? []) {
@@ -190,6 +202,34 @@ export function linesTotal(lines: readonly { quantity: number; unitPrice: string
   return any ? cents / 100 : null;
 }
 
+/**
+ * 「这一单分过包裹」的记号，存在 order_items.raw 里：分配跟着包裹删光以后，靠它知道分过（orders/boxes.ts 写）。
+ * 里面是订单编号：合并时商品换到别的单上，就不算数了，拆开回来又算数。旧版不认，也不影响。
+ */
+export const isSplit = (raw: unknown, orderId: string): boolean => (raw as { split?: unknown } | null)?.split === orderId;
+
+/** 这一件已经到手、上架或卖出：没写进分配，也不挪它。 */
+export const staysPut = (u: { saleState: string; receivedAt: unknown }): boolean => u.saleState !== "unlisted" || Boolean(u.receivedAt);
+
+/**
+ * 没写进分配的货在哪个包裹里，null = 不知道。库存对账（stock/reconcile.ts）和「包裹和商品」卡片（orders/parcels.ts）都按这一条。
+ *
+ * - 整单从没分过（`split` 是 false）：只有一个没取消的包裹，就都在它里面；有几个，不知道在哪个。
+ * - 分过的：没分到的就是不知道在哪，不跟着剩下的那个包裹走。不然删掉一个包裹，没到的货会变成「在手」。
+ * - `sat`：不能挪的件（staysPut）原来坐在哪个包裹。分过的单，它们留在原处。
+ */
+export function looseParcel(o: { split: boolean; live: readonly string[]; sat?: string | null }): string | null {
+  if (!o.split) return o.live.length === 1 ? o.live[0]! : null;
+  return o.sat && o.live.includes(o.sat) ? o.sat : null;
+}
+
+/** 这个包裹上的费用现在分给谁：里面的几件；不知道里面是哪几件，先按整单没选包裹的几件分；一件都没有，记着但没进成本。 */
+export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels">, packageId: string): "own" | "loose" | "none" | null {
+  const own = view.parcels.find((p) => p.id === packageId);
+  if (!own || !view.items.some((i) => !i.cancelled)) return null;
+  return own.items.length ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
+}
+
 /** GET /api/orders/:id/parcels：「包裹和商品」卡片要的全部 */
 export type ParcelLine = { id: string; name: string; quantity: number; unitPrice: string | null; cancelled: boolean };
 export type ParcelView = {
@@ -201,20 +241,21 @@ export type ParcelView = {
   boxed: boolean;
   items: ParcelShare[];
 };
-export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[] };
+export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number };
 
-const packedOf = (itemId: string, parcels: readonly { items: readonly ParcelShare[] }[]) => parcels.reduce((n, p) => n + p.items.reduce((m, s) => (s.itemId === itemId ? m + s.quantity : m), 0), 0);
+type Packed = readonly { stage?: string; items: readonly ParcelShare[] }[];
+const packedOf = (itemId: string, parcels: Packed) => parcels.reduce((n, p) => n + (gone(p) ? 0 : p.items.reduce((m, s) => (s.itemId === itemId ? m + s.quantity : m), 0)), 0);
 
-/** 还没定在哪个包裹的：每样剩几件（取消了的不算）。 */
-export function looseShares(items: readonly ParcelLine[], parcels: readonly { items: readonly ParcelShare[] }[]): ParcelShare[] {
+/** 还没定在哪个包裹的：每样剩几件（取消了的商品不算；装在取消了的包裹里的，等于没定）。 */
+export function looseShares(items: readonly ParcelLine[], parcels: Packed): ParcelShare[] {
   return items.flatMap((it) => {
     const packed = packedOf(it.id, parcels);
     return !it.cancelled && it.quantity > packed ? [{ itemId: it.id, quantity: it.quantity - packed }] : [];
   });
 }
 
-/** 分到包裹里的比买的还多：每样多了几件（按邮件把 3 件改成 2 件、原来分的 2 + 1 没动，就会这样）。取消了的不算。 */
-export function overShares(items: readonly ParcelLine[], parcels: readonly { items: readonly ParcelShare[] }[]): ParcelShare[] {
+/** 分到包裹里的比买的还多：每样多了几件（按邮件把 3 件改成 2 件、原来分的 2 + 1 没动，就会这样）。取消了的商品、包裹不算。 */
+export function overShares(items: readonly ParcelLine[], parcels: Packed): ParcelShare[] {
   return items.flatMap((it) => {
     const over = packedOf(it.id, parcels) - it.quantity;
     return !it.cancelled && over > 0 ? [{ itemId: it.id, quantity: over }] : [];

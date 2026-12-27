@@ -14,6 +14,8 @@ export type ApiPackage = {
   lastEventAt?: string | null;
   /** 换上当前单号的时间（第 2 段起）；一直是第一个单号的没有。 */
   trackingSince?: string | null;
+  /** 人点「完成 / 已到手」签收的，能撤销；承运商签收的没有这一项 */
+  doneByHand?: boolean;
 } & Packed; // v3.11.0 一单分成几个包裹、分过的：装着哪几样，或者还没分出去的那几样
 
 export type ApiOrder = {

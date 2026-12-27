@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { stageChipFor } from "../lib/forwardingApi.ts";
-import { inTransit } from "../lib/trashApi.ts";
+import { deleteNote, type DeletePreview } from "../../shared/domain/deletePreview.ts";
+import { inTransit, previewDelete } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
 import { useNow } from "../lib/useNow.ts";
 import { StatusLight } from "./StatusLight.tsx";
@@ -11,6 +12,7 @@ const LIST_MAX = 6;
 /**
  * v2.31.0 删除运单确认（Stitch「我的转运 · 删除运单确认」「运单详情 · 删除确认（运输中）」）。
  * Esc / 点遮罩 = 取消；打开时焦点在「取消」上。删除是软删除，30 天内可恢复。
+ * v3.11：打开时先查包裹上记着多少税费、转运费，有才说。只删一单里的几个包裹时，账单跟着订单留着，不问「账单要不要删」。
  */
 export function DeleteShipmentsDialog({
   shipments,
@@ -24,6 +26,16 @@ export function DeleteShipmentsDialog({
   onCancel: () => void;
 }) {
   const [withBill, setWithBill] = useState(false);
+  /** null = 还在查；"error" = 没查到，照样能删 */
+  const [info, setInfo] = useState<DeletePreview | "error" | null>(null);
+  const first = useRef(shipments);
+  useEffect(() => {
+    let off = false;
+    void previewDelete(first.current).then((p) => !off && setInfo(p), () => !off && setInfo("error"));
+    return () => {
+      off = true;
+    };
+  }, []);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const now = useNow();
@@ -38,6 +50,8 @@ export function DeleteShipmentsDialog({
   const n = shipments.length;
   const moving = shipments.filter(inTransit);
   const shown = shipments.slice(0, LIST_MAX);
+  const note = info && info !== "error" ? deleteNote(info, n) : "";
+  const askBill = info === "error" || Boolean(info?.orders);
   return (
     <div className="confirm-backdrop" onClick={busy ? undefined : onCancel}>
       <div
@@ -91,13 +105,15 @@ export function DeleteShipmentsDialog({
         <p className="del-text">
           删除后将停止物流跟踪，并从日历、运输地图和待办中移除。运单会在「最近删除」保留 <b>30</b> 天，可随时恢复。
         </p>
-        <label className="del-bill">
+        {note ? <p className="del-text">{note}</p> : null}
+        {info === "error" ? <p className="del-text">没查到包裹上记没记过税费、转运费。拿不准就先取消，再打开一次。</p> : null}
+        {askBill ? <label className="del-bill">
           <input type="checkbox" checked={withBill} disabled={busy} onChange={(e) => setWithBill(e.target.checked)} />
           <span>
             同时删除关联的账单记录
             <small>不勾选则账单保留，标记为「已删除运单」</small>
           </span>
-        </label>
+        </label> : null}
         <p className="del-note">关联的 Google 文档只解除关联，不会被删除。</p>
         <div className="confirm-dialog-actions">
           <button ref={cancelRef} type="button" className="btn-secondary btn-sm" disabled={busy} onClick={onCancel}>
@@ -106,8 +122,8 @@ export function DeleteShipmentsDialog({
           <button
             type="button"
             className="btn-danger btn-sm"
-            disabled={busy}
-            aria-busy={busy || undefined}
+            disabled={busy || !info}
+            aria-busy={busy || !info || undefined}
             onClick={() => onConfirm({ withBill })}
           >
             {busy ? "删除中…" : "删除"}

@@ -4,12 +4,12 @@ import { checkParcels, linesTotal, priceText } from "../../shared/domain/parcels
 
 const items = [{ id: "a", name: "DEMO 录音笔", quantity: 1 }, { id: "b", name: "DEMO 麦克风", quantity: 3 }];
 const ok = (input: Parameters<typeof checkParcels>[0]) => {
-  const r = checkParcels(input, items, ["p1", "p2"]);
+  const r = checkParcels(input, items, [{ id: "p1" }, { id: "p2" }]);
   if (!r.ok) throw new Error(r.message);
   return r.value;
 };
 const why = (input: Parameters<typeof checkParcels>[0]) => {
-  const r = checkParcels(input, items, ["p1", "p2"]);
+  const r = checkParcels(input, items, [{ id: "p1" }, { id: "p2" }]);
   return r.ok ? "过了" : r.message;
 };
 

@@ -109,16 +109,16 @@ describe("每个包裹写什么", () => {
     expect({ ...(await line(p2)), rowVersion: 0 }).toEqual({ ...was, rowVersion: 0 });
   });
 
-  it("另一个包裹取消了：没分出去的都算剩下这个装的，和「包裹和商品」卡片一样；取消的那个不写没分出去的", async () => {
+  it("另一个包裹取消了：剩下这个还是只写它自己装的，和「包裹和商品」卡片一样；取消的那个不写没分出去的", async () => {
     use(await order({ [CUP]: 3, [LAMP]: 2 }));
     await put([CUP, p1, 1]);
     await db.update(packages).set({ stage: "cancelled" }).where(eq(packages.id, p2));
     const s = await line(p1);
-    expect(s).toMatchObject({ expectedItemUnits: 5, packed: { units: 5 } });
+    expect(s).toMatchObject({ expectedItemUnits: 1, packed: { units: 1 } });
     expect(s.packed).not.toHaveProperty("left");
     const card = await readParcels(db, orderId);
     const units = card.ok ? card.view.parcels.map((p) => p.items.reduce((n, i) => n + i.quantity, 0)) : [];
-    expect(units).toEqual([5, 0]);
+    expect(units).toEqual([1, 0]);
     expect((await line(p2)).packed).toBeUndefined();
   });
 
@@ -137,14 +137,16 @@ describe("每个包裹写什么", () => {
     expect((await lines()).map((s) => [s.serverPackageId, s.packageNo, s.packageTotal])).toEqual([[p1, 1, 2], [p2, 2, 2]]);
   });
 
-  it("就一个包裹的单，分没分过都写整单的", async () => {
+  it("就一个包裹的单，没分过、都分在里面的写整单的；只分了一部分，写分到的", async () => {
     const o = await createOrder(db, { platform: "Amazon.co.jp", orderNo: "DEMO-250-9", items: [{ name: CUP }, { name: LAMP }], package: { trackingNo: "DEMO0009A", stage: "in_transit" }, actor: "test" });
     orderId = o.order!.id;
     p1 = o.order!.packages![0]!.id;
     item = Object.fromEntries((await getOrder(db, orderId))!.items.map((i) => [i.name, i.id]));
     const was = await line(p1);
-    await put([CUP, p1, 1]);
+    await put([CUP, p1, 1], [LAMP, p1, 1]);
     expect({ ...(await line(p1)), rowVersion: 0 }).toEqual({ ...was, rowVersion: 0 });
+    await put([CUP, p1, 1]);
+    expect(await line(p1)).toMatchObject({ item: CUP, expectedItemUnits: 1 });
   });
 
   it("一个包裹两样：两样都写，搜哪样都找得到；短名字写「等 2 样」", async () => {
@@ -213,6 +215,8 @@ describe("列表跟着分配变", () => {
     const gone = await deleteShipments(db, [{ orderId, packageId: p2 }], { actor: "test" });
     await same();
     expect((await list())[0]!.packages).toHaveLength(1);
+    // 那个包裹里的台灯不算到剩下这个里
+    expect(await line(p1)).toMatchObject({ item: CUP, expectedItemUnits: 1 });
     await restoreTrash(db, gone.ok ? gone.deleted.map((d) => d.id) : [], { actor: "test" });
     await same();
     expect((await line(p2)).item).toBe(LAMP);

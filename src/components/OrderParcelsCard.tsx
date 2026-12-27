@@ -162,14 +162,14 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
                   <span className="parcel-none">还没有单号</span>
                 )}
               </p>
-              {p.items.length ? <ItemLines view={view} shares={p.items} /> : many ? <p className="field-hint">还没选里面是哪几件</p> : null}
+              {p.items.length ? <ItemLines view={view} shares={p.items} /> : many || loose.length ? <p className="field-hint">还没选里面是哪几件</p> : null}
             </li>
           );
         })}
       </ol>
-      {loose.length && view.parcels.length !== 1 ? (
+      {loose.length ? (
         <div className="parcel-loose">
-          <p>{many ? "这几件还没选在哪个包裹，点「编辑」选一下：" : "这一单还没有包裹："}</p>
+          <p>{view.parcels.length ? "这几件还没选在哪个包裹，点「编辑」选一下：" : "这一单还没有包裹："}</p>
           <ItemLines view={view} shares={loose} />
         </div>
       ) : null}
@@ -201,6 +201,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
   const boxRef = useRef<HTMLFormElement>(null);
   const lastNo = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const addItemButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   // 光标：加包裹的放到新单号上；只是打开的放到编辑框上，手机不弹键盘
   useEffect(() => {
@@ -213,12 +214,18 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
     else if (form.parcels.length < rows.current) addButton.current?.focus();
     rows.current = form.parcels.length;
   }, [form.parcels.length]);
+  const extras = useRef(form.extra.length);
+  useEffect(() => {
+    if (form.extra.length < extras.current) addItemButton.current?.focus();
+    extras.current = form.extra.length;
+  }, [form.extra.length]);
   const id = useId();
 
   const now = shown(view, form);
   const live = now.items.filter((i) => !i.cancelled);
   const fresh = new Set(form.extra.map((x) => x.key));
-  const many = form.parcels.length > 1;
+  // 只有一个包裹时本来不用选；有货没选在里面的（别的包裹删掉了），也要能选
+  const many = form.parcels.length > 1 || (form.parcels.length === 1 && looseShares(view.items, view.parcels).length > 0);
   const total = formTotal(now, form);
   const gap = amountGap(now, form);
   const set = (next: ParcelsForm) => {
@@ -241,6 +248,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
     const r = await trySave(view, form, b.body);
     if ("done" in r) return onSaved(r.done);
     rows.current = r.form.parcels.length;
+    extras.current = r.form.extra.length;
     setState({ view: r.view, form: r.form });
     setError(r.text);
     setBusy(false);
@@ -313,7 +321,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
                 <>
                   <div className="parcel-head">
                     <small id={`${id}-i${n}`}>新加的商品</small>
-                    <button type="button" className="fwd-link" aria-label={`不加了：${say}`} onClick={() => set(dropItem(form, it.id))}>
+                    <button type="button" className="fwd-link" aria-label={`不加了：${say}`} onClick={() => set(dropItem(view, form, it.id))}>
                       不加了
                     </button>
                   </div>
@@ -378,9 +386,13 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
             </div>
           );
         })}
-        <button type="button" className="detail-leg-add" onClick={() => set(addItem(form, newKey()))}>
-          ＋ 加一样商品
-        </button>
+        {live.length || !view.items.length ? (
+          <button ref={addItemButton} type="button" className="detail-leg-add" onClick={() => set(addItem(form, newKey()))}>
+            ＋ 加一样商品
+          </button>
+        ) : (
+          <p className="field-hint">商品都取消了，这里只能改包裹和金额。</p>
+        )}
         <div className="parcel-edit-row parcel-paid">
           <label className="field">
             <span>订单实付</span>

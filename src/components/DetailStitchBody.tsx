@@ -321,7 +321,7 @@ export function DetailStitchBody({
           onChanged={onOrdersChanged}
           onNotify={onNotify}
         />
-        <EtaCard shipment={shipment} onChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} />
+        <EtaCard shipment={shipment} parcels={siblingPackages?.length ?? 1} onChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} />
         <section className="detail-stitch-legs" aria-labelledby="detail-legs-h">
           <header className="detail-stitch-panel-head">
             <h3 id="detail-legs-h">运输段与单号</h3>
@@ -434,7 +434,7 @@ export function DetailStitchBody({
 
         {shipment.serverOrderId ? <DetailStockCard key={shipment.serverOrderId} orderId={shipment.serverOrderId} onNotify={onNotify} onOrdersChanged={onOrdersChanged} /> : null}
 
-        {packageId ? <PackageCostsCard packageId={packageId} onNotify={onNotify} /> : null}
+        {packageId ? <PackageCostsCard packageId={packageId} orderId={shipment.serverOrderId} onNotify={onNotify} /> : null}
 
         <OrderMails
           mails={mailsOf[shipment.serverOrderId ?? ""]}
