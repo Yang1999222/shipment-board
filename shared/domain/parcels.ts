@@ -1,0 +1,126 @@
+/**
+ * 一单几个包裹（v3.11.0）：一个订单号下面，每个包裹各记各的单号和承运商，装着哪几件、每件多少钱。
+ * 页面和服务端用同一份检查。「哪件在哪个包裹」存在 order_item_allocations，库存、费用分摊照它算。
+ */
+import { parseAmountText } from "../../src/domain/orderInput.ts";
+
+/** 一个包裹里装了哪几件 */
+export type ParcelShare = { itemId: string; quantity: number };
+export type ParcelIn = {
+  /** 已有的包裹；没有 = 新加的 */
+  id?: string;
+  /** 空 = 还没有单号（待填单号）；已有的包裹不带这一项 = 不改 */
+  trackingNo?: string;
+  /** 空 = 按单号认 */
+  carrier?: string;
+  items: ParcelShare[];
+};
+/** PUT /api/orders/:id/parcels */
+export type ParcelsIn = {
+  /** 打开时订单的版本；对不上说明别处改过，不存 */
+  expectedVersion?: number;
+  /** 订单实付；不带 = 不改，null = 清空 */
+  amount?: string | null;
+  currency?: string | null;
+  /** 只列改了价的：这一样一件多少钱；null = 清空 */
+  prices?: { itemId: string; unitPrice: string | null }[];
+  /** 这一单的全部包裹。没列到的已有包裹保持原样，不删 */
+  parcels: ParcelIn[];
+};
+/** POST /api/orders 的 parcels：新增订单时一次填几个包裹，每个包裹自己的商品 */
+export type NewParcel = { trackingNo?: string; carrier?: string; items: { name: string; quantity?: number; unitPrice?: string }[] };
+
+export const MAX_PARCELS = 20;
+
+export type ParcelItem = { id: string; name: string; quantity: number; cancelled?: boolean };
+type Bad = { ok: false; message: string };
+const bad = (message: string): Bad => ({ ok: false, message });
+const short = (name: string) => (name.length > 24 ? `${name.slice(0, 24)}…` : name);
+export const trackingText = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, "").toUpperCase();
+
+/** 单价：正数，最多 4 位小数；空 = 清空。看不懂返回 undefined。 */
+export function priceText(v: string | null | undefined): string | null | undefined {
+  const t = String(v ?? "").trim();
+  if (!t) return null;
+  const amount = parseAmountText(t)?.amount;
+  return amount && Number(amount) > 0 && Number(amount) < 1e12 ? amount : undefined;
+}
+
+/**
+ * 存之前核对：件数对得上、单号不重复、包裹和商品都是这一单的。
+ * `items` 是这一单的全部商品行，`packageIds` 是已经挂着的包裹。
+ */
+export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], packageIds: readonly string[]): { ok: true; value: ParcelsIn } | Bad {
+  const itemOf = new Map(items.map((i) => [i.id, i]));
+  const mine = new Set(packageIds);
+  const list = Array.isArray(input?.parcels) ? input.parcels : null;
+  if (!list) return bad("没有包裹信息");
+  if (list.length > MAX_PARCELS) return bad(`一单最多 ${MAX_PARCELS} 个包裹`);
+  const numbers = new Map<string, number>();
+  const seen = new Set<string>();
+  const sums = new Map<string, number>();
+  const parcels: ParcelIn[] = [];
+  for (const [i, p] of list.entries()) {
+    const id = p?.id ? String(p.id) : undefined;
+    if (id && !mine.has(id)) return bad(`第 ${i + 1} 个包裹已经不在这一单里，刷新看看`);
+    if (id && seen.has(id)) return bad(`第 ${i + 1} 个包裹写了两遍`);
+    if (id) seen.add(id);
+    const trackingNo = p.trackingNo === undefined ? undefined : trackingText(p.trackingNo);
+    if (trackingNo && trackingNo.length > 80) return bad(`第 ${i + 1} 个包裹的单号太长`);
+    if (trackingNo) {
+      const other = numbers.get(trackingNo);
+      if (other != null) return bad(`第 ${other + 1} 个和第 ${i + 1} 个包裹的单号一样，同一个单号只算一个包裹`);
+      numbers.set(trackingNo, i);
+    }
+    const shares: ParcelShare[] = [];
+    for (const s of p.items ?? []) {
+      const item = itemOf.get(String(s?.itemId ?? ""));
+      const quantity = Number(s?.quantity);
+      if (!item) return bad("有一样商品已经不在这一单里，刷新看看");
+      if (!Number.isInteger(quantity) || quantity < 0) return bad(`「${short(item.name)}」的件数不对`);
+      if (!quantity) continue;
+      sums.set(item.id, (sums.get(item.id) ?? 0) + quantity);
+      const same = shares.find((x) => x.itemId === item.id);
+      if (same) same.quantity += quantity;
+      else shares.push({ itemId: item.id, quantity });
+    }
+    const carrier = p.carrier === undefined ? undefined : String(p.carrier).trim().slice(0, 80);
+    parcels.push({ ...(id ? { id } : {}), ...(trackingNo === undefined ? {} : { trackingNo }), ...(carrier === undefined ? {} : { carrier }), items: shares });
+  }
+  for (const [id, n] of sums) {
+    const item = itemOf.get(id)!;
+    if (n > item.quantity) return bad(`「${short(item.name)}」一共 ${item.quantity} 件，分到包裹里的有 ${n} 件`);
+  }
+  const prices: NonNullable<ParcelsIn["prices"]> = [];
+  for (const p of input.prices ?? []) {
+    const item = itemOf.get(String(p?.itemId ?? ""));
+    if (!item) return bad("有一样商品已经不在这一单里，刷新看看");
+    const unitPrice = priceText(p.unitPrice);
+    if (unitPrice === undefined) return bad(`「${short(item.name)}」的价格看不出是多少，请只写一个大于 0 的数字`);
+    prices.push({ itemId: item.id, unitPrice });
+  }
+  const out: ParcelsIn = { parcels };
+  if (prices.length) out.prices = prices;
+  if (input.expectedVersion !== undefined) out.expectedVersion = Number(input.expectedVersion);
+  if (input.amount !== undefined) {
+    const amount = priceText(input.amount);
+    if (amount === undefined) return bad("订单实付看不出是多少，请只写一个大于 0 的数字");
+    out.amount = amount;
+  }
+  if (input.currency !== undefined) out.currency = input.currency ? String(input.currency).trim().toUpperCase() : null;
+  return { ok: true, value: out };
+}
+
+/** 单价 × 件数加起来；有一样没填价就是 null（取消了的不算）。 */
+export function linesTotal(lines: readonly { quantity: number; unitPrice: string | number | null | undefined; cancelled?: boolean }[]): number | null {
+  let cents = 0;
+  let any = false;
+  for (const l of lines) {
+    if (l.cancelled) continue;
+    const price = l.unitPrice == null || l.unitPrice === "" ? NaN : Number(l.unitPrice);
+    if (!(price > 0)) return null;
+    any = true;
+    cents += Math.round(price * 100) * l.quantity;
+  }
+  return any ? cents / 100 : null;
+}
