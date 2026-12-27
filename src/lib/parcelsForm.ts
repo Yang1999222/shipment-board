@@ -1,6 +1,7 @@
 /** 「包裹和商品」编辑框里的状态（v3.11.0）：字都是人打的原样，存的时候才变成 ParcelsIn。 */
 import { carrierKey } from "../../shared/domain/names.ts";
 import { checkParcels, linesTotal, looseShares, priceText, trackingText, type ParcelIn, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { nameKey } from "../../shared/domain/stock.ts";
 import { guessCarrier } from "./tracking.ts";
 
 export type ParcelRow = {
@@ -28,6 +29,8 @@ export type ParcelsForm = {
   extra: { key: string; name: string }[];
   /** 每样在每个包裹里几件：put[商品][包裹的 key] */
   put: Record<string, Record<string, number>>;
+  /** 开始改件数那一刻的样子：删空了、打到一半的数，都从它算起，不会把分好的弄丢 */
+  from: Record<string, { all: number; put: Record<string, number> }>;
   /** 实付跟着单价走：本来就等于加起来的数（或空着）、人没单独改过实付 */
   follow: boolean;
 };
@@ -71,6 +74,7 @@ export function formOf(view: ParcelsView): ParcelsForm {
     counts: Object.fromEntries(view.items.map((i) => [i.id, String(i.quantity)])),
     extra: [],
     put,
+    from: {},
     follow: false,
   };
   return { ...form, follow: !form.amount || amountGap(view, form) === 0 };
@@ -106,7 +110,7 @@ export function takeTotal(view: ParcelsView, form: ParcelsForm): ParcelsForm {
 /** 第一个包裹（前面的都取消了也算）：商品都在里面；后面加的先空着，由人选 */
 export function addParcel(view: ParcelsView, form: ParcelsForm, key: string): ParcelsForm {
   const first = form.parcels.every((p) => p.off);
-  return { ...form, parcels: [...form.parcels, { key, trackingNo: "", carrier: "", own: "", typed: false, boxed: false, off: false }], put: first ? { ...form.put, ...allIn(view, key) } : form.put };
+  return { ...form, parcels: [...form.parcels, { key, trackingNo: "", carrier: "", own: "", typed: false, boxed: false, off: false }], put: first ? { ...form.put, ...allIn(view, key) } : form.put, from: {} };
 }
 
 /** 去掉刚加、还没存的那个；它里面的东西回到原来的包裹，原来就没定的还是没定 */
@@ -128,7 +132,7 @@ export function dropParcel(view: ParcelsView, form: ParcelsForm, key: string): P
       return [item, rest];
     }),
   );
-  return { ...form, parcels, put };
+  return { ...form, parcels, put, from: {} };
 }
 
 const editRow = (form: ParcelsForm, key: string, change: (p: ParcelRow) => Partial<ParcelRow>): ParcelsForm => ({ ...form, parcels: form.parcels.map((p) => (p.key === key ? { ...p, ...change(p) } : p)) });
@@ -139,23 +143,32 @@ export const setNumber = (form: ParcelsForm, key: string, trackingNo: string): P
 
 export const setCarrier = (form: ParcelsForm, key: string, carrier: string): ParcelsForm => editRow(form, key, () => ({ carrier, own: carrier, typed: carrier.trim() !== "" }));
 
+/** 还能装东西的包裹（取消了的不能） */
+const usable = (form: ParcelsForm) => form.parcels.flatMap((p) => (p.off ? [] : [p.key]));
+/** 人自己定了这一样在哪：之后改件数从这里算起 */
+const place = (form: ParcelsForm, itemId: string, put: Record<string, number>): ParcelsForm => {
+  const { [itemId]: _, ...from } = form.from;
+  return { ...form, put: { ...form.put, [itemId]: put }, from };
+};
+
 /** 一件的：整个挪到那个包裹；空 = 还没定 */
 export function moveAll(view: ParcelsView, form: ParcelsForm, itemId: string, key: string): ParcelsForm {
-  const n = view.items.find((i) => i.id === itemId)?.quantity ?? 0;
-  return { ...form, put: { ...form.put, [itemId]: key ? { [key]: n } : {} } };
+  const n = view.items.find((i) => i.id === itemId)?.quantity || 1;
+  return place(form, itemId, key ? { [key]: n } : {});
 }
 
 /** 改一共几件。都在一个包裹里的还在它里面；分在几个包裹里的，少了从放得最多的那个里拿，多了的等人选。实付不跟着变，差多少下面会写。 */
 export function setQuantity(form: ParcelsForm, itemId: string, text: string): ParcelsForm {
   const all = countOf(text);
-  const put = { ...form.put[itemId] };
-  const keys = form.parcels.map((p) => p.key);
-  // 本来都在一个包裹里的，加出来的也先放那里
-  const only = keys.filter((k) => put[k]);
-  if (only.length === 1 && placed(form, itemId) >= countOf(form.counts[itemId])) put[only[0]!] = all;
-  else if (keys.length === 1) put[keys[0]!] = all;
-  else trim(put, keys, all);
-  return { ...form, counts: { ...form.counts, [itemId]: text }, put: { ...form.put, [itemId]: put } };
+  const was = form.from[itemId] ?? { all: countOf(form.counts[itemId]), put: form.put[itemId] ?? {} };
+  const put = { ...was.put };
+  const keys = usable(form);
+  const used = keys.filter((k) => put[k]);
+  // 本来都在一个包裹里的、只有一个包裹的，加出来的也先放那里；删空了的先不动
+  const only = used.length === 1 && put[used[0]!]! >= was.all ? used[0] : keys.length === 1 ? keys[0] : undefined;
+  if (all && only) put[only] = all;
+  else if (all) trim(put, keys, all);
+  return { ...form, counts: { ...form.counts, [itemId]: text }, put: { ...form.put, [itemId]: put }, from: { ...form.from, [itemId]: was } };
 }
 
 /** 放得比件数多的，从最多的那个里往下减 */
@@ -171,13 +184,20 @@ function trim(put: Record<string, number>, keys: readonly string[], all: number,
 
 /** 补登记一样商品：先放在最后一个包裹里（多半是为它加的） */
 export function addItem(form: ParcelsForm, key: string): ParcelsForm {
-  const last = form.parcels.at(-1)?.key;
+  const last = usable(form).at(-1);
   return { ...form, extra: [...form.extra, { key, name: "" }], counts: { ...form.counts, [key]: "1" }, prices: { ...form.prices, [key]: "" }, put: { ...form.put, [key]: last ? { [last]: 1 } : {} } };
 }
 
-export function dropItem(form: ParcelsForm, key: string): ParcelsForm {
-  const { [key]: _, ...put } = form.put;
-  return { ...form, extra: form.extra.filter((x) => x.key !== key), put };
+/** 不加了。实付跟着它加上去的，退回来：别的都没改就是原来的数，改过的是剩下的加起来 */
+export function dropItem(view: ParcelsView, form: ParcelsForm, key: string): ParcelsForm {
+  const without = <T>(of: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(of).filter(([k]) => k !== key));
+  const next = { ...form, extra: form.extra.filter((x) => x.key !== key), put: without(form.put), prices: without(form.prices), counts: without(form.counts), from: without(form.from) };
+  if (!form.follow) return next;
+  const old = formOf(view);
+  const as = (f: ParcelsForm) => JSON.stringify(view.items.map((i) => [f.prices[i.id], f.counts[i.id]]));
+  if (old.follow && !next.extra.length && as(next) === as(old)) return { ...next, amount: old.amount };
+  const total = formTotal(shown(view, next), next);
+  return total == null ? next : { ...next, amount: String(total) };
 }
 
 /**
@@ -188,13 +208,16 @@ export function setCount(view: ParcelsView, form: ParcelsForm, itemId: string, k
   const all = view.items.find((i) => i.id === itemId)?.quantity ?? 0;
   const full = placed(form, itemId) >= all;
   const put = { ...form.put[itemId], [key]: Math.min(all, Math.max(0, Math.trunc(n) || 0)) };
-  const others = form.parcels.map((p) => p.key).filter((k) => k !== key);
-  trim(put, form.parcels.map((p) => p.key), all, key);
+  const keys = usable(form);
+  if (!keys.includes(key)) return place(form, itemId, put);
+  const others = keys.filter((k) => k !== key);
+  trim(put, keys, all, key);
   if (full && others.length === 1) put[others[0]!] = all - put[key]!;
-  return { ...form, put: { ...form.put, [itemId]: put } };
+  return place(form, itemId, put);
 }
 
-export const placed = (form: ParcelsForm, itemId: string): number => form.parcels.reduce((n, p) => n + (form.put[itemId]?.[p.key] ?? 0), 0);
+/** 放好了几件（取消了的包裹里的不算） */
+export const placed = (form: ParcelsForm, itemId: string): number => usable(form).reduce((n, k) => n + (form.put[itemId]?.[k] ?? 0), 0);
 
 /** 要存的内容：只带改了的；不对的说哪里不对。`changed` 是 false 就不用存。 */
 export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: ParcelsIn; changed: boolean } | { ok: false; message: string } {
@@ -233,7 +256,18 @@ export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: 
 export function rebase(was: ParcelsView, form: ParcelsForm, now: ParcelsView): { form: ParcelsForm; saved: boolean } {
   const base = formOf(was);
   const next = formOf(now);
-  for (const i of now.items) if (form.prices[i.id] !== undefined && form.prices[i.id]!.trim() !== base.prices[i.id]) next.prices[i.id] = form.prices[i.id]!;
+  for (const i of now.items) {
+    if (form.prices[i.id] !== undefined && form.prices[i.id]!.trim() !== base.prices[i.id]) next.prices[i.id] = form.prices[i.id]!;
+    if (!i.cancelled && form.counts[i.id] !== undefined && form.counts[i.id]!.trim() !== base.counts[i.id]) next.counts[i.id] = form.counts[i.id]!;
+  }
+  /** 补的商品 → 新读到的哪一样：同名的已经有了，就当是它，接着改它的件数、价格 */
+  const item = new Map(form.extra.map((x) => [x.key, now.items.find((i) => !i.cancelled && !was.items.some((o) => o.id === i.id) && nameKey(i.name) === nameKey(x.name))?.id ?? x.key]));
+  for (const x of form.extra) {
+    const id = item.get(x.key)!;
+    if (id === x.key) next.extra.push(x);
+    if (id === x.key || Number(form.counts[x.key]) !== Number(next.counts[id])) next.counts[id] = form.counts[x.key]!;
+    if (id === x.key || (form.prices[x.key]?.trim() && priceText(form.prices[x.key]) !== priceText(next.prices[id]))) next.prices[id] = form.prices[x.key]!;
+  }
   if (form.amount.trim() !== base.amount) Object.assign(next, { amount: form.amount, follow: form.follow });
   if (form.currency !== base.currency) next.currency = form.currency;
 
@@ -241,7 +275,7 @@ export function rebase(was: ParcelsView, form: ParcelsForm, now: ParcelsView): {
   const nowRow = new Map(next.parcels.map((p) => [p.key, p]));
   /** 编辑框里的包裹 → 新读到的哪一个 */
   const to = new Map<string, string>();
-  const holds = (put: ParcelsForm["put"], key: string) => JSON.stringify(now.items.flatMap((i) => (put[i.id]?.[key] ? [[i.id, put[i.id]![key]]] : [])));
+  const holds = (put: ParcelsForm["put"], key: string, as: ReadonlyMap<string, string> = new Map()) => JSON.stringify(Object.entries(put).flatMap(([id, of]) => (of[key] ? [[as.get(id) ?? id, of[key]]] : [])).sort());
   for (const p of form.parcels) {
     const old = wasRow.get(p.key);
     if (old) {
@@ -257,17 +291,19 @@ export function rebase(was: ParcelsView, form: ParcelsForm, now: ParcelsView): {
     }
     const no = trackingText(p.trackingNo);
     const taken = new Set(to.values());
-    const same = next.parcels.find((r) => r.id && !wasRow.has(r.key) && !taken.has(r.key) && trackingText(r.trackingNo) === no && (no || holds(next.put, r.key) === holds(form.put, p.key)));
+    const same = next.parcels.find((r) => r.id && !wasRow.has(r.key) && !taken.has(r.key) && trackingText(r.trackingNo) === no && (no || holds(next.put, r.key) === holds(form.put, p.key, item)));
     if (same) to.set(p.key, same.key);
     else {
       to.set(p.key, p.key);
       next.parcels.push({ ...p });
     }
   }
-  for (const i of now.items) {
-    if (!form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (base.put[i.id]?.[p.key] ?? 0))) continue;
-    next.put[i.id] = {};
-    for (const [key, n] of Object.entries(form.put[i.id] ?? {})) if (to.has(key)) next.put[i.id]![to.get(key)!] = n;
+  const mine = new Map(now.items.map((i) => [i.id, i.id]));
+  for (const [key, id] of item) mine.set(id, key);
+  for (const [id, key] of mine) {
+    if (!form.parcels.some((p) => (form.put[key]?.[p.key] ?? 0) !== (base.put[key]?.[p.key] ?? 0))) continue;
+    next.put[id] = {};
+    for (const [box, n] of Object.entries(form.put[key] ?? {})) if (to.has(box)) next.put[id]![to.get(box)!] = n;
   }
   const body = bodyOf(now, next);
   return { form: next, saved: body.ok && !body.changed };
