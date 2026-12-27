@@ -320,15 +320,18 @@ describe("包裹在最近删除里的时候，合并、拆开", () => {
     await restore();
     expect(await look()).toEqual(was);
   });
-  it.each([
+  const resaved = [
     ["件数照合掉的，改分到它自己的另一个包裹：照人分的", "合掉的", 1, [[1, 2]]],
     ["件数照合掉的，改分到留的那张的包裹：那一份去掉", "合掉的", 2, []],
     ["件数照留的，改分到合掉的那张的包裹：那一份去掉", "留的", 0, [[0, 2]]],
-  ] as const)("合着时在「商品分配」里重新分过，再拆开。%s", async (_, from, box, drops) => {
+  ] as const;
+  it.each((["商品分配", "包裹和商品"] as const).flatMap((where) => resaved.map((r) => [where, ...r] as const)))("合着时在「%s」里重新分过，再拆开。%s", async (where, _, from, box, drops) => {
     const [a, b] = [await order([[2, 0]], [T2, "pending_ship"]), await order([[2, 0]], [T1, "pending_ship"], [T3, "pending_ship"])];
     await merge(a.id, b.id, from === "留的" ? a.id : b.id);
     const [item] = await db.select().from(orderItems);
-    await ok("PUT", `/api/orders/${a.id}/allocations`, { allocations: [{ orderItemId: item!.id, packageId: [...b.boxes, ...a.boxes][box], quantity: 2 }] });
+    const to = [...b.boxes, ...a.boxes][box];
+    if (where === "商品分配") await ok("PUT", `/api/orders/${a.id}/allocations`, { allocations: [{ orderItemId: item!.id, packageId: to, quantity: 2 }] });
+    else await ok("PUT", `/api/orders/${a.id}/parcels`, { parcels: [...b.boxes, ...a.boxes].map((id) => ({ id, items: id === to ? [{ itemId: item!.id, quantity: 2 }] : [] })) });
     await restore();
     const of = async (id: string) => (await db.select().from(orderItemAllocations).where(eq(orderItemAllocations.orderItemId, id))).map((x) => [x.packageId, x.quantity]);
     expect(await of(b.items[0]!)).toEqual(drops.map(([i, n]) => [b.boxes[i], n]));
