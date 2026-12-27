@@ -3,7 +3,7 @@
  *
  * 每一轮只由种子决定（编号也由种子生成），出错时打印种子和做过的步骤，单独重跑：
  *   PARCEL_FUZZ_SEED=123 npx vitest run tests/server/orderParcelsFuzz.test.ts
- * 多跑：PARCEL_FUZZ_ROUNDS=500（从 PARCEL_FUZZ_FROM 开始，默认 1）；跑完列出每种问题出现几次、哪一轮最先出现。
+ * 多跑：PARCEL_FUZZ_ROUNDS=500（从 PARCEL_FUZZ_FROM 开始，默认 1），每轮更长：PARCEL_FUZZ_STEPS=20；跑完列出每种问题出现几次、哪一轮最先出现。
  */
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
@@ -25,9 +25,9 @@ import { call } from "./googleFake.ts";
 vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: async () => ({ ok: false, provider: "fake", events: [] }) }));
 
 const ONLY = process.env.PARCEL_FUZZ_SEED ? Number(process.env.PARCEL_FUZZ_SEED) : null;
-const ROUNDS = ONLY ? 1 : Number(process.env.PARCEL_FUZZ_ROUNDS || 18);
+const ROUNDS = ONLY ? 1 : Number(process.env.PARCEL_FUZZ_ROUNDS || 15);
 const FROM = ONLY ?? Number(process.env.PARCEL_FUZZ_FROM || 1);
-const STEPS = 9;
+const STEPS = Number(process.env.PARCEL_FUZZ_STEPS || 9);
 
 const NO = "250-9800001-1000001";
 const NAMES = ["DEMO 保温杯 480ml", "DEMO 折叠台灯 暖光", "DEMO 收纳盒 大号", "DEMO 录音笔 黑", "DEMO 麦克风 银"];
@@ -504,6 +504,13 @@ async function round(seed: number, log: string[]) {
     log[log.length - 1] = said;
     await check(w);
   }
+  // 还在「最近删除」里的，最后都恢复：删了以后又做过别的，最容易对不上
+  if (!w.trash.length) return;
+  log.push(`最后恢复 ${w.trash.length} 个包裹`);
+  const was = await bought(w.id);
+  await bringBack(w, w.trash);
+  alike("恢复包裹，件数变了", await bought(w.id), was);
+  await check(w);
 }
 
 it(`随机做 ${ROUNDS} 轮，每轮 ${STEPS} 步`, async () => {

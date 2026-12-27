@@ -523,6 +523,15 @@ describe("随机测试找出来的（orderParcelsFuzz）", () => {
     expect((await units(o.id)).map((u) => [o.boxes.indexOf(u.packageId ?? ""), u.place]).sort()).toEqual([[-1, "transit"], [2, "transit"]]);
   });
 
+  it("卖掉的那件和到了的那件各在一个包裹，都拿出来、只放一件到第三个：到了的那件不留在原处", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["in_transit", "delivered", "in_transit"], { at: [[0, 0, 1], [0, 1, 1]] });
+    const first = (await units(o.id)).find((u) => u.packageId === o.boxes[0])!;
+    await sell(first.id);
+    const saved = await save(o.id, { parcels: [{ id: o.boxes[0]!, items: [] }, { id: o.boxes[1]!, items: [] }, { id: o.boxes[2]!, items: [put(o.items[0]!)] }] });
+    expect(saved.parcels.map((p) => p.items)).toEqual([[], [], [put(o.items[0]!)]]);
+    expect((await units(o.id)).map((u) => [o.boxes.indexOf(u.packageId ?? ""), u.saleState]).sort()).toEqual([[-1, "unlisted"], [2, "sold"]]);
+  });
+
   it("删掉一单里的一个包裹：状态照剩下的算，恢复以后回到原来；人写的状态不动，只剩取消了的包裹也不动", async () => {
     const drop = async (id: string, packageId: string) => {
       const r = await ok("POST", "/api/shipments/delete", { items: [{ orderId: id, packageId }] });

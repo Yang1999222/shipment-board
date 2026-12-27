@@ -166,9 +166,10 @@ export async function letGo(db: Pick<AppDb, "select" | "update">, moves: readonl
     for (const [packageId, had] of from) {
       const n = Math.min(loose, had - (to.get(packageId) ?? 0));
       if (n <= 0) continue;
-      loose -= n;
       const units = await db.select({ id: stockUnits.id }).from(stockUnits)
         .where(and(inArray(stockUnits.orderItemId, [...ids]), eq(stockUnits.packageId, packageId), eq(stockUnits.saleState, "unlisted"), isNull(stockUnits.checkedAt))).orderBy(desc(stockUnits.seq)).limit(n);
+      // 卖出、上架的没拿动，不占名额：名额留给别的包裹里拿得动的
+      loose -= units.length;
       if (units.length) await db.update(stockUnits).set({ packageId: null, receivedAt: null }).where(inArray(stockUnits.id, units.map((u) => u.id)));
     }
   }
