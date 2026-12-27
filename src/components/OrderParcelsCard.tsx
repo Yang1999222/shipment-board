@@ -61,6 +61,7 @@ export function OrderParcelsCard({
     setEdit(null);
     onNotify?.(r.added.length ? `已存好，加了 ${r.added.length} 个包裹` : "已存好");
     void qc.invalidateQueries({ queryKey: TRADE_KEY });
+    void qc.invalidateQueries({ queryKey: ["order-allocations", orderId] });
     if (r.order) onOrderRead?.(r.order);
     else void onOrdersChanged?.();
     // 新单号在后台查着，查到了页面跟着换

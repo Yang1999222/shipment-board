@@ -20,5 +20,5 @@ export function stockLatest(u: Unit): string {
   const none = one && !String(one.trackingNo || "").trim() ? "还没填单号" : "还没有轨迹";
   if (u.packageId) return u.latestSummary || none;
   if (one?.stage === "cancelled") return "包裹已取消";
-  return u.packages.length ? `单里有 ${u.packages.length} 个包裹，还没分到哪个` : "还没有包裹";
+  return u.packages.length ? `单里有 ${u.packages.length} 个包裹，还没选在哪个` : "还没有包裹";
 }
