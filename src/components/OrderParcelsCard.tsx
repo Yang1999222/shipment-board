@@ -162,7 +162,7 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
                   <span className="parcel-none">还没有单号</span>
                 )}
               </p>
-              {p.items.length ? <ItemLines view={view} shares={p.items} /> : many ? <p className="field-hint">还没选里面是哪几件</p> : null}
+              {p.items.length ? <ItemLines view={view} shares={p.items} /> : many && p.stage !== "cancelled" ? <p className="field-hint">还没选里面是哪几件</p> : null}
             </li>
           );
         })}
@@ -197,6 +197,8 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
   /** view：填的这些是照哪一份改的；没存上、重新读过以后换成新的 */
   const [{ view, form }, setState] = useState<{ view: ParcelsView; form: ParcelsForm }>(() => ({ view: opened, form: addOne ? addParcel(opened, formOf(opened), newKey()) : formOf(opened) }));
   const [busy, setBusy] = useState(false);
+  /** 连点、连按回车时，灰掉之前的那几下 */
+  const sending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const boxRef = useRef<HTMLFormElement>(null);
   const lastNo = useRef<HTMLInputElement>(null);
@@ -238,13 +240,15 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
   };
 
   async function submit() {
-    if (busy) return;
+    if (sending.current) return;
     const b = bodyOf(view, form);
     if (!b.ok) return setError(b.message);
     if (!b.changed) return onCancel();
+    sending.current = true;
     setBusy(true);
     setError(null);
     const r = await trySave(view, form, b.body);
+    sending.current = false;
     if ("done" in r) return onSaved(r.done);
     rows.current = r.form.parcels.length;
     extras.current = r.form.extra.length;
@@ -424,18 +428,20 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
         ) : null}
       </fieldset>
 
-      {error ? (
-        <p className="form-msg form-msg-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <div className="detail-edit-actions">
-        <button ref={saveButton} type="submit" className="btn-primary btn-sm" disabled={busy}>
-          {busy ? "正在存…" : "保存"}
-        </button>
-        <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={onCancel}>
-          取消
-        </button>
+      <div className="parcel-save">
+        {error ? (
+          <p className="form-msg form-msg-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className="detail-edit-actions">
+          <button ref={saveButton} type="submit" className="btn-primary btn-sm" disabled={busy}>
+            {busy ? "正在存…" : "保存"}
+          </button>
+          <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={onCancel}>
+            取消
+          </button>
+        </div>
       </div>
     </form>
   );
