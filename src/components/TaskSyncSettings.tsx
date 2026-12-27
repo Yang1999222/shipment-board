@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TASK_PROVIDER_LABEL, type TaskProvider, type TaskProviderStatus, type TaskSyncStatus } from "../../shared/contracts/taskSync.ts";
 import { startGoogleConnect } from "../lib/googleApi.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { openBlankPopup, safeExternalUrl } from "../lib/safeUrl.ts";
+import { stoppableWait } from "../lib/stoppableWait.ts";
 import { connectFeishu, disconnectTasks, fetchTaskSync, saveFeishuApp, saveNotion, setTaskSyncEnabled, syncSummary, syncTasksNow } from "../lib/taskSyncApi.ts";
 
 const OAUTH_HOSTS = ["accounts.feishu.cn", "accounts.google.com"] as const;
@@ -15,6 +16,9 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
   const [busy, setBusy] = useState<TaskProvider | null>(null);
   const [msg, setMsg] = useState<{ provider: TaskProvider; text: string; ok: boolean } | null>(null);
   const [loadError, setLoadError] = useState("");
+  /** 正在等哪家的授权；同意页关掉了页面也不知道，要能自己停下 */
+  const [waiting, setWaiting] = useState<TaskProvider | null>(null);
+  const stopWaiting = useRef<() => void>(() => {});
   const [appId, setAppId] = useState("");
   const [secret, setSecret] = useState("");
   const [token, setToken] = useState("");
@@ -52,6 +56,7 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
       return r.ok;
     } finally {
       setBusy(null);
+      setWaiting(null);
     }
   }
 
@@ -73,8 +78,14 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
         if (win) win.location.href = url;
         else window.location.href = url;
         setMsg({ provider, ok: true, text: `在打开的页面上同意授权，这里会自动更新…` });
+        setWaiting(provider);
+        const waiter = stoppableWait();
+        stopWaiting.current = waiter.stop;
         for (const until = Date.now() + WAIT_MS; Date.now() < until; ) {
-          await new Promise((res) => setTimeout(res, 2_000));
+          if (await waiter.wait(2_000)) {
+            win?.close();
+            return { ok: false, message: "已停下，没有连接。要连接再点一次。" };
+          }
           const s = await fetchTaskSync();
           if (!s.status?.providers.find((p) => p.provider === provider)?.connected) continue;
           return provider === "google_tasks" ? startGoogle() : s;
@@ -237,7 +248,12 @@ export function TaskSyncSettings({ onChanged }: { onChanged?: () => void | Promi
             )}
             {msg?.provider === p.provider ? (
               <p className={`form-msg ${msg.ok ? "form-msg-ok" : "form-msg-error"}`} role="status">
-                {msg.text}
+                {msg.text}{" "}
+                {waiting === p.provider ? (
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => stopWaiting.current()}>
+                    不等了
+                  </button>
+                ) : null}
               </p>
             ) : null}
           </section>

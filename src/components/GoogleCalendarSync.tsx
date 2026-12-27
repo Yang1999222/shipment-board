@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CAL_KINDS, type CalKind } from "../lib/calendarItems.ts";
+import { popLeft } from "../lib/popLeft.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
+import { stoppableWait } from "../lib/stoppableWait.ts";
 import { openBlankPopup, safeExternalUrl } from "../lib/safeUrl.ts";
 import {
   disconnectGoogle,
@@ -16,6 +18,8 @@ import {
 const POLL_MS = 60_000;
 const CONNECT_POLL_MS = 2_000;
 const CONNECT_WAIT_MS = 5 * 60_000;
+/** 和 index.css 里 .gcal-pop 的宽度一样 */
+const POP_WIDTH = 400;
 const GOOGLE_OAUTH_HOSTS = ["accounts.google.com"] as const;
 
 /**
@@ -26,7 +30,9 @@ const GOOGLE_OAUTH_HOSTS = ["accounts.google.com"] as const;
 export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
   const [status, setStatus] = useState<GoogleStatus | null>(null);
   const [open, setOpen] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsgState] = useState({ text: "", bad: false });
+  const setMsg = (text: string, bad = false) => setMsgState({ text, bad });
+  const [left, setLeft] = useState(0);
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [draft, setDraft] = useState<GoogleStatus["calendar"] | null>(null);
@@ -34,6 +40,7 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
   const [clientSecret, setClientSecret] = useState("");
   const [, setTick] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
+  const stopWaiting = useRef<() => void>(() => {});
 
   const refresh = useCallback(async () => {
     const s = await fetchGoogleStatus().catch(() => null);
@@ -70,6 +77,22 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
     };
   }, [open]);
 
+  // 每次画完都重算：连上、断开后按钮旁的字会变，工具栏一换行按钮就挪了位置
+  const place = useCallback(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const vw = document.documentElement.clientWidth;
+    setLeft(popLeft(box.getBoundingClientRect(), Math.min(POP_WIDTH, vw - 32), { left: box.closest("main")?.getBoundingClientRect().left ?? 0, right: vw }));
+  }, []);
+  useLayoutEffect(() => {
+    if (open) place();
+  });
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, place]);
+
   if (!apiOnline || !status) return null;
 
   const cal = draft ?? status.calendar;
@@ -92,15 +115,21 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
       const safeUrl = r.ok && r.url ? safeExternalUrl(r.url, GOOGLE_OAUTH_HOSTS) : null;
       if (!safeUrl) {
         win?.close();
-        setMsg(r.ok && r.url ? "授权地址异常，已阻止跳转" : r.message || "没能开始连接");
+        setMsg(r.ok && r.url ? "授权地址异常，已阻止跳转" : r.message || "没能开始连接", true);
         return;
       }
       if (win) win.location.href = safeUrl;
       else window.location.href = safeUrl;
       setWaiting(true);
+      const waiter = stoppableWait();
+      stopWaiting.current = waiter.stop;
       const until = Date.now() + CONNECT_WAIT_MS;
       while (Date.now() < until) {
-        await new Promise((res) => setTimeout(res, CONNECT_POLL_MS));
+        if (await waiter.wait(CONNECT_POLL_MS)) {
+          win?.close();
+          setMsg("已停下，没有连接。要连接再点一次。");
+          return;
+        }
         const s = await refresh();
         if (s?.connected && !s.expired) {
           setMsg(`已连接 ${s.email || "Google 账号"}，正在第一次同步…`);
@@ -124,7 +153,7 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
         setClientId("");
         setClientSecret("");
         setMsg("已保存，下一步连接 Google 账号。");
-      } else setMsg(r.message || "保存失败");
+      } else setMsg(r.message || "保存失败", true);
     } finally {
       setBusy(false);
     }
@@ -141,7 +170,7 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
         setDraft(null);
         setMsg("已保存，正在按新设置同步…");
         setTimeout(() => void refresh(), 3000);
-      } else setMsg(r.message || "保存失败");
+      } else setMsg(r.message || "保存失败", true);
     } finally {
       setBusy(false);
     }
@@ -153,7 +182,7 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
     try {
       const r = await syncGoogleCalendar();
       if (r.google) setStatus(r.google);
-      setMsg(googleSyncSummary(r));
+      setMsg(googleSyncSummary(r), !r.ok);
     } finally {
       setBusy(false);
     }
@@ -165,7 +194,7 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
     try {
       const r = await disconnectGoogle();
       if (r.google) setStatus(r.google);
-      setMsg("已断开 Google 账号。");
+      setMsg(r.ok ? "已断开 Google 账号。" : `没有断开：${r.message || "稍后再试"}`, !r.ok);
     } finally {
       setBusy(false);
     }
@@ -200,12 +229,12 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
       ) : null}
 
       {open ? (
-        <div className="gcal-pop" role="dialog" aria-label="同步到 Google 日历">
+        <div className="gcal-pop" style={{ left }} role="dialog" aria-label="同步到 Google 日历">
           {status.connected && status.expired ? (
             <div className="gcal-alert" role="alert">
               <span>⚠ 授权已过期，同步已暂停</span>
-              <button type="button" className="gcal-danger" disabled={busy || !onLoopback} onClick={() => void connect()}>
-                重新连接
+              <button type="button" className="gcal-danger" disabled={(busy && !waiting) || !onLoopback} onClick={() => (waiting ? stopWaiting.current() : void connect())}>
+                {waiting ? "不等了" : "重新连接"}
               </button>
             </div>
           ) : null}
@@ -258,6 +287,11 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
                 <span className="gcal-hint">
                   {status.clientSource === "env" ? "应用凭据由 .env 设定" : "应用凭据已填写"}
                 </span>
+                {waiting ? (
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => stopWaiting.current()}>
+                    不等了
+                  </button>
+                ) : null}
                 <button type="button" className="btn-primary btn-sm" disabled={busy || !onLoopback} onClick={() => void connect()}>
                   {waiting ? "等待 Google 授权…" : "连接 Google 账号"}
                 </button>
@@ -321,9 +355,9 @@ export function GoogleCalendarSync({ apiOnline }: { apiOnline: boolean }) {
               {status.lastError && !status.expired ? <p className="gcal-warn">上次同步：{status.lastError}</p> : null}
             </div>
           )}
-          {msg ? (
-            <p className="gcal-msg" role="status">
-              {msg}
+          {msg.text ? (
+            <p className="gcal-msg" data-tone={msg.bad ? "bad" : undefined} role={msg.bad ? "alert" : "status"}>
+              {msg.text}
             </p>
           ) : null}
         </div>

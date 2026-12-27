@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { addOffsite, removeOffsite, whenText, type BackupsInfo, type OffsiteTarget } from "../lib/backupsApi.ts";
+import { addOffsite, ApiError, removeOffsite, whenText, type BackupsInfo, type OffsiteTarget } from "../lib/backupsApi.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 
 /** v3 设置 → 备份 · 异地备份：把加密的备份再放一份到网盘同步文件夹、NAS。 */
-export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange: (next: BackupsInfo & { message: string }) => void }) {
+export function OffsiteBackup({ info, onStart, onChange }: { info: BackupsInfo; onStart?: () => void; onChange: (next: BackupsInfo & { message: string }) => void }) {
   const [adding, setAdding] = useState(false);
   const [dropping, setDropping] = useState<OffsiteTarget | null>(null);
   const [dir, setDir] = useState("");
@@ -19,16 +19,19 @@ export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange:
   async function run(job: () => Promise<BackupsInfo & { message: string }>) {
     setBusy(true);
     setError("");
+    onStart?.();
     try {
       onChange(await job());
       setAdding(false);
       setDropping(null);
       setDir("");
+      setPw("");
     } catch (err) {
+      // 只有密码不对才清掉重输；断网、文件夹不对的留着
+      if (err instanceof ApiError && err.code === "wrong_password") setPw("");
       setError(err instanceof Error ? err.message : String(err));
       setDropping(null);
     } finally {
-      setPw("");
       setBusy(false);
     }
   }
@@ -98,7 +101,7 @@ export function OffsiteBackup({ info, onChange }: { info: BackupsInfo; onChange:
             <button type="submit" className="btn-primary btn-sm" disabled={busy || !dir.trim() || !pw}>
               {busy ? "正在备份并试恢复…" : "开启"}
             </button>
-            <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => setAdding(false)}>
+            <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => { setAdding(false); setPw(""); setError(""); }}>
               取消
             </button>
           </div>

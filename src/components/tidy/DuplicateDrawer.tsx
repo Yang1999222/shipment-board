@@ -62,6 +62,7 @@ export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDo
       busy={Boolean(busy)}
       foot={groups.length ? <>
         {error ? <p className="form-msg form-msg-error sell-error" role="alert">{error}</p> : null}
+        {!busy && !error && done.length ? <p className={failed.size ? "form-msg form-msg-error sell-error" : "trade-foot-sum"} role={failed.size ? "alert" : "status"}>{mergeSummary(done)}{failed.size ? "，原因写在各组下面" : ""}</p> : null}
         {picked.length < groups.length ? <p className="trade-foot-sum"><small>{groups.length - picked.length} 组这次先不动</small></p> : null}
         <button type="button" className="btn-primary" disabled={Boolean(busy) || !picked.length} onClick={() => void merge()}>{busy || action}</button>
       </> : good.length ? <button type="button" className="btn-primary" onClick={leave}>完成</button> : undefined}
@@ -69,9 +70,9 @@ export function DuplicateDrawer({ onClose, onDone }: { onClose: () => void; onDo
       <div className="trade-form">
         {q.error ? <p className="form-msg form-msg-error" role="alert">{(q.error as Error).message}</p> : null}
         {q.isLoading ? <p className="field-hint">正在找重复的订单…</p> : null}
-        {done.length ? (
+        {noted.length || (done.length && !groups.length) ? (
           <div className="form-msg" role="status">
-            {mergeSummary(done)}
+            {groups.length ? null : mergeSummary(done)}
             {noted.map((n) => <p key={n.orderNo + n.text}><bdi>{n.orderNo}</bdi>：{n.text}</p>)}
           </div>
         ) : null}

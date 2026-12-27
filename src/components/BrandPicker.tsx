@@ -45,6 +45,7 @@ export function BrandPicker({ unitIds, brand, label, onSaved }: {
           className={label ? "btn-ghost btn-sm" : "tm-link"}
           onClick={() => {
             setName(brand?.name ?? "");
+            setError("");
             setOpen(true);
           }}
         >
