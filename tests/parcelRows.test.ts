@@ -31,13 +31,13 @@ describe("清单", () => {
     expect(b).toContain("DEMO 台灯");
     expect(b).not.toContain("DEMO 保温杯");
     expect(b).toContain("装 2 件");
-    for (const row of [a, b]) expect(row).toMatch(/整单 [^<]*141/);
+    for (const row of [a, b]) expect(row).toMatch(/141[^<]*<small>整单/);
   });
 
   it("没分过的：名字和件数不多字；两行都是整单的成本，也标「整单」", () => {
     const html = table(false);
-    expect(html.match(/整单 [^<]*141/g)).toHaveLength(2);
-    expect(html).not.toMatch(/装 \d|还没分/);
+    expect(html.match(/141[^<]*<small>整单/g)).toHaveLength(2);
+    expect(html).not.toMatch(/装 \d|没选包裹/);
     expect(html).not.toContain("DEMO 台灯");
   });
 });
@@ -47,11 +47,11 @@ it("就一个包裹的单，成本不标", () => {
   expect(render(one)).not.toContain("整单");
 });
 
-it("还没分到东西的包裹：标「还没分 2 件」", () => {
+it("还没分到东西的包裹：标「没选包裹 2 件」", () => {
   const half = { ...order(false), packages: [pkg("p1", [{ itemId: "i1", quantity: 1 }]), { ...pkg("p2"), left: [{ itemId: "i2", quantity: 2 }] }] } as unknown as ApiOrder;
   const [a, b] = render(half).split("<tbody>")[1]!.split("</tr>");
   expect(a).toContain("装 1 件");
-  expect(b).toContain("还没分 2 件");
+  expect(b).toContain("没选包裹 2 件");
   expect(b).toContain("DEMO 台灯");
 });
 

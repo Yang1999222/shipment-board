@@ -581,16 +581,18 @@ export function ForwardingPage({
           <thead>
             <tr>
               <th className="fwd-pick">
-                <input
-                  type="checkbox"
-                  aria-label="全选本页运单"
-                  checked={allShownPicked}
-                  ref={(el) => {
-                    if (el) el.indeterminate = !allShownPicked && someShownPicked;
-                  }}
-                  disabled={!shown.length || !actions}
-                  onChange={(e) => togglePage(e.target.checked)}
-                />
+                <label className="pick-hit">
+                  <input
+                    type="checkbox"
+                    aria-label="全选本页运单"
+                    checked={allShownPicked}
+                    ref={(el) => {
+                      if (el) el.indeterminate = !allShownPicked && someShownPicked;
+                    }}
+                    disabled={!shown.length || !actions}
+                    onChange={(e) => togglePage(e.target.checked)}
+                  />
+                </label>
               </th>
               <th>商品</th>
               <th>转运商 / 仓库</th>
@@ -845,13 +847,15 @@ function FwdRow({
   return (
     <tr data-stale={stale || undefined} data-picked={picked || undefined}>
       <td className="fwd-pick">
-        <input
-          type="checkbox"
-          aria-label={`选择 ${name}`}
-          checked={Boolean(picked)}
-          disabled={!onPick}
-          onChange={(e) => onPick?.(e.target.checked)}
-        />
+        <label className="pick-hit">
+          <input
+            type="checkbox"
+            aria-label={`选择 ${name}`}
+            checked={Boolean(picked)}
+            disabled={!onPick}
+            onChange={(e) => onPick?.(e.target.checked)}
+          />
+        </label>
       </td>
       <td className="fwd-c-item">
         <div className="fwd-item">

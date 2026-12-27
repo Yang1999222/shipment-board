@@ -58,10 +58,12 @@ function TrackCell({
 function OrderCost({ cost: c, shipment }: { cost?: OrderCosts[string]; shipment: Shipment }) {
   if (!c) return <span className="track-none">—</span>;
   if (c.cost == null) return <span className="trade-missing">未填</span>;
+  // 「整单」放在下面那行：和钱写在一行会把这一列撑宽，1440 的屏幕上「操作」就露不全
+  const under = [(shipment.packageTotal ?? 1) > 1 && "整单", c.units > 1 && `${c.units} 件${c.uncosted ? `，${c.uncosted} 件没填` : ""}`].filter(Boolean).join(" ");
   return (
     <span className="ledger-cost" title={c.approx ? "旧货按订单金额估的，不含后来的税费和运费" : undefined}>
-      {(shipment.packageTotal ?? 1) > 1 ? "整单 " : ""}{c.approx ? "约 " : ""}{yuan(c.cost)}
-      {c.units > 1 ? <small>{c.units} 件{c.uncosted ? `，${c.uncosted} 件没填` : ""}</small> : null}
+      {c.approx ? "约 " : ""}{yuan(c.cost)}
+      {under ? <small>{under}</small> : null}
     </span>
   );
 }
@@ -78,14 +80,16 @@ function HeadCheckbox({
     if (ref.current) ref.current.indeterminate = state === "some";
   }, [state]);
   return (
-    <input
-      ref={ref}
-      type="checkbox"
-      className="ledger-check"
-      aria-label="全选当前页"
-      checked={state === "all"}
-      onChange={onToggle}
-    />
+    <label className="pick-hit">
+      <input
+        ref={ref}
+        type="checkbox"
+        className="ledger-check"
+        aria-label="全选当前页"
+        checked={state === "all"}
+        onChange={onToggle}
+      />
+    </label>
   );
 }
 
@@ -201,20 +205,22 @@ export function LedgerTable({
               >
                 {selectable ? (
                   <td className="ledger-col-check">
-                    <input
-                      type="checkbox"
-                      className="ledger-check"
-                      aria-label={`选择 ${title}`}
-                      checked={isOn}
-                      onChange={() => onToggleRow?.(anchor)}
-                    />
+                    <label className="pick-hit">
+                      <input
+                        type="checkbox"
+                        className="ledger-check"
+                        aria-label={`选择 ${title}`}
+                        checked={isOn}
+                        onChange={() => onToggleRow?.(anchor)}
+                      />
+                    </label>
                   </td>
                 ) : null}
                 <th scope="row" className="ledger-col-name" data-after-check={selectable ? "true" : undefined}>
                   <button
                     type="button"
                     className="summary-link"
-                    title={[title, shipment.packed?.left && "这个包裹还没分到商品，写的是这一单还没分出去的", routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
+                    title={[title, shipment.packed?.left && "这个包裹里还没选商品，写的是这一单还没选在哪个包裹的", routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
                     onClick={() => onSelect?.(shipment)}
                   >
                     <span className="summary-name-line">

@@ -46,4 +46,24 @@ describe("手机 / 窄屏排版", () => {
   it("enlarges touch targets only for coarse pointers", () => {
     expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.tm-link,/);
   });
+
+  it("手机宽度上按钮、勾选框至少 40px 高", () => {
+    const phone = css.slice(css.indexOf("/* ---- v3.11.0 走查"));
+    const tall = /@media \(max-width: 640px\) \{\s*([^{}]+)\{\s*min-height: 40px;/.exec(phone)?.[1] ?? "";
+    for (const s of [".detail-sibling-chip", ".track-watch-filter", ".fwd-tab", ".recent-event-cta", ".ledger-stitch .ledger-table .btn-complete"]) expect(tall).toContain(s);
+    expect(phone).toMatch(/\.pick-hit \{\s*width: 40px;\s*height: 40px;/);
+    // 勾选框包在能点的一圈里
+    expect(src("ForwardingPage.tsx").match(/className="pick-hit"/g)?.length).toBe(2);
+  });
+
+  it("浅字在每种配色的底色上都看得清（4.5 以上）", () => {
+    const lum = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    const themes = [...css.matchAll(/\{([^{}]*--faint:[^{}]*)\}/g)].map((m) => Object.fromEntries([...m[1]!.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/g)].map((v) => [v[1]!, v[2]!])));
+    expect(themes.length).toBeGreaterThanOrEqual(4);
+    for (const t of themes) for (const bg of ["bg", "surface-2"]) expect(ratio(t.faint!, t[bg]!), `${t.faint} 在 ${t[bg]} 上`).toBeGreaterThanOrEqual(4.5);
+  });
 });
