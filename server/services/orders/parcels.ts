@@ -5,7 +5,7 @@
  * 「哪件在哪个包裹」只存在 order_item_allocations，库存和费用分摊照它算（stock/reconcile.ts）。
  * 只有一个包裹、也没分过的，不写分配：库存本来就知道都在那一个里。
  */
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { checkParcels, looseShares, type ParcelShare, type ParcelsView } from "../../../shared/domain/parcels.ts";
 import { apartMarks, foldRepeats, nameKey, type BoxShare, type Folded } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -112,6 +112,8 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     if (!pkg) {
       const made = await linkPackage(db, orderId, { trackingNo: p.trackingNo || undefined, carrier: p.carrier || undefined, stage: p.trackingNo ? "in_transit" : "pending_ship", linkSource: "manual" });
       if (!made) throw new Stop(`第 ${i + 1} 个包裹没建出来，再试一次`);
+      // 一次加几个的，建立时间一样，先后就乱了：按填的顺序错开
+      await db.update(orderPackages).set({ createdAt: sql`now() + ${added.length} * interval '1 millisecond'` }).where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, made.id)));
       added.push(made.id);
       if (p.trackingNo) tracked.push(made.id);
       shares.set(made.id, p.items);

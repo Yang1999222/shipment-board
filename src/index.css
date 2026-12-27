@@ -29864,3 +29864,206 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     font-size: 16px;
   }
 }
+
+/* v3.11.0 运单详情「包裹和商品」：一单几个包裹，各自的单号、商品和价格 */
+.parcel-total {
+  margin: 0 0 10px;
+  font-size: 0.875rem;
+}
+
+.parcel-total b {
+  font-variant-numeric: tabular-nums;
+}
+
+.parcel-list,
+.parcel-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.parcel-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.parcel,
+.parcel-loose,
+.parcel-edit-box {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.parcel[data-here="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.parcel-loose {
+  margin-bottom: 10px;
+  border-style: dashed;
+}
+
+.parcel-loose p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.parcel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 0.875rem;
+}
+
+.parcel-head small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.parcel-head .fwd-link {
+  margin-left: auto;
+}
+
+.parcel-no {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.parcel-no code {
+  overflow-wrap: anywhere;
+}
+
+.parcel-none {
+  color: var(--faint);
+}
+
+.parcel-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 0.8125rem;
+}
+
+.parcel-items li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.parcel-items li[data-off="true"] {
+  color: var(--faint);
+}
+
+.parcel-item-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parcel-item-n,
+.parcel-item-price {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.parcel-item-n {
+  color: var(--muted);
+}
+
+.parcel-edit {
+  display: grid;
+  gap: 14px;
+}
+
+.parcel-edit fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.parcel-edit legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.parcel-edit p {
+  margin: 0;
+}
+
+.parcel-edit-box {
+  display: grid;
+  gap: 8px;
+}
+
+.parcel-edit-name {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.parcel-edit-name small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.parcel-edit-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.parcel-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 0.8125rem;
+}
+
+.parcel-counts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.parcel-counts input {
+  width: 64px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+
+.parcel-counts small {
+  color: var(--muted);
+}
+
+.parcel-counts small[data-bad="true"] {
+  color: var(--danger);
+}

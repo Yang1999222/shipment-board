@@ -255,7 +255,7 @@ export const ordersRoutes: Route[] = [
       if (!r.ok) return send(res, r.status, r);
       // 新单号马上各查一次，不等它
       for (const id of r.tracked) void refreshPackageTrackAfterLink(db, id, { actor: currentActor() });
-      send(res, 200, { ok: true, view: r.view, added: r.added, order: await getOrder(db, match[1]) });
+      send(res, 200, { ok: true, view: r.view, added: r.added, tracked: r.tracked, order: await getOrder(db, match[1]) });
     },
   },
   {

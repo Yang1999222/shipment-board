@@ -76,6 +76,8 @@ export interface Shipment {
   source?: "notion" | "server";
   serverOrderId?: string;
   serverPackageId?: string;
+  /** 这一单的第几个包裹（从 1 数，按加进来的先后） */
+  packageNo?: number;
   /** Raw package stage from server (transport segment). */
   packageStage?: string;
   /** Order-level status (may differ from package card label). */

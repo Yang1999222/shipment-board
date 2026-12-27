@@ -110,11 +110,10 @@ describe("一单几个包裹", () => {
     const cup = v.items[0]!.id;
     const r = await save(o.id, { parcels: [{ id: o.first, items: [one(cup, 2)] }, { trackingNo: "DEMOCUP2", items: [one(cup, 1)] }] });
     const second = r.view.parcels[1]!.id;
-    expect((await units(o.id)).map((u) => u.pkg)).toEqual([o.first, o.first, second]);
+    const at = async () => (await units(o.id)).map((u) => (u.pkg === second ? 2 : 1)).sort();
+    expect(await at()).toEqual([1, 1, 2]);
     await save(o.id, { parcels: [{ id: o.first, items: [one(cup, 1)] }, { id: second, items: [one(cup, 2)] }] });
-    const after = await units(o.id);
-    expect(after).toHaveLength(3);
-    expect(after.filter((u) => u.pkg === second)).toHaveLength(2);
+    expect(await at()).toEqual([1, 2, 2]);
     // 没列到的包裹原样留着
     expect(await why(o.id, { parcels: [{ id: second, items: [one(cup, 3)] }] })).toContain("一共 3 件，分到包裹里的有 4 件");
   });

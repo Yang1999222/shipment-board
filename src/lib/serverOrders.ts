@@ -83,7 +83,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
     ? order.items.reduce((n, it) => n + Math.max(0, Number(it.quantity) || 0), 0)
     : null;
 
-  return packages.map((pkg) => {
+  return packages.map((pkg, at) => {
     const carrier = realCarrier(pkg.carrier, pkg.trackingNo);
     const carrierDisp = [carrier, pkg.trackingNo].filter(Boolean).join(" · ") || "—";
     // Prefer package stage for board card status (manual complete updates stage first)
@@ -144,6 +144,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       source: "server",
       serverOrderId: order.id,
       serverPackageId: pkg.id.endsWith("-none") ? undefined : pkg.id,
+      packageNo: at + 1,
       packageStage: pkg.stage,
       orderStatus: order.status,
       fulfillmentConfirmedAt: asIso(order.fulfillmentConfirmedAt) || null,
