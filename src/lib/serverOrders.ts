@@ -145,6 +145,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       serverOrderId: order.id,
       serverPackageId: pkg.id.endsWith("-none") ? undefined : pkg.id,
       packageNo: at + 1,
+      packageTotal: packages.length,
       packageStage: pkg.stage,
       orderStatus: order.status,
       fulfillmentConfirmedAt: asIso(order.fulfillmentConfirmedAt) || null,
@@ -152,7 +153,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       expectedItemUnits,
       fieldLocks: order.fieldLocks || null,
       rowVersion: order.rowVersion ?? 1,
-      ...packedView(order.items, pkg.contents, packages.length),
+      ...packedView(order.items, pkg),
     };
   });
 }

@@ -16,6 +16,7 @@ import { createBox, listBoxes } from "../../server/services/consolidations.ts";
 import { mainThumbsFor } from "../../server/services/mediaImages.ts";
 import { createOrder, getOrder, linkPackage } from "../../server/services/orders.ts";
 import { boardOrderListJson, dropListSnapshot, listSnapshotStats, noteOrderListChange } from "../../server/services/orders/listSnapshot.ts";
+import { readParcels } from "../../server/services/orders/parcels.ts";
 import { listOrders } from "../../server/services/orders/queries.ts";
 import { deleteShipments, restoreTrash } from "../../server/services/trash.ts";
 import { thumbOf } from "../../src/lib/imagesApi.ts";
@@ -84,15 +85,56 @@ describe("每个包裹写什么", () => {
   it("没分过的和以前一样：整单第一件、整单件数，没有多出来的一项", async () => {
     use(await order({ [CUP]: 1, [LAMP]: 2 }));
     const [o] = await list();
-    expect(o!.packages!.every((p) => !("contents" in p))).toBe(true);
+    expect(o!.packages!.some((p) => "contents" in p || "left" in p)).toBe(false);
     for (const s of apiOrderToShipments(o!)) {
       expect(s).toMatchObject({ item: o!.items![0]!.name, products: o!.items!.map((i) => i.name), expectedItemUnits: 3 });
       expect("packed" in s).toBe(false);
     }
-    // 只分了一个包裹：另一个没分过，照旧
+  });
+
+  it("还没分到东西的包裹：写还没分出去的几样；都分完了，写整单的", async () => {
+    use(await order({ [CUP]: 3, [LAMP]: 2, "DEMO 鼠标": 1 }));
     const was = await line(p2);
+    await db.update(orderItems).set({ cancelled: true }).where(eq(orderItems.id, item["DEMO 鼠标"]!));
     await put([CUP, p1, 1]);
+    expect(await line(p1)).toMatchObject({ item: CUP, expectedItemUnits: 1 });
+    expect((await line(p1)).packed).not.toHaveProperty("left");
+    for (const s of [await line(p2), await detail(p2)]) {
+      expect([...s.products!].sort()).toEqual([CUP, LAMP].sort());
+      expect(s).toMatchObject({ expectedItemUnits: 4, packed: { units: 4, left: true } });
+    }
+    await put([CUP, p1, 3], [LAMP, p1, 1]);
+    expect(await line(p2)).toMatchObject({ item: LAMP, expectedItemUnits: 1, packed: { left: true } });
+    await put([CUP, p1, 3], [LAMP, p1, 2]);
     expect({ ...(await line(p2)), rowVersion: 0 }).toEqual({ ...was, rowVersion: 0 });
+  });
+
+  it("另一个包裹取消了：没分出去的都算剩下这个装的，和「包裹和商品」卡片一样；取消的那个不写没分出去的", async () => {
+    use(await order({ [CUP]: 3, [LAMP]: 2 }));
+    await put([CUP, p1, 1]);
+    await db.update(packages).set({ stage: "cancelled" }).where(eq(packages.id, p2));
+    const s = await line(p1);
+    expect(s).toMatchObject({ expectedItemUnits: 5, packed: { units: 5 } });
+    expect(s.packed).not.toHaveProperty("left");
+    const card = await readParcels(db, orderId);
+    const units = card.ok ? card.view.parcels.map((p) => p.items.reduce((n, i) => n + i.quantity, 0)) : [];
+    expect(units).toEqual([5, 0]);
+    expect((await line(p2)).packed).toBeUndefined();
+  });
+
+  it("同一样被记了两行：不当成还没分出去的；两行都分在一个包裹里，名字只写一遍", async () => {
+    use(await order({ [CUP]: 1, [LAMP]: 1 }));
+    const [again] = await db.insert(orderItems).values({ orderId, name: CUP, quantity: 1 }).returning({ id: orderItems.id });
+    await put([CUP, p1, 1]);
+    expect(await line(p2)).toMatchObject({ item: LAMP, expectedItemUnits: 1, packed: { itemIds: [item[LAMP]], left: true } });
+    await db.insert(orderItemAllocations).values({ orderItemId: again!.id, packageId: p1, quantity: 1 });
+    dropListSnapshot(db);
+    expect(await line(p1)).toMatchObject({ name: CUP, item: CUP, products: [CUP] });
+  });
+
+  it("一单里的第几个包裹、一共几个", async () => {
+    use(await order({ [CUP]: 1 }));
+    expect((await lines()).map((s) => [s.serverPackageId, s.packageNo, s.packageTotal])).toEqual([[p1, 1, 2], [p2, 2, 2]]);
   });
 
   it("就一个包裹的单，分没分过都写整单的", async () => {
@@ -177,6 +219,17 @@ describe("列表跟着分配变", () => {
     expect(listSnapshotStats.full).toBe(whole);
   });
 
+  it("只分了一个包裹：另一个跟着写还没分出去的，和整张重查的一样", async () => {
+    use(await order({ [CUP]: 1, [LAMP]: 1 }));
+    await list();
+    const whole = listSnapshotStats.full;
+    await put([CUP, p1, 1]);
+    const now = await list();
+    expect(listSnapshotStats.full).toBe(whole);
+    expect(now[0]!.packages!.map((p) => [p.contents, p.left])).toEqual([[[{ itemId: item[CUP], quantity: 1 }], undefined], [undefined, [{ itemId: item[LAMP], quantity: 1 }]]]);
+    expect(now).toEqual(JSON.parse(JSON.stringify(await listOrders(db, {}, "board"))));
+  });
+
   it("不带 view 的列表、订单详情也带着", async () => {
     use(await order({ [CUP]: 1, [LAMP]: 1 }));
     await put([CUP, p1, 1], [LAMP, p2, 1]);
@@ -198,17 +251,23 @@ it("钱只算一份：账单、转运仓库合计和分之前一样", async () =
   expect(was.bill).toHaveLength(1);
 });
 
-it("商品图先用这个包裹里的商品的，没有再用整单的", async () => {
+it("商品图先用这个包裹里的商品的，没有再用整单的；整单那张是别的包裹里那件的，不显示", async () => {
   use(await order({ [CUP]: 1, [LAMP]: 1 }));
   await put([CUP, p1, 1], [LAMP, p2, 1]);
-  const image = async (orderItemId: string, isMain: boolean) =>
+  const image = async (orderItemId: string | null, isMain: boolean) =>
     (await db.insert(mediaImages).values({ orderId, orderItemId, kind: "product", isMain, mimeType: "image/png", data: sql`'\\x00'::bytea`, byteSize: 1 } as never).returning({ id: mediaImages.id }))[0]!.id;
+  const shown = async () => {
+    const thumbs = await mainThumbsFor(db, [orderId]);
+    return [thumbOf(await line(p1), thumbs), thumbOf(await line(p2), thumbs)];
+  };
+  const whole = await image(null, false);
+  expect(await shown()).toEqual([whole, whole]);
   const cup = await image(item[CUP]!, true);
-  expect([thumbOf(await line(p1), await mainThumbsFor(db, [orderId])), thumbOf(await line(p2), await mainThumbsFor(db, [orderId]))]).toEqual([cup, cup]);
+  expect(await shown()).toEqual([cup, undefined]);
   const lamp = await image(item[LAMP]!, false);
-  expect([thumbOf(await line(p1), await mainThumbsFor(db, [orderId])), thumbOf(await line(p2), await mainThumbsFor(db, [orderId]))]).toEqual([cup, lamp]);
+  expect(await shown()).toEqual([cup, lamp]);
   await put();
-  expect(thumbOf(await line(p2), await mainThumbsFor(db, [orderId]))).toBe(cup);
+  expect(await shown()).toEqual([cup, cup]);
 });
 
 it("AI 助手、AI 解读、合箱、最近删除，写的也是这个包裹装的", async () => {

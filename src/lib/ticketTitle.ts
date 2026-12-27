@@ -1,4 +1,4 @@
-import { packedGoods, type PackedItem } from "../../shared/domain/packed.ts";
+import { packedGoods, type Packed } from "../../shared/domain/packed.ts";
 import type { Shipment } from "../types.ts";
 import { isPlausibleItemName } from "./displayName.ts";
 import { numberFormat } from "./intlCache.ts";
@@ -35,18 +35,18 @@ export function resolveTicketTitle(input: {
   return { title, product };
 }
 
-/** 分过的包裹这一行怎么写：只写它自己装的几样、几件。没分过的返回 null，照旧写整单的。 */
+/** 分过的单，这个包裹的一行怎么写：只写它自己装的几样、几件；还没分到东西的，写还没分出去的。没分过的返回 null，照旧写整单的。 */
 export function packedView(
   items: readonly { id: string; name: string }[] | undefined,
-  contents: readonly PackedItem[] | undefined,
-  packages: number,
+  of: Packed | undefined,
 ): Required<Pick<Shipment, "name" | "item" | "products" | "expectedItemUnits" | "packed">> | null {
-  const goods = packedGoods(items ?? [], contents, packages);
+  const goods = packedGoods(items ?? [], of);
   if (!goods) return null;
-  const products = goods.map((g) => g.item.name.trim() || "未命名商品");
+  // 同一样记了几行的，名字只写一遍
+  const products = [...new Set(goods.map((g) => g.item.name.trim() || "未命名商品"))];
   const names = products.map((p) => extractProductName(p) || p);
   const units = goods.reduce((n, g) => n + g.quantity, 0);
-  const more = goods.length > 1 ? ` 等 ${goods.length} 样` : "";
+  const more = names.length > 1 ? ` 等 ${names.length} 样` : "";
   const max = 48 - more.length;
   const first = names[0]!;
   return {
@@ -54,14 +54,16 @@ export function packedView(
     item: names.join("、"),
     products,
     expectedItemUnits: units,
-    packed: { itemIds: goods.map((g) => g.item.id), units },
+    packed: { itemIds: goods.map((g) => g.item.id), units, ...(of?.contents ? {} : { left: true }) },
   };
 }
 
-/** 「2 样 3 件」；没分过的是空的 */
-export function packedText(s: Pick<Shipment, "packed">): string {
+/** 「装 2 样 3 件」「还没分 1 件」；没分过的是空的 */
+export function packedText(s: Pick<Shipment, "packed" | "products">): string {
   const p = s.packed;
-  return p ? `${p.itemIds.length > 1 ? `${p.itemIds.length} 样 ` : ""}${p.units} 件` : "";
+  if (!p) return "";
+  const kinds = s.products?.length ?? 1;
+  return `${p.left ? "还没分" : "装"} ${kinds > 1 ? `${kinds} 样 ` : ""}${p.units} 件`;
 }
 
 /** 分过的包裹旁边写金额：钱是整单的，同一单的几行都是这个数，标明了才不会一行一行加起来。 */
