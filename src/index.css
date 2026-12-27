@@ -29867,7 +29867,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 /* v3.11.0 运单详情「包裹和商品」：一单几个包裹，各自的单号、商品和价格 */
 .parcels {
-  scroll-margin-top: 76px;
+  scroll-margin-top: 110px; /* 手机上顶栏两行 */
 }
 
 .parcel-total {
