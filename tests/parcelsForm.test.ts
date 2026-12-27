@@ -90,6 +90,8 @@ describe("包裹和商品的编辑框", () => {
   it("两个包裹时件数改少：从多的那个里减", () => {
     const v = view();
     const f = setCount(v, addParcel(v, formOf(v), "x"), "b", "x", 1);
+    expect(setQuantity(f, "b", "3").put.b).toEqual({ p1: 1, x: 1 });
+    expect(setQuantity(f, "a", "4").put.a).toEqual({ p1: 4 });
     expect(setQuantity({ ...f, put: { ...f.put, b: { p1: 3, x: 1 } } }, "b", "2").put.b).toEqual({ p1: 1, x: 1 });
   });
 

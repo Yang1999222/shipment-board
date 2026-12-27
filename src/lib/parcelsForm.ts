@@ -114,12 +114,15 @@ export function moveAll(view: ParcelsView, form: ParcelsForm, itemId: string, ke
   return { ...form, put: { ...form.put, [itemId]: key ? { [key]: n } : {} } };
 }
 
-/** 改一共几件。只有一个包裹的都在它里面；几个包裹的，少了从放得最多的那个里拿，多了的等人选。实付不跟着变，差多少下面会写。 */
+/** 改一共几件。都在一个包裹里的还在它里面；分在几个包裹里的，少了从放得最多的那个里拿，多了的等人选。实付不跟着变，差多少下面会写。 */
 export function setQuantity(form: ParcelsForm, itemId: string, text: string): ParcelsForm {
   const all = countOf(text);
   const put = { ...form.put[itemId] };
   const keys = form.parcels.map((p) => p.key);
-  if (keys.length === 1) put[keys[0]!] = all;
+  // 本来都在一个包裹里的，加出来的也先放那里
+  const only = keys.filter((k) => put[k]);
+  if (only.length === 1 && placed(form, itemId) >= countOf(form.counts[itemId])) put[only[0]!] = all;
+  else if (keys.length === 1) put[keys[0]!] = all;
   else trim(put, keys, all);
   return { ...form, counts: { ...form.counts, [itemId]: text }, put: { ...form.put, [itemId]: put } };
 }
