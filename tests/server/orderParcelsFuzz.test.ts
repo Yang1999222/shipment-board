@@ -287,7 +287,7 @@ async function save(w: World): Promise<string> {
       const [got, asked] = [p.items.map((s) => [nameOf.get(s.itemId), s.quantity] as const), (body.parcels[i]?.items ?? []).map((s) => [named.get(s.itemId), s.quantity] as const)].map((list) => list.reduce((n, [x, q]) => (x === name ? n + q : n), 0)) as [number, number];
       // 上架、卖出的件拿出来了也留在原处，所以可以多出这几件
       const stay = units.filter((u) => u.name === name && u.packageId === p.id && u.state !== "unlisted").length;
-      must(got === asked || (got > asked && got <= stay), "存完分的和要的不一样", () => `第 ${i + 1} 个包裹的「${name}」要 ${asked} 件，写着 ${got} 件\n    改之前 ${brief(v)}\n    存 ${JSON.stringify(body)}\n    存完 ${brief(now)}\n    件 ${was.件.join("\n       ")}`);
+      must(got >= asked && got - asked <= stay, "存完分的和要的不一样", () => `第 ${i + 1} 个包裹的「${name}」要 ${asked} 件，写着 ${got} 件\n    改之前 ${brief(v)}\n    存 ${JSON.stringify(body)}\n    存完 ${brief(now)}\n    件 ${was.件.join("\n       ")}`);
     }
   }
   const want = { ...items };
