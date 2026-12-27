@@ -156,6 +156,8 @@ export function recomputeOrderStatus(
     items?: FulfillmentCoverageInput["items"];
     shipmentsCompleteConfirmed?: boolean;
     allocations?: FulfillmentCoverageInput["allocations"];
+    /** 分过包裹，可是分配跟着删掉的包裹没了：货在哪不知道，剩下的包裹都到了也不算到齐，等人确认 */
+    unplaced?: boolean;
   },
 ): OrderStatus {
   if (opts?.forceReview) return "待核实";
@@ -200,6 +202,7 @@ export function recomputeOrderStatus(
 
   const delivered = active.filter((p) => p.stage === "delivered");
   if (delivered.length === active.length) {
+    if (opts?.unplaced && !opts.shipmentsCompleteConfirmed) return "部分签收";
     if (coverage.canCloseAsDelivered) return "已签收";
     if (coverage.coverageIncomplete) return "部分签收";
     return "待核实";

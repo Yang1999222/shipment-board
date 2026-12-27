@@ -7,6 +7,7 @@ import type { AppDb } from "../../db/client.ts";
 import { jsonRows, type JsonRow } from "../../db/jsonRows.ts";
 import { keep } from "../../db/keep.ts";
 import { orderItems, orderPackages, orders, packages, stockUnits } from "../../db/schema.ts";
+import { isSplit } from "../../../shared/domain/parcels.ts";
 import { isApart } from "../../../shared/domain/stock.ts";
 
 const UNIT = {
@@ -31,9 +32,9 @@ export const itemRows = (db: AppDb) =>
   keep(db, "order_items", ["order_items"], async () =>
     (await jsonRows(db, orderItems, {
       id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled,
-      // raw 整个搬出来太大，只要「分开买」那个记号
-      apart: sql<unknown>`${orderItems.raw}->'apart'`,
-    }, { orderBy: sql`${orderItems.id}` })).map((r) => ({ ...r, apart: isApart(r) })));
+      // raw 整个搬出来太大，只要「分开买」「分过包裹」两个记号
+      apart: sql<unknown>`${orderItems.raw}->'apart'`, split: sql<unknown>`${orderItems.raw}->'split'`,
+    }, { orderBy: sql`${orderItems.id}` })).map((r) => ({ ...r, apart: isApart(r), split: isSplit(r, r.orderId) })));
 
 export const packageRows = (db: AppDb) =>
   keep(db, "packages", ["packages"], () =>

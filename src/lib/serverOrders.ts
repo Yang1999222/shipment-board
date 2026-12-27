@@ -127,6 +127,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       // (poll/refresh bumps write clocks even when no new track nodes arrive).
       eventAt: asIso(pkg.lastEventAt),
       trackingSince: asIso(pkg.trackingSince) || null,
+      ...(pkg.doneByHand ? { doneByHand: true } : {}),
       // v2.19.0：订单上手动设定的预计送达（字段锁）优先于包裹自带的日期。
       eta: (etaManual ? order.expectedDeliveryDate : pkg.expectedDeliveryDate || order.expectedDeliveryDate) || "",
       amount: amountLabel,

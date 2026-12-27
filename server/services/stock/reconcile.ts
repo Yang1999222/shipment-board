@@ -8,6 +8,8 @@
  * - 一行商品买几件就是几件；邮件重复识别出的同名行不重复算（shared/domain/stock.ts 的 foldRepeats）。
  * - 数量改少、订单取消：没动过的件去掉；已经上架、卖出、出库或卖过的留着，标 surplus 等人处理。
  * - 单独记过费用的件先留。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
+ * - 没写进分配的货在哪个包裹，和「包裹和商品」卡片用同一条规则（shared/domain/parcels.ts 的 looseParcel）。
+ *   分过包裹的单，没分到的货不知道在哪，算在途；已经到手、上架、卖出的件原地不动。
  * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占，单独记过费用的其次。
  * - 分不尽的几分钱按固定的先后给：单子建的时间、有没有标价、行编号、第几件。连着对两遍，第二遍什么都不改。
  *   时间只看到毫秒：最近删除里存的就到毫秒，看得更细，一次导入的几单里恢复回来的那张会排到前面。
@@ -18,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, lte, min } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
+import { looseParcel, staysPut } from "../../../shared/domain/parcels.ts";
 import { foldRepeats, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
@@ -195,8 +198,9 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     // 没有总额、标价又是借同名那行的：标「约」
     const approxOf = (id: string) => o.createdAt < startedAt || (paid == null && !noRate && folded.get(id)?.lent != null);
     const linked = (pkgsOf.get(o.id) ?? []).map((l) => l.packageId).filter((id) => stageOf.get(id) !== "cancelled");
-    const loosePlace: StockPlace = slowestPlace(linked.map((id) => placeOfStage(stageOf.get(id)))) ?? (/已签收|已完成/.test(o.status) ? "inhand" : "transit");
-    const loosePkg = linked.length === 1 ? linked[0]! : null;
+    // 分过包裹的单，没分到的货不知道在哪：不看剩下的包裹到没到，除非人确认过这一单到齐了
+    const split = items.some((it) => it.split || allocOf.has(it.id));
+    const loosePlace: StockPlace = (split ? null : slowestPlace(linked.map((id) => placeOfStage(stageOf.get(id))))) ?? (/已签收|已完成/.test(o.status) ? "inhand" : "transit");
 
     const touched = (u: Unit) => u.saleState !== "unlisted" || soldBefore.has(u.id);
     /** 换包裹、换行时先顾谁不动 */
@@ -229,7 +233,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       const slots = [...kept.sort((a, b) => a.seq - b.seq), ...Array.from({ length: want - kept.length }, () => null)]
         .map((u) => (u?.orderItemId === it.id ? { u, seq: u.seq } : { u, seq: nextSeq(), fresh: true }))
         .sort((a, b) => a.seq - b.seq);
-      // 分配表说每个包裹里有几件，按顺序装；没分配的看订单只有一个包裹没有。同名的几行，分配记在哪行都算
+      // 分配表说每个包裹里有几件，按顺序装；没分配的见 looseParcel。同名的几行，分配记在哪行都算
       const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
       // 已经定在某个包裹里的件先占回原来的包裹，动过的先占，再是单独记过费用的；剩下的位子再按序号补
       const seats = new Map<Unit, string>();
@@ -238,8 +242,9 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
         if (u && i >= 0) seats.set(u, boxes.splice(i, 1)[0]!);
       }
       slots.forEach(({ u, seq, fresh }, i) => {
-        const packageId = (u && seats.get(u)) ?? boxes.shift() ?? loosePkg;
-        const place = packageId ? placeOfStage(stageOf.get(packageId)) : loosePlace;
+        const packageId = (u && seats.get(u)) ?? boxes.shift() ?? looseParcel({ split, live: linked, sat: u && staysPut(u) ? u.packageId : null });
+        // 到过手的，包裹删掉了也还在手上
+        const place = packageId ? placeOfStage(stageOf.get(packageId)) : split && u?.receivedAt ? "inhand" : loosePlace;
         const item = costs.get(it.id)?.[i] ?? null;
         let draft: NewUnit | null = null;
         const at: Live["at"] = fresh ? { orderItemId: it.id, seq } : undefined;

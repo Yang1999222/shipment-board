@@ -6,6 +6,7 @@
  * navigation, ledger filters and order actions live in src/app/ hooks; the
  * larger views are in src/pages/.
  */
+import { goToCard } from "./lib/goToCard.ts";
 import { GlobalSearch } from "./components/GlobalSearch.tsx";
 import { SearchReturnBar } from "./components/SearchReturnBar.tsx";
 import { requestSearchOpen } from "./lib/globalSearch.ts";
@@ -234,19 +235,21 @@ export default function App() {
   }
 
   /** 从库存、首页打开一单的运单详情。刚打开看板、台账还没算好就点了：记着，算好马上打开 */
-  const [openSoon, setOpenSoon] = useState<{ orderId: string; packageId?: string } | null>(null);
+  const [openSoon, setOpenSoon] = useState<{ orderId: string; packageId?: string; card?: string } | null>(null);
   const bookReady = (bookOpen && ordersLoaded) || Boolean(loadError);
   useEffect(() => {
     if (!bookReady || !openSoon) return;
     setOpenSoon(null);
-    openOrder(openSoon.orderId, openSoon.packageId);
+    openOrder(openSoon.orderId, openSoon.packageId, openSoon.card);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookReady, openSoon]);
-  function openOrder(orderId: string, packageId?: string) {
-    if (!bookReady) return setOpenSoon({ orderId, packageId });
+  function openOrder(orderId: string, packageId?: string, card?: string) {
+    if (!bookReady) return setOpenSoon({ orderId, packageId, card });
     const hit = shipments.find((s) => s.serverOrderId === orderId && (!packageId || s.serverPackageId === packageId)) ?? shipments.find((s) => s.serverOrderId === orderId);
-    if (hit) openShipment(hit.pageId || hit.id);
-    else actions.notify("看板里没找到这一单（可能已删除）", "error");
+    if (hit) {
+      openShipment(hit.pageId || hit.id);
+      if (card) goToCard(card);
+    } else actions.notify("看板里没找到这一单（可能已删除）", "error");
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
 

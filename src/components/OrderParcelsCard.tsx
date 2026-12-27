@@ -162,14 +162,14 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
                   <span className="parcel-none">还没有单号</span>
                 )}
               </p>
-              {p.items.length ? <ItemLines view={view} shares={p.items} /> : many && p.stage !== "cancelled" ? <p className="field-hint">还没选里面是哪几件</p> : null}
+              {p.items.length ? <ItemLines view={view} shares={p.items} /> : (many || loose.length) && p.stage !== "cancelled" ? <p className="field-hint">还没选里面是哪几件</p> : null}
             </li>
           );
         })}
       </ol>
-      {loose.length && view.parcels.length !== 1 ? (
+      {loose.length ? (
         <div className="parcel-loose">
-          <p>{many ? "这几件还没选在哪个包裹，点「编辑」选一下：" : "这一单还没有包裹："}</p>
+          <p>{view.parcels.length ? "这几件还没选在哪个包裹，点「编辑」选一下：" : "这一单还没有包裹："}</p>
           <ItemLines view={view} shares={loose} />
         </div>
       ) : null}
@@ -226,7 +226,8 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
   const now = shown(view, form);
   const live = now.items.filter((i) => !i.cancelled);
   const fresh = new Set(form.extra.map((x) => x.key));
-  const many = form.parcels.length > 1;
+  // 只有一个包裹时本来不用选；有货没选在里面的（别的包裹删掉了），也要能选
+  const many = form.parcels.length > 1 || (form.parcels.length === 1 && looseShares(view.items, view.parcels).length > 0);
   const total = formTotal(now, form);
   const gap = amountGap(now, form);
   const set = (next: ParcelsForm) => {
