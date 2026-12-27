@@ -31,6 +31,8 @@ import {
   unlinkPackageFromOrder,
   type OrderListView,
 } from "../services/orders.ts";
+import { readParcels, saveParcels } from "../services/orders/parcels.ts";
+import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 import { isUuid } from "../services/trash.ts";
 import type { AppDb } from "../db/client.ts";
 import { noteBoardListRead } from "../http/orderListWarmer.ts";
@@ -234,6 +236,26 @@ export const ordersRoutes: Route[] = [
       });
       send(res, result.ok ? 200 : 400, result);
       return;
+    },
+  },
+  // v3.11.0 一单几个包裹：各自的单号、装着哪几件、每件多少钱。带价格，帮手看不到
+  {
+    method: "GET",
+    pattern: /^\/api\/orders\/([^/]+)\/parcels$/,
+    handle: async ({ res, db, match }) => {
+      const r = isUuid(match[1]) ? await readParcels(db, match[1]) : ({ ok: false, status: 404, message: "订单不存在" } as const);
+      send(res, r.ok ? 200 : r.status, r);
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/api\/orders\/([^/]+)\/parcels$/,
+    handle: async ({ req, res, db, match }) => {
+      const r = isUuid(match[1]) ? await saveParcels(db, match[1], await readBody(req)) : ({ ok: false, status: 404, message: "订单不存在" } as const);
+      if (!r.ok) return send(res, r.status, r);
+      // 新单号马上各查一次，不等它
+      for (const id of r.tracked) void refreshPackageTrackAfterLink(db, id, { actor: currentActor() });
+      send(res, 200, { ok: true, view: r.view, added: r.added, order: await getOrder(db, match[1]) });
     },
   },
   {

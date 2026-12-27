@@ -2,6 +2,7 @@
  * 一单几个包裹（v3.11.0）：一个订单号下面，每个包裹各记各的单号和承运商，装着哪几件、每件多少钱。
  * 页面和服务端用同一份检查。「哪件在哪个包裹」存在 order_item_allocations，库存、费用分摊照它算。
  */
+import { normalizeCurrency } from "../../src/fx/currencyCode.ts";
 import { parseAmountText } from "../../src/domain/orderInput.ts";
 
 /** 一个包裹里装了哪几件 */
@@ -107,7 +108,11 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
     if (amount === undefined) return bad("订单实付看不出是多少，请只写一个大于 0 的数字");
     out.amount = amount;
   }
-  if (input.currency !== undefined) out.currency = input.currency ? String(input.currency).trim().toUpperCase() : null;
+  if (input.currency !== undefined) {
+    const currency = input.currency ? normalizeCurrency(String(input.currency)) : null;
+    if (input.currency && !currency) return bad(`币种「${String(input.currency).slice(0, 12)}」看不懂`);
+    out.currency = currency;
+  }
   return { ok: true, value: out };
 }
 
@@ -123,4 +128,25 @@ export function linesTotal(lines: readonly { quantity: number; unitPrice: string
     cents += Math.round(price * 100) * l.quantity;
   }
   return any ? cents / 100 : null;
+}
+
+/** GET /api/orders/:id/parcels：「包裹和商品」卡片要的全部 */
+export type ParcelLine = { id: string; name: string; quantity: number; unitPrice: string | null; cancelled: boolean };
+export type ParcelView = {
+  id: string;
+  trackingNo: string | null;
+  carrier: string | null;
+  stage: string;
+  /** 在合箱里发出的：单号跟着箱子走，这里不能改 */
+  boxed: boolean;
+  items: ParcelShare[];
+};
+export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[] };
+
+/** 还没定在哪个包裹的：每样剩几件（取消了的不算）。 */
+export function looseShares(items: readonly ParcelLine[], parcels: readonly { items: readonly ParcelShare[] }[]): ParcelShare[] {
+  return items.flatMap((it) => {
+    const packed = parcels.reduce((n, p) => n + p.items.reduce((m, s) => (s.itemId === it.id ? m + s.quantity : m), 0), 0);
+    return !it.cancelled && it.quantity > packed ? [{ itemId: it.id, quantity: it.quantity - packed }] : [];
+  });
 }
