@@ -269,7 +269,7 @@ export function useOrderActions({
         onCreated?.();
         return {
           ok: true,
-          message: "已写入正式台账（服务端）。",
+          message: "订单已保存。",
           // v2.32.0 新增订单里的图片传到这一单
           orderId: result.order?.id,
           orderItemId: result.order?.items?.[0]?.id ?? null,

@@ -21,7 +21,10 @@ import { SnapshotList } from "./RestoreFlow.tsx";
 export function BackupSettings() {
   const [info, setInfo] = useState<BackupsInfo | null>(null);
   const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
+  /** low：恢复是在备份列表下面点的，结果也写在列表下面 */
+  const [msg, setMsgState] = useState<{ text: string; bad: boolean; low: boolean } | null>(null);
+  const setMsg = (text: string, bad = false, low = false) => setMsgState(text ? { text, bad, low } : null);
+  const failed = (err: unknown) => setMsg(err instanceof Error ? err.message : String(err), true);
   const [busy, setBusy] = useState("");
 
   const load = useCallback(() => {
@@ -46,6 +49,11 @@ export function BackupSettings() {
   const check = info.check;
   const pendingSnap = info.pending ? info.snapshots.find((s) => s.id === info.pending!.id) : null;
   const byName = new Map(info.snapshots.map((s) => [s.name, s]));
+  const result = msg ? (
+    <p className={msg.bad ? "form-msg form-msg-error" : "form-msg"} role={msg.bad ? "alert" : "status"}>
+      {msg.text}
+    </p>
+  ) : null;
 
   return (
     <div className="backup-settings">
@@ -91,6 +99,7 @@ export function BackupSettings() {
         <dd>
           <BackupPassword
             info={info}
+            onStart={() => setMsg("")}
             onChange={(next) => {
               setInfo(next);
               setMsg(next.message);
@@ -101,6 +110,7 @@ export function BackupSettings() {
         <dd>
           <OffsiteBackup
             info={info}
+            onStart={() => setMsg("")}
             onChange={(next) => {
               setInfo(next);
               setMsg(next.message);
@@ -124,7 +134,11 @@ export function BackupSettings() {
                 disabled={Boolean(busy)}
                 onClick={() => {
                   setBusy("看板正在重启…");
-                  void restartAndReload(setBusy).catch((err) => setBusy(err instanceof Error ? err.message : String(err)));
+                  setMsg("");
+                  void restartAndReload(setBusy).catch((err) => {
+                    setBusy("");
+                    failed(err);
+                  });
                 }}
               >
                 立即重启
@@ -134,14 +148,17 @@ export function BackupSettings() {
               type="button"
               className="btn-ghost btn-sm"
               disabled={Boolean(busy)}
-              onClick={() =>
+              onClick={() => {
+                setBusy("正在取消恢复…");
+                setMsg("");
                 void cancelRestore()
                   .then((next) => {
                     setInfo(next);
                     setMsg(next.message);
                   })
-                  .catch((err) => setMsg(err instanceof Error ? err.message : String(err)))
-              }
+                  .catch(failed)
+                  .finally(() => setBusy(""));
+              }}
             >
               取消恢复
             </button>
@@ -191,10 +208,10 @@ export function BackupSettings() {
             setMsg("");
             void backupNow()
               .then((r) => {
-                setMsg(r.ok ? "已备份。" : r.message || "备份失败");
+                setMsg(r.ok ? "已备份。" : r.message || "备份失败", !r.ok);
                 load();
               })
-              .catch((err) => setMsg(err instanceof Error ? err.message : String(err)))
+              .catch(failed)
               .finally(() => setBusy(""));
           }}
         >
@@ -209,20 +226,17 @@ export function BackupSettings() {
           {busy}
         </p>
       ) : null}
-      {msg ? (
-        <p className="form-msg" role="status">
-          {msg}
-        </p>
-      ) : null}
+      {msg?.low ? null : result}
 
       <SnapshotList
         snapshots={info.snapshots}
         restore={restoreBackup}
         onDone={(text) => {
-          setMsg(text);
+          setMsg(text, false, true);
           load();
         }}
       />
+      {msg?.low ? result : null}
     </div>
   );
 }
@@ -233,9 +247,12 @@ export function BackupSettings() {
  */
 function BackupPassword({
   info,
+  onStart,
   onChange,
 }: {
   info: BackupsInfo;
+  /** 开始做下一件事：上一件的结果先收掉 */
+  onStart: () => void;
   onChange: (next: BackupsInfo & { message: string }) => void;
 }) {
   const enc = info.encryption;
@@ -260,6 +277,7 @@ function BackupPassword({
   async function save() {
     setBusy(true);
     setError("");
+    onStart();
     try {
       const next = await setBackupPassword(pw);
       setEditing(false);
@@ -277,6 +295,7 @@ function BackupPassword({
     if (!window.confirm("取消备份加密？之后的备份不再加密；以前加密的备份仍要用原来的密码打开。")) return;
     setBusy(true);
     setError("");
+    onStart();
     try {
       onChange(await removeBackupPassword());
     } catch (err) {
@@ -343,7 +362,7 @@ function BackupPassword({
               className="btn-primary btn-sm"
               disabled={busy || !pw || tooShort || pw !== again}
             >
-              保存
+              {busy ? "保存中…" : "保存"}
             </button>
             <button
               type="button"

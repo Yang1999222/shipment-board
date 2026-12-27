@@ -48,7 +48,7 @@ export function NamesDrawer({ onClose, onDone }: { onClose: () => void; onDone: 
       const done = [r.orders ? `${r.orders} 单` : "", r.packages ? `${r.packages} 个包裹` : ""].filter(Boolean).join("、");
       onDone([done ? `已统一 ${done}的写法` : "已经是统一的写法，没有要改的", r.priced ? `从邮件里补上 ${r.priced} 单的价格` : "", r.skipped.length ? `${r.skipped.length} 单和别的单重复，没动，先合并` : ""].filter(Boolean).join("；"));
     } catch (e) {
-      setError(`${(e as Error).message}。什么都没改，可以再试一次。`.replace("。。", "。"));
+      setError(`${(e as Error).message}。什么都没改。`.replace("。。", "。"));
       setBusy(false);
     }
   };

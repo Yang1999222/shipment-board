@@ -9,10 +9,10 @@ import type { BoardViewId } from "../lib/boardNav.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { fetchStock, fetchToday, HOME_STOCK, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
 import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
-import { completeTask, type ApiTask } from "../lib/tasksApi.ts";
+import { completeTask, reopenTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
 import { PaginationBar } from "./PaginationBar.tsx";
-import type { Notify } from "./Toast.tsx";
+import { undoToast, type Notify } from "./Toast.tsx";
 import { CapitalBar } from "./stock/CapitalBar.tsx";
 import { Profit, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
@@ -116,14 +116,16 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 }
 
 /** 工作待办单独一栏（R3.5），和货物的事分开。 */
-function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; notify: (t: string, tone?: "error") => void; onChanged: () => void | Promise<void>; onOpen: () => void }) {
+function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void }) {
   const now = useNow();
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const work = tasks.filter((t) => isWorkTask(t) && !gone.has(t.id));
   const done = async (t: ApiTask) => {
-    setGone(new Set(gone).add(t.id));
+    setGone((old) => new Set(old).add(t.id));
     try {
-      await completeTask(t.id);
+      const r = await completeTask(t.id);
+      if (!r.ok) throw new Error(r.message || "没存上，再点一次");
+      notify(`已完成：${t.title}`, "ok", ...undoToast(() => void undo(t)));
       await onChanged();
     } catch (e) {
       notify((e as Error).message, "error");
@@ -131,6 +133,12 @@ function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; not
       // 列表已经是新的：不再记着，在待办页恢复以后这里才看得到
       setGone((old) => new Set([...old].filter((id) => id !== t.id)));
     }
+  };
+  const undo = async (t: ApiTask) => {
+    const r = await reopenTask(t.id).catch((e: Error) => ({ ok: false, message: e.message }));
+    if (!r.ok) return notify(r.message || "没恢复成，去「全部」里再试", "error");
+    notify(`已恢复：${t.title}`);
+    await onChanged();
   };
   return (
     <section className="trade-panel" aria-labelledby="home-work-title">

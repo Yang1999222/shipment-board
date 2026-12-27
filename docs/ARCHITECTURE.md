@@ -410,7 +410,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **运输段**：独立表 `package_legs`（`packages.stage` 为当前/最新段镜像）；到仓关闭该段（T07）并可 `POST /api/packages/:id/legs` 开启下一段；旧轨迹不回退；`POST …/correct-stage` 可审计更正；详情展示段列表。   v2.58.0：`addFollowupLeg`（运单详情手动加入后续单号：查重、去空格转大写，走 `openPackageLeg`，审计里记上一段原来的 `prevClosedAt`）、`removeLastPackageLeg`（只删最后一段，按审计恢复上一段开 / 关和包裹单号）；页面 `components/FollowupLegForm.tsx`、`lib/legsApi.ts`。   v2.62.1：运输段跟着包裹走（`mirrorPackageOntoOpenLeg`）时一律用包裹**当前**的行：`refreshPackageTrack` 在查件服务回话后重读包裹，查询期间单号被改就丢弃结果；签收 / 撤销 / 更正用 `update … returning()` 的行。
 - **履约覆盖（G1）**：整单「已签收」需商品数量覆盖已知包裹（或人工 `POST /api/orders/:id/confirm-fulfillment`）；仅包裹齐而件数不足 →「部分签收」/「待核实」。  
 - **整单取消（T17）**：`order_items.cancelled` + `POST /api/orders/:id/cancel`；明细全取消或包裹全取消 →「已取消」，不得借零剩余件数判「已签收」。  
-- **合箱（v3）**：`GET|POST /api/consolidations` · `PUT|DELETE /api/consolidations/:id`（填改单号 / 拆开）· `POST /api/consolidations/:id/costs` · `GET|POST /api/packages/:id/costs` · `DELETE /api/costs/:id`。同单号的包裹查件只查一次（`trackRefresh.ts` 的 `siblingIds`）。
+- **合箱（v3）**：`GET|POST /api/consolidations` · `PUT|DELETE /api/consolidations/:id`（填改单号 / 拆开）· `POST /api/consolidations/:id/costs` · `GET|POST /api/packages/:id/costs` · `DELETE /api/costs/:id` · `POST /api/costs/:id/restore`（撤销删除，v3.10.1）。同单号的包裹查件只查一次（`trackRefresh.ts` 的 `siblingIds`）。
 - **拆箱和旧合箱（T09）**：旧的 N→1 写法已撤下，数据保留 · `POST /api/consolidations/split`（1→M）；最终履约只计 outbound；合箱 outbound 继承 inbound 槽位，拆箱各 outbound 槽位为 1；母件/入库件不再挡「已签收」。验收对照见 `docs/ACCEPTANCE_MATRIX.md`。  
 - **商品分配（§5.2）**：`order_item_allocations` · `PUT|GET /api/orders/:id/allocations`；有分配时履约槽位按分配数量计，未分配关联包裹不挡关单。  
 - **人工完成撤销（§5.4）**：`POST /api/packages/:id/complete/undo`（仅 `user_complete`）；`POST /api/orders/:id/confirm-fulfillment/undo`；清单「撤销」与详情「撤销履约确认」。  
@@ -425,6 +425,8 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **轮询不重叠（B4）**：查件上一轮未完成时跳过本轮。
 - **列表查询不逐行查库**：整表接口（如 `listOrders`）用批量查询 + 内存分组，禁止在循环里逐单查询（2000 单时会从 0.3 s 退化到 5 s）。
 - **操作后只刷新相关订单**：单个订单 / 包裹的写操作成功后用 `patchServerOrders` / `patchOrdersForPackage`（`src/lib/orderPatch.ts`）刷新受影响的订单；只有批量操作才整表 `refreshServerOrders`。结果统一用 `notify()` 弹底部提示（`Toast`）。
+- **等别的网站授权、弹出面板（v3.10.1）**：等授权用 `src/lib/stoppableWait.ts` 一段一段地等，点「不等了」马上停；按钮下面弹出的面板用 `src/lib/popLeft.ts` 算位置，不压侧栏、不出屏幕。
+- **能撤销的操作（v3.10.1）**：做完用 `notify(文字, "ok", ...undoToast(撤销))`；`Notify` 类型在 `src/components/Toast.tsx`，往下传时直接用它，不要另写参数类型，否则「撤销」按钮会丢。
 - **前端格式化器复用**：数字 / 日期格式化一律用 `src/lib/intlCache.ts` 的 `numberFormat` / `dateTimeFormat`，不要在渲染或循环里 `new Intl.*`。上海时间「YYYY-MM-DD HH:mm」用 `src/lib/shanghaiTime.ts` 的 `shanghaiMinute`（固定 +8，v2.6.1），卡片列表里不要逐张 `Intl.format`。
 - **大量可选项不要整列画出来**：几千个包裹 / 订单让人挑时用 `src/components/SearchPick.tsx`（搜索 + 只显示前 30 个，v2.6.1），不要 `<select>` 或勾选框列表全量渲染。  
 - **正式切换（G3）**：停写窗口内豁免 import preview/commit/reconcile/release；`GET|POST …/reconcile` 对账与确认；`POST …/release` 放行并可解冻；**T18** webhook/mail 停写期入队 `deferred_inbounds`，解冻自动冲刷；**T16** `GET /api/ledger/delta?since=`；本机草稿 `source=local_packages` 走同一批次；详见 `docs/G3_CUTOVER.md`。  

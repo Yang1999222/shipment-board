@@ -111,7 +111,7 @@
 | `observationCleanup.ts` | G5 §10.6 观察期清理门槛（只读评估 / 归档提示） |
 | `snapshotPath.ts` | Notion 快照路径解析（默认 `data/`，兼容旧版本留在本机的 `server/data/notion-snapshot.json`；两处都不进 git，仓库里不放任何快照或真实订单） |
 | `consolidations.ts` | v3 合箱：`createBox`（校验 → 可选填单号和转运费）/ `updateBox`（填、改单号）/ `undoBox`（拆开）/ `listBoxes`；填单号 = 给每个包裹 `openPackageLeg({consolidationId})`，不另建包裹。`createSplit` 是 T09 拆箱 |
-| `costs.ts` | v3 费用 `cost_entries`：记在箱（转运费）或包裹（进口税 / 转运费 / 其他）；`yearFees` 给账单页一行合计，按付款日汇率折算 |
+| `costs.ts` | v3 费用 `cost_entries`：记在箱（转运费）或包裹（进口税 / 转运费 / 其他）；`yearFees` 给账单页一行合计，按付款日汇率折算；`restoreCost` 照操作记录里那一行原样放回删掉的费用（v3.10.1） |
 
 ### 4.3 数据模型 (`server/db/schema.ts`)
 

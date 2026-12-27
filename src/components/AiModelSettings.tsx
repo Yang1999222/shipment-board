@@ -7,6 +7,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AiStatusNotice } from "./AiStatusNotice.tsx";
+import type { Notify } from "./Toast.tsx";
 import {
   AI_SETTINGS_KEY,
   addAiProvider,
@@ -53,7 +54,7 @@ function draftOf(v: AiSettingsView): Draft {
   return { routes, privacy: { ...v.privacy }, monthly: String(v.budget.monthlyCny), summary: { ...v.summary } };
 }
 
-export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => void; onNotify?: Notify }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: AI_SETTINGS_KEY, queryFn: fetchAiSettings, staleTime: 5_000 });
   // 没动过时跟着服务端走；一改就记成本地草稿
@@ -122,10 +123,10 @@ export function AiModelSettings({ onOpenLogs, onNotify }: { onOpenLogs?: () => v
         </header>
         <div className="ai-provider-list">
           {AI_PROVIDERS.filter((p) => p.id !== "openai" || view.providers.openai.configured).map((p) => (
-            <ProviderCard key={p.id} id={p.id} view={view} onApplied={(next) => applied(next)} />
+            <ProviderCard key={p.id} id={p.id} view={view} onApplied={(next) => applied(next)} onNotify={onNotify} />
           ))}
           {view.providers.custom.map((c) => (
-            <ProviderCard key={c.id} id={c.id} view={view} onApplied={(next) => applied(next)} />
+            <ProviderCard key={c.id} id={c.id} view={view} onApplied={(next) => applied(next)} onNotify={onNotify} />
           ))}
           <AddProvider view={view} onApplied={(next) => applied(next)} onNotify={onNotify} />
         </div>
@@ -379,12 +380,14 @@ function RegionTag({ region }: { region: AiRegion }) {
   );
 }
 
-function ProviderCard({ id, view, onApplied }: { id: AiProviderId; view: AiSettingsView; onApplied: (v: AiSettingsView) => void }) {
+function ProviderCard({ id, view, onApplied, onNotify }: { id: AiProviderId; view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: Notify }) {
   const meta = cardMeta(id, view);
   const row = rowOf(id, view);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState<"" | "test" | "save" | "clear">("");
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  /** 没存上的原因写在表单的按钮上面：拉来的模型一多，卡片顶上就在屏幕外了 */
+  const [formError, setFormError] = useState("");
 
   const state = !row.configured
     ? { tone: "off", label: "未配置" }
@@ -456,7 +459,7 @@ function ProviderCard({ id, view, onApplied }: { id: AiProviderId; view: AiSetti
           <button type="button" className="btn-ghost btn-sm" disabled={!row.configured || noModels || Boolean(busy)} aria-busy={busy === "test" || undefined} onClick={() => void test()}>
             {busy === "test" ? "测试中…" : "测试连接"}
           </button>
-          <button type="button" className="btn-ghost btn-sm" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+          <button type="button" className="btn-ghost btn-sm" aria-expanded={editing} onClick={() => { setEditing(!editing); setFormError(""); }}>
             {row.configured || meta.custom ? "编辑" : "添加"}
           </button>
         </div>
@@ -472,29 +475,37 @@ function ProviderCard({ id, view, onApplied }: { id: AiProviderId; view: AiSetti
           row={row}
           meta={meta}
           busy={busy}
-          onCancel={() => setEditing(false)}
+          error={formError}
+          onCancel={() => { setEditing(false); setFormError(""); }}
           onSave={async (input) => {
             setBusy("save");
             setResult(null);
+            setFormError("");
             try {
               onApplied(await saveAiProvider(id, input));
               setEditing(false);
               setResult({ ok: true, text: "已保存，可以点「测试连接」试一下。" });
+              // 表单收起后页面变短，卡片可能不在眼前
+              onNotify?.(`「${meta.name}」已保存`);
             } catch (err) {
-              setResult({ ok: false, text: (err as Error).message });
+              setFormError((err as Error).message);
             } finally {
               setBusy("");
             }
           }}
           onClear={async () => {
             if (meta.custom && !window.confirm(`删除提供方「${meta.name}」？\n用到它的功能会改回默认模型。`)) return;
+            if (!meta.custom && !window.confirm(id === "ollama" ? "清除 Ollama 的设置？\n\n清除后用到它的功能会停，直到重新填写。" : `清除 ${meta.name} 的 Key？\n\n清除后用到它的功能会停，直到重新填写。Key 在这里看不到原文，请确认别处还留着。`)) return;
             setBusy("clear");
+            setFormError("");
             try {
               onApplied(await clearAiProvider(id));
               setEditing(false);
-              setResult(null);
+              // 删掉的提供方整张卡片都没了，只能写在底部提示条
+              if (meta.custom) onNotify?.(`已删除提供方「${meta.name}」`);
+              else setResult({ ok: true, text: id === "ollama" ? "设置已清除。" : "Key 已清除。" });
             } catch (err) {
-              setResult({ ok: false, text: (err as Error).message });
+              setFormError((err as Error).message);
             } finally {
               setBusy("");
             }
@@ -506,7 +517,7 @@ function ProviderCard({ id, view, onApplied }: { id: AiProviderId; view: AiSetti
 }
 
 /** v2.59.0「＋ 添加提供方」：任何 OpenAI 兼容接口 */
-function AddProvider({ view, onApplied, onNotify }: { view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: (text: string, tone?: "ok" | "error") => void }) {
+function AddProvider({ view, onApplied, onNotify }: { view: AiSettingsView; onApplied: (v: AiSettingsView) => void; onNotify?: Notify }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "save">("");
   const [error, setError] = useState<string | null>(null);
@@ -522,16 +533,12 @@ function AddProvider({ view, onApplied, onNotify }: { view: AiSettingsView; onAp
   return (
     <article className="ai-provider" data-state="off" aria-label="添加提供方">
       <h5>添加提供方</h5>
-      {error ? (
-        <p className="form-msg form-msg-error" role="alert">
-          {error}
-        </p>
-      ) : null}
       <ProviderForm
         id="new"
         row={{ configured: false, verifiedAt: null, lastError: null }}
         meta={{ name: "", hint: "", region: "unknown", custom: true }}
         busy={busy}
+        error={error ?? ""}
         onCancel={() => {
           setOpen(false);
           setError(null);
@@ -563,6 +570,7 @@ function ProviderForm({
   row,
   meta,
   busy,
+  error,
   onSave,
   onCancel,
   onClear,
@@ -571,6 +579,7 @@ function ProviderForm({
   row: ProviderRow;
   meta: CardMeta;
   busy: string;
+  error: string;
   onSave: (input: ProviderInput) => Promise<void> | void;
   onCancel: () => void;
   onClear: () => Promise<void>;
@@ -765,6 +774,11 @@ function ProviderForm({
             </p>
           ) : null}
         </fieldset>
+      ) : null}
+      {error ? (
+        <p className="form-msg form-msg-error" role="alert">
+          {error}
+        </p>
       ) : null}
       <div className="ai-form-actions">
         {meta.custom && !isNew ? (

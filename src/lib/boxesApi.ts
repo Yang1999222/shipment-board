@@ -42,6 +42,8 @@ export const addCost = (scope: "packages" | "consolidations", id: string, body: 
   call<{ cost: CostView }>(`/api/${scope}/${enc(id)}/costs`, "POST", body);
 
 export const removeCost = (id: string) => call<{ ok: true }>(`/api/costs/${enc(id)}`, "DELETE");
+/** 「撤销」删掉的费用 */
+export const restoreCost = (id: string) => call<{ cost: CostView }>(`/api/costs/${enc(id)}/restore`, "POST");
 
 export const splitPackage = (body: { parentPackageId: string; parts: { trackingNo: string; stage: string }[] }) =>
   call<{ outboundPackageIds: string[] }>("/api/consolidations/split", "POST", body);

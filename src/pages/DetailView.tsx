@@ -97,7 +97,7 @@ export function DetailView({
     <ShipmentDetailPage
       onDelete={shipment?.serverOrderId ? () => setConfirmDel(true) : undefined}
       onMarkDelivered={shipment?.serverPackageId ? () => void actions.completeShipment(shipment) : undefined}
-      onNotify={(text, tone) => actions.notify(text, tone)}
+      onNotify={actions.notify}
       shipment={shipment}
       onBack={onBack}
       backLabel={backLabel}

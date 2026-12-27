@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { BoxView } from "../../shared/domain/boxes.ts";
 import { combineLights, packageLight } from "../../shared/domain/packageLight.ts";
-import { addCost, BOXES_KEY, fetchBoxes, numberBox, removeCost, undoBox } from "../lib/boxesApi.ts";
+import { addCost, BOXES_KEY, fetchBoxes, numberBox, removeCost, restoreCost, undoBox } from "../lib/boxesApi.ts";
 import { costText } from "../lib/costText.ts";
 import { FORWARDER_TABS } from "../lib/forwardingApi.ts";
 import { checkTrackingNo, FOLLOWUP_CARRIERS } from "../lib/legsApi.ts";
@@ -15,6 +15,7 @@ import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { CostForm } from "./CostForm.tsx";
 import { StatusLight } from "./StatusLight.tsx";
+import { undoToast, type Notify } from "./Toast.tsx";
 
 /** 都签收了的箱子默认收起。 */
 const isDone = (b: BoxView) => b.packages.every((p) => p.stage === "delivered" || p.stage === "cancelled");
@@ -39,7 +40,7 @@ export function BoxList({
   warehouse?: Warehouse;
   /** 单号变了：重读订单和转运信息 */
   onChanged: () => Promise<unknown> | void;
-  notify?: (text: string, tone?: "ok" | "error") => void;
+  notify?: Notify;
 }) {
   const q = useQuery({ queryKey: BOXES_KEY, queryFn: fetchBoxes, enabled: apiOnline, staleTime: 30_000 });
   const [showDone, setShowDone] = useState(false);
@@ -82,7 +83,7 @@ function BoxCard({
   nowMs: number;
   warehouses: Warehouse[] | undefined;
   onChanged: () => Promise<unknown> | void;
-  notify?: (text: string, tone?: "ok" | "error") => void;
+  notify?: Notify;
 }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState<"number" | "cost" | "undo" | null>(null);
@@ -129,13 +130,18 @@ function BoxCard({
     try {
       await removeCost(id);
       await refresh(false);
-      notify?.("已删除这笔费用");
+      notify?.("已删除这笔费用", "ok", ...undoToast(() => void putBack(id)));
     } catch (e) {
       notify?.((e as Error).message, "error");
     } finally {
       setDropping("");
     }
   }
+
+  const putBack = (id: string) =>
+    restoreCost(id)
+      .then(() => refresh(false))
+      .then(() => notify?.("已放回这笔费用"), (e: Error) => notify?.(e.message, "error"));
 
   return (
     <article className="box-card" data-packed={packed || undefined}>

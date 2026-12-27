@@ -37,6 +37,7 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
+| 首页待办没存上会说话、删费用能撤销、清密钥先确认、新增完能直接看这一单、设置页的失败原因写在看得见的地方（v3.10.1） | 接着 v3.10.0 查「点保存之后」 | 2026-12-27 | CHANGELOG #200–#202 · 决定见 DECISIONS_v3.md · 分支 `feature/save-polish` → `main`。测试见 CHANGELOG |
 | 发票附件、承运商不再显示成单号、编辑保存后收起、存没存上都看得见（v3.10.0） | 用户要求加发票；两处毛病是用户报的 | 2026-12-27 | CHANGELOG #196–#199 · 决定见 DECISIONS_v3.md · 分支 `feature/invoice-files` → `main`。测试见 CHANGELOG |
 | 性能：第一次打开、写完重算、首页和运输地图（v3.9.1） | 用户「做完之后进行性能优化」 | 2026-12-26 | CHANGELOG #192–#195 · 数字见 PERF.md · 分支 `feature/perf` → `main` · 标签 `v3.9.1` · Release。Linux、Windows 测试和升级演练见 CHANGELOG |
 | 首页「要你办的」：来信要资料、凭证、税费的排最前，轨迹写着在等证件的也列，办好了自己收；决定表单独成文件（v3.9.0） | 打开看板就知道哪些要处理 | 2026-12-26 | CHANGELOG #188–#189 · v3 文档 §2.1.1 · 决定见 DECISIONS_v3.md · 分支 `light/needs-action`。测试见 CHANGELOG |

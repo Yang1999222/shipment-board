@@ -44,6 +44,7 @@ export function LedgerPage({
   actions,
   onOpen,
   onOpenView,
+  onOpenOrder,
   onSynced,
 }: {
   shipments: Shipment[];
@@ -54,6 +55,7 @@ export function LedgerPage({
   onOpen: (pageId: string) => void;
   /** v2.11.0 订单详情抽屉里的「在我的转运中查看」「在账单中查看」 */
   onOpenView?: (view: BoardViewId) => void;
+  onOpenOrder?: (orderId: string, packageId?: string) => void;
   onSynced?: () => void | Promise<void>;
 }) {
   const { paged, visible } = view;
@@ -228,6 +230,7 @@ export function LedgerPage({
             onConfirm={actions.createOrder}
             initialMode="manual"
             headingId="ledger-add-heading"
+            onOpenOrder={onOpenOrder}
           />
         </div>
       ) : null}
