@@ -218,7 +218,7 @@ export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: 
     ...(form.amount.trim() !== old.amount ? { amount: form.amount } : {}),
     ...(form.currency !== old.currency ? { currency: form.currency || null } : {}),
   };
-  const checked = checkParcels({ expectedVersion: view.rowVersion, ...money, ...(counts.length ? { counts } : {}), ...(newItems.length ? { newItems } : {}), ...(prices.length ? { prices } : {}), parcels }, view.items, view.parcels.map((p) => p.id), view.currency);
+  const checked = checkParcels({ expectedVersion: view.rowVersion, ...money, ...(counts.length ? { counts } : {}), ...(newItems.length ? { newItems } : {}), ...(prices.length ? { prices } : {}), parcels }, view.items, view.parcels, view.currency);
   if (!checked.ok) return checked;
   const had = new Map(view.parcels.flatMap((p) => p.items.map((s) => [`${s.itemId} ${p.id}`, s.quantity] as const)));
   const moved = view.items.some((i) => form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (had.get(`${i.id} ${p.key}`) ?? 0)));

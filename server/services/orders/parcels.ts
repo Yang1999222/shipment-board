@@ -17,6 +17,7 @@ import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { markApart, withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
+import { CANCELLED } from "./mailCancel.ts";
 import { linkPackage } from "./packageOps.ts";
 import { patchOrderFields } from "./writes.ts";
 
@@ -106,8 +107,9 @@ function onlyNew(raw: unknown, pkgs: All["pkgs"]): ParcelsIn {
 }
 
 /** 改件数。同名并进来的几行一起改，不然还按多的那行算；已经上架、卖出的件数不能再少。 */
-async function saveCounts(db: AppDb, lines: readonly Line[], counts: NonNullable<ParcelsIn["counts"]>) {
+async function saveCounts(db: AppDb, { rows, lines }: Pick<All, "rows" | "lines">, counts: NonNullable<ParcelsIn["counts"]>) {
   const done: { name: string; from: number; to: number }[] = [];
+  const next = new Map<string, number>();
   for (const c of counts) {
     const line = lines.find((l) => l.id === c.itemId)!;
     if (line.quantity === c.quantity) continue;
@@ -116,9 +118,12 @@ async function saveCounts(db: AppDb, lines: readonly Line[], counts: NonNullable
       const used = await db.$count(stockUnits, and(inArray(stockUnits.orderItemId, ids), ne(stockUnits.saleState, "unlisted")));
       if (used > c.quantity) throw new Stop(`「${line.name.slice(0, 24)}」已经有 ${used} 件上架、卖出或出库了，件数不能少于 ${used}`);
     }
-    await db.update(orderItems).set({ quantity: c.quantity }).where(inArray(orderItems.id, ids));
+    for (const id of ids) next.set(id, c.quantity);
     done.push({ name: line.name.slice(0, 40), from: line.quantity, to: c.quantity });
   }
+  // 同名的几行是不是分开买的，也看件数：照改之前的算，不能改着改着并成一样、拆成两样
+  if (next.size) await markApart(db, apartMarks(rows, (r) => r.boxes, (r) => next.get(r.id) ?? r.quantity));
+  for (const [id, quantity] of next) await db.update(orderItems).set({ quantity }).where(eq(orderItems.id, id));
   return done;
 }
 
@@ -126,13 +131,17 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
   let all = await readAll(db, orderId);
   if (!all) throw new Stop("订单不存在", 404);
   const { order, pkgs } = all;
-  const checked = checkParcels(onlyNew(raw, pkgs), all.lines, pkgs.map((p) => p.id), order.currency);
+  // 先看版本：照旧的一份填的，商品、包裹对不上是因为别处改过，不是填错了
+  const seen = (raw as ParcelsIn | null)?.expectedVersion;
+  if (seen !== undefined && Number(seen) !== order.rowVersion) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
+  const checked = checkParcels(onlyNew(raw, pkgs), all.lines, pkgs, order.currency);
   if (!checked.ok) throw new Stop(checked.message);
   const input = checked.value;
-  if (input.expectedVersion !== undefined && input.expectedVersion !== order.rowVersion) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
+
+  if (input.newItems && order.status === CANCELLED) throw new Stop("这一单已经取消了，不能再加商品");
 
   // 0. 件数、补登记的商品：先写好再重新读，后面和别的商品一样算
-  const counted = await saveCounts(db, all.lines, input.counts ?? []);
+  const counted = await saveCounts(db, all, input.counts ?? []);
   const items: { name: string; quantity: number }[] = [];
   for (const n of input.newItems ?? []) {
     const [row] = await db.insert(orderItems).values({ orderId, name: n.name, quantity: n.quantity, unitPrice: n.unitPrice }).returning({ id: orderItems.id });
@@ -191,13 +200,13 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
 
   // 2. 哪件在哪个包裹
   const sums = new Map<string, number>();
-  for (const list of shares.values()) for (const s of list) sums.set(s.itemId, (sums.get(s.itemId) ?? 0) + s.quantity);
+  for (const [id, list] of shares) if (pkgOf.get(id)?.stage !== "cancelled") for (const s of list) sums.set(s.itemId, (sums.get(s.itemId) ?? 0) + s.quantity);
   for (const [id, n] of sums) if (n > lineOf.get(id)!.quantity && !lineOf.get(id)!.cancelled) throw new Stop(`「${lineOf.get(id)!.name.slice(0, 24)}」一共 ${lineOf.get(id)!.quantity} 件，分到包裹里的有 ${n} 件`);
   const split = shares.size > 1 || rows.some((r) => r.boxes.length);
   const text = (m: ReadonlyMap<string, ParcelShare[]>) => [...m].flatMap(([p, list]) => list.map((s) => `${s.itemId}|${p}|${s.quantity}`)).sort().join();
-  // 照打开时看到的原样存回来的，不算重新分：没写过分配的单，只改价格不写
+  // 照打开时看到的原样存回来的，不算重新分：没写过分配的单，只改价格不写。改了件数、以前又分过的，分配跟着写够
   const shown = new Map(viewOf(all).parcels.map((p) => [p.id, p.items]));
-  const assigned = split && text(shares) !== text(had) && (added.length > 0 || text(shares) !== text(shown));
+  const assigned = split && text(shares) !== text(had) && (added.length > 0 || (counted.length > 0 && rows.some((r) => r.boxes.length)) || text(shares) !== text(shown));
   if (assigned) {
     const nth = new Map([...pkgs.map((p) => p.id), ...added].map((id, i) => [id, i + 1]));
     for (const [packageId, list] of shares) {
