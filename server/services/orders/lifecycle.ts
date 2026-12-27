@@ -14,6 +14,16 @@ import { backByPackage, CANCELLED, cancelState, heldLive, onlyInStatus, onTheWay
 import { appendPackageEvent } from "./packageOps.ts";
 import { stageToPackageView } from "./queries.ts";
 
+/** 真正要送到手的包裹。T09: inbound members of a consolidation with outbound do not count for final delivery. */
+export async function finalPackages<T extends { id: string }>(db: AppDb, views: T[]) {
+  // Load full consolidation graphs (not only edges whose package is on this order),
+  // otherwise multi-order 合箱 under-weights the shared outbound (stress/T09).
+  const partial = views.length ? await db.select().from(consolidationPackages).where(inArray(consolidationPackages.packageId, views.map((v) => v.id))) : [];
+  const consolIds = [...new Set(partial.map((e) => e.consolidationId))];
+  const edges = consolIds.length ? await db.select().from(consolidationPackages).where(inArray(consolidationPackages.consolidationId, consolIds)) : [];
+  return selectPackagesForFinalDelivery(views, edges);
+}
+
 export async function refreshOrderStatus(db: AppDb, orderId: string) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
   const linked = await db
@@ -33,27 +43,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
     trackingNo: l.pkg.trackingNo,
     carrier: l.pkg.carrier,
   }));
-  const pkgIds = views.map((v) => v.id);
-  // Load full consolidation graphs (not only edges whose package is on this order),
-  // otherwise multi-order 合箱 under-weights the shared outbound (stress/T09).
-  let edges: (typeof consolidationPackages.$inferSelect)[] = [];
-  if (pkgIds.length) {
-    const partial = await db
-      .select()
-      .from(consolidationPackages)
-      .where(inArray(consolidationPackages.packageId, pkgIds));
-    const consolIds = [
-      ...new Set(partial.map((e) => e.consolidationId)),
-    ];
-    edges = consolIds.length
-      ? await db
-          .select()
-          .from(consolidationPackages)
-          .where(inArray(consolidationPackages.consolidationId, consolIds))
-      : [];
-  }
-  // T09: inbound members of a consolidation with outbound do not count for final delivery.
-  const forFinal = selectPackagesForFinalDelivery(views, edges);
+  const forFinal = await finalPackages(db, views);
 
   const itemIds = items.map((it) => it.id);
   const allocRows = itemIds.length

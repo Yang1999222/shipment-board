@@ -151,6 +151,13 @@ export function looseParcel(o: { split: boolean; live: readonly string[]; sat?: 
   return o.sat && o.live.includes(o.sat) ? o.sat : null;
 }
 
+/** 这个包裹上的费用现在分给谁：里面的几件；不知道里面是哪几件，先按整单没选包裹的几件分；一件都没有，记着但没进成本。 */
+export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels">, packageId: string): "own" | "loose" | "none" | null {
+  const own = view.parcels.find((p) => p.id === packageId);
+  if (!own || !view.items.some((i) => !i.cancelled)) return null;
+  return own.items.length ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
+}
+
 /** GET /api/orders/:id/parcels：「包裹和商品」卡片要的全部 */
 export type ParcelLine = { id: string; name: string; quantity: number; unitPrice: string | null; cancelled: boolean };
 export type ParcelView = {
@@ -162,7 +169,7 @@ export type ParcelView = {
   boxed: boolean;
   items: ParcelShare[];
 };
-export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[] };
+export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number };
 
 /** 还没定在哪个包裹的：每样剩几件（取消了的不算）。 */
 export function looseShares(items: readonly ParcelLine[], parcels: readonly { items: readonly ParcelShare[] }[]): ParcelShare[] {

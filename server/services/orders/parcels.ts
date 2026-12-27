@@ -14,7 +14,7 @@ import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, pac
 import { currentActor } from "../../identity.ts";
 import { setPackageTracking } from "../packageLegs.ts";
 import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
-import { refreshOrderStatus } from "./lifecycle.ts";
+import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
 import { patchOrderFields } from "./writes.ts";
@@ -38,7 +38,8 @@ async function readAll(db: AppDb, orderId: string) {
     ? await db.select({ itemId: stockUnits.orderItemId, packageId: stockUnits.packageId, saleState: stockUnits.saleState, receivedAt: stockUnits.receivedAt }).from(stockUnits)
         .where(and(inArray(stockUnits.orderItemId, rows.map((r) => r.id)), isNotNull(stockUnits.packageId), eq(stockUnits.surplus, false)))
     : [];
-  return { order, rows, lines: linesOf(rows), split, units, pkgs, boxed: new Set([...lastLeg].filter(([, l]) => l.box).map(([id]) => id)) };
+  const waiting = (await finalPackages(db, pkgs)).filter((p) => p.stage !== "delivered" && p.stage !== "cancelled").length;
+  return { order, rows, lines: linesOf(rows), split, units, waiting, pkgs, boxed: new Set([...lastLeg].filter(([, l]) => l.box).map(([id]) => id)) };
 }
 type All = NonNullable<Awaited<ReturnType<typeof readAll>>>;
 
@@ -79,7 +80,7 @@ function viewOf(all: All): ParcelsView {
       left -= n;
     }
   }
-  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels };
+  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting };
 }
 
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {

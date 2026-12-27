@@ -14,6 +14,8 @@ import { DetailTimeOverview } from "./DetailTimeOverview.tsx";
 import { DetailFocusCard } from "./DetailFocusCard.tsx";
 import { OrderCategoryPicker } from "./OrderCategoryPicker.tsx";
 import { FieldLockNotes } from "./FieldLockNotes.tsx";
+import { FulfillmentAsk } from "./FulfillmentAsk.tsx";
+import { mayAskFulfillment } from "../lib/fulfillment.ts";
 import { OrderRemark } from "./OrderRemark.tsx";
 import { OrderTagPicker } from "./OrderTagPicker.tsx";
 import { ShipmentDetail } from "./ShipmentDetail.tsx";
@@ -22,13 +24,6 @@ import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
 import { downloadText, trackCsv, trackFileName } from "../lib/exportTrack.ts";
 import { useNow } from "../lib/useNow.ts";
 import type { Notify } from "./Toast.tsx";
-
-function canConfirmFulfillment(shipment: Shipment): boolean {
-  if (shipment.source !== "server" || !shipment.serverOrderId) return false;
-  if (shipment.fulfillmentConfirmedAt) return false;
-  const orderStatus = shipment.orderStatus || shipment.status;
-  return orderStatus === "部分签收" || orderStatus === "待核实";
-}
 
 export function ShipmentDetailPage({
   shipment,
@@ -240,7 +235,7 @@ export function ShipmentDetailPage({
   ]);
 
   const showConfirm =
-    display && onConfirmFulfillment && canConfirmFulfillment(display);
+    display && onConfirmFulfillment && mayAskFulfillment(display);
 
   const [syncing, setSyncing] = useState(false);
   const syncNow = async () => {
@@ -509,21 +504,7 @@ export function ShipmentDetailPage({
         </div>
       ) : null}
 
-      {showConfirm ? (
-        <div className="fulfillment-confirm">
-          <p>
-            已知包裹已齐，但商品数量覆盖不足或数量未知。确认无更多待发件后，可放行整单签收。
-          </p>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={confirmingFulfillment}
-            onClick={() => void onConfirmFulfillment?.()}
-          >
-            {confirmingFulfillment ? "确认中…" : "确认履约已齐"}
-          </button>
-        </div>
-      ) : null}
+      {showConfirm ? <FulfillmentAsk orderId={display.serverOrderId!} busy={confirmingFulfillment} onConfirm={onConfirmFulfillment} /> : null}
 
       {!display || !light ? (
         <p className="empty">
