@@ -1,4 +1,4 @@
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import { FORWARDER_TABS, forwardingFor, stageOf, type ForwardingData } from "./forwardingApi.ts";
 import type { Shipment } from "../types.ts";
 import type { ShippingRate } from "../domain/shippingRate.ts";
@@ -223,7 +223,7 @@ export async function fetchWarehouses(): Promise<Warehouse[]> {
 }
 
 async function send(method: "POST" | "PATCH", path: string, body: unknown): Promise<Reply> {
-  const res = await boardFetch(path, {
+  const res = await boardSend(path, {
     method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),

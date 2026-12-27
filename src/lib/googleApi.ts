@@ -1,4 +1,4 @@
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import type { CalKind } from "./calendarItems.ts";
 
 /** GET /api/google/status（v2.7.0）。凭据和令牌从不返回。 */
@@ -45,7 +45,7 @@ export async function fetchGoogleStatus(): Promise<GoogleStatus | null> {
 type Result = { ok: boolean; message?: string; google?: GoogleStatus };
 
 export async function saveGoogleClient(clientId: string, clientSecret: string): Promise<Result> {
-  const res = await boardFetch("/api/google/client", {
+  const res = await boardSend("/api/google/client", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ clientId, clientSecret }),
@@ -54,7 +54,7 @@ export async function saveGoogleClient(clientId: string, clientSecret: string): 
 }
 
 export async function startGoogleConnect(scopes: ("drive" | "tasks")[] = []): Promise<{ ok: boolean; url?: string; message?: string }> {
-  const res = await boardFetch("/api/google/connect", {
+  const res = await boardSend("/api/google/connect", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ scopes }),
@@ -63,11 +63,11 @@ export async function startGoogleConnect(scopes: ("drive" | "tasks")[] = []): Pr
 }
 
 export async function disconnectGoogle(): Promise<Result> {
-  return (await readJson(await boardFetch("/api/google/disconnect", { method: "POST" }))) as Result;
+  return (await readJson(await boardSend("/api/google/disconnect", { method: "POST" }))) as Result;
 }
 
 export async function saveGoogleCalendar(patch: Partial<GoogleStatus["calendar"]>): Promise<Result> {
-  const res = await boardFetch("/api/google/calendar", {
+  const res = await boardSend("/api/google/calendar", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
@@ -76,7 +76,7 @@ export async function saveGoogleCalendar(patch: Partial<GoogleStatus["calendar"]
 }
 
 export async function syncGoogleCalendar(): Promise<GoogleSyncResult> {
-  return (await readJson(await boardFetch("/api/google/calendar/sync", { method: "POST" }))) as GoogleSyncResult;
+  return (await readJson(await boardSend("/api/google/calendar/sync", { method: "POST" }))) as GoogleSyncResult;
 }
 
 export function googleSyncSummary(r: GoogleSyncResult): string {

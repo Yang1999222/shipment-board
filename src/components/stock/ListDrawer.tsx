@@ -51,7 +51,7 @@ export function ListDrawer({ units, onClose, onDone }: { units: StockUnitView[];
     );
   }
   return (
-    <Drawer title={editing ? "改挂牌价和渠道" : `上架 ${units.length} 件`} onClose={onClose} busy={busy} foot={<button type="submit" form="trade-list" className="btn-primary" disabled={busy}>{busy ? "保存中…" : editing ? "保存" : "确认上架"}</button>}>
+    <Drawer title={editing ? "改挂牌价和渠道" : `上架 ${units.length} 件`} onClose={onClose} busy={busy} error={error} foot={<button type="submit" form="trade-list" className="btn-primary" disabled={busy}>{busy ? "保存中…" : editing ? "保存" : "确认上架"}</button>}>
       <form id="trade-list" className="trade-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <fieldset className="trade-channels">
           <legend>挂在哪些渠道（可多选）</legend>
@@ -72,7 +72,6 @@ export function ListDrawer({ units, onClose, onDone }: { units: StockUnitView[];
             );
           })}
         </ul>
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   );

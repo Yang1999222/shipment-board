@@ -32,6 +32,13 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
   const q = useDeferredValue(text.trim());
   const [picked, setPicked] = useState<ReadonlyMap<string, StockUnitView>>(new Map());
   const trade = useTrade({ notify, onOrdersChanged, onOpenShipment, full, onSelectionDone: () => setPicked(new Map()) });
+  /** 正在做哪一个批量动作：做完之前三个按钮都点不了，免得慢的时候连点两次 */
+  const [working, setWorking] = useState("");
+  const bulk = async (key: string, run: () => Promise<unknown>, done: string) => {
+    setWorking(key);
+    if (await trade.act(run, done)) setPicked(new Map());
+    setWorking("");
+  };
   const ask: StockQuery = { ...query, q, size: SIZE };
   const list = useQuery({ queryKey: stockKey(ask), queryFn: () => fetchStock(ask), placeholderData: keepPreviousData, enabled: apiOnline });
   const channels = useQuery({ queryKey: CHANNELS_KEY, queryFn: fetchChannels, staleTime: 60_000, enabled: apiOnline });
@@ -105,9 +112,9 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
           <button type="button" className="btn-primary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "list", units: chosen })}>上架</button>
           <button type="button" className="btn-secondary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "sell", units: chosen })}>{chosen.length > 1 ? "组合卖出（一个总价）" : "卖出"}</button>
           {chosen.length > 1 ? <button type="button" className="btn-secondary btn-sm" disabled={!sellable} onClick={() => trade.open({ kind: "batchsell", unitIds: chosen.map((u) => u.id) })}>分别卖出（各填各的价）</button> : null}
-          {moving.length ? <button type="button" className="btn-secondary btn-sm" onClick={() => void trade.act(() => receivePackages(moving), `${moving.length} 个包裹已记成到手`).then((ok) => ok && setPicked(new Map()))}>已到手</button> : null}
-          {chosen.some((u) => u.needsCheck) ? <button type="button" className="btn-secondary btn-sm" onClick={() => void trade.act(() => checkUnits(chosen.filter((u) => u.needsCheck).map((u) => u.id), "done"), "验好了").then((ok) => ok && setPicked(new Map()))}>验好了</button> : null}
-          {chosen.some((u) => u.saleState === "listed") && sellable ? <button type="button" className="btn-ghost btn-sm" onClick={() => void trade.act(() => unlistUnits(chosen.map((u) => u.id)), "已下架").then((ok) => ok && setPicked(new Map()))}>下架</button> : null}
+          {moving.length ? <button type="button" className="btn-secondary btn-sm" disabled={Boolean(working)} onClick={() => void bulk("receive", () => receivePackages(moving), `${moving.length} 个包裹已记成到手`)}>{working === "receive" ? "保存中…" : "已到手"}</button> : null}
+          {chosen.some((u) => u.needsCheck) ? <button type="button" className="btn-secondary btn-sm" disabled={Boolean(working)} onClick={() => void bulk("check", () => checkUnits(chosen.filter((u) => u.needsCheck).map((u) => u.id), "done"), "验好了")}>{working === "check" ? "保存中…" : "验好了"}</button> : null}
+          {chosen.some((u) => u.saleState === "listed") && sellable ? <button type="button" className="btn-ghost btn-sm" disabled={Boolean(working)} onClick={() => void bulk("unlist", () => unlistUnits(chosen.map((u) => u.id)), "已下架")}>{working === "unlist" ? "保存中…" : "下架"}</button> : null}
           {full && sellable ? <button type="button" className="btn-ghost btn-sm" onClick={() => trade.open({ kind: "writeoff", units: chosen })}>手动出库</button> : null}
           {full ? <BrandPicker unitIds={chosen.map((u) => u.id)} brand={null} label="改品牌" onSaved={(m) => { setPicked(new Map()); trade.changed(m); }} /> : null}
           {full && chosen.some((u) => u.cost?.total == null) ? <button type="button" className="btn-ghost btn-sm" onClick={() => trade.open({ kind: "cost", units: chosen })}>补填金额</button> : null}

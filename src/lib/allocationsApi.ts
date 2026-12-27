@@ -1,4 +1,4 @@
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 
 export type AllocationRow = {
   orderItemId: string;
@@ -33,7 +33,7 @@ export async function putOrderAllocations(
     quantity: number;
   }>,
 ) {
-  const res = await boardFetch(
+  const res = await boardSend(
     `/api/orders/${encodeURIComponent(orderId)}/allocations`,
     {
       method: "PUT",

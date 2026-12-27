@@ -42,6 +42,7 @@ export function ForwarderFeeDrawer({ onClose, onDone }: { onClose: () => void; o
       sub={items.length ? <span>{ready} 笔可以记{items.length > ready ? `，${items.length - ready} 笔还对不上` : ""}</span> : undefined}
       onClose={onClose}
       busy={busy}
+      error={error}
       foot={<button type="button" className="btn-primary" disabled={busy || !picked.length} onClick={() => void send({ apply: picked.map((f) => f.mailId) })}>{busy ? "正在记…" : picked.length ? `记 ${picked.length} 笔转运费` : "记成转运费"}</button>}
     >
       <div className="trade-form">
@@ -52,7 +53,6 @@ export function ForwarderFeeDrawer({ onClose, onDone }: { onClose: () => void; o
           {items.map((f) => <FeeRow key={f.mailId} fee={f} mail={mails[f.mailId]} checked={on(f)} busy={busy} onToggle={() => setPicks((p) => ({ ...p, [f.mailId]: !on(f) }))} onSkip={() => void send({ skip: [f.mailId] })} />)}
         </ul>
         {q.data && !items.length ? <p className="trade-empty">没有要记的转运费。</p> : null}
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </div>
     </Drawer>
   );

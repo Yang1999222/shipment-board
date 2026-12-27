@@ -2,7 +2,7 @@
  * 订单详情 · 金额与积分（v2.17.0，Stitch「订单详情 · 日本亚马逊积分」）。
  * orders.amount 一直是实付（已扣积分）；积分 1 pt = 1 日元，只在日元订单里折算抵扣金额。
  */
-import { boardFetch } from "./boardFetch.ts";
+import { boardSend } from "./boardFetch.ts";
 import type { ApiOrder } from "./ordersApi.ts";
 import { money } from "./orderDrawer.ts";
 
@@ -88,7 +88,7 @@ export async function saveOrderPoints(
   orderId: string,
   body: { pointsUsed: string; pointsEarned: string; pointsStatus: PointsStatus | ""; preDiscountAmount: string },
 ): Promise<{ ok: boolean; message?: string; field?: string }> {
-  const res = await boardFetch(`/api/orders/${encodeURIComponent(orderId)}/points`, {
+  const res = await boardSend(`/api/orders/${encodeURIComponent(orderId)}/points`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),

@@ -1,4 +1,4 @@
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import type { PortStat } from "../domain/detailFocus.ts";
 import { setCustomPlaces, type CustomPlace } from "../domain/places.ts";
@@ -85,7 +85,7 @@ export async function fetchPackageEta(packageId: string): Promise<EtaView> {
 }
 
 export async function restoreSystemEta(orderId: string, expectedVersion: number | null): Promise<{ ok: boolean; message?: string }> {
-  const res = await boardFetch(`/api/orders/${encodeURIComponent(orderId)}/eta/restore`, {
+  const res = await boardSend(`/api/orders/${encodeURIComponent(orderId)}/eta/restore`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(expectedVersion == null ? {} : { expectedVersion }),

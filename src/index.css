@@ -29354,6 +29354,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   margin: 0;
 }
 
+.od-foot:has(> .sell-error) {
+  flex-wrap: wrap;
+}
+
 .trade-picked > .price-row.sell-row > .sell-boxes {
   display: flex;
   flex: 1 0 100%;

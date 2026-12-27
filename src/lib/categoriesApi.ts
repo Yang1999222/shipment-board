@@ -3,7 +3,7 @@
  * 分类列表用 react-query（CATEGORIES_KEY）缓存；改了分类后 invalidate，归类后再刷新订单列表（订单带 categoryId）。
  */
 import { useQuery } from "@tanstack/react-query";
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import { countBoardUnits } from "./boardUnits.ts";
 import { categoryColor, categoryPath, CATEGORY_FILTER_NONE, CATEGORY_FILTER_TODO, categoryTree, matchesCategoryFilter, waitsForCategory } from "../domain/categories.ts";
 import type { Shipment, ShipmentCategory } from "../types.ts";
@@ -63,20 +63,20 @@ export function useCategories(enabled = true) {
 }
 
 export const createCategory = async (body: { name: string; parentId?: string | null; color?: string; keywords?: string }) =>
-  readJson<{ category: BoardCategory; classified: number }>(await boardFetch("/api/categories", json("POST", body)), "新建分类");
+  readJson<{ category: BoardCategory; classified: number }>(await boardSend("/api/categories", json("POST", body)), "新建分类");
 export const updateCategory = async (id: string, patch: { name?: string; color?: string; keywords?: string | string[]; auto?: boolean; unsoldDays?: string | null }) =>
-  readJson<{ category: BoardCategory; classified: number }>(await boardFetch(url(id), json("PUT", patch)), "保存分类");
+  readJson<{ category: BoardCategory; classified: number }>(await boardSend(url(id), json("PUT", patch)), "保存分类");
 /** moveTo：不给 = 先问（有单时返回 has_orders）；二级 id；null = 放回未分类 */
 export const deleteCategory = async (id: string, moveTo?: string | null) =>
-  readJson<{ moved: number }>(await boardFetch(url(id), moveTo === undefined ? { method: "DELETE" } : json("DELETE", { moveTo })), "删除分类");
+  readJson<{ moved: number }>(await boardSend(url(id), moveTo === undefined ? { method: "DELETE" } : json("DELETE", { moveTo })), "删除分类");
 export const mergeCategory = async (id: string, into: string) =>
-  readJson<{ moved: number }>(await boardFetch(url(id, "/merge"), json("POST", { into })), "合并分类");
+  readJson<{ moved: number }>(await boardSend(url(id, "/merge"), json("POST", { into })), "合并分类");
 export const reorderCategories = async (parentId: string | null, ids: string[]) =>
-  readJson<object>(await boardFetch("/api/categories/reorder", json("POST", { parentId, ids })), "调整顺序");
+  readJson<object>(await boardSend("/api/categories/reorder", json("POST", { parentId, ids })), "调整顺序");
 export const applyCategory = async (orderIds: string[], categoryId: string | null) =>
-  readJson<{ changed: number }>(await boardFetch("/api/categories/apply", json("POST", { orderIds, categoryId })), "归类");
+  readJson<{ changed: number }>(await boardSend("/api/categories/apply", json("POST", { orderIds, categoryId })), "归类");
 export const setOrderCategory = async (orderId: string, categoryId: string | null) =>
-  readJson<{ changed: number }>(await boardFetch(`/api/orders/${encodeURIComponent(orderId)}/category`, json("PUT", { categoryId })), "保存分类");
+  readJson<{ changed: number }>(await boardSend(`/api/orders/${encodeURIComponent(orderId)}/category`, json("PUT", { categoryId })), "保存分类");
 export type PresetPreview = {
   tops: { name: string; color: string; isNew: boolean; orders: number; children: { name: string; isNew: boolean; newKeywords: number; orders: number }[] }[];
   added: number;
@@ -90,11 +90,11 @@ export const fetchPresetPreview = async (withKeywords = false) =>
   readJson<PresetPreview>(await boardFetch(`/api/categories/presets${withKeywords ? "?keywords=1" : ""}`, { cache: "no-store" }), "查看常用分类");
 export const addCategoryPresets = async (withKeywords = false) =>
   readJson<{ added: number; skipped: number; keywords: number; classified: number }>(
-    await boardFetch("/api/categories/presets", json("POST", withKeywords ? { keywords: true } : {})),
+    await boardSend("/api/categories/presets", json("POST", withKeywords ? { keywords: true } : {})),
     "添加常用分类",
   );
 export const autoApplyCategories = async () =>
-  readJson<{ classified: number }>(await boardFetch("/api/categories/auto-apply", { method: "POST" }), "按关键词归类");
+  readJson<{ classified: number }>(await boardSend("/api/categories/auto-apply", { method: "POST" }), "按关键词归类");
 
 /** 给运单挂上分类（名字、路径、颜色）；没分类或分类不在了的原样返回。 */
 export function attachCategories(shipments: Shipment[], list: BoardCategory[] | undefined): Shipment[] {
