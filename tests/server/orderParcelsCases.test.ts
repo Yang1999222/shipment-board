@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { ParcelsIn, ParcelsView } from "../../shared/domain/parcels.ts";
+import { overShares, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
 import type { SaleView } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -384,5 +384,122 @@ describe("承运商和单号", () => {
     await saveParcels(db, o.id, { ...asIs(v), prices: [{ itemId: o.items[0]!, unitPrice: "5" }] });
     const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, "order.parcels"));
     expect(logs.map((l) => l.summary)).toEqual(["改了 1 样的价格"]);
+  });
+});
+
+describe("改件数、补商品", () => {
+  const status = async (id: string) => (await db.select().from(orders).where(eq(orders.id, id)))[0]!.status;
+  const packed = async (o: { items: string[] }) => (await db.select().from(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, o.items))).map((a) => a.quantity);
+
+  it("同名的两行、分在两个包裹里的（分开买的）：一行改成 2 件，还是两样，库存 3 件", async () => {
+    const o = await order([{ name: "DEMO 杯子" }, { name: "DEMO 杯子" }], ["in_transit", "in_transit"], { at: [[0, 0, 1], [1, 1, 1]] });
+    const v = await view(o.id);
+    expect(v.items).toHaveLength(2);
+    const first = v.parcels[0]!.items[0]!.itemId;
+    const r = await save(o.id, { ...asIs(v), counts: [{ itemId: first, quantity: 2 }], parcels: v.parcels.map((p, i) => ({ id: p.id, items: [put(p.items[0]!.itemId, i ? 1 : 2)] })) });
+    expect(r.items.map((i) => i.quantity).sort()).toEqual([1, 2]);
+    expect((await units(o.id)).map((u) => o.boxes.indexOf(u.packageId!)).sort()).toEqual([0, 0, 1]);
+  });
+
+  it("重复读出来的两行：改件数一起改，库存照改的算", async () => {
+    const o = await order([{ name: "DEMO 杯子", quantity: 2 }, { name: "DEMO 杯子", unitPrice: "80" }], ["in_transit"]);
+    const v = await view(o.id);
+    const id = v.items[0]!.id;
+    for (const quantity of [1, 3]) {
+      const now = await view(o.id);
+      await save(o.id, { ...asIs(now), counts: [{ itemId: id, quantity }], parcels: [{ id: o.boxes[0]!, items: [put(id, quantity)] }] });
+      expect(await units(o.id)).toHaveLength(quantity);
+    }
+  });
+
+  it("一样 2 件、分配记在同名的两行上的：减到 1 件还是一样，不会拆成两样", async () => {
+    const o = await order([{ name: "DEMO 杯子", quantity: 2 }, { name: "DEMO 杯子", quantity: 2 }], ["in_transit", "in_transit"], { at: [[0, 0, 1], [1, 1, 1]] });
+    const v = await view(o.id);
+    expect(v.items.map((i) => i.quantity)).toEqual([2]);
+    const id = v.items[0]!.id;
+    const r = await save(o.id, { ...asIs(v), counts: [{ itemId: id, quantity: 1 }], parcels: [{ id: o.boxes[0]!, items: [put(id)] }, { id: o.boxes[1]!, items: [] }] });
+    expect(r.items.map((i) => i.quantity)).toEqual([1]);
+    expect(await units(o.id)).toHaveLength(1);
+  });
+
+  it("一个包裹、以前分过：加到 2 件，都在这个包裹里，签收了的还是已签收", async () => {
+    const o = await order([{ name: "DEMO A" }], ["delivered"], { at: [[0, 0, 1]] });
+    expect(await status(o.id)).toBe("已签收");
+    const r = await save(o.id, { ...asIs(await view(o.id)), counts: [{ itemId: o.items[0]!, quantity: 2 }], parcels: [{ id: o.boxes[0]!, items: [put(o.items[0]!, 2)] }] });
+    expect(r.parcels[0]!.items).toEqual([put(o.items[0]!, 2)]);
+    expect(await packed(o)).toEqual([2]);
+    expect(await status(o.id)).toBe("已签收");
+    expect(await short(o.id, o.boxes)).toEqual(["DEMO A 包裹1 inhand 200", "DEMO A 包裹1 inhand 200"]);
+  });
+
+  it("两个包裹都签收了、分好的：加 1 件没定在哪个，是部分签收；放进去就又是已签收", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["delivered", "delivered"], { at: [[0, 0, 1], [0, 1, 1]] });
+    const v = await view(o.id);
+    const more = await save(o.id, { ...asIs(v), counts: [{ itemId: o.items[0]!, quantity: 3 }] });
+    expect(await status(o.id)).toBe("部分签收");
+    await save(o.id, { ...asIs(more), parcels: [{ id: o.boxes[0]!, items: [put(o.items[0]!, 2)] }, { id: o.boxes[1]!, items: [put(o.items[0]!)] }] });
+    expect(await status(o.id)).toBe("已签收");
+  });
+
+  it("没有包裹、写着「已签收」的旧单：改件数、补商品以后还是已签收，货都在手", async () => {
+    const o = await order([{ name: "DEMO A" }], []);
+    await db.update(orders).set({ status: "已签收" }).where(eq(orders.id, o.id));
+    await save(o.id, { ...asIs(await view(o.id)), counts: [{ itemId: o.items[0]!, quantity: 2 }], newItems: [{ key: "new-1", name: "DEMO B", quantity: 1, unitPrice: null }] });
+    expect(await status(o.id)).toBe("已签收");
+    expect((await units(o.id)).map((u) => [u.name, u.place])).toEqual([["DEMO A", "inhand"], ["DEMO A", "inhand"], ["DEMO B", "inhand"]]);
+  });
+
+  it("卖掉的、上架的留着：减到够它们就行，再少不让；卖掉那件的利润跟着变", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 3 }], ["delivered"]);
+    const [a, b] = await units(o.id);
+    const sold = await sell(a!.id);
+    await db.update(stockUnits).set({ saleState: "listed" }).where(eq(stockUnits.id, b!.id));
+    const v = await view(o.id);
+    const to = (quantity: number) => ({ ...asIs(v), counts: [{ itemId: o.items[0]!, quantity }], parcels: [{ id: o.boxes[0]!, items: [put(o.items[0]!, quantity)] }] });
+    expect(await why(o.id, to(1))).toContain("不能少于 2");
+    await save(o.id, to(2));
+    const now = await units(o.id);
+    expect(now.map((u) => u.id).sort()).toEqual([a!.id, b!.id].sort());
+    expect(now.some((u) => u.surplus)).toBe(false);
+    expect(await sale(sold.id)).toMatchObject({ costTotal: "200.00", profit: "100.00" });
+  });
+
+  it("取消了的那样改不了件数；和它同名的能补一样，只算补的", async () => {
+    const o = await order([{ name: "DEMO A" }, { name: "DEMO B", cancelled: true }], ["in_transit"]);
+    const v = await view(o.id);
+    expect(await why(o.id, { ...asIs(v), counts: [{ itemId: o.items[1]!, quantity: 2 }] })).toContain("已经取消了");
+    await save(o.id, { ...asIs(v), newItems: [{ key: "n", name: "DEMO B", quantity: 2, unitPrice: null }], parcels: [{ id: o.boxes[0]!, items: [put(o.items[0]!), put("n", 2)] }] });
+    expect((await units(o.id)).map((u) => u.name)).toEqual(["DEMO A", "DEMO B", "DEMO B"]);
+  });
+
+  it("整单取消了：不能补商品，说清楚；单还是已取消", async () => {
+    const o = await order([{ name: "DEMO A" }], ["in_transit"]);
+    await ok("POST", `/api/orders/${o.id}/cancel`, {});
+    expect(await why(o.id, { ...asIs(await view(o.id)), newItems: [{ key: "n", name: "DEMO B", quantity: 1, unitPrice: null }] })).toContain("已经取消了");
+    expect(await status(o.id)).toBe("已取消");
+  });
+
+  it("另一个包裹取消了，里面以前分过：不算「多了」，件数、价格照样能改", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["in_transit", "cancelled"], { at: [[0, 0, 1], [0, 1, 1]] });
+    const v = await view(o.id);
+    expect(overShares(v.items, v.parcels)).toEqual([]);
+    expect(await why(o.id, { ...asIs(v), prices: [{ itemId: o.items[0]!, unitPrice: "5" }] })).toBe("存上了");
+    expect(await units(o.id)).toHaveLength(2);
+  });
+
+  it("新加的商品写着别的币种：不存；两个人同时补同一样，只有一个成", async () => {
+    const o = await order([{ name: "DEMO A" }], ["in_transit"]);
+    const v = await view(o.id);
+    const add = (unitPrice: string) => ({ ...asIs(v), newItems: [{ key: "n", name: "DEMO B", quantity: 1, unitPrice }] });
+    expect(await why(o.id, add("$12"))).toMatch(/USD.*CNY/);
+    const r = await Promise.all([1, 2].map(() => call(db, "PUT", `/api/orders/${o.id}/parcels`, add("12"))));
+    expect(r.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect((await view(o.id)).items).toHaveLength(2);
+  });
+
+  it.each([[{ counts: 3 }], [{ counts: [null] }], [{ counts: {} }], [{ newItems: 3 }], [{ newItems: [null] }], [{ newItems: "ab" }], [{ newItems: [{ key: "n", name: {}, quantity: 1 }] }], [{ newItems: [{ key: "n", name: "DEMO B", quantity: 1, unitPrice: 5 }] }], [{ newItems: [{ key: "n", name: "DEMO B", quantity: "x" }] }]])("乱写的 %j：说不对，不是服务端出错", async (more) => {
+    const o = await order([{ name: "DEMO A" }], ["in_transit"]);
+    expect(await why(o.id, { ...asIs(await view(o.id)), ...more })).toMatch(/^400 .+/);
+    expect((await view(o.id)).items).toHaveLength(1);
   });
 });
