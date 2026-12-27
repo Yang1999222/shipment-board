@@ -44,6 +44,16 @@ const sum = (list: readonly { quantity: number }[]) => list.reduce((n, x) => n +
 /** 几行的价或 SKU 不一样：信里只写名字的话，不知道说的是哪一行 */
 const mixed = (rows: readonly Row[]) => new Set(rows.map((r) => r.sku ?? "")).size > 1 || new Set(rows.flatMap((r) => (r.unitPrice == null ? [] : [Number(r.unitPrice)]))).size > 1;
 
+/** 信里这一样说的是单里哪几行；说不准的 hit 是空的，like 是像它的那几行。 */
+function pinned(live: readonly Row[], hits: ReadonlyMap<MailLine, { row: Row; rows: Row[] } | null>, l: MailLine) {
+  const hit = hits.get(l);
+  const like = live.filter((r) => sameItem(r.name, l.name) || (hit && nameKey(r.name) === nameKey(hit.row.name)));
+  const others = hit ? like.filter((r) => !hit.rows.includes(r) && nameKey(r.name) === nameKey(hit.row.name)) : [];
+  // 同名的另一行是别的价：信里要写了价、只有这一行对得上，才知道说的是它
+  const priced = l.unitPrice != null && hit?.rows.some((r) => Number(r.unitPrice) === l.unitPrice) && others.every((r) => r.unitPrice != null && Number(r.unitPrice) !== l.unitPrice);
+  return { hit: hit && (!others.length || priced) ? hit : null, like };
+}
+
 /** `own`：这一单的商品行，foldRepeats 之后的；`sizes`：每一行本来记了几件；`boxes`：没取消的包裹，单号不重复。 */
 export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, number>, boxes: readonly MailBox[], mails: readonly BoxMail[], { was = [], held = () => 0 }: Known = {}): MailShare[] {
   const live = own.filter((r) => !r.cancelled && r.quantity > 0).sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -67,12 +77,8 @@ export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, num
     const lines = orderLinesFromMails(letters.filter((m) => m.no === box.no).map((m) => ({ confirmed: false, trackingNo: m.no, items: m.items })));
     const hits = countLines(live, lines, false);
     for (const l of lines) {
-      const hit = hits.get(l);
-      const like = live.filter((r) => sameItem(r.name, l.name) || (hit && nameKey(r.name) === nameKey(hit.row.name)));
-      const others = hit ? like.filter((r) => !hit.rows.includes(r) && nameKey(r.name) === nameKey(hit.row.name)) : [];
-      // 同名的另一行是别的价：信里要写了价、只有这一行对得上，才知道说的是它
-      const priced = l.unitPrice != null && hit?.rows.some((r) => Number(r.unitPrice) === l.unitPrice) && others.every((r) => r.unitPrice != null && Number(r.unitPrice) !== l.unitPrice);
-      if (!hit || (others.length && !priced)) {
+      const { hit, like } = pinned(live, hits, l);
+      if (!hit) {
         unsure(like);
         continue;
       }
@@ -122,4 +128,30 @@ export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, num
   if (!rest.length && empty.length) return [];
   if (clear && empty.length === 1 && rest.length === 1 && left.get(rest[0]!) === 1) put(rest[0]!, empty[0]!.id, 1, true);
   return out;
+}
+
+/** 还没有单号的包裹；fits：信里的承运商和它的不冲突。has：这几行在它里面分了几件 */
+export type EmptyBox = { id: string; fits: boolean; has: (rows: readonly Row[]) => number };
+
+/**
+ * 发货信带来一个新单号，填进哪个还没有单号的包裹；没有合适的就是空的，照旧另建。
+ * - 只有一个空的：就是它。信里写的几样都认得、却没有一样分在它里面的，不是它。
+ * - 有几个空的：信里写的每一样都在它里面才算。件数正好的先选；装得下的只有一个也算，有几个就不猜。
+ *   装的一模一样的几个，填哪个都对，选先建的。
+ */
+export function emptyBoxFor(own: readonly Row[], empties: readonly EmptyBox[], items: readonly MailLine[]): string | undefined {
+  const live = own.filter((r) => !r.cancelled && r.quantity > 0);
+  const lines = orderLinesFromMails([{ confirmed: false, items: [...items] }]);
+  const hits = countLines(live, lines, false);
+  const said = lines.map((l) => ({ rows: pinned(live, hits, l).hit?.rows, quantity: l.quantity }));
+  const known = said.length > 0 && said.every((x) => x.rows);
+  const inside = (b: EmptyBox, x: (typeof said)[number]) => b.has(x.rows ?? []);
+  if (empties.length === 1) {
+    const only = empties[0]!;
+    return only.fits && !(known && only.has(live) > 0 && said.every((x) => !inside(only, x))) ? only.id : undefined;
+  }
+  if (!known) return undefined;
+  const holds = empties.filter((b) => b.fits && b.has(live) >= sum(said) && said.every((x) => inside(b, x) >= x.quantity));
+  const exact = holds.find((b) => b.has(live) === sum(said));
+  return (exact ?? (holds.length === 1 ? holds[0] : undefined))?.id;
 }

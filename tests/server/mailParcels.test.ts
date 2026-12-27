@@ -260,9 +260,9 @@ describe("不该动的不动", () => {
     expect(await packed()).toEqual([]);
   });
 
-  it("运单详情里改过包裹的（order.parcels）、分配不是照信写的，都不动", async () => {
+  it("运单详情里分过包裹的（order.parcels）、分配不是照信写的，都不动", async () => {
     const id = await manual([{ name: CUP, quantity: 1 }, { name: LAMP, quantity: 1 }], [T1]);
-    await db.insert(auditLogs).values({ actor: "user", action: "order.parcels", objectType: "order", objectId: id, summary: "DEMO", diff: {} });
+    await db.insert(auditLogs).values({ actor: "user", action: "order.parcels", objectType: "order", objectId: id, summary: "DEMO", diff: { assigned: true } });
     await ship(T1, [CUP, 1]);
     await ship(T2, [LAMP, 1]);
     expect(await packed()).toEqual([]);

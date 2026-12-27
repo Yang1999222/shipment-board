@@ -25,8 +25,13 @@ import { splitOrders } from "./splitOrders.ts";
 
 /** 照信分的，记在操作记录里；diff.shares 是当时分好的整份 */
 export const MAIL_PARCELS = "order.mail_parcels";
-/** 人分的：「商品分配」、导表；运单详情的「包裹和商品」 */
-const BY_HAND = ["order.allocations_replace", "order.parcels"];
+/** 人分的：「商品分配」、导表；运单详情的「包裹和商品」，只改了价格、单号的不算 */
+const REPLACED = "order.allocations_replace";
+const PARCELS = "order.parcels";
+
+/** 商家说「这个包裹发了、到了」的信。退货、下单确认、转运商的不是。 */
+export const tellsParcel = (m: { subject?: string | null; sender?: string | null }): boolean =>
+  isParcelMail(m.subject) && !isReturnMail(m.subject) && !isOrderConfirmation(m.subject) && !detectForwarder(`${m.sender ?? ""}\n${m.subject ?? ""}`);
 
 const spot = (s: { itemId: string; packageId: string }) => `${s.itemId}|${s.packageId}`;
 
@@ -38,11 +43,11 @@ export async function packFromMails(db: AppDb, orderId: string): Promise<void> {
 
 async function pack(db: AppDb, orderId: string): Promise<void> {
   const logs = await db
-    .select({ action: auditLogs.action, shares: sql<MailShare[] | null>`${auditLogs.diff}->'shares'`, renamed: sql<boolean>`${auditLogs.diff}->'patch'->'itemName' IS NOT NULL` })
+    .select({ action: auditLogs.action, shares: sql<MailShare[] | null>`${auditLogs.diff}->'shares'`, renamed: sql<boolean>`${auditLogs.diff}->'patch'->'itemName' IS NOT NULL`, assigned: sql<boolean>`coalesce(${auditLogs.diff}->'assigned' = 'true'::jsonb, false)` })
     .from(auditLogs)
-    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, [...BY_HAND, MAIL_PARCELS, "order.field_patch"])))
+    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, [REPLACED, PARCELS, MAIL_PARCELS, "order.field_patch"])))
     .orderBy(asc(auditLogs.createdAt));
-  if (logs.some((l) => BY_HAND.includes(l.action))) return;
+  if (logs.some((l) => l.action === REPLACED || (l.action === PARCELS && l.assigned))) return;
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id);
   if (!items.length) return;
   const byMail = logs.flatMap((l) => (l.action === MAIL_PARCELS ? [l.shares ?? []] : []));
@@ -102,9 +107,9 @@ async function parcels(db: AppDb, orderId: string): Promise<Box[] | null> {
 
 /** 这一单收到过的发货、派送、签收信，说的是哪个包裹、装了什么。 */
 async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[]): Promise<BoxMail[]> {
-  const rows = (await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, from: sourceRecords.sender, text: sourceRecords.rawText }).from(sourceRecords)
+  const rows = (await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, text: sourceRecords.rawText }).from(sourceRecords)
     .where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
-    .filter((m) => isParcelMail(m.subject) && !isReturnMail(m.subject) && !isOrderConfirmation(m.subject) && !detectForwarder(`${m.from ?? ""}\n${m.subject ?? ""}`));
+    .filter(tellsParcel);
   if (!rows.length) return [];
   const [mails, split] = await Promise.all([storedMails(db, rows.map((m) => m.id)), splitOrders(db, [orderId])]);
   return rows.flatMap((r) => {
