@@ -5,6 +5,7 @@ import { OFFLINE_TEXT } from "../src/lib/boardFetch.ts";
 import { disconnectGoogle } from "../src/lib/googleApi.ts";
 import { popLeft } from "../src/lib/popLeft.ts";
 import { stoppableWait } from "../src/lib/stoppableWait.ts";
+import { searchDriveFiles } from "../src/lib/taskLinksApi.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -54,6 +55,11 @@ describe("没成功的不说成成功", () => {
   it("断开 Google 时连不上：ok 是 false，带原因", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     expect(await disconnectGoogle()).toMatchObject({ ok: false, message: OFFLINE_TEXT });
+  });
+
+  it("搜云端硬盘时连不上：带原因，不当成没搜到", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
+    expect(await searchDriveFiles("x")).toMatchObject({ ok: false, files: [], message: OFFLINE_TEXT });
   });
 
   it("异地备份：页面靠 wrong_password 分得出是密码不对，还是断网、文件夹不对", async () => {

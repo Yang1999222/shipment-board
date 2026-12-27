@@ -49,7 +49,7 @@ export async function removeTaskLink(id: string): Promise<boolean> {
 }
 
 export async function searchDriveFiles(q: string): Promise<{ ok: boolean; files: DriveFile[]; code?: string; message?: string }> {
-  const res = await boardFetch(`/api/google/drive/search?q=${encodeURIComponent(q)}`);
+  const res = await boardSend(`/api/google/drive/search?q=${encodeURIComponent(q)}`);
   const json = (await res.json().catch(() => ({}))) as { files?: DriveFile[]; code?: string; message?: string };
   return { ok: res.ok, files: json.files || [], code: json.code, message: json.message };
 }

@@ -228,7 +228,7 @@ function LinkPicker({
                 </li>
               );
             })}
-            {!loading && !files.length ? <li className="field-hint">没有找到，换个关键词，或直接粘贴链接。</li> : null}
+            {!loading && !files.length && !msg.bad ? <li className="field-hint">没有找到，换个关键词，或直接粘贴链接。</li> : null}
           </ul>
         </>
       ) : (
