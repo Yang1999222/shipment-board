@@ -97,7 +97,7 @@ describe("一单几个包裹", () => {
     const blank = r.view.parcels[1]!;
     expect(blank).toMatchObject({ trackingNo: null, stage: "pending_ship", items: [one(mic)] });
     await save(o.id, { parcels: [{ id: blank.id, carrier: "ヤマト運輸", items: [one(mic)] }] });
-    expect((await view(o.id)).parcels[1]).toMatchObject({ trackingNo: null, carrier: "ヤマト運輸" });
+    expect((await view(o.id)).parcels[1]).toMatchObject({ trackingNo: null, carrier: "黑猫（Yamato）" });
     const done = await save(o.id, { parcels: [{ id: blank.id, trackingNo: "DEMOLATE9", items: [one(mic)] }] });
     expect(done.tracked).toEqual([blank.id]);
     expect(done.view.parcels).toHaveLength(2);

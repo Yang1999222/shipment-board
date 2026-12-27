@@ -3,13 +3,14 @@
  * 点「编辑」一次改完、一次存；存不上时填的都还在。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { looseShares, MAX_PARCELS, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { useEffect, useId, useRef, useState } from "react";
+import { looseShares, MAX_PARCELS, overShares, priceText, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { nameKey } from "../../shared/domain/stock.ts";
 import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
-import { fetchParcels, parcelsKey, ParcelsStale, saveParcels } from "../lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
+import { fetchParcels, parcelsKey, trySave, type ParcelsSaved } from "../lib/parcelsApi.ts";
+import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
@@ -55,8 +56,15 @@ export function OrderParcelsCard({
   /** 打开编辑框时的样子：开着的时候后台又读到新的，不换掉正在填的 */
   const [edit, setEdit] = useState<{ view: ParcelsView; add: boolean } | null>(null);
   const view = q.data;
+  // 编辑框收起来以后光标回到「编辑」，不然键盘要从头按起
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !edit) editButton.current?.focus();
+    wasOpen.current = edit !== null;
+  }, [edit]);
 
-  async function saved(r: Awaited<ReturnType<typeof saveParcels>>) {
+  function saved(r: ParcelsSaved) {
     qc.setQueryData(parcelsKey(orderId), r.view);
     setEdit(null);
     onNotify?.(r.added.length ? `已存好，加了 ${r.added.length} 个包裹` : "已存好");
@@ -73,7 +81,7 @@ export function OrderParcelsCard({
       <header className="detail-stitch-panel-head">
         <h3 id="detail-parcels-h">包裹和商品</h3>
         {view && !edit ? (
-          <button type="button" className="detail-route-map" onClick={() => setEdit({ view, add: false })}>
+          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => setEdit({ view, add: false })}>
             编辑
           </button>
         ) : null}
@@ -87,16 +95,7 @@ export function OrderParcelsCard({
         </p>
       ) : null}
       {edit ? (
-        <ParcelsEditor
-          view={edit.view}
-          addOne={edit.add}
-          onCancel={() => setEdit(null)}
-          onSaved={saved}
-          onReread={async () => {
-            const r = await q.refetch();
-            if (r.data) setEdit({ view: r.data, add: false });
-          }}
-        />
+        <ParcelsEditor opened={edit.view} addOne={edit.add} onCancel={() => setEdit(null)} onSaved={saved} />
       ) : view ? (
         <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => setEdit({ view, add: true })} />
       ) : null}
@@ -125,6 +124,7 @@ function ItemLines({ view, shares }: { view: ParcelsView; shares: readonly Parce
 function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view: ParcelsView; packageId: string; siblings: Shipment[]; nowMs: number; onOpen?: (pageId: string) => void; onAdd: () => void }) {
   const rowOf = new Map(siblings.map((s) => [s.serverPackageId, s]));
   const loose = looseShares(view.items, view.parcels);
+  const over = overShares(view.items, view.parcels);
   const many = view.parcels.length > 1;
   return (
     <>
@@ -146,7 +146,7 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
                 </span>
                 {many && here ? <small>正在看这个</small> : null}
                 {many && !here && row && onOpen ? (
-                  <button type="button" className="fwd-link" onClick={() => onOpen(row.pageId || row.id)}>
+                  <button type="button" className="fwd-link" aria-label={`打开包裹 ${i + 1}`} onClick={() => onOpen(row.pageId || row.id)}>
                     打开
                   </button>
                 ) : null}
@@ -173,6 +173,14 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
           <ItemLines view={view} shares={loose} />
         </div>
       ) : null}
+      {over.map((s) => {
+        const it = view.items.find((i) => i.id === s.itemId)!;
+        return (
+          <p key={s.itemId} className="form-msg form-msg-warn">
+            「{it.name.length > 24 ? `${it.name.slice(0, 24)}…` : it.name}」一共 {it.quantity} 件，包裹里写着 {it.quantity + s.quantity} 件，多了 {s.quantity} 件。点「编辑」改一下。
+          </p>
+        );
+      })}
       {view.parcels.length < MAX_PARCELS ? (
         <button type="button" className="detail-leg-add" onClick={onAdd}>
           {view.parcels.length ? "＋ 再加一个包裹" : "＋ 加一个包裹"}
@@ -185,14 +193,27 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
 let made = 0;
 const newKey = () => `new-${(made += 1)}`;
 
-function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: ParcelsView; addOne: boolean; onCancel: () => void; onSaved: (r: Awaited<ReturnType<typeof saveParcels>>) => Promise<void>; onReread: () => Promise<void> }) {
-  const [form, setForm] = useState<ParcelsForm>(() => (addOne || !view.parcels.length ? addParcel(view, formOf(view), newKey()) : formOf(view)));
+function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsView; addOne: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
+  /** view：填的这些是照哪一份改的；没存上、重新读过以后换成新的 */
+  const [{ view, form }, setState] = useState<{ view: ParcelsView; form: ParcelsForm }>(() => ({ view: opened, form: addOne ? addParcel(opened, formOf(opened), newKey()) : formOf(opened) }));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string; stale?: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const boxRef = useRef<HTMLFormElement>(null);
   const lastNo = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  // 光标：加包裹的放到新单号上；只是打开的放到编辑框上，手机不弹键盘
   useEffect(() => {
     if (addOne) lastNo.current?.focus();
+    else boxRef.current?.focus({ preventScroll: true });
   }, [addOne]);
+  const rows = useRef(form.parcels.length);
+  useEffect(() => {
+    if (form.parcels.length > rows.current) lastNo.current?.focus();
+    else if (form.parcels.length < rows.current) addButton.current?.focus();
+    rows.current = form.parcels.length;
+  }, [form.parcels.length]);
+  const id = useId();
 
   const now = shown(view, form);
   const live = now.items.filter((i) => !i.cancelled);
@@ -201,28 +222,39 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
   const total = formTotal(now, form);
   const gap = amountGap(now, form);
   const set = (next: ParcelsForm) => {
-    setForm(next);
+    setState({ view, form: next });
     setError(null);
   };
-  const row = (key: string, patch: Partial<ParcelsForm["parcels"][number]>) => set({ ...form, parcels: form.parcels.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
+  /** 同名的几样：分开买的，光看名字分不清，写上第几样 */
+  const twin = (it: ParcelsView["items"][number]) => {
+    const same = live.filter((i) => !fresh.has(i.id) && nameKey(i.name) === nameKey(it.name));
+    return same.length > 1 ? `同名的 ${same.length} 样里第 ${same.indexOf(it) + 1} 样` : "";
+  };
 
   async function submit() {
     if (busy) return;
     const b = bodyOf(view, form);
-    if (!b.ok) return setError({ text: b.message });
+    if (!b.ok) return setError(b.message);
     if (!b.changed) return onCancel();
     setBusy(true);
     setError(null);
-    try {
-      await onSaved(await saveParcels(view.orderId, b.body));
-    } catch (e) {
-      setError({ text: (e as Error).message, stale: e instanceof ParcelsStale });
-      setBusy(false);
-    }
+    const r = await trySave(view, form, b.body);
+    if ("done" in r) return onSaved(r.done);
+    rows.current = r.form.parcels.length;
+    setState({ view: r.view, form: r.form });
+    setError(r.text);
+    setBusy(false);
   }
+  // 存的时候格子都不能动，光标丢了：没存上就放到「保存」上
+  useEffect(() => {
+    if (error && !busy && document.activeElement === document.body) saveButton.current?.focus();
+  }, [error, busy]);
 
   return (
     <form
+      ref={boxRef}
+      tabIndex={-1}
+      aria-label="改包裹和商品"
       className="parcel-edit"
       onSubmit={(e) => {
         e.preventDefault();
@@ -232,23 +264,23 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
       <fieldset disabled={busy}>
         <legend>包裹</legend>
         {form.parcels.map((p, i) => (
-          <div key={p.key} className="parcel-edit-box">
+          <div key={p.key} className="parcel-edit-box" role="group" aria-labelledby={`${id}-p${i}`}>
             <div className="parcel-head">
-              <b>包裹 {i + 1}</b>
-              {!p.id ? <small>新加的</small> : null}
+              <b id={`${id}-p${i}`}>包裹 {i + 1}</b>
+              {!p.id ? <small>新加的</small> : p.off ? <small>已取消</small> : null}
               {!p.id ? (
-                <button type="button" className="fwd-link" onClick={() => set(dropParcel(form, p.key))}>
+                <button type="button" className="fwd-link" aria-label={`不加了：包裹 ${i + 1}`} onClick={() => set(dropParcel(view, form, p.key))}>
                   不加了
                 </button>
               ) : null}
             </div>
             <label className="field">
               <span>运单号</span>
-              <input ref={i === form.parcels.length - 1 ? lastNo : undefined} value={p.trackingNo} disabled={p.boxed} autoComplete="off" placeholder="还没有就空着，以后再填" onChange={(e) => set(setNumber(form, p.key, e.target.value))} />
+              <input ref={i === form.parcels.length - 1 ? lastNo : undefined} aria-label={`包裹 ${i + 1} 的运单号`} value={p.trackingNo} disabled={p.boxed} autoComplete="off" placeholder="还没有就空着，以后再填" onChange={(e) => set(setNumber(form, p.key, e.target.value))} />
             </label>
             <label className="field">
               <span>承运商</span>
-              <input value={p.carrier} disabled={p.boxed} autoComplete="off" list="parcel-carriers" placeholder="可空着，按单号认" onChange={(e) => row(p.key, { carrier: e.target.value })} />
+              <input aria-label={`包裹 ${i + 1} 的承运商`} value={p.carrier} disabled={p.boxed} autoComplete="off" list="parcel-carriers" placeholder="可空着，按单号认" onChange={(e) => set(setCarrier(form, p.key, e.target.value))} />
             </label>
             {p.boxed ? <p className="field-hint">在合箱里发出，单号跟着箱子走。要改到「我的转运」里改。</p> : null}
           </div>
@@ -259,24 +291,29 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
           ))}
         </datalist>
         {form.parcels.length < MAX_PARCELS ? (
-          <button type="button" className="detail-leg-add" onClick={() => set(addParcel(now, form, newKey()))}>
-            ＋ 再加一个包裹
+          <button ref={addButton} type="button" className="detail-leg-add" onClick={() => set(addParcel(now, form, newKey()))}>
+            {form.parcels.length ? "＋ 再加一个包裹" : "＋ 加一个包裹"}
           </button>
         ) : null}
       </fieldset>
 
       <fieldset disabled={busy}>
         <legend>商品和金额</legend>
-        {live.map((it) => {
+        {live.map((it, n) => {
           const left = it.quantity - placed(form, it.id);
-          const at = form.parcels.find((p) => form.put[it.id]?.[p.key])?.key ?? "";
+          // 只有一件却写在几个包裹里的：说不准在哪个，让人选
+          const at = left < 0 ? "" : (form.parcels.find((p) => form.put[it.id]?.[p.key])?.key ?? "");
+          const same = twin(it);
+          const isNew = fresh.has(it.id);
+          const say = isNew ? it.name.trim() || "新加的商品" : same ? `${it.name}（${same}）` : it.name;
+          const note = !many || it.quantity < 1 ? "" : left < 0 ? `分到包裹里的多了 ${-left} 件${it.quantity > 1 ? "" : "，选一下它在哪个包裹"}` : left > 0 && it.quantity > 1 ? `还有 ${left} 件没定在哪个包裹` : "";
           return (
-            <div key={it.id} className="parcel-edit-box">
-              {fresh.has(it.id) ? (
+            <div key={it.id} className="parcel-edit-box" role="group" aria-labelledby={`${id}-i${n}`}>
+              {isNew ? (
                 <>
                   <div className="parcel-head">
-                    <small>新加的商品</small>
-                    <button type="button" className="fwd-link" onClick={() => set(dropItem(form, it.id))}>
+                    <small id={`${id}-i${n}`}>新加的商品</small>
+                    <button type="button" className="fwd-link" aria-label={`不加了：${say}`} onClick={() => set(dropItem(form, it.id))}>
                       不加了
                     </button>
                   </div>
@@ -286,45 +323,56 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
                   </label>
                 </>
               ) : (
-                <p className="parcel-edit-name">{it.name}</p>
+                <p className="parcel-edit-name" id={`${id}-i${n}`}>
+                  {it.name}
+                  {same ? <small> {same}</small> : null}
+                </p>
               )}
               <div className="parcel-edit-row parcel-price-row">
                 <label className="field">
                   <span>一件多少钱{form.currency ? `（${form.currency}）` : ""}</span>
-                  <input value={form.prices[it.id] ?? ""} inputMode="decimal" autoComplete="off" placeholder="没填" onChange={(e) => set(setPrice(now, form, it.id, e.target.value))} />
+                  <input aria-label={`${say} 一件多少钱`} value={form.prices[it.id] ?? ""} inputMode="decimal" autoComplete="off" placeholder="没填" onChange={(e) => set(setPrice(now, form, it.id, e.target.value))} />
                 </label>
                 <label className="field">
                   <span>件数</span>
-                  <input value={form.counts[it.id] ?? ""} inputMode="numeric" autoComplete="off" onChange={(e) => set(setQuantity(form, it.id, e.target.value))} />
+                  <input aria-label={`${say} 件数`} value={form.counts[it.id] ?? ""} inputMode="numeric" autoComplete="off" onChange={(e) => set(setQuantity(form, it.id, e.target.value))} />
                 </label>
               </div>
               {many && it.quantity <= 1 ? (
                 <label className="field">
                   <span>在哪个包裹</span>
-                  <select value={at} onChange={(e) => set(moveAll(now, form, it.id, e.target.value))}>
-                    <option value="">还没定</option>
-                    {form.parcels.map((p, i) => (
-                      <option key={p.key} value={p.key}>
-                        包裹 {i + 1}
-                        {p.trackingNo.trim() ? ` · ${p.trackingNo.trim().slice(-6)}` : ""}
-                      </option>
-                    ))}
+                  <select aria-label={`${say} 在哪个包裹`} value={at} onChange={(e) => set(moveAll(now, form, it.id, e.target.value))}>
+                    <option value="">{left < 0 ? "选一个" : "还没定"}</option>
+                    {form.parcels.map((p, i) =>
+                      p.off && !form.put[it.id]?.[p.key] ? null : (
+                        <option key={p.key} value={p.key}>
+                          包裹 {i + 1}
+                          {p.trackingNo.trim() ? ` · ${p.trackingNo.trim().slice(-6)}` : ""}
+                          {p.off ? "（已取消）" : ""}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </label>
               ) : null}
               {many && it.quantity > 1 ? (
-                <div className="parcel-counts" role="group" aria-label={`${it.name}：每个包裹里几件`}>
-                  {form.parcels.map((p, i) => (
-                    <label key={p.key}>
-                      <span>包裹 {i + 1}</span>
-                      <input type="number" min={0} max={it.quantity} inputMode="numeric" value={String(form.put[it.id]?.[p.key] ?? 0)} onChange={(e) => set(setCount(now, form, it.id, p.key, Number(e.target.value)))} />
-                    </label>
-                  ))}
+                <div className="parcel-counts" role="group" aria-label={`${say} 每个包裹里几件`}>
+                  {form.parcels.map((p, i) =>
+                    p.off && !form.put[it.id]?.[p.key] ? null : (
+                      <label key={p.key}>
+                        <span>
+                          包裹 {i + 1}
+                          {p.off ? "（已取消）" : ""}
+                        </span>
+                        <input type="number" min={0} max={it.quantity} inputMode="numeric" aria-label={`${say} 包裹 ${i + 1} 里几件`} value={String(form.put[it.id]?.[p.key] ?? 0)} onChange={(e) => set(setCount(now, form, it.id, p.key, Number(e.target.value)))} />
+                      </label>
+                    ),
+                  )}
                 </div>
               ) : null}
-              {many && left ? (
+              {note ? (
                 <small className="parcel-left" data-bad={left < 0 ? "true" : undefined}>
-                  {left > 0 ? (it.quantity > 1 ? `还有 ${left} 件没定在哪个包裹` : "") : `分到包裹里的多了 ${-left} 件`}
+                  {note}
                 </small>
               ) : null}
             </div>
@@ -361,22 +409,17 @@ function ParcelsEditor({ view, addOne, onCancel, onSaved, onReread }: { view: Pa
           </p>
         ) : null}
         {live.length > 1 ? (
-          <p className="field-hint">{pricesMixed(live.map((i) => ({ cancelled: false, price: form.prices[i.id]?.trim() }))) ? "有的没填价格，成本会每件平均分。都填上才按价格分。" : "每件的成本：实付按各自的价格分。"}</p>
+          <p className="field-hint">{pricesMixed(live.map((i) => ({ cancelled: false, price: priceText(form.prices[i.id]) }))) ? "有的没填价格，成本会每件平均分。都填上才按价格分。" : "每件的成本：实付按各自的价格分。"}</p>
         ) : null}
       </fieldset>
 
       {error ? (
         <p className="form-msg form-msg-error" role="alert">
-          {error.text}{" "}
-          {error.stale ? (
-            <button type="button" className="fwd-link" onClick={() => void onReread()}>
-              读新的
-            </button>
-          ) : null}
+          {error}
         </p>
       ) : null}
       <div className="detail-edit-actions">
-        <button type="submit" className="btn-primary btn-sm" disabled={busy}>
+        <button ref={saveButton} type="submit" className="btn-primary btn-sm" disabled={busy}>
           {busy ? "正在存…" : "保存"}
         </button>
         <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={onCancel}>

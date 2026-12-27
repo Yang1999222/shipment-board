@@ -185,11 +185,11 @@ const PLAIN: readonly string[] = ["待发货", "运输中", "待取件", "待集
 const leavingItems = (u: MergeUndo) => new Set(u.moved.flatMap((m) => (m.t === "orderItems" && m.from.orderId === u.dropId ? [m.id] : [])));
 
 /**
- * 合着时人在「商品分配」里重新分过的：照人分的，放回来的只补剩下的，不然一样商品会分得比买的多。
+ * 合着时人在「商品分配」、「包裹和商品」里重新分过的：照人分的，放回来的只补剩下的，不然一样商品会分得比买的多。
  * 拆开以后各归各的包裹：分到了另一张的包裹上的，去掉；并成一个的，回到自己原来那个。返回要放回来的分配。
  */
 export async function keepResaved(tx: AppDb, u: MergeUndo, p: { orderPackages?: Rows; orderItemAllocations?: Rows }, since: Date): Promise<Rows | undefined> {
-  const [saved] = await tx.select({ id: auditLogs.id }).from(auditLogs).where(and(eq(auditLogs.objectId, u.keepId), eq(auditLogs.action, "order.allocations_replace"), gt(auditLogs.createdAt, since))).limit(1);
+  const [saved] = await tx.select({ id: auditLogs.id }).from(auditLogs).where(and(eq(auditLogs.objectId, u.keepId), or(eq(auditLogs.action, "order.allocations_replace"), and(eq(auditLogs.action, "order.parcels"), sql`${auditLogs.diff}->>'assigned' = 'true'`)), gt(auditLogs.createdAt, since))).limit(1);
   if (!saved) return p.orderItemAllocations;
   const leaving = leavingItems(u);
   const linked = (orderId: string) => (p.orderPackages ?? []).flatMap((l) => (l.orderId === orderId ? [String(l.packageId)] : []));
