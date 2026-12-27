@@ -8,7 +8,10 @@
  * 4. Office / Excel 复制单元格时剪贴板里会同时放一张「单元格截图」：
  *    这时 HTML 是表格、纯文本不为空，那张图不算（不然复制表格会贴出一张截图）。
  * 5. 同一张图粘两次：按内容的 SHA-256 去重。
+ *
+ * PDF（v3.10.0）要写明 `{ pdf: true }` 才收：只有图片卡片和添加窗口能放 PDF，识图、新增订单不收。
  */
+import { isPdfFile } from "./imagesApi.ts";
 
 /** DataTransfer 里用得到的部分（测试里可以用普通对象）。 */
 export type TransferLike = {
@@ -131,29 +134,30 @@ export function dataUrlToFile(src: string, name: string): File | null {
   }
 }
 
-/** 从一次粘贴 / 拖放里取出图片文件和要下载的链接。 */
-export function extractImages(dt: TransferLike | null | undefined): ClipboardImages {
+/** 从一次粘贴 / 拖放里取出图片文件和要下载的链接；`pdf` 打开时也收 PDF 文件。 */
+export function extractImages(dt: TransferLike | null | undefined, opts: { pdf?: boolean } = {}): ClipboardImages {
   const empty: ClipboardImages = { files: [], urls: [], ignoredOfficeImage: false };
   if (!dt) return empty;
   const html = safeGet(dt, "text/html");
   const plain = safeGet(dt, "text/plain");
 
+  const wanted = (f: File) => IMAGE_TYPE.test(f.type) || (opts.pdf === true && isPdfFile(f));
   const files: File[] = [];
   const seen = new Set<File>();
   for (const it of Array.from(dt.items || [])) {
-    if (it.kind !== "file" || !IMAGE_TYPE.test(it.type)) continue;
+    if (it.kind !== "file" || (!opts.pdf && !IMAGE_TYPE.test(it.type))) continue;
     const f = it.getAsFile();
-    if (f && !seen.has(f)) {
+    if (f && (IMAGE_TYPE.test(it.type) || wanted(f)) && !seen.has(f)) {
       seen.add(f);
       files.push(f);
     }
   }
   if (!files.length) {
-    for (const f of Array.from(dt.files || [])) if (IMAGE_TYPE.test(f.type) && !seen.has(f)) files.push(f);
+    for (const f of Array.from(dt.files || [])) if (wanted(f) && !seen.has(f)) files.push(f);
   }
 
   // 复制 Excel 单元格：带了一张单元格截图，不要。
-  if (files.length && html && plain.trim() && looksLikeOfficeTable(html) && !imgSources(html).length) {
+  if (files.length && !files.some(isPdfFile) && html && plain.trim() && looksLikeOfficeTable(html) && !imgSources(html).length) {
     return { files: [], urls: [], ignoredOfficeImage: true };
   }
   if (files.length) return { files, urls: [], ignoredOfficeImage: false };
