@@ -501,6 +501,7 @@ function DayPanel({
           </button>
         ) : null}
       </header>
+      {msg ? <p className="form-msg form-msg-error" role="alert">{msg}</p> : null}
       {adding ? (
         <form className="cal-add" onSubmit={(e) => void submit(e)}>
           <input
@@ -515,7 +516,6 @@ function DayPanel({
           </button>
         </form>
       ) : null}
-      {msg ? <p className="form-msg form-msg-error">{msg}</p> : null}
       {groups.length ? (
         groups.map((g) => {
           const shown = open[g.kind] ? g.list : g.list.slice(0, PANEL_GROUP_MAX);

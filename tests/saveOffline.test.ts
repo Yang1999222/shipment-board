@@ -97,7 +97,7 @@ it("加包裹：服务端说了原因就写原因，不写「服务端返回 500
 });
 
 describe("抽屉里没存上的原因", () => {
-  const html = (error: string) => renderToStaticMarkup(createElement(Drawer, { title: "演示", onClose: () => {}, error, foot: createElement("button", null, "保存"), children: "很长的正文" }));
+  const html = (error: string) => renderToStaticMarkup(createElement(Drawer, { title: "演示", onClose: () => {}, error, foot: createElement("button", null, "保存") } as Parameters<typeof Drawer>[0], "很长的正文"));
   it("写在底部按钮上面，不在会滚走的正文里", () => {
     const [body, foot] = html("演示：没存上").split("<footer");
     expect(body).not.toContain("演示：没存上");
