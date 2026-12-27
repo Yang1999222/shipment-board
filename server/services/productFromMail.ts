@@ -11,7 +11,7 @@ import { isPlausibleItemName } from "../../src/lib/displayName.ts";
 import { sameItem } from "../../shared/domain/mailItems.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
-import { repeatsOf } from "../../shared/domain/stock.ts";
+import { nameKey, repeatsOf } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders, sourceRecords } from "../db/schema.ts";
 import { mergedInto } from "./orders/mergedInto.ts";
@@ -97,8 +97,9 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
   if (!next || next === current) {
     return { updated: false as const, product: next || null };
   }
-  // 要改名的是哪一行：名字对得上的那行，没有就第一行
+  // 要改名的是哪一行：名字对得上的那行；单里只有一样的，就是它。有几样又都对不上，不知道是哪一样，不改
   const row = items.find((it) => sameItem(it.name, next)) ?? items[0];
+  if (row && !sameItem(row.name, next) && new Set(items.map((it) => nameKey(it.name))).size > 1) return { updated: false as const, product: current || null };
   // 现在的名字是信里列过的一样商品，又和它不是同一样：是这一单的另一样，不能盖掉
   if (row && !sameItem(row.name, next) && listed.some((name) => sameItem(name, row.name))) return { updated: false as const, product: current || null };
   // 还并着别的单、同一个订单号还有别的单：信里的商品可能是另一张的，不是同一样就不改名
