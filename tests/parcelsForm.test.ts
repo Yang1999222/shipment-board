@@ -7,6 +7,7 @@ import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, mo
 const view = (over: Partial<ParcelsView> = {}): ParcelsView => ({
   orderId: "o",
   rowVersion: 7,
+  waiting: 1,
   amount: "400.0000",
   currency: "CNY",
   items: [
@@ -289,6 +290,12 @@ describe("件数一个字一个字打", () => {
     // 中间自己挪过的，照挪过的算
     const g = moveAll(v, type(f, "a", ""), "a", "p2");
     expect(type(g, "a", "2").put.a).toEqual({ p2: 2 });
+  });
+  it("别的包裹删掉了、有一件没选在哪：加件数不往剩下的包裹里放，减到够了才没有没选的", () => {
+    const v = view({ parcels: [{ ...view().parcels[0]!, items: [{ itemId: "a", quantity: 1 }, { itemId: "b", quantity: 1 }] }] });
+    expect(type(formOf(v), "b", "", "3").put.b).toEqual({ p1: 1 });
+    expect(type(formOf(v), "b", "1").put.b).toEqual({ p1: 1 });
+    expect(type(formOf(v), "a", "2").put.a).toEqual({ p1: 2 });
   });
   it("取消了的包裹不参加：件数加减、改一边另一边跟着，都不往里放", () => {
     const v = two({ parcels: [{ ...two().parcels[0]!, items: [{ itemId: "b", quantity: 2 }] }, { ...two().parcels[1]!, stage: "cancelled", items: [{ itemId: "b", quantity: 1 }] }] });
