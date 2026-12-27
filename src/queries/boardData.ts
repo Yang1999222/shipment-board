@@ -19,11 +19,13 @@ import {
   checkOrdersApiHealth,
   fetchServerOrders,
   type ApiOrder,
+  type ApiOrderDetail,
 } from "../lib/ordersApi.ts";
 import {
   fetchOrdersById,
   mergeOrders,
   orderIdsForPackage,
+  toListOrder,
 } from "../lib/orderPatch.ts";
 import { fetchOpenReviewItems, type ApiReviewItem } from "../lib/reviewApi.ts";
 import { fetchStock, fetchToday, HOME_STOCK, stockKey, TODAY_KEY, TRADE_KEY } from "../lib/stockApi.ts";
@@ -108,6 +110,9 @@ export function boardDataActions(qc: QueryClient) {
   }
 
   return {
+    /** 改完以后服务端带回来的整单，直接换进清单，不用再读一遍。 */
+    putOrder: (order: ApiOrder) =>
+      void qc.setQueryData<ApiOrder[]>(boardKeys.orders, (prev) => mergeOrders(prev ?? NO_ORDERS, [{ id: order.id, order: toListOrder(order as ApiOrderDetail) }])),
     refreshOrders,
     refreshTasks,
     refreshReview,

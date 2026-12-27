@@ -31,6 +31,10 @@ export function readPlace(state: unknown): Place | null {
 /** 留在后台的页面：key 变了 = 重新打开。 */
 export type KeptPage = { id: BoardViewId | "detail"; detailId: string | null; day: string; key: number };
 
+/** 这一单的编号换了（第一次填运单号）：还是同一页，key 不动，不重新打开。 */
+export const renameKept = (list: KeptPage[], from: string, to: string): KeptPage[] =>
+  list.map((p) => (p.id === "detail" && p.detailId === from ? { ...p, detailId: to } : p));
+
 /** 最多留几页；再多就把最久没看的拆掉，免得越用越占内存。 */
 export const KEEP_PAGES = 6;
 

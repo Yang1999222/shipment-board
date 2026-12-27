@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readBoardView, writeBoardView, type BoardViewId } from "../lib/boardNav.ts";
-import { keepPages, nextPlace, readPlace, sameSpot, spotKey, type KeptPage, type Place, type Spot } from "../lib/boardPlace.ts";
+import { keepPages, nextPlace, readPlace, renameKept, sameSpot, spotKey, type KeptPage, type Place, type Spot } from "../lib/boardPlace.ts";
 import { placeUrl, readDetailPageId } from "../lib/detailNav.ts";
 import { takeFreshPage } from "../lib/freshPage.ts";
 import { shanghaiDateKey } from "../lib/tasksApi.ts";
@@ -199,6 +199,17 @@ export function useBoardNav() {
     [go],
   );
 
+  /** 正在看的这一单换了编号：网址和历史里的这一条跟着改，页面、滚动位置、从哪里来的都不动。 */
+  const renameDetail = useCallback((from: string, to: string) => {
+    const { place: cur, max: curMax, kept: pages } = now.current;
+    if (cur.detailId !== from || from === to) return;
+    const next = { ...cur, detailId: to };
+    scrolls.current.set(spotKey(next), window.scrollY);
+    window.history.replaceState({ board: next }, "", placeUrl(to));
+    now.current = { place: next, max: curMax, kept: renameKept(pages, from, to) };
+    setNav(now.current);
+  }, []);
+
   /** 「返回」：从哪一页点进来的就回哪一页 */
   const backToBoard = useCallback(() => {
     const { view, prev } = now.current.place;
@@ -243,6 +254,7 @@ export function useBoardNav() {
     detailId,
     detailOpen,
     openDetail,
+    renameDetail,
     backToBoard,
   };
 }

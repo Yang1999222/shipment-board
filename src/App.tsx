@@ -431,6 +431,10 @@ export default function App() {
               data={data}
               actions={actions}
               onOpen={openShipment}
+              onRenamed={(from, to) => {
+                nav.renameDetail(from, to);
+                setSearchCtx((c) => c && { ...c, ids: c.ids.map((x) => (x === from ? to : x)) });
+              }}
               onBack={backFromDetail}
               backLabel={`返回${viewName}`}
               backHint={`回到${viewName}，还是离开时的样子`}
