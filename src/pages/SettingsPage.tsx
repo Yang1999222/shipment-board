@@ -402,7 +402,7 @@ export function SettingsPage({
                       </>
                     ) : null}
                     {item.id === "members" ? (
-                      <MembersSettings authRequired={settings.access.authRequired} />
+                      <MembersSettings authRequired={settings.access.authRequired} onNotify={onNotify} />
                     ) : null}
                     {item.id === "about" ? (
                       <>

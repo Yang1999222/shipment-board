@@ -35,9 +35,15 @@ export function TaskLinks({
   const attached =
     google?.connected && !google.expired && google.calendar.enabled && google.calendar.kinds.includes("task") && links.some((l) => l.fileId);
 
+  /** 正在取消关联的那条：连点两次，第二次会报「失败」 */
+  const [removing, setRemoving] = useState("");
+
   async function unlink(l: TaskLink) {
+    setRemoving(l.id);
+    setMsg("");
     if (await removeTaskLink(l.id)) onChanged();
     else setMsg("取消关联失败，稍后再试");
+    setRemoving("");
   }
 
   return (
@@ -73,7 +79,7 @@ export function TaskLinks({
                       无效链接
                     </span>
                   )}
-                  <button type="button" className="task-link-x" aria-label={`取消关联 ${l.title}`} onClick={() => void unlink(l)}>
+                  <button type="button" className="task-link-x" aria-label={`取消关联 ${l.title}`} disabled={removing === l.id} onClick={() => void unlink(l)}>
                     ×
                   </button>
                 </li>

@@ -11767,7 +11767,7 @@ html[data-theme="slate"] .cal-page {
   position: absolute;
   z-index: 40;
   top: calc(100% + 8px);
-  right: 0;
+  /* left 由 GoogleCalendarSync 算：不压到侧栏底下 */
   width: min(400px, calc(100vw - 32px));
   overflow: hidden;
   border: 1px solid var(--line);
@@ -11971,6 +11971,10 @@ html[data-theme="slate"] .cal-page {
   padding: 8px 16px 12px;
   color: var(--accent);
   font-size: 0.75rem;
+}
+
+.gcal-msg[data-tone="bad"] {
+  color: var(--danger);
 }
 
 /* ---- 待办关联文档（v2.8.0） ---- */

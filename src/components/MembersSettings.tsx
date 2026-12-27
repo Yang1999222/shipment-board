@@ -10,6 +10,8 @@ import {
 } from "../lib/membersApi.ts";
 import { MIN_PASSWORD, MyAccount } from "./MyAccount.tsx";
 
+type Notice = (text: string, tone?: "ok" | "error") => void;
+
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "管理员", member: "成员", helper: "帮手" };
 /** 选角色时的说明 */
 const ROLE_OPTIONS: { role: MemberRole; label: string }[] = [
@@ -26,11 +28,15 @@ const ROLE_OPTIONS: { role: MemberRole; label: string }[] = [
  * - 帮手 (v3.1): opens src/helper/HelperShell.tsx instead of the board; what they may read is decided on the server.
  * Members exist only on a board with an access password (BOARD_API_TOKEN).
  */
-export function MembersSettings({ authRequired }: { authRequired: boolean }) {
+export function MembersSettings({ authRequired, onNotify }: { authRequired: boolean; onNotify?: Notice }) {
   const [me, setMe] = useState<Me | null>(null);
+  const [lost, setLost] = useState(false);
 
   useEffect(() => {
-    void fetchMe().then(setMe);
+    void fetchMe().then((r) => {
+      setMe(r);
+      setLost(!r);
+    });
   }, []);
 
   if (!authRequired) {
@@ -40,7 +46,7 @@ export function MembersSettings({ authRequired }: { authRequired: boolean }) {
       </p>
     );
   }
-  if (!me) return <p className="field-hint">正在读取…</p>;
+  if (!me) return lost ? <p className="form-msg form-msg-error" role="alert">没读到登录信息，刷新页面再试</p> : <p className="field-hint">正在读取…</p>;
 
   return (
     <>
@@ -49,12 +55,12 @@ export function MembersSettings({ authRequired }: { authRequired: boolean }) {
         每个人用自己的名字和密码登录，操作记录里会写明是谁做的。
       </p>
       {me.kind === "member" ? <MyAccount me={me} onRenamed={setMe} /> : null}
-      {me.role === "admin" ? <MemberList myId={me.id} /> : null}
+      {me.role === "admin" ? <MemberList myId={me.id} onNotify={onNotify} /> : null}
     </>
   );
 }
 
-function MemberList({ myId }: { myId?: string }) {
+function MemberList({ myId, onNotify }: { myId?: string; onNotify?: Notice }) {
   const [members, setMembers] = useState<Member[] | null>(null);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -78,7 +84,10 @@ function MemberList({ myId }: { myId?: string }) {
     setBusy(true);
     const r = await run();
     setBusy(false);
-    setMsg(r.ok ? { ok: true, text: done } : { ok: false, text: r.message });
+    const text = r.ok ? done : r.message;
+    // 成员一多，写在名单下面的就在屏幕外了
+    if (onNotify) onNotify(text, r.ok ? "ok" : "error");
+    else setMsg({ ok: r.ok, text });
     if (r.ok) await load();
     return r.ok;
   };
@@ -205,7 +214,7 @@ function MemberRow({ member: m, isMe, busy, act }: { member: Member; isMe: boole
             <input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
           </label>
           <button type="submit" className="btn-secondary btn-sm" disabled={busy || pw.length < MIN_PASSWORD}>
-            保存密码
+            {busy ? "保存中…" : "保存密码"}
           </button>
         </form>
       ) : null}
@@ -271,9 +280,9 @@ function AddMember({ busy, act }: { busy: boolean; act: Act }) {
       </label>
       <div className="provider-actions">
         <button type="submit" className="btn-primary btn-sm" disabled={busy || !name.trim() || pw.length < MIN_PASSWORD}>
-          添加
+          {busy ? "正在添加…" : "添加"}
         </button>
-        <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen(false)}>
+        <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => setOpen(false)}>
           取消
         </button>
       </div>
