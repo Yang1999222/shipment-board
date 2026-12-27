@@ -1,4 +1,4 @@
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 
 /** 待办关联的文档（v2.8.0）。 */
 export type TaskLink = {
@@ -34,7 +34,7 @@ export async function addTaskLinks(
   taskId: string,
   input: { urls?: string[]; files?: DriveFile[] },
 ): Promise<{ ok: boolean; links?: TaskLink[]; message?: string }> {
-  const res = await boardFetch(`/api/tasks/${encodeURIComponent(taskId)}/links`, {
+  const res = await boardSend(`/api/tasks/${encodeURIComponent(taskId)}/links`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
@@ -44,7 +44,7 @@ export async function addTaskLinks(
 }
 
 export async function removeTaskLink(id: string): Promise<boolean> {
-  const res = await boardFetch(`/api/task-links/${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await boardSend(`/api/task-links/${encodeURIComponent(id)}`, { method: "DELETE" });
   return res.ok;
 }
 

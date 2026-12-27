@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fetchServerOrderDetail, refreshServerPackage } from "../lib/ordersApi.ts";
+import { fetchServerOrderDetail, refreshServerPackage, type ApiOrder } from "../lib/ordersApi.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
 import { formatProviderFailure } from "../lib/providerErrors.ts";
 import { splitDetail } from "../lib/detailLight.ts";
@@ -42,6 +42,7 @@ export function ShipmentDetailPage({
   onUndoConfirmFulfillment,
   confirmingFulfillment,
   onOrdersChanged,
+  onOrderRead,
   onOpenCalendar,
   onOpenForwarding,
   onOpenMap,
@@ -74,6 +75,8 @@ export function ShipmentDetailPage({
   onUndoConfirmFulfillment?: () => void | Promise<void>;
   confirmingFulfillment?: boolean;
   onOrdersChanged?: () => void | Promise<void>;
+  /** 保存时服务端带回来的整单：直接换上，不用再读 */
+  onOrderRead?: (order: ApiOrder) => void;
   /** v2.19.0 预计送达卡片「在日历中查看」 */
   onOpenCalendar?: () => void;
   onOpenForwarding?: () => void;
@@ -116,18 +119,49 @@ export function ShipmentDetailPage({
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
   const [opsOpen, setOpsOpen] = useState(false);
-  // The editor belongs to the shipment it was opened for; another one closes it.
-  const [editingKey, setEditingKey] = useState<string | null>(null);
+  // 编辑框认打开时的那一单，换一单就关。还没有包裹的单，开着的时候邮件送来了第一个包裹，还算同一单，填了一半的留着。
+  const [editOf, setEditOf] = useState<Shipment | null>(null);
+  const editing = Boolean(
+    editOf && shipment && editOf.serverOrderId === shipment.serverOrderId && (!editOf.serverPackageId || editOf.serverPackageId === shipment.serverPackageId),
+  );
   // 「已保存」 of the editor: kept apart from msg, which a re-fetch clears.
-  const [savedNote, setSavedNote] = useState<{ key: string; text: string } | null>(null);
-  const editing = editingKey !== null && editingKey === (shipment?.pageId || shipment?.id || "");
-  const setEditing = (open: boolean | ((v: boolean) => boolean)) =>
-    setEditingKey((cur) => {
-      const key = shipment?.pageId || shipment?.id || "";
-      const was = cur !== null && cur === key;
-      const next = typeof open === "function" ? open(was) : open;
-      return next ? key : null;
-    });
+  const [savedNote, setSavedNote] = useState<{ orderId?: string; text: string; reread?: "busy" | "failed" } | null>(null);
+  const setEditing = (open: boolean) => {
+    setEditOf(open ? shipment : null);
+    if (open) setSavedNote(null);
+  };
+  const top = useRef<HTMLElement>(null);
+
+  /** 关掉编辑框，回到这一单的最上面，提示就在那里。 */
+  function closeEdit(text: string) {
+    setEditing(false);
+    setSavedNote({ orderId: shipment?.serverOrderId, text });
+    if (top.current?.offsetParent) window.scrollTo({ top: 0, behavior: "instant" });
+    else onNotify?.(text); // 等的时候已经去了别的页面
+  }
+  /** 存完了：先关框，再去更新这一页；更新慢、没更新出来都不耽误。 */
+  function afterSave(text: string, order?: ApiOrder) {
+    closeEdit(text);
+    if (order) onOrderRead?.(order);
+    else void rereadSaved(text);
+  }
+  async function rereadSaved(text: string) {
+    const note = { orderId: shipment?.serverOrderId, text };
+    setSavedNote({ ...note, reread: "busy" });
+    let failed = false;
+    try {
+      await onOrdersChanged?.();
+    } catch {
+      failed = true;
+    }
+    // 等的时候点了「知道了」、又存了一次的，不再动它
+    setSavedNote((cur) => (cur?.text === text && cur.reread === "busy" ? { ...note, reread: failed ? "failed" : undefined } : cur));
+  }
+  /** 没全存上：框留着。存进去的那部分，页面上也要换成新的。 */
+  function afterFail(text: string, partly: boolean) {
+    if (!top.current?.offsetParent) onNotify?.(text, "error");
+    if (partly) void Promise.resolve(onOrdersChanged?.()).catch(() => {});
+  }
   const orderId = shipment?.serverOrderId || "";
   const packageId = shipment?.serverPackageId || "";
   const pageKey = shipment?.pageId || shipment?.id || "";
@@ -270,7 +304,7 @@ export function ShipmentDetailPage({
           onSelect: () => {
             downloadText(
               trackFileName(display.trackingNo),
-              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrier }, exported),
+              trackCsv({ name: display.name, trackingNo: display.trackingNo, carrier: display.carrierName ?? display.carrier }, exported),
             );
             onNotify?.(`已导出 ${exported.length} 条${events.length ? "轨迹" : "订单记录"}`);
           },
@@ -280,7 +314,7 @@ export function ShipmentDetailPage({
     : [];
 
   return (
-    <section className="section detail-page detail-page-stitch" aria-labelledby="detail-page-heading">
+    <section ref={top} className="section detail-page detail-page-stitch" aria-labelledby="detail-page-heading">
       <div className="detail-page-bar" data-embedded={embedded ? "true" : undefined}>
         <button type="button" className="btn-ghost detail-back" onClick={onBack}>
           ← {backLabel}
@@ -334,6 +368,22 @@ export function ShipmentDetailPage({
         ) : null}
       </div>
 
+      {savedNote && display && savedNote.orderId === display.serverOrderId ? (
+        <p className="form-msg form-msg-ok detail-edit-saved" role="status">
+          <span>{savedNote.text}</span>
+          {savedNote.reread === "busy" ? <span className="detail-edit-reread">正在更新这一页，下面可能还是旧的…</span> : null}
+          {savedNote.reread === "failed" ? <span className="form-msg-warn">这一页没更新出来，下面还是旧的；不用再存一次。</span> : null}
+          {savedNote.reread === "failed" ? (
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void rereadSaved(savedNote.text)}>
+              再读一次
+            </button>
+          ) : null}
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setSavedNote(null)}>
+            知道了
+          </button>
+        </p>
+      ) : null}
+
       {display && light ? (
         <header className="detail-stitch-hero detail-stitch-hero-v2">
           <div className="detail-stitch-hero-main">
@@ -344,7 +394,7 @@ export function ShipmentDetailPage({
                   type="button"
                   className="btn-ghost btn-sm detail-edit-toggle"
                   aria-expanded={editing}
-                  onClick={() => setEditing((v) => !v)}
+                  onClick={() => setEditing(!editing)}
                 >
                   {editing ? "收起编辑" : "✎ 编辑"}
                 </button>
@@ -378,25 +428,14 @@ export function ShipmentDetailPage({
         </header>
       ) : null}
 
-      {editing && display && canEdit ? (
+      {editing && editOf && canEdit ? (
         <ShipmentEditPanel
-          key={display.pageId || display.id}
-          shipment={display}
-          onClose={() => setEditing(false)}
-          onSaved={async (message) => {
-            setSavedNote({ key: display.pageId || display.id, text: message });
-            await onOrdersChanged?.();
-          }}
+          key={editOf.pageId || editOf.id}
+          shipment={editOf}
+          onClose={(note) => (note ? closeEdit(note) : setEditing(false))}
+          onSaved={afterSave}
+          onFailed={afterFail}
         />
-      ) : null}
-
-      {savedNote && display && savedNote.key === (display.pageId || display.id) ? (
-        <p className="form-msg form-msg-ok detail-edit-saved" role="status">
-          {savedNote.text}
-          <button type="button" className="btn-ghost btn-sm" onClick={() => setSavedNote(null)}>
-            知道了
-          </button>
-        </p>
       ) : null}
 
       {msg ? (

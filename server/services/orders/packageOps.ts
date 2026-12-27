@@ -6,11 +6,12 @@ import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
 import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
-import { savedCarrier } from "../savedNames.ts";
+import { carrierForNumber, savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, costEntries, events, orderPackages, packageLegs, packages } from "../../db/schema.ts";
+import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs, packages } from "../../db/schema.ts";
+import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { keepApart } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
@@ -41,7 +42,9 @@ export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: Lin
 }
 
 async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
-  const newCarrier = (await savedCarrier(db, pkgInput.carrier)) || undefined;
+  // 人填单号时承运商留空，就按单号认（和「自动识别」写的一样）；信里带来的不猜
+  const nameFor = pkgInput.linkSource === "manual" ? carrierForNumber : savedCarrier;
+  const newCarrier = (await nameFor(db, pkgInput.carrier, pkgInput.trackingNo)) || undefined;
   const carrierTrackingKey = buildTrackingKey(
     newCarrier,
     pkgInput.trackingNo,
@@ -165,6 +168,12 @@ export async function unlinkPackageFromOrder(
   if (!removed.length) {
     return { ok: false as const, message: "订单未关联该包裹" };
   }
+
+  // 单据和发票是订单的：退回挂在订单上，不跟着包裹删掉
+  await db
+    .update(mediaImages)
+    .set({ packageId: null })
+    .where(and(eq(mediaImages.orderId, orderId), eq(mediaImages.packageId, packageId), inArray(mediaImages.kind, [...DOC_KINDS])));
 
   const stillLinked = await db
     .select()

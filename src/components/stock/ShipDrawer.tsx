@@ -31,7 +31,7 @@ export function ShipDrawer({ sales, onClose, onDone }: { sales: SaleView[]; onCl
     }
   }
   return (
-    <Drawer title={sales.length > 1 ? `记 ${sales.length} 笔发货` : "记发货"} onClose={onClose} busy={busy} foot={<button type="submit" form="trade-ship" className="btn-primary" disabled={busy}>{busy ? "保存中…" : "确认发货"}</button>}>
+    <Drawer title={sales.length > 1 ? `记 ${sales.length} 笔发货` : "记发货"} onClose={onClose} busy={busy} error={error} foot={<button type="submit" form="trade-ship" className="btn-primary" disabled={busy}>{busy ? "保存中…" : "确认发货"}</button>}>
       <form id="trade-ship" className="trade-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <ul className="trade-picked" aria-label="要发货的卖出">
           {sales.map((s, i) => {
@@ -48,7 +48,6 @@ export function ShipDrawer({ sales, onClose, onDone }: { sales: SaleView[]; onCl
         {sales.length > 1 && fees[0] ? <button type="button" className="od-link trade-left" onClick={() => setFees(fees.map(() => fees[0]!))}>都填 {fees[0]}</button> : null}
         <label className="field"><span>发货日期</span><input type="date" value={day} max={todayBeijing()} onChange={(e) => setDay(e.target.value)} /></label>
         <p className="field-hint">不填运费按 0 算。发货后过几天没退货，会自动算成交易成功（天数在「设置 → 销售渠道」里改）。</p>
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   );

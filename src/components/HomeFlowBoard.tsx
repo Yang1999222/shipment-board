@@ -696,7 +696,7 @@ function HomeQuickDrawer({
             <dt>{eta?.name ?? "预计送达"}</dt>
             <dd className="tabular-nums">{eta ? (eta.overdue ? eta.text : eta.day) : "暂无"}</dd>
             <dt>承运商</dt>
-            <dd>{s.carrier || "—"}</dd>
+            <dd>{(s.carrierName ?? s.carrier) || "—"}</dd>
             <dt>单号</dt>
             <dd>
               {s.trackingNo ? (

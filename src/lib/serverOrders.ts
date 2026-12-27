@@ -1,5 +1,5 @@
 import type { FilterTag, Shipment, ShipmentStep, Tone } from "../types.ts";
-import { carrierName, nameLabels, platformName } from "../../shared/domain/names.ts";
+import { nameLabels, platformName, realCarrier } from "../../shared/domain/names.ts";
 import type { ApiOrder } from "./ordersApi.ts";
 import { formatMoney, resolveTicketTitle } from "./ticketTitle.ts";
 import { describeCny } from "./fxApi.ts";
@@ -84,7 +84,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
     : null;
 
   return packages.map((pkg) => {
-    const carrier = carrierName(pkg.carrier);
+    const carrier = realCarrier(pkg.carrier, pkg.trackingNo);
     const carrierDisp = [carrier, pkg.trackingNo].filter(Boolean).join(" · ") || "—";
     // Prefer package stage for board card status (manual complete updates stage first)
     const stageStatus = stageLabel(pkg.stage);

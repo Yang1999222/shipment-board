@@ -13,13 +13,18 @@ export function PackageCostsCard({ packageId, onNotify }: { packageId: string; o
   const [adding, setAdding] = useState(false);
   const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: TRADE_KEY })]);
 
+  const [dropping, setDropping] = useState("");
   async function drop(id: string) {
+    if (dropping) return;
+    setDropping(id);
     try {
       await removeCost(id);
       await reload();
       onNotify?.("已删除这笔费用", "ok");
     } catch (e) {
       onNotify?.((e as Error).message, "error");
+    } finally {
+      setDropping("");
     }
   }
 
@@ -38,8 +43,8 @@ export function PackageCostsCard({ packageId, onNotify }: { packageId: string; o
           </span>
           <small>{[c.paidDay, c.note].filter(Boolean).join(" · ")}</small>
           {c.scopeType === "package" ? (
-            <button type="button" className="fwd-link" onClick={() => void drop(c.id)}>
-              删除
+            <button type="button" className="fwd-link" disabled={Boolean(dropping)} onClick={() => void drop(c.id)}>
+              {dropping === c.id ? "正在删…" : "删除"}
             </button>
           ) : null}
         </p>

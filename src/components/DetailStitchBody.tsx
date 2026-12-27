@@ -128,7 +128,8 @@ export function DetailStitchBody({
     return () => {
       live = false;
     };
-  }, [packageId, legsRev]);
+    // 单号、承运商、状态在别处改过（「编辑」「更新运单号」、查件），这里也要重读，不然还写着旧的（v3.10.0）
+  }, [packageId, legsRev, shipment.trackingNo, shipment.carrierName, shipment.packageStage, shipment.packageLatest]);
 
   const legsChanged = async (text: string) => {
     setAdding(false);
@@ -323,7 +324,7 @@ export function DetailStitchBody({
               {
                 id: "current",
                 seq: 1,
-                carrier: shipment.carrier || null,
+                carrier: (shipment.carrierName ?? shipment.carrier) || null,
                 trackingNo: shipment.trackingNo || null,
                 stage: shipment.packageStage || "in_transit",
                 origin: null,

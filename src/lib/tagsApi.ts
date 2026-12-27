@@ -4,7 +4,7 @@
  * 打 / 去标签后再刷新订单列表（订单带 tagIds）。
  */
 import { useQuery } from "@tanstack/react-query";
-import { boardFetch } from "./boardFetch.ts";
+import { boardFetch, boardSend } from "./boardFetch.ts";
 import type { ShipmentTag } from "../types.ts";
 
 export { attachTags, matchesTagFilter, tagText, TAG_FILTER_ALL, TAG_FILTER_NONE } from "./shipmentTags.ts";
@@ -52,38 +52,38 @@ export function useTags(enabled = true) {
 }
 
 export async function createTag(name: string, color?: string) {
-  return readJson<{ tag: BoardTag }>(await boardFetch("/api/tags", json("POST", { name, color })), "新建标签");
+  return readJson<{ tag: BoardTag }>(await boardSend("/api/tags", json("POST", { name, color })), "新建标签");
 }
 
 export async function updateTag(id: string, patch: { name?: string; color?: string; keywords?: string[] | string; auto?: boolean }) {
-  return readJson<{ tag: BoardTag; tagged?: number }>(await boardFetch(`/api/tags/${encodeURIComponent(id)}`, json("PUT", patch)), "保存标签");
+  return readJson<{ tag: BoardTag; tagged?: number }>(await boardSend(`/api/tags/${encodeURIComponent(id)}`, json("PUT", patch)), "保存标签");
 }
 
 export async function deleteTag(id: string) {
-  return readJson<{ removedFrom: number }>(await boardFetch(`/api/tags/${encodeURIComponent(id)}`, { method: "DELETE" }), "删除标签");
+  return readJson<{ removedFrom: number }>(await boardSend(`/api/tags/${encodeURIComponent(id)}`, { method: "DELETE" }), "删除标签");
 }
 
 export async function reorderTags(ids: string[]) {
-  return readJson<{ tags: BoardTag[] }>(await boardFetch("/api/tags/reorder", json("POST", { ids })), "调整顺序");
+  return readJson<{ tags: BoardTag[] }>(await boardSend("/api/tags/reorder", json("POST", { ids })), "调整顺序");
 }
 
 export async function setOrderTags(orderId: string, tagIds: string[]) {
-  return readJson<{ tagIds: string[] }>(await boardFetch(`/api/orders/${encodeURIComponent(orderId)}/tags`, json("PUT", { tagIds })), "保存标签");
+  return readJson<{ tagIds: string[] }>(await boardSend(`/api/orders/${encodeURIComponent(orderId)}/tags`, json("PUT", { tagIds })), "保存标签");
 }
 
 export async function applyTag(tagId: string, orderIds: string[], on: boolean) {
   return readJson<{ changed: number; skipped: number }>(
-    await boardFetch(`/api/tags/${encodeURIComponent(tagId)}/orders`, json("POST", { orderIds, on })),
+    await boardSend(`/api/tags/${encodeURIComponent(tagId)}/orders`, json("POST", { orderIds, on })),
     on ? "打标签" : "去标签",
   );
 }
 
 /** v2.44.0 一键加常用转运标签（带电、易碎、需加固、液体、需合箱、已保价） */
 export async function addShippingPresets() {
-  return readJson<{ added: number; linked: number; tagged: number }>(await boardFetch("/api/tags/presets", { method: "POST" }), "添加常用转运标签");
+  return readJson<{ added: number; linked: number; tagged: number }>(await boardSend("/api/tags/presets", { method: "POST" }), "添加常用转运标签");
 }
 
 /** v2.44.0 按关键词把全部订单识别一遍 */
 export async function autoApplyTags() {
-  return readJson<{ tagged: number; orders: number }>(await boardFetch("/api/tags/auto-apply", { method: "POST" }), "按规则识别");
+  return readJson<{ tagged: number; orders: number }>(await boardSend("/api/tags/auto-apply", { method: "POST" }), "按规则识别");
 }

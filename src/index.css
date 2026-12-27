@@ -3342,7 +3342,8 @@ h1 {
   position: fixed;
   left: 50%;
   bottom: max(20px, env(safe-area-inset-bottom));
-  z-index: 60;
+  /* 高过确认框（80）：删除没成功时框还开着，原因不能压在灰底下面 */
+  z-index: 90;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 24px));
   pointer-events: none;
@@ -11527,6 +11528,19 @@ html[data-theme="slate"] .cal-page {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin: 0 0 12px;
+}
+
+/* 平时一眨眼就更新好了，等久了才说 */
+.detail-edit-reread {
+  color: var(--muted);
+  animation: detail-edit-reread 0s 0.6s backwards;
+}
+
+@keyframes detail-edit-reread {
+  from {
+    visibility: hidden;
+  }
 }
 
 /* ---- 设置 → 版本更新 (v2.6.0) ---- */
@@ -13674,6 +13688,7 @@ button.od-no:hover {
 
 .detail-images-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line);
@@ -13690,6 +13705,7 @@ button.od-no:hover {
   font: inherit;
   font-size: 0.8rem;
   font-weight: 650;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -13895,6 +13911,7 @@ button.od-thumb {
 .img-dialog {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 文件名再长也不把窗口撑宽 */
   gap: 14px;
   width: min(580px, 100%);
   max-height: calc(100vh - 32px);
@@ -14000,6 +14017,7 @@ button.od-thumb {
 
 .img-entries {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -14041,6 +14059,7 @@ button.od-thumb {
 
 .img-entry-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   gap: 6px;
   min-width: 0;
@@ -14334,6 +14353,17 @@ button.od-thumb {
   }
 }
 
+/* 电脑上侧栏压在这两个窗口上面（v3.4.2，开着也能点侧栏）：让出它的宽度，不然左箭头、标题被盖住 */
+@media (min-width: 901px) {
+  .app-shell:not([data-sidebar-collapsed="true"]) .img-lightbox {
+    padding-left: calc(var(--sidebar-width) + 20px);
+  }
+
+  .app-shell:not([data-sidebar-collapsed="true"]) .img-dialog-layer {
+    padding-left: calc(var(--sidebar-width) + 16px);
+  }
+}
+
 /* v2.14.0 添加图片 · 从链接获取 */
 .img-link {
   display: grid;
@@ -14579,6 +14609,152 @@ button.od-thumb {
   background: var(--surface-2);
   font-family: inherit;
   font-size: 0.72rem;
+}
+
+/* PDF 附件（v3.10.0）：文件卡占两格，和旁边的图片一样高 */
+.pdf-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--danger);
+}
+
+.detail-images-grid .detail-images-pdf {
+  grid-column: span 2;
+  grid-template-rows: 1fr auto;
+}
+
+.pdf-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 96px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.pdf-card:hover {
+  border-color: var(--accent);
+}
+
+.pdf-card-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.pdf-card-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pdf-card-actions {
+  display: flex;
+  gap: 14px;
+  font-size: 0.72rem;
+}
+
+.pdf-card-actions a,
+.pdf-card-actions button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pdf-card-actions button {
+  color: var(--muted);
+}
+
+.pdf-card-actions button:hover,
+.pdf-card-actions button[data-confirm],
+.pdf-card-error {
+  color: var(--danger);
+}
+
+.pdf-card-actions a:hover,
+.pdf-card-actions button[data-confirm] {
+  text-decoration: underline;
+}
+
+.pdf-card-error {
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.detail-images-strip-thumb .pdf-icon,
+.img-entry-thumb .pdf-icon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  margin: auto;
+}
+
+/* 大图里翻到 PDF：一张跟着配色走的卡，压在深色遮罩上 */
+.img-lightbox-pdf {
+  display: grid;
+  grid-column: 2;
+  gap: 8px;
+  justify-items: center;
+  justify-self: center;
+  box-sizing: border-box;
+  width: min(360px, 100%);
+  padding: 28px 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.img-lightbox-pdf .pdf-icon {
+  width: 64px;
+  height: 64px;
+}
+
+.img-lightbox-pdf strong {
+  color: var(--ink);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.img-lightbox-pdf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.img-lightbox-pdf-actions a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.img-lightbox-strip button:has(.pdf-icon) {
+  display: grid;
+  place-items: center;
+  background: var(--surface);
 }
 
 /* ---- 我的转运 · 添加包裹抽屉（v2.16.0） ---- */
@@ -29352,6 +29528,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .sell-error {
   flex: 1 0 100%;
   margin: 0;
+}
+
+.od-foot:has(> .sell-error) {
+  flex-wrap: wrap;
 }
 
 .trade-picked > .price-row.sell-row > .sell-boxes {

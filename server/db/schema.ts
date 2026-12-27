@@ -531,7 +531,8 @@ const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
 /**
  * 商品 / 运单图片（v2.13.0）。字节存在库里，跟着自动备份和「数据存放位置」一起走。
  * 浏览器上传前已缩到长边 ≤ 2560 px，另带一张 ≤ 320 px 的缩略图。
- *   kind = product（商品图，挂在订单 / 商品行上）· inbound（入库实拍）· delivery（签收照片），后两种挂在包裹上。
+ *   kind = product（商品图，挂在订单 / 商品行上）· inbound（入库实拍）· delivery（签收照片），这两种挂在包裹上 ·
+ *   label / order_shot / other（单据）· invoice（发票），挂在订单上，包裹可选，可以是 PDF（没有缩略图和宽高）。
  */
 export const mediaImages = pgTable(
   "media_images",

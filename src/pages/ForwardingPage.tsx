@@ -618,6 +618,8 @@ export function ForwardingPage({
                 onEdit={(on) => setEditing(on ? r.s.serverPackageId! : null)}
                 onSaved={() => {
                   setEditing(null);
+                  // 改完这一票可能就不在现在这个标签里了，得说一声
+                  actions?.notify("转运商和仓库已保存");
                   void qc.invalidateQueries({ queryKey: FORWARDING_KEY });
                 }}
                 onOpen={() => onOpenShipment(r.s.pageId || r.s.id)}
@@ -773,7 +775,9 @@ export function ForwardingPage({
           onClose={() => setAdding(false)}
           onAdded={(m) => {
             setAdding(false);
-            setMsg(m);
+            // 页面往下滚时顶上那行看不到，用底部提示条
+            if (actions) actions.notify(m);
+            else setMsg(m);
             void qc.invalidateQueries({ queryKey: FORWARDING_KEY });
             void qc.invalidateQueries({ queryKey: MAIN_THUMBS_KEY });
             void onPolled?.();
@@ -982,6 +986,7 @@ function ForwarderEditor({
   const active = (warehouses || []).filter((w) => w.active);
   async function save() {
     setBusy(true);
+    setErr("");
     // v2.18.0：选了仓库但没选转运商时，用仓库关联的服务商，没有就沿用现在认出的。
     const picked = warehouseFor(wh, warehouses);
     const forwarder = fwd || (wh.trim() ? ((picked?.forwarder as ForwarderId | null) || current.forwarder) : null);
@@ -1021,13 +1026,13 @@ function ForwarderEditor({
           ))}
         </datalist>
       ) : null}
-      {err ? <small className="fwd-warn">{err}</small> : null}
+      {err ? <small className="fwd-warn" role="alert">{err}</small> : null}
       <span>
-        <button type="button" className="btn-ghost btn-sm" onClick={onCancel}>
+        <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={onCancel}>
           取消
         </button>
         <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void save()}>
-          保存
+          {busy ? "保存中…" : "保存"}
         </button>
       </span>
     </div>

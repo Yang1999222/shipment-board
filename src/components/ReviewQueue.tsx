@@ -197,6 +197,13 @@ export function ReviewQueue({
     void run(id, action);
   }
 
+  /** 有底部提示条就用它：队列长的时候，写在页尾的看不到 */
+  const say = (text: string, tone?: "error") => {
+    if (!text) return;
+    if (notify) notify(text, tone, undefined, tone ? undefined : { durationMs: 6000 });
+    else setMsg(text);
+  };
+
   async function run(
     id: string,
     action: "ignore" | "link_existing" | "confirm_create" | "split",
@@ -232,7 +239,7 @@ export function ReviewQueue({
         ].slice(0, 5),
       );
       setAdopted(ignored ? null : { text: said, untouched: Boolean(side?.untouched), orderId: side?.orderId, packageId: side?.packageId || side?.linkedPackageId });
-      setMsg(ignored ? "已收起，看板没有改动。" : describeReviewTrack(result.track));
+      say(ignored ? "已收起，看板没有改动。" : describeReviewTrack(result.track));
       await onChanged(ignored ? { ordersUnchanged: true } : { orderId: side?.orderId });
     } catch (err) {
       setProblem({ id, text: err instanceof Error ? err.message : String(err) });
@@ -252,7 +259,7 @@ export function ReviewQueue({
       setAdopted(null);
       const said = "收起来了。同一个编号再来新的信，首页会重新提醒";
       if (notify && ids.length) notify(said, undefined, ...undoToast(() => void undoNeed(ids)));
-      else setMsg(`${said}。`);
+      else say(`${said}。`);
       await onChanged({ ordersUnchanged: true });
     } catch (err) {
       setProblem({ id: item.id, text: err instanceof Error ? err.message : String(err) });
@@ -278,11 +285,11 @@ export function ReviewQueue({
     setMsg("");
     try {
       const result = await cleanupNonLogisticsReviews();
-      if (!result.ok) return setMsg(result.message || "清理失败");
-      setMsg(result.ignored ? `收起了 ${result.ignored} 封办不了的信` : "没有要收起的");
+      if (!result.ok) return say(result.message || "清理失败", "error");
+      say(result.ignored ? `收起了 ${result.ignored} 封办不了的信` : "没有要收起的");
       await onChanged({ ordersUnchanged: true });
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      say(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setCleaning(false);
     }
@@ -366,17 +373,17 @@ export function ReviewQueue({
                 try {
                   const result = await confirmTrackingReviews();
                   if (!result.ok) {
-                    setMsg(result.message || "批量确认失败");
+                    say(result.message || "批量确认失败", "error");
                     return;
                   }
-                  setMsg(
+                  say(
                     `已确认建单 ${result.created ?? 0} 项` +
                       (result.failed ? `，失败 ${result.failed}` : "") +
                       `（扫描 ${result.scanned ?? 0}）`,
                   );
                   await onChanged();
                 } catch (err) {
-                  setMsg(err instanceof Error ? err.message : String(err));
+                  say(err instanceof Error ? err.message : String(err), "error");
                 } finally {
                   setConfirmingTrack(false);
                 }

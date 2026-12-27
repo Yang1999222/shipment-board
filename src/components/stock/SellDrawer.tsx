@@ -63,6 +63,7 @@ export function SellDrawer({ units: initial, onClose, onDone }: { units: StockUn
       title={units.length > 1 ? `组合卖出 ${units.length} 件` : "记一笔卖出"}
       onClose={onClose}
       busy={busy}
+      error={error}
       foot={
         <>
           {showCost ? (
@@ -116,7 +117,6 @@ export function SellDrawer({ units: initial, onClose, onDone }: { units: StockUn
           </div>
           <label className="field"><span>备注</span><input value={note} onChange={(e) => setNote(e.target.value)} /></label>
         </details>
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   );

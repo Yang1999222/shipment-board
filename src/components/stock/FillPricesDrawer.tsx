@@ -44,6 +44,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
   };
   const saveDays = async () => {
     setBusy(true);
+    setError("");
     try {
       let changed = 0;
       for (let i = 0; i < days.length; i += BATCH) changed += (await fillOrderDays(days.slice(i, i + BATCH))).changed;
@@ -51,7 +52,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
       setDaysSaved(changed ? `记上了 ${changed} 单的下单日期，已经有日期的没动` : "这些单都已经有下单日期，或不在看板里，没有要记的");
       if (changed) void queryClient.invalidateQueries();
     } catch (e) {
-      setDaysSaved((e as Error).message);
+      setError(`下单日期没记上：${(e as Error).message}`);
     }
     setBusy(false);
   };
@@ -97,6 +98,7 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
       sub={q.data && orders.length ? <span>{orders.length} 单没有金额，共 {pieces} 件{sold ? `；其中 ${sold} 单已经卖出，补了才算得出利润` : ""}</span> : undefined}
       onClose={onClose}
       busy={busy}
+      error={error}
       foot={<>
         <p className="trade-foot-sum"><span>已填 {written.length} 单</span><small>{orders.length > written.length ? `还有 ${orders.length - written.length} 单空着，可以下次再填` : "都填了"}</small></p>
         <button ref={saveRef} type="button" className="btn-primary" disabled={busy || !written.length} onClick={() => void save()}>{busy ? "正在保存…" : written.length ? `保存 ${written.length} 单` : "保存"}</button>
@@ -135,7 +137,6 @@ export function FillPricesDrawer({ onClose, onDone }: { onClose: () => void; onD
         </ul>
         {q.data && !orders.length ? <p className="trade-empty">每单都有金额了。</p> : null}
         {q.data?.noRate ? <p className="od-muted">另有 {q.data.noRate} 单已经有金额，只是缺那天的汇率，折不成人民币（{RATE_DAY_NOTE}），不用在这里补。</p> : null}
-        {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
       </div>
     </Drawer>
   );

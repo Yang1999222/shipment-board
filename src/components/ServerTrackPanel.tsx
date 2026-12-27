@@ -23,6 +23,8 @@ import {
 } from "../lib/tracking.ts";
 import { ManualTrackingForm } from "./ManualTrackingForm.tsx";
 
+type SaidAt = "track" | "leg" | "query" | "stage";
+
 export function ServerTrackPanel({
   packageId,
   trackingNo,
@@ -36,6 +38,7 @@ export function ServerTrackPanel({
 }: {
   packageId: string;
   trackingNo?: string;
+  /** 存着的承运商（Shipment.carrierName），没填就是空；不要传带单号的 Shipment.carrier */
   carrier?: string;
   status?: string;
   filterTag?: string;
@@ -48,7 +51,22 @@ export function ServerTrackPanel({
   autoRefresh?: boolean;
 }) {
   const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState("");
+  /** 做完、没做成的话写在点的那个按钮下面：面板很长，写在最底下看不到（v3.10.0） */
+  const [said, setSaid] = useState<{ at: SaidAt; text: string; bad?: boolean } | null>(null);
+  // 换了包裹，上一个包裹的结果不留
+  const [saidFor, setSaidFor] = useState(packageId);
+  if (saidFor !== packageId) {
+    setSaidFor(packageId);
+    setSaid(null);
+  }
+  /** 页面自己查件时说的，不盖掉刚点的那一下的结果 */
+  const sayAuto = (text: string) => setSaid((cur) => (cur && cur.at !== "query" ? cur : { at: "query", text }));
+  const saidAt = (at: SaidAt) =>
+    said?.at === at ? (
+      <p className={said.bad ? "form-msg form-msg-error" : "form-msg"} role={said.bad ? "alert" : "status"}>
+        {said.text}
+      </p>
+    ) : null;
   const [last, setLast] = useState<RefreshPackageResult | null>(null);
   const [lastTrackedAt, setLastTrackedAt] = useState<string | null>(null);
   const [lastEventAt, setLastEventAt] = useState<string | null>(
@@ -112,21 +130,21 @@ export function ServerTrackPanel({
 
   async function refresh(
     reason: "manual" | "auto" = "manual",
-    trackOverride?: string,
+    /** 刚存完运单号接着查：结果写在运单号那一格下面，开头带上「已保存」 */
+    justSaved?: string,
   ) {
-    const trackForQuery = trackOverride ?? liveTrackingNo;
+    const say = (text: string, bad?: boolean) => reason === "auto" ? sayAuto(text) : setSaid({ at: justSaved ? "track" : "query", text: justSaved ? `运单号已保存。${text}` : text, bad: bad && !justSaved });
+    const trackForQuery = justSaved ?? liveTrackingNo;
     if (!trackForQuery) {
       if (reason === "manual") {
-        setMsg("当前包裹没有运单号，请先在上方手动加入运单。");
+        say("当前包裹没有运单号，请先在上方手动加入运单。", true);
       }
       return;
     }
     setLoading(true);
-    if (reason === "auto") {
-      setMsg("正在自动查询物流动态…");
-    } else {
-      setMsg("");
-    }
+    if (reason === "auto") say("正在自动查询物流动态…");
+    else if (justSaved) say("正在查物流动态…");
+    else setSaid(null);
     try {
       // Manual always forces provider; auto respects server cache/cooldown.
       const data = await refreshServerPackage(packageId, {
@@ -140,26 +158,27 @@ export function ServerTrackPanel({
           markTrackAutoCache(packageId);
         }
         if (data.skippedProvider || data.cached) {
-          setMsg(data.message || "已使用缓存轨迹。");
+          say(data.message || "已使用缓存轨迹。");
         } else {
-          setMsg(
+          say(
             `${reason === "auto" ? "已自动刷新" : "已刷新"}轨迹（供应商：${data.provider || "unknown"}；新增 ${data.inserted ?? 0}，跳过 ${data.skipped ?? 0}）。`,
           );
           await onRefreshed();
         }
       } else {
-        setMsg(
+        say(
           formatProviderFailure({
             message: data.message || "查询失败或暂无轨迹；不会判定包裹丢失。",
             errorClass: data.errorClass,
             provider: data.provider,
           }),
+          reason === "manual",
         );
         // Still refresh board in case partial writes happened.
         await onRefreshed();
       }
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      say(err instanceof Error ? err.message : String(err), true);
     } finally {
       setLoading(false);
     }
@@ -218,9 +237,9 @@ export function ServerTrackPanel({
     if (!decision.refresh) {
       autoDone.current = true;
       if (decision.reason === "terminal") {
-        setMsg("已签收/已完成，使用已有轨迹（未自动查询物流商）。");
+        sayAuto("已签收/已完成，使用已有轨迹（未自动查询物流商）。");
       } else if (decision.reason === "cooldown") {
-        setMsg("近期已自动查询过，使用缓存（可手动刷新）。");
+        sayAuto("近期已自动查询过，使用缓存（可手动刷新）。");
       }
       return;
     }
@@ -250,27 +269,23 @@ export function ServerTrackPanel({
         }
         submitLabel={missingTrack ? "加入运单" : "保存运单号"}
         initialTrackingNo={liveTrackingNo}
-        initialCarrier={(() => {
-          const raw = String(carrier || "")
-            .split("·")[0]
-            ?.trim();
-          return !raw || raw === "—" ? "" : raw;
-        })()}
+        initialCarrier={carrier || ""}
         busy={savingTrack}
+        said={saidAt("track")}
         onSubmit={async ({ trackingNo: nextTrack, carrier: nextCarrier }) => {
           setSavingTrack(true);
-          setMsg("");
+          setSaid(null);
           try {
             const result = await setServerPackageTracking(packageId, {
               trackingNo: nextTrack,
               carrier: nextCarrier || undefined,
             });
             if (!result.ok) {
-              setMsg(result.message || "写入运单号失败");
+              setSaid({ at: "track", text: result.message || "写入运单号失败", bad: true });
               return;
             }
             setLiveTrackingNo(nextTrack);
-            setMsg(result.message || "运单号已保存");
+            setSaid({ at: "track", text: result.message || "运单号已保存。" });
             await reloadMeta();
             await onRefreshed();
             // Fill-then-query: pull provider events once the waybill exists.
@@ -278,7 +293,7 @@ export function ServerTrackPanel({
             await refresh("manual", nextTrack);
             return;
           } catch (err) {
-            setMsg(err instanceof Error ? err.message : String(err));
+            setSaid({ at: "track", text: err instanceof Error ? err.message : String(err), bad: true });
           } finally {
             setSavingTrack(false);
           }
@@ -344,7 +359,7 @@ export function ServerTrackPanel({
           onClick={() => {
             void (async () => {
               setOpeningLeg(true);
-              setMsg("");
+              setSaid(null);
               try {
                 const result = await openServerPackageLeg(packageId, {
                   carrier: legCarrier.trim() || undefined,
@@ -352,19 +367,15 @@ export function ServerTrackPanel({
                   stage: "in_transit",
                 });
                 if (!result.ok) {
-                  setMsg(result.message || "开启运输段失败");
+                  setSaid({ at: "leg", text: result.message || "开启运输段失败", bad: true });
                   return;
                 }
                 setLegTrack("");
-                setMsg(
-                  result.leg
-                    ? `已开启运输段 #${result.leg.seq}`
-                    : "已开启运输段",
-                );
+                setSaid({ at: "leg", text: result.leg ? `已开启运输段 #${result.leg.seq}` : "已开启运输段" });
                 await reloadMeta();
                 await onRefreshed();
               } catch (err) {
-                setMsg(err instanceof Error ? err.message : String(err));
+                setSaid({ at: "leg", text: err instanceof Error ? err.message : String(err), bad: true });
               } finally {
                 setOpeningLeg(false);
               }
@@ -373,6 +384,7 @@ export function ServerTrackPanel({
         >
           {openingLeg ? "提交中…" : "开启下一段"}
         </button>
+        {saidAt("leg")}
       </div>
       <div className="local-status-row">
         <button
@@ -384,6 +396,8 @@ export function ServerTrackPanel({
           {loading ? "查询中…" : "刷新物流动态"}
         </button>
       </div>
+      {saidAt("query")}
+      {last?.message && last.ok === false && !said?.text.includes(last.message) ? <p className="field-hint">{last.message}</p> : null}
       <div className="fulfillment-confirm">
         <p className="field-hint">阶段更正（T10，可审计；可回退误签收）</p>
         <label>
@@ -418,26 +432,25 @@ export function ServerTrackPanel({
           onClick={() => {
             void (async () => {
               setCorrecting(true);
-              setMsg("");
+              setSaid(null);
               try {
                 const result = await correctServerPackageStage(packageId, {
                   toStage: correctTo,
                   reason: correctReason.trim(),
                 });
                 if (!result.ok) {
-                  setMsg(result.message || "阶段更正失败");
+                  setSaid({ at: "stage", text: result.message || "阶段更正失败", bad: true });
                   return;
                 }
                 if (result.toStage) setLiveStage(result.toStage);
                 setCorrectReason("");
-                setMsg(
-                  result.unchanged
-                    ? "阶段未变化"
-                    : `已更正：${result.fromStage} → ${result.toStage}`,
-                );
+                setSaid({
+                  at: "stage",
+                  text: result.unchanged ? "阶段未变化" : `已更正：${packageStageLabel(result.fromStage)} → ${packageStageLabel(result.toStage)}`,
+                });
                 await onRefreshed();
               } catch (err) {
-                setMsg(err instanceof Error ? err.message : String(err));
+                setSaid({ at: "stage", text: err instanceof Error ? err.message : String(err), bad: true });
               } finally {
                 setCorrecting(false);
               }
@@ -446,15 +459,8 @@ export function ServerTrackPanel({
         >
           {correcting ? "提交中…" : "提交更正"}
         </button>
+        {saidAt("stage")}
       </div>
-      {msg ? (
-        <p className="form-msg" role="status">
-          {msg}
-        </p>
-      ) : null}
-      {last?.message && last.ok === false ? (
-        <p className="field-hint">{last.message}</p>
-      ) : null}
       <div className="detail-links local-links">
         {official ? (
           <a href={official} target="_blank" rel="noreferrer">

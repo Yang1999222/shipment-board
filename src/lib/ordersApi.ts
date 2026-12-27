@@ -533,6 +533,8 @@ export async function patchServerOrderFields(
   conflict?: string;
   currentVersion?: number;
   locked?: string[];
+  /** 改完以后的整单 */
+  order?: ApiOrder;
 }> {
   const res = await boardFetch(
     `/api/orders/${encodeURIComponent(orderId)}`,
@@ -550,6 +552,7 @@ export async function patchServerOrderFields(
       currentVersion?: number;
       locked?: string[];
       field?: string;
+      order?: ApiOrder;
     };
     if (!res.ok || !data.ok) {
       return {
@@ -559,7 +562,7 @@ export async function patchServerOrderFields(
         currentVersion: data.currentVersion,
       };
     }
-    return { ok: true, locked: data.locked };
+    return { ok: true, locked: data.locked, order: data.order };
   } catch {
     return { ok: false, message: `更新订单失败（HTTP ${res.status}）` };
   }

@@ -3,7 +3,7 @@
  */
 import { boardFetch, LOGIN_REQUIRED_EVENT } from "./boardFetch.ts";
 
-export type ImageKind = "product" | "inbound" | "delivery" | DocKind;
+export type ImageKind = "product" | "inbound" | "delivery" | DocKind | "invoice";
 /** v2.32.0 新增订单的单据图：面单 / 订单截图 / 其他（挂在订单上）。 */
 export type DocKind = "label" | "order_shot" | "other";
 
@@ -20,6 +20,9 @@ export const DOC_KINDS: { id: DocKind; label: string; short: string }[] = [
   { id: "other", label: "其他", short: "其他" },
 ];
 
+/** 发票附件（v3.10.0）：整单的，不挂包裹（删包裹会连它的图片一起删）。收图片，也收 PDF。 */
+export const INVOICE_KIND: { id: "invoice"; label: string; short: string } = { id: "invoice", label: "发票", short: "发票" };
+
 /** 新增订单里给每张图选的类别（Stitch「新增订单 · 插入图片」）。 */
 export const ORDER_IMAGE_KINDS: { id: "product" | DocKind; label: string }[] = [
   { id: "product", label: "商品图" },
@@ -30,7 +33,12 @@ export const ORDER_IMAGE_KINDS: { id: "product" | DocKind; label: string }[] = [
 
 export const isDocKind = (k: string): k is DocKind => DOC_KINDS.some((d) => d.id === k);
 
-export const kindLabel = (k: ImageKind) => [...IMAGE_KINDS, ...DOC_KINDS].find((x) => x.id === k)?.label || k;
+/** 能放 PDF 的类别：单据三种和发票。商品图、入库实拍、签收照片只收图片。 */
+export const takesPdf = (k: ImageKind) => k === "invoice" || isDocKind(k);
+
+export const ALL_KINDS: { id: ImageKind; label: string; short: string }[] = [...IMAGE_KINDS, ...DOC_KINDS, INVOICE_KIND];
+
+export const kindLabel = (k: ImageKind) => ALL_KINDS.find((x) => x.id === k)?.label || k;
 
 export type OrderImage = {
   id: string;
@@ -52,12 +60,15 @@ export type OrderImage = {
 /** 选的文件最大 10 MB（设计稿：「单张不超过 10 MB」）。 */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const ACCEPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
+export const PDF_TYPE = "application/pdf";
 /** v2.32.0 新增订单还收 HEIC（iPhone 照片）：浏览器能打开就转成 WEBP / JPEG 再传，打不开时说明。 */
 export const HEIC_TYPES = ["image/heic", "image/heif"];
 /** 新增订单里最多 9 张，长边压到 1600 px（设计稿）。 */
 export const ORDER_MAX_IMAGES = 9;
 export const ORDER_EDGE = 1600;
 export const ACCEPT_ATTR = ACCEPT_TYPES.join(",");
+/** 添加窗口还收 PDF；带上扩展名，系统不认得 PDF 类型时也选得到。 */
+export const ACCEPT_ATTR_PDF = `${ACCEPT_ATTR},${PDF_TYPE},.pdf`;
 /** 上传前缩到长边 2560 px；缩略图 320 px。 */
 export const FULL_EDGE = 2560;
 export const THUMB_EDGE = 320;
@@ -108,11 +119,38 @@ export function checkFile(f: { type: string; size: number }): string | null {
   return null;
 }
 
+/** 存着的这一个是不是 PDF：没有缩略图，不能用 <img> 显示。 */
+export const isPdf = (img: { mimeType: string }) => img.mimeType === PDF_TYPE;
+
+/** PDF 的名字；没有文件名的，按类别起一个（下载时也用它）。 */
+export const pdfName = (img: OrderImage) => img.fileName || `${kindLabel(img.kind)}.pdf`;
+
+/** 选的文件是不是 PDF（系统没给类型时看扩展名）。 */
+export const isPdfFile = (f: { type: string; name?: string }) => fileType(f) === PDF_TYPE;
+
+/** PDF 放在了只收图片的类别里：返回说明；换了类别就没事了。 */
+export function pdfMisplaced(f: { type: string; name?: string }, kind: ImageKind): string | null {
+  return isPdfFile(f) && !takesPdf(kind) ? "PDF 只能放在单据或发票里" : null;
+}
+
+/** 从图片卡片打开添加窗口时选好哪一类：带着 PDF 就是发票；不然跟着标签（没有包裹时，实拍、签收没处挂，退回商品图）。 */
+export function kindToAdd(tab: "product" | "inbound" | "delivery" | "docs" | "invoice", files: { type: string; name?: string }[], hasPackage: boolean): ImageKind {
+  if (files.some(isPdfFile)) return "invoice";
+  if (tab === "docs") return "label";
+  return (tab === "inbound" || tab === "delivery") && !hasPackage ? "product" : tab;
+}
+
+/** 添加窗口的文件检查：图片和 PDF 都收。 */
+export function checkAttachment(f: { type: string; size: number; name?: string }): string | null {
+  if (isPdfFile(f)) return checkFile({ type: ACCEPT_TYPES[0]!, size: f.size });
+  return ACCEPT_TYPES.includes(f.type) ? checkFile(f) : "只支持 JPG、PNG、WEBP、PDF";
+}
+
 /** 文件类型：有的系统给 HEIC 的 type 是空的，按扩展名补。 */
 export function fileType(f: { type: string; name?: string }): string {
   if (f.type) return f.type.toLowerCase();
   const ext = (f.name || "").toLowerCase().split(".").pop() || "";
-  return ext === "heic" ? "image/heic" : ext === "heif" ? "image/heif" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "";
+  return ext === "heic" ? "image/heic" : ext === "heif" ? "image/heif" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext === "pdf" ? PDF_TYPE : "";
 }
 
 /**
@@ -199,6 +237,11 @@ export async function prepareImage(file: Blob, maxEdge = FULL_EDGE): Promise<Pre
   }
 }
 
+/** PDF 原样传：不缩图，也没有缩略图和宽高。 */
+export async function preparePdf(file: Blob): Promise<Pick<PreparedImage, "data" | "bytes">> {
+  return { data: await blobToBase64(file), bytes: file.size };
+}
+
 export type UploadInput = {
   orderId: string;
   orderItemId?: string | null;
@@ -207,7 +250,8 @@ export type UploadInput = {
   fileName: string;
   isMain?: boolean;
   source: "upload" | "paste" | "url" | "import";
-} & PreparedImage;
+} & Pick<PreparedImage, "data" | "bytes"> &
+  Partial<PreparedImage>;
 
 /** 上传一张（XHR，为了有进度）。 */
 export function uploadImage(input: UploadInput, onProgress?: (fraction: number) => void): Promise<OrderImage> {

@@ -12,7 +12,7 @@ import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
 import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
-import { carrierKey, carrierName, nameLabels, platformKey } from "../../../shared/domain/names.ts";
+import { carrierKey, nameLabels, platformKey, realCarrier } from "../../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
 import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -110,7 +110,7 @@ async function build(db: AppDb, day: string, tracks: string): Promise<StockData>
   });
   const firstEvent = new Map(firstRows.map((r) => [r.id, r.at]));
   const packageOf = (p: { id: string; stage: string; carrier: string | null; trackingNo: string | null; latest: string | null }): StockPackage => ({
-    id: p.id, carrier: carrierName(p.carrier) || null, stage: p.stage, trackingNo: p.trackingNo, latest: p.latest, lastEventAt: times.get(p.id)?.lastEventAt ?? null, trackingSince: times.get(p.id)?.trackingSince ?? null,
+    id: p.id, carrier: realCarrier(p.carrier, p.trackingNo) || null, stage: p.stage, trackingNo: p.trackingNo, latest: p.latest, lastEventAt: times.get(p.id)?.lastEventAt ?? null, trackingSince: times.get(p.id)?.trackingSince ?? null,
   });
   const packagesOf = new Map<string, StockPackage[]>();
   for (const { orderId, ...p } of links) packagesOf.set(orderId, [...(packagesOf.get(orderId) ?? []), packageOf(p)]);
@@ -188,7 +188,7 @@ async function build(db: AppDb, day: string, tracks: string): Promise<StockData>
       category: cat ? { id: cat.id, name: cat.name, parentName: parent?.name ?? null } : null,
       place, saleState, status: stockStatus(place, saleState), needsCheck: u.needsCheck, surplus: u.surplus, old: o.createdAt < startedAt,
       route, forwarder: route === "forwarding" && f ? forwarderName(f.forwarder) : null,
-      packageId: u.packageId, carrier: carrierName(p?.carrier) || null, trackingNo: p?.trackingNo ?? null, stage: p?.stage ?? null, latestSummary: p?.summary ?? null,
+      packageId: u.packageId, carrier: realCarrier(p?.carrier, p?.trackingNo) || null, trackingNo: p?.trackingNo ?? null, stage: p?.stage ?? null, latestSummary: p?.summary ?? null,
       packages: u.packageId && p ? [packageOf({ id: u.packageId, stage: p.stage, carrier: p.carrier, trackingNo: p.trackingNo, latest: p.summary })] : (packagesOf.get(o.id) ?? []),
       dates, receivedAt: u.receivedAt?.toISOString() ?? null,
       sku: listing?.skuCode ?? null, listingId: u.listingId, listPrice: listing?.listPrice ?? null, channelIds: listing?.channelIds ?? [],
