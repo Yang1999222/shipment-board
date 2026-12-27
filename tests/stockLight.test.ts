@@ -31,7 +31,7 @@ describe("库存的灯", () => {
   it("没分到包裹的按最急的亮；没有包裹的等着；没有包裹、已经签收的是绿的", () => {
     const two = unit([box({ stage: "delivered" }), box({ id: "p2", latest: "清关中" })]);
     expect(stockLight(two, NOW)).toMatchObject({ color: "yellow", text: "清关中 · 1/2 已签收" });
-    expect(stockLatest(two)).toBe("单里有 2 个包裹，还没分到哪个");
+    expect(stockLatest(two)).toBe("单里有 2 个包裹，还没选在哪个");
     expect(stockLight(unit([]), NOW)).toMatchObject({ color: "gray", text: "待入仓", title: "还没有包裹" });
     expect(stockLatest(unit([]))).toBe("还没有包裹");
     expect(stockLight(unit([], { place: "inhand" }), NOW)).toMatchObject({ color: "green", text: "已签收" });

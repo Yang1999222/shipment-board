@@ -18,6 +18,7 @@ import { FulfillmentAsk } from "./FulfillmentAsk.tsx";
 import { mayAskFulfillment } from "../lib/fulfillment.ts";
 import { OrderRemark } from "./OrderRemark.tsx";
 import { OrderTagPicker } from "./OrderTagPicker.tsx";
+import { orderMoney } from "../lib/ticketTitle.ts";
 import { ShipmentDetail } from "./ShipmentDetail.tsx";
 import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
 import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
@@ -397,7 +398,7 @@ export function ShipmentDetailPage({
               ) : null}
             </div>
             <p className="detail-stitch-meta">
-              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", display.amount]
+              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", orderMoney(display, display.amount)]
                 .filter((v) => v && v !== "—")
                 .join(" · ")}
             </p>
@@ -457,9 +458,7 @@ export function ShipmentDetailPage({
               const sibLight = shipmentLight(active && display ? display : sib, nowMs);
               const label =
                 sib.trackingNo ||
-                (sib.serverPackageId
-                  ? `包裹 ${sib.serverPackageId.slice(0, 8)}…`
-                  : `第 ${index + 1} 票`);
+                `包裹 ${sib.packageNo ?? index + 1} · 还没有单号`;
               return (
                 <button
                   key={pageId}
@@ -471,7 +470,7 @@ export function ShipmentDetailPage({
                   title={sib.carrier || label}
                 >
                   <StatusLight light={sibLight} />
-                  <span className="detail-sibling-index">#{index + 1}</span>
+                  {sib.trackingNo ? <span className="detail-sibling-index">#{index + 1}</span> : null}
                   <span className="detail-sibling-track">{label}</span>
                   <span className="detail-sibling-status" data-stale={sibLight.staleHours != null ? "true" : undefined}>
                     {sibLight.text}

@@ -62,6 +62,7 @@ async function look() {
 }
 
 it(`随机 ${ROUNDS} 单`, async () => {
+  let removed = 0;
   for (let seed = FIRST; seed < FIRST + ROUNDS; seed++) {
     await client.exec("truncate orders, packages, cost_entries, sales, deleted_shipments, audit_logs, source_records cascade");
     const r = dice(seed);
@@ -94,6 +95,18 @@ it(`随机 ${ROUNDS} 单`, async () => {
       if (r.chance(0.5)) ids.reverse();
       expect((await ok("POST", "/api/trash/restore", { ids })).failed, log.join(" → ")).toEqual([]);
     };
+    /** 删一个包裹。里面有上架、卖出的件就不让删，什么都不变；多半挑能删的，不然后面没东西可查 */
+    const remove = async (from: string[]) => {
+      const used = new Set((await units()).filter((u) => u.saleState !== "unlisted").map((u) => u.packageId));
+      const can = from.filter((p) => !used.has(p));
+      const packageId = r.pick(can.length && r.chance(0.8) ? can : from);
+      const was = used.has(packageId) ? await look() : null;
+      const res = await call(db, "POST", "/api/shipments/delete", { items: [{ orderId, packageId }] });
+      expect(res.status, `${was ? "有动过的件还让删" : "删包裹"}；${log.join(" → ")}`).toBe(was ? 409 : 200);
+      if (was) expect(await look(), `没删成也变了；${log.join(" → ")}`).toEqual(was);
+      else removed++;
+      return packageId;
+    };
     if (r.chance(0.9)) await allocate();
     for (let step = 0; step < 5; step++) {
       const free = (await units()).filter((u) => u.saleState === "unlisted" && !u.surplus);
@@ -104,7 +117,7 @@ it(`随机 ${ROUNDS} 单`, async () => {
       if (op === "单件费用" && free.length) await ok("POST", `/api/stock/units/${r.pick(free).id}/costs`, { kind: "other", amount: "10", currency: "CNY", paidDay: "2026-12-10" });
       if (op === "分配") await allocate();
       if (op === "删了改分配再恢复") {
-        await ok("POST", "/api/shipments/delete", { items: [{ orderId, packageId: r.pick(await boxes()) }] });
+        await remove(await boxes());
         await allocate();
         await restore();
       }
@@ -118,16 +131,16 @@ it(`随机 ${ROUNDS} 单`, async () => {
       await same();
       expect(await look(), `照原样保存；${log.join(" → ")}`).toEqual(was);
       const all = await boxes();
-      const first = r.pick(all);
-      await ok("POST", "/api/shipments/delete", { items: [{ orderId, packageId: first }] });
+      const first = await remove(all);
       await kept("删一个");
       if (r.chance(0.5)) await same();
       if (all.length > 2 && r.chance(0.5)) {
-        await ok("POST", "/api/shipments/delete", { items: [{ orderId, packageId: r.pick(all.filter((p) => p !== first)) }] });
+        await remove(all.filter((p) => p !== first));
         await kept("删两个");
       }
       await restore();
       expect(await look(), `删了再恢复；${log.join(" → ")}`).toEqual(was);
     }
   }
+  expect(removed, "真删掉的太少，等于没查").toBeGreaterThan(ROUNDS * 2);
 }, 600_000);

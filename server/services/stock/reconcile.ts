@@ -10,7 +10,7 @@
  * - 单独记过费用的件先留。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
  * - 没写进分配的货在哪个包裹，和「包裹和商品」卡片用同一条规则（shared/domain/parcels.ts 的 looseParcel）。
  *   分过包裹的单，没分到的货不知道在哪，算在途；已经到手、上架、卖出的件原地不动。
- * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占。
+ * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占，单独记过费用的其次。
  * - 分不尽的几分钱按固定的先后给：单子建的时间、有没有标价、行编号、第几件。连着对两遍，第二遍什么都不改。
  *   时间只看到毫秒：最近删除里存的就到毫秒，看得更细，一次导入的几单里恢复回来的那张会排到前面。
  * - 卖出的件成本变了，写一条 stock_moves，利润读的时候现算，跟着变。
@@ -203,11 +203,13 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     const loosePlace: StockPlace = (split ? null : slowestPlace(linked.map((id) => placeOfStage(stageOf.get(id))))) ?? (/已签收|已完成/.test(o.status) ? "inhand" : "transit");
 
     const touched = (u: Unit) => u.saleState !== "unlisted" || soldBefore.has(u.id);
+    /** 换包裹、换行时先顾谁不动 */
+    const firm = (u: Unit | null) => (u ? (touched(u) ? 2 : 0) + (feesOn.has(u.id) ? 1 : 0) : 0);
     const spare = (u: Unit): Live => ({ n: live.length, unit: u, draft: null, orderId: o.id, packageId: u.packageId, item: toCents(u.itemCostCny), approx: u.costApprox, fees: 0, byCount: false, surplus: true, place: u.place as StockPlace });
     /** 留下的件，按商品行 */
     const staying = new Map<string, Live[]>();
     const leaving: Unit[] = [];
-    const seated = seatApart(items, folded, unitsOf, (u) => (touched(u) ? 2 : 0) + (feesOn.has(u.id) ? 1 : 0), allocOf);
+    const seated = seatApart(items, folded, unitsOf, firm, allocOf);
     for (const it of items) {
       const own = unitsOf.get(it.id) ?? [];
       const have = seated.get(it.id) ?? own;
@@ -233,9 +235,9 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
         .sort((a, b) => a.seq - b.seq);
       // 分配表说每个包裹里有几件，按顺序装；没分配的见 looseParcel。同名的几行，分配记在哪行都算
       const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
-      // 已经定在某个包裹里的件先占回原来的包裹，动过的先占；剩下的位子再按序号补
+      // 已经定在某个包裹里的件先占回原来的包裹，动过的先占，再是单独记过费用的；剩下的位子再按序号补
       const seats = new Map<Unit, string>();
-      for (const { u } of [...slots].sort((a, b) => Number(Boolean(b.u && touched(b.u))) - Number(Boolean(a.u && touched(a.u))))) {
+      for (const { u } of [...slots].sort((a, b) => firm(b.u) - firm(a.u))) {
         const i = u?.packageId ? boxes.indexOf(u.packageId) : -1;
         if (u && i >= 0) seats.set(u, boxes.splice(i, 1)[0]!);
       }

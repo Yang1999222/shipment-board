@@ -111,6 +111,19 @@ describe("按邮件核对", () => {
     expect(await fixes()).toEqual([]);
   });
 
+  it("自动建的单漏记了一样、金额也只有记下那样的：补商品时金额一起改；对不上数的不提金额", async () => {
+    const letter: [string, string] = ["已订购：“DEMO 耳机”", mail([["DEMO 耳机", 1, 20000], ["DEMO 水壶", 1, 4000]], 24500)];
+    const id = await order({ amount: "20000", items: [{ name: "DEMO 耳机", quantity: 1, unitPrice: "20000" }], mails: [letter] });
+    expect(await fixes()).toMatchObject([{ orderId: id, lines: [{ from: null, to: 1 }], amount: { amount: "24500", currency: "JPY", from: "20000" } }]);
+    expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
+    expect(Number((await db.select().from(orders))[0]!.amount)).toBe(24500);
+    expect(await fixes()).toEqual([]);
+    // 金额不是记下那几样的合计：不知道是怎么来的，只补商品
+    await db.update(orders).set({ amount: "19000" }).where(eq(orders.id, id));
+    await db.delete(orderItems).where(eq(orderItems.name, "DEMO 水壶"));
+    expect(await fixes()).toMatchObject([{ lines: [{ to: 1 }], amount: null }]);
+  });
+
   it("手动录入的件数以人填的为准，只补空金额；填过的金额不动", async () => {
     const id = await order({ by: "user", items: [{ name: "DEMO 杯子 A", quantity: 2 }], mails: [["已订购", mail([["DEMO 杯子 A", 1, 900]], 990)]] });
     expect(await fixes()).toMatchObject([{ orderId: id, lines: [], amount: { amount: "990" } }]);

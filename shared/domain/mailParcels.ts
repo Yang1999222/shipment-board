@@ -1,0 +1,157 @@
+/**
+ * 发货信里写着这个包裹装了哪几样：照它分「哪件在哪个包裹」（v3.11.0）。
+ *
+ * 只在说得清时分：
+ * - 看发货、派送、签收信，按商家发货的单号认包裹。同一个包裹的几封取最多的，不同包裹的相加；先来后到不影响结果。
+ * - 名字对不上、有几行都像、几封加起来比买的还多的，那几样不分，别的照分。
+ * - 有一个包裹看不出装了什么，剩下的又只有一件：包裹不会是空的，就是它。剩两件以上的不猜，可能还有一个没发。
+ * - 东西都分完了，却还有一个写着单号的包裹是空的：前后矛盾，一样都不分。
+ */
+import { countLines } from "./mailCounts.ts";
+import { orderLinesFromMails, sameItem, type MailLine } from "./mailItems.ts";
+import { subjectFrame } from "./mailSubject.ts";
+import { calmSubject } from "./mailText.ts";
+import { nameKey, type Folded, type RepeatRow } from "./stock.ts";
+
+const SENT = /已发货|已發貨|已寄出|配送途中|配送中|派送|已送达|已送達|已签收|已簽收|発送|出荷|配達|お届け|\bshipped\b|\bdispatched\b|\bon (?:its|the) way\b|out for delivery|\bdelivered\b|\barriv(?:ing|ed)\b|versandt|verschickt|versendet|unterwegs|zustellung|zugestellt|geliefert/i;
+/** 还没发、没送成、改了日子、催评价这类：不一定是说这个包裹里装了什么 */
+const NOT_SENT = /未|尚|待发货|即将|无法|失败|延误|延迟|延遲|予定|遅|できません|\bnot\b|\bwill be\b|unable|could ?n[o'’]t|attempt|delay|later than|problem|issue|feedback|review|\brat(?:e|ing)\b|how was|invoice|nicht|verzöger|verspät|bewert|rechnung/i;
+
+/** 发货、派送、签收信。只看标题，商品名里的字不算。退货、取消、下单确认另有人认（mailItems.ts）。 */
+export function isParcelMail(subject: string | null | undefined): boolean {
+  const frame = subjectFrame(calmSubject(subject));
+  return SENT.test(frame) && !NOT_SENT.test(frame);
+}
+
+/** no：商家发货的那个单号，统一写法；空的 = 还没有单号 */
+export type MailBox = { id: string; no: string };
+/** 一封信说的包裹和里面的商品；没写清装了什么的信不用传 */
+export type BoxMail = { no: string; items: MailLine[] };
+/** rest：信里没写，剩下的只可能在它那里 */
+export type MailShare = { itemId: string; packageId: string; quantity: number; rest?: true };
+
+type Row = Folded<RepeatRow>;
+type Known = {
+  /** 上次照信分的。人改过商品名，信里的名字对不上了，那几样照上次的留着 */
+  was?: readonly MailShare[];
+  /** 这一行动过的件（上架、卖过、单独记过费用）有多少在这个包裹里：分开买的几行谁进哪个包裹，先顾着它们不动 */
+  held?: (row: Row, packageId: string) => number;
+};
+
+type Want = { box: string; quantity: number };
+
+const sum = (list: readonly { quantity: number }[]) => list.reduce((n, x) => n + x.quantity, 0);
+/** 几行的价或 SKU 不一样：信里只写名字的话，不知道说的是哪一行 */
+const mixed = (rows: readonly Row[]) => new Set(rows.map((r) => r.sku ?? "")).size > 1 || new Set(rows.flatMap((r) => (r.unitPrice == null ? [] : [Number(r.unitPrice)]))).size > 1;
+
+/** 信里这一样说的是单里哪几行；说不准的 hit 是空的，like 是像它的那几行。 */
+function pinned(live: readonly Row[], hits: ReadonlyMap<MailLine, { row: Row; rows: Row[] } | null>, l: MailLine) {
+  const hit = hits.get(l);
+  const like = live.filter((r) => sameItem(r.name, l.name) || (hit && nameKey(r.name) === nameKey(hit.row.name)));
+  const others = hit ? like.filter((r) => !hit.rows.includes(r) && nameKey(r.name) === nameKey(hit.row.name)) : [];
+  // 同名的另一行是别的价：信里要写了价、只有这一行对得上，才知道说的是它
+  const priced = l.unitPrice != null && hit?.rows.some((r) => Number(r.unitPrice) === l.unitPrice) && others.every((r) => r.unitPrice != null && Number(r.unitPrice) !== l.unitPrice);
+  return { hit: hit && (!others.length || priced) ? hit : null, like };
+}
+
+/** `own`：这一单的商品行，foldRepeats 之后的；`sizes`：每一行本来记了几件；`boxes`：没取消的包裹，单号不重复。 */
+export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, number>, boxes: readonly MailBox[], mails: readonly BoxMail[], { was = [], held = () => 0 }: Known = {}): MailShare[] {
+  const live = own.filter((r) => !r.cancelled && r.quantity > 0).sort((a, b) => (a.id < b.id ? -1 : 1));
+  // 先排好再看：几封信写的价不一样时，先看哪封结果会不同
+  const letters = mails.map((m) => ({ m, text: JSON.stringify(m) })).sort((a, b) => (a.text < b.text ? -1 : 1)).map((x) => x.m);
+  const order = [...boxes].sort((a, b) => (`${a.no}|${a.id}` < `${b.no}|${b.id}` ? -1 : 1));
+  const numbered = order.filter((b) => b.no);
+  /** 信里说的是哪几行，每个包裹各要几件 */
+  const asks = new Map<string, { rows: Row[]; want: Want[] }>();
+  const askOf = new Map<Row, string>();
+  /** 说不清的几行 */
+  const doubt = new Set<Row>();
+  /** 每封信写的都对得上 */
+  let clear = true;
+  const unsure = (rows: readonly Row[]) => {
+    clear = false;
+    for (const r of rows) doubt.add(r);
+  };
+
+  for (const box of numbered) {
+    const lines = orderLinesFromMails(letters.filter((m) => m.no === box.no).map((m) => ({ confirmed: false, trackingNo: m.no, items: m.items })));
+    const hits = countLines(live, lines, false);
+    for (const l of lines) {
+      const { hit, like } = pinned(live, hits, l);
+      if (!hit) {
+        unsure(like);
+        continue;
+      }
+      const key = hit.rows.map((r) => r.id).sort().join("|");
+      if (hit.rows.some((r) => (askOf.get(r) ?? key) !== key)) unsure(like);
+      for (const r of hit.rows) askOf.set(r, key);
+      const ask = asks.get(key) ?? { rows: hit.rows, want: [] };
+      ask.want.push({ box: box.id, quantity: l.quantity });
+      asks.set(key, ask);
+    }
+  }
+
+  const out: MailShare[] = [];
+  const left = new Map(live.map((r) => [r, r.quantity]));
+  const put = (r: Row, packageId: string, quantity: number, rest = false) => {
+    // 并在一起的几行，记在件数最多的那行上：不会记得比那一行的件数还多
+    const itemId = [r.id, ...r.repeats].sort((a, b) => (sizes.get(b) ?? 0) - (sizes.get(a) ?? 0) || (a < b ? -1 : 1))[0]!;
+    const had = out.find((s) => s.itemId === itemId && s.packageId === packageId);
+    if (had) had.quantity += quantity;
+    else out.push({ itemId, packageId, quantity, ...(rest ? { rest } : {}) });
+    left.set(r, left.get(r)! - quantity);
+  };
+  for (const { rows, want } of asks.values()) {
+    if (sum(want) > sum(rows) || mixed(rows)) unsure(rows);
+    if (rows.some((r) => doubt.has(r))) continue;
+    for (const { box, quantity } of want) {
+      const away = (r: Row) => want.reduce((n, w) => n + (w.box === box ? 0 : held(r, w.box)), 0);
+      const by = rows.length < 2 ? rows : [...rows].sort((a, b) => held(b, box) - held(a, box) || away(a) - away(b) || (a.id < b.id ? -1 : 1));
+      let need = quantity;
+      for (const r of by) {
+        const n = Math.min(need, left.get(r)!);
+        if (n > 0) put(r, box, n);
+        need -= n;
+      }
+    }
+  }
+  for (const r of live) {
+    if (askOf.has(r) || doubt.has(r)) continue;
+    for (const s of was) {
+      const n = Math.min(s.quantity, left.get(r)!);
+      if (n > 0 && [r.id, ...r.repeats].includes(s.itemId) && order.some((b) => b.id === s.packageId)) put(r, s.packageId, n);
+    }
+  }
+
+  const empty = numbered.filter((b) => !out.some((s) => s.packageId === b.id));
+  const rest = live.filter((r) => left.get(r)! > 0);
+  if (!rest.length && empty.length) return [];
+  if (clear && empty.length === 1 && rest.length === 1 && left.get(rest[0]!) === 1) put(rest[0]!, empty[0]!.id, 1, true);
+  return out;
+}
+
+/** 还没有单号的包裹；fits：信里的承运商和它的不冲突。has：这几行在它里面分了几件 */
+export type EmptyBox = { id: string; fits: boolean; has: (rows: readonly Row[]) => number };
+
+/**
+ * 发货信带来一个新单号，填进哪个还没有单号的包裹；没有合适的就是空的，照旧另建。
+ * - 只有一个空的：就是它。信里写的几样都认得、却没有一样分在它里面的，不是它。
+ * - 有几个空的：信里写的每一样都在它里面才算。件数正好的先选；装得下的只有一个也算，有几个就不猜。
+ *   装的一模一样的几个，填哪个都对，选先建的。
+ */
+export function emptyBoxFor(own: readonly Row[], empties: readonly EmptyBox[], items: readonly MailLine[]): string | undefined {
+  const live = own.filter((r) => !r.cancelled && r.quantity > 0);
+  const lines = orderLinesFromMails([{ confirmed: false, items: [...items] }]);
+  const hits = countLines(live, lines, false);
+  const said = lines.map((l) => ({ rows: pinned(live, hits, l).hit?.rows, quantity: l.quantity }));
+  const known = said.length > 0 && said.every((x) => x.rows);
+  const inside = (b: EmptyBox, x: (typeof said)[number]) => b.has(x.rows ?? []);
+  if (empties.length === 1) {
+    const only = empties[0]!;
+    return only.fits && !(known && only.has(live) > 0 && said.every((x) => !inside(only, x))) ? only.id : undefined;
+  }
+  if (!known) return undefined;
+  const holds = empties.filter((b) => b.fits && b.has(live) >= sum(said) && said.every((x) => inside(b, x) >= x.quantity));
+  const exact = holds.find((b) => b.has(live) === sum(said));
+  return (exact ?? (holds.length === 1 ? holds[0] : undefined))?.id;
+}

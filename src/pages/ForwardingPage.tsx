@@ -8,7 +8,7 @@ import { DeleteShipmentsDialog, TrashIcon } from "../components/DeleteShipmentsD
 import { MoreMenu } from "../components/MoreMenu.tsx";
 import type { OrderActions } from "../app/useOrderActions.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import { pollActiveTracks } from "../lib/dailySync.ts";
 import {
   FORWARDER_TABS,
@@ -609,7 +609,7 @@ export function ForwardingPage({
                 nowMs={nowMs}
                 data={q.data}
                 warehouses={whs.data}
-                thumbId={r.s.serverOrderId ? thumbs.data?.[r.s.serverOrderId] : undefined}
+                thumbId={thumbOf(r.s, thumbs.data)}
                 picked={picked.has(r.s.id)}
                 onPick={actions ? (on) => togglePick(r.s.id, on) : undefined}
                 onDelete={actions ? () => setConfirmDel([r.s]) : undefined}

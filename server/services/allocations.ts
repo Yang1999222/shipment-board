@@ -15,6 +15,7 @@ import { refreshOrderStatus } from "./orders.ts";
 import { groupMap } from "../../shared/domain/groupMap.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
 import { clearApart, letGo, markSplit, withBoxes } from "./orders/boxes.ts";
+import { noteOrderListChange } from "./orders/listSnapshot.ts";
 import { withOrder } from "./orders/lock.ts";
 
 export async function listAllocationsForOrder(db: AppDb, orderId: string) {
@@ -122,6 +123,7 @@ async function replaceAllocations(db: AppDb, orderId: string, input: AllocationI
   if (cleaned.length !== before.length || !cleaned.every((r) => had.has(text(r)))) await clearApart(db, orderId);
   if (cleaned.length) await db.insert(orderItemAllocations).values(cleaned);
   else if (before.length) await markSplit(db, orderId);
+  await noteOrderListChange(db, [orderId]);
   await db.insert(auditLogs).values({
     actor,
     action: "order.allocations_replace",

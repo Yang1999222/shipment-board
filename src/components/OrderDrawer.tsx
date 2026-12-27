@@ -339,7 +339,7 @@ export function OrderDrawer({
                                   ))}
                                 </span>
                               ) : !it.cancelled && pkgs.length > 1 ? (
-                                <span className="od-muted">还没分到运单（录入与运维 → 商品分配）</span>
+                                <span className="od-muted">还没选在哪个包裹（打开运单详情，在「包裹和商品」里选）</span>
                               ) : null}
                               <span>图片 {pics.length}</span>
                             </div>

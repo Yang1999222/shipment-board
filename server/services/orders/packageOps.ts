@@ -27,9 +27,9 @@ type LinkInput = {
   /**
    * Put the tracking number into a package of this order that has none yet
    * (e.g. only a carrier was entered) instead of adding a second package,
-   * which would leave the empty one under 「缺运单号」.
+   * which would leave the empty one under 「缺运单号」. A package id fills that one only.
    */
-  fillEmpty?: boolean;
+  fillEmpty?: boolean | string;
 };
 
 export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
@@ -66,10 +66,10 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
       pkgInput.trackingNo && row.pkg.trackingNo === pkgInput.trackingNo,
     );
   });
+  // 从邮件、核实队列来的默认写「运输中」，不能把已签收的改回去；人手动改的照办
+  const auto = pkgInput.linkSource === "auto" || pkgInput.linkSource === "review";
   if (existing) {
     const stage = pkgInput.stage;
-    // 从邮件、核实队列来的默认写「运输中」，不能把已签收的改回去；人手动改的照办
-    const auto = pkgInput.linkSource === "auto" || pkgInput.linkSource === "review";
     if (stage && stage !== existing.pkg.stage && !(auto && stageGoesBack(existing.pkg.stage, stage))) {
       await db
         .update(packages)
@@ -85,6 +85,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
     const inputCarrier = carrierKey(newCarrier);
     const empty = linked.find(
       (row) =>
+        (pkgInput.fillEmpty === true || row.pkg.id === pkgInput.fillEmpty) &&
         !String(row.pkg.trackingNo || "").trim() &&
         row.pkg.stage !== "delivered" &&
         row.pkg.stage !== "cancelled" &&
@@ -100,7 +101,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
           carrier,
           trackingNo: pkgInput.trackingNo,
           carrierTrackingKey: buildTrackingKey(carrier, pkgInput.trackingNo) ?? null,
-          stage: pkgInput.stage || empty.pkg.stage,
+          stage: pkgInput.stage && !(auto && stageGoesBack(empty.pkg.stage, pkgInput.stage)) ? pkgInput.stage : empty.pkg.stage,
           updatedAt: new Date(),
         })
         .where(eq(packages.id, empty.pkg.id))

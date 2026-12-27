@@ -57,31 +57,26 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
         .where(inArray(orderItemAllocations.orderItemId, itemIds))
     : [];
   const stageByPkg = new Map(views.map((v) => [v.id, v.stage]));
-  const allocations =
-    allocRows.length > 0
-      ? allocRows.map((a) => {
-          const stage = stageByPkg.get(a.packageId) || "unknown";
-          return {
-            packageId: a.packageId,
-            quantity: a.quantity,
-            delivered: stage === "delivered",
-            cancelled: stage === "cancelled",
-          };
-        })
-      : undefined;
+  const slot = (packageId: string, quantity: number) => {
+    const stage = stageByPkg.get(packageId) || "unknown";
+    return { packageId, quantity, delivered: stage === "delivered", cancelled: stage === "cancelled" };
+  };
+  // 同名重复的几行只算一份，不然只买一件的单签收了还是「部分签收」
+  const folded = items.length ? foldRepeats(await withBoxes(db, items)) : undefined;
+  // 只分清了一部分：没分到商品的包裹里还有剩下的件，照没分过时那样一个包裹顶一份。不然几个包裹都到了，还一直是「部分签收」
+  const packed = new Set(allocRows.map((a) => a.packageId));
+  const live = items.filter((it) => !it.cancelled).map((it) => it.id);
+  const placed = allocRows.reduce((n, a) => n + (live.includes(a.orderItemId) && stageByPkg.get(a.packageId) !== "cancelled" ? a.quantity : 0), 0);
+  const short = (folded ?? []).reduce((n, it) => n + (it.cancelled ? 0 : it.quantity), 0) > placed;
+  const bare = short ? forFinal.filter((p) => !packed.has(p.id) && p.stage !== "cancelled") : [];
+  const allocations = allocRows.length ? [...allocRows.map((a) => slot(a.packageId, a.quantity)), ...bare.map((p) => slot(p.id, p.fulfillmentSlots ?? 1))] : undefined;
 
   // Empty item rows = legacy "no manifesto" (omit), not quantityUnknown ([]).
-  // 同名重复的几行只算一份，不然只买一件的单签收了还是「部分签收」
   // 没有商品明细的单取消时，和别的单共用的包裹没跟着取消，不算它
   const shared = order?.status === CANCELLED && !items.length && views.some((v) => v.stage !== "cancelled") ? (await cancelState(db, orderId)).shared : new Set<string>();
   const bareCancelled = onlyInStatus(order?.status, items, views.filter((v) => !shared.has(v.id)).map((v) => v.stage));
   const status = bareCancelled ? CANCELLED : recomputeOrderStatus(forFinal, {
-    items: items.length
-      ? foldRepeats(await withBoxes(db, items)).map((it) => ({
-          quantity: it.quantity,
-          cancelled: Boolean(it.cancelled),
-        }))
-      : undefined,
+    items: folded?.map((it) => ({ quantity: it.quantity, cancelled: Boolean(it.cancelled) })),
     shipmentsCompleteConfirmed: Boolean(order?.fulfillmentConfirmedAt),
     allocations,
     unplaced: !allocations && items.some((it) => isSplit(it.raw, orderId)),

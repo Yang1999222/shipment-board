@@ -84,6 +84,16 @@ export function separateWhy(g: DuplicateGroup, o: DuplicateOrder): string {
   return `商品和${parcel ? "运单号" : "金额"}都不一样，像是一个订单买了两样东西`;
 }
 
+const priceOf = (o: DuplicateOrder) => (o.amount == null ? "没填" : `${Number(o.amount).toLocaleString("zh-CN")} ${o.currency ?? ""}`.trim());
+
+/** 商品照另一张、两张金额又不一样的：金额还是保留那张的，成本会按它算，先说清楚（v3.11.0）。 */
+export function amountHint(g: DuplicateGroup, c: MergeChoice): string {
+  const keep = g.orders.find((o) => o.id === c.keepId);
+  const from = g.orders.find((o) => o.id === c.itemsFrom);
+  if (!keep || !from || keep === from || keep.amount == null || from.amount == null || priceOf(keep) === priceOf(from)) return "";
+  return `商品照第 ${g.orders.indexOf(from) + 1} 张，金额还是保留那张的 ${priceOf(keep)}（第 ${g.orders.indexOf(from) + 1} 张写的是 ${priceOf(from)}）。要用它的金额，就改成保留它，或者合完再改`;
+}
+
 export type DuplicateFact = { what: string; text: string; /** 和同组别的单不一样 */ differs: boolean };
 
 /** 一张单上要对着看的几项；平台一样时不写。 */
@@ -92,7 +102,7 @@ export function factsOf(g: DuplicateGroup, o: DuplicateOrder): DuplicateFact[] {
     ["来源", (x) => ORDER_SOURCE_LABEL[x.source]],
     ["状态", (x) => x.status],
     ["件数", (x) => `${x.quantity} 件`],
-    ["价格", (x) => (x.amount == null ? "没填" : `${Number(x.amount).toLocaleString("zh-CN")} ${x.currency ?? ""}`.trim())],
+    ["价格", priceOf],
     ["包裹", (x) => (x.trackingNos.length ? x.trackingNos.join("、") : x.packages ? `${x.packages} 个，没单号` : "没有")],
   ];
   if (new Set(g.orders.map((x) => x.name)).size > 1) rows.splice(1, 0, ["商品", (x) => x.name || "没填"]);
