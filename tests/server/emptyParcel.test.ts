@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asc, eq } from "drizzle-orm";
+import type { MailFix } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { consolidationPackages, consolidations, orderItemAllocations, orderItems, orderPackages, orders, packages, sourceRecords, stockUnits } from "../../server/db/schema.ts";
@@ -11,6 +12,7 @@ import { createOrder, linkPackage } from "../../server/services/orders.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
 import { addFollowupLeg, openPackageLeg } from "../../server/services/packageLegs.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
+import { call } from "./googleFake.ts";
 
 let db: AppDb;
 let client: PGlite;
@@ -340,5 +342,74 @@ describe("人在「包裹和商品」里改过件数、补过商品，又来一�
     await edit({});
     await mail(T3, [[BOX, 1, 500]]);
     expect(await items()).toEqual([`${CUP} ×1`, `${LAMP} ×1`, `${BOX} ×1`].sort());
+  });
+});
+
+describe("补过商品的单，信里又多了一样：不自动加，由「按邮件核对」列出来", () => {
+  const listed = async (id: string) => ((await call(db, "GET", "/api/stock/mail-check")).json.fixes as MailFix[]).find((f) => f.orderId === id);
+  const lines = async (id: string) => (await db.select({ name: orderItems.name, q: orderItems.quantity }).from(orderItems).where(eq(orderItems.orderId, id))).map((i) => `${i.name} ×${i.q}`).sort();
+  /** 库存里每一件在哪个包裹（1、2…），没选的写 0 */
+  const units = async (id: string) => {
+    await ensureStock(db);
+    const at = (await boxes()).map((b) => b.id);
+    const rows = await db.select({ name: orderItems.name, box: stockUnits.packageId, place: stockUnits.place }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId)).where(eq(orderItems.orderId, id));
+    return rows.map((u) => `${u.name} 包裹${at.indexOf(u.box ?? "") + 1} ${u.place}`).sort();
+  };
+  /** 收信自动建的单，人在「包裹和商品」里补了一样 BOX，装在第一个包裹；`two`：同时加了第二个包裹，把 CUP 挪过去（人分过） */
+  async function added(two = false) {
+    await mail(T1, [[CUP, 1, 900]]);
+    const [row] = await db.select({ id: orders.id }).from(orders).where(eq(orders.orderNo, no));
+    const read = await readParcels(db, row!.id);
+    if (!read.ok) throw new Error(read.message);
+    const [p] = read.view.parcels;
+    const box = { itemId: "new1", quantity: 1 };
+    const saved = await saveParcels(db, row!.id, {
+      newItems: [{ key: "new1", name: BOX, quantity: 1 }],
+      parcels: two ? [{ id: p!.id, items: [box] }, { trackingNo: T2, items: p!.items }] : [{ id: p!.id, items: [...p!.items, box] }],
+    });
+    expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true });
+    return row!.id;
+  }
+  const apply = async (id: string) => {
+    expect((await call(db, "POST", "/api/stock/mail-check", { apply: [id] })).json).toMatchObject({ ok: true, changed: 1 });
+    expect(await lines(id)).toEqual([`${BOX} ×1`, `${CUP} ×1`, `${LAMP} ×2`].sort());
+    expect((await listed(id))?.lines ?? []).toEqual([]);
+  };
+  const missing = [{ itemId: null, name: LAMP, from: null, to: 2 }];
+
+  it("第二箱的发货信里是新的一样：点了「改」才加进去，照信分到第二箱；签收信再来也不变", async () => {
+    const id = await added();
+    await mail(T2, [[LAMP, 2, 700]]);
+    expect(await lines(id)).toEqual([`${BOX} ×1`, `${CUP} ×1`].sort());
+    expect((await listed(id))?.lines).toMatchObject(missing);
+    await apply(id);
+    const want = [`${T1}｜${CUP} ×1`, `${T2}｜${LAMP} ×2`];
+    expect(await seen()).toEqual(want);
+    expect(await units(id)).toEqual([`${BOX} 包裹0 transit`, `${CUP} 包裹1 transit`, `${LAMP} 包裹2 transit`, `${LAMP} 包裹2 transit`].sort());
+    await mail(T2, [[LAMP, 2, 700]], { kind: "签收" });
+    expect(await lines(id)).toEqual([`${BOX} ×1`, `${CUP} ×1`, `${LAMP} ×2`].sort());
+    expect(await seen()).toEqual(want);
+  });
+
+  it("确认信里多一样、只有一个包裹：加进去就算在这个包裹里", async () => {
+    const id = await added();
+    await mail(T1, [[CUP, 1, 900], [LAMP, 2, 700]], { kind: "确认" });
+    expect(await lines(id)).toEqual([`${BOX} ×1`, `${CUP} ×1`].sort());
+    expect((await listed(id))?.lines).toMatchObject(missing);
+    await apply(id);
+    expect(await seen()).toEqual([T1]);
+    expect(await units(id)).toEqual([`${BOX} 包裹1 transit`, `${CUP} 包裹1 transit`, `${LAMP} 包裹1 transit`, `${LAMP} 包裹1 transit`].sort());
+  });
+
+  it("人分过包裹的：原来分好的一件不动，新加的写着没选包裹", async () => {
+    const id = await added(true);
+    const want = [`${T1}｜${BOX} ×1`, `${T2}｜${CUP} ×1`];
+    expect(await seen()).toEqual(want);
+    await mail(T3, [[LAMP, 2, 700]]);
+    expect(await lines(id)).toEqual([`${BOX} ×1`, `${CUP} ×1`].sort());
+    expect((await listed(id))?.lines).toMatchObject(missing);
+    await apply(id);
+    expect(await seen()).toEqual([...want, T3]);
+    expect(await units(id)).toEqual([`${BOX} 包裹1 transit`, `${CUP} 包裹2 transit`, `${LAMP} 包裹0 transit`, `${LAMP} 包裹0 transit`].sort());
   });
 });

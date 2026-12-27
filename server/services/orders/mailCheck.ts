@@ -31,6 +31,7 @@ import { isTrustedSender } from "../mailIngest/senders.ts";
 import { orderRows } from "../stock/rows.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
+import { packFromMails } from "./mailParcels.ts";
 import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
 import { splitOrders } from "./splitOrders.ts";
 import { amountByHand, amountTouched, type MoneyMove } from "./touched.ts";
@@ -214,6 +215,8 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
       await tx.insert(auditLogs).values({ actor, action: "order.mail_fix", objectType: "order", objectId: f.orderId, summary: "按邮件改了件数或金额", diff: { lines: f.lines, amount: f.amount, ...(f.amount ? { money: { was: { amount: f.amount.from, currency: o.currency }, now: { amount: f.amount.amount, currency: f.amount.currency } } satisfies MoneyMove } : {}) } });
       // 件数变了，到齐没有也跟着变
       if (f.lines.length) await refreshOrderStatus(tx, f.orderId);
+      // 信里写着新加的在哪个包裹，跟着分好；人分过的不动
+      if (f.lines.length) await packFromMails(tx, f.orderId);
     }
     return fixes.length;
   });
