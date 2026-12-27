@@ -10,7 +10,7 @@ import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { fetchParcels, parcelsKey, trySave, type ParcelsSaved } from "../lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
@@ -226,8 +226,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
   const now = shown(view, form);
   const live = now.items.filter((i) => !i.cancelled);
   const fresh = new Set(form.extra.map((x) => x.key));
-  // 只有一个包裹时本来不用选；有货没选在里面的（别的包裹删掉了），也要能选
-  const many = form.parcels.length > 1 || (form.parcels.length === 1 && looseShares(view.items, view.parcels).length > 0);
+  const many = canPick(view, form);
   const total = formTotal(now, form);
   const gap = amountGap(now, form);
   const set = (next: ParcelsForm) => {

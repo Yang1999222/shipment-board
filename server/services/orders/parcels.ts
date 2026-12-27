@@ -5,6 +5,7 @@
  * 「哪件在哪个包裹」只存在 order_item_allocations，库存和费用分摊照它算（stock/reconcile.ts）。
  * 只有一个包裹、也没分过的，不写分配：库存本来就知道都在那一个里。
  */
+import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
@@ -15,7 +16,7 @@ import { currentActor } from "../../identity.ts";
 import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts";
 import { savedCarrier } from "../savedNames.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
+import { markApart, markSplit, moveUnits, withBoxes } from "./boxes.ts";
 import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
@@ -55,6 +56,13 @@ function sharesOf(all: Pick<All, "rows" | "lines">, packageId: string): ParcelSh
   });
 }
 
+/** 物流往前走了不算改过：阶段只看取消没取消 */
+const stampOf = (items: ParcelsView["items"], parcels: ParcelsView["parcels"]): string =>
+  createHash("sha256")
+    .update(JSON.stringify([items.map((i) => [i.id, i.name, i.quantity, i.unitPrice, i.cancelled]).sort(), parcels.map((p) => [p.id, p.trackingNo, p.carrier, p.stage === "cancelled", p.items.map((s) => `${s.itemId} ${s.quantity}`).sort()]).sort()]))
+    .digest("base64url")
+    .slice(0, 16);
+
 function viewOf(all: All): ParcelsView {
   const items = all.lines.map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: l.cancelled }));
   const parcels = all.pkgs.map((p) => ({ id: p.id, trackingNo: p.trackingNo?.trim() || null, carrier: p.carrier?.trim() || null, stage: p.stage, boxed: all.boxed.has(p.id), items: sharesOf(all, p.id) }));
@@ -83,7 +91,7 @@ function viewOf(all: All): ParcelsView {
       left -= n;
     }
   }
-  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting };
+  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting, stamp: stampOf(items, parcels) };
 }
 
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {
@@ -157,12 +165,17 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
   const { order, pkgs } = all;
   // 先看版本：照旧的一份填的，商品、包裹对不上是因为别处改过，不是填错了
   const seen = (raw as ParcelsIn | null)?.expectedVersion;
-  if (seen !== undefined && Number(seen) !== order.rowVersion) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
+  const stamp = (raw as ParcelsIn | null)?.expectedStamp;
+  if ((seen !== undefined && Number(seen) !== order.rowVersion) || (stamp !== undefined && stamp !== viewOf(all).stamp)) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
   const checked = checkParcels(onlyNew(raw, pkgs), all.lines, pkgs, order.currency);
   if (!checked.ok) throw new Stop(checked.message);
   const input = checked.value;
 
-  if (input.newItems && order.status === CANCELLED) throw new Stop("这一单已经取消了，不能再加商品");
+  // 商品没取消、只是包裹都取消了的：这次一起加了新的包裹就是又发了，能补商品
+  if (input.newItems && order.status === CANCELLED) {
+    if (all.lines.every((l) => l.cancelled)) throw new Stop("这一单已经取消了，不能再加商品");
+    if (input.parcels.every((p) => p.id)) throw new Stop("这一单的包裹都取消了。要加商品，先加一个新的包裹，再一起保存");
+  }
 
   // 0. 件数、补登记的商品：先写好再重新读，后面和别的商品一样算
   const counted = await saveCounts(db, all, input.counts ?? []);
@@ -244,9 +257,8 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     for (const [packageId, list] of shares) for (const s of list) next.set(s.itemId, [...(next.get(s.itemId) ?? []), { packageId, quantity: s.quantity }]);
     // 同名的几行是不是分开买的，照现在的算：只换包裹，件数不能变
     await markApart(db, apartMarks(rows, (r) => next.get(r.id) ?? []));
-    // 卡片上本来在某个包裹里、现在改成「还没定」的
     const inBoxes = (list: Iterable<readonly [string, readonly ParcelShare[]]>, itemId: string) => new Map([...list].flatMap(([p, items]) => items.filter((s) => s.itemId === itemId).map((s) => [p, s.quantity] as const)));
-    await letGo(db, lines.map((l) => ({ ids: rowIds(l), from: inBoxes(shown, l.id), to: inBoxes(shares, l.id) })));
+    await moveUnits(db, lines.map((l) => ({ ids: rowIds(l), from: inBoxes(shown, l.id), to: inBoxes(shares, l.id), quantity: l.quantity })));
     await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, rows.map((r) => r.id)));
     const put = [...next].flatMap(([orderItemId, list]) => list.map((b) => ({ orderItemId, packageId: b.packageId, quantity: b.quantity })));
     if (put.length) await db.insert(orderItemAllocations).values(put);

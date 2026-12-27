@@ -42,7 +42,7 @@ export async function trySave(view: ParcelsView, form: ParcelsForm, body: Parcel
     if (!fresh) return { text: e instanceof ParcelsRefused || e instanceof ParcelsStale ? why : `${why}。填的都还在，连上以后再点保存，已经存了的不会重复。`, view, form };
     const next = rebase(view, form, fresh);
     if (next.saved) return { done: { view: fresh, added: [], tracked: [], order: null } };
-    const text = fresh.rowVersion === view.rowVersion ? `没存上：${why}。填的都还在，可以再点一次保存。` : "这一单刚在别处改过，没有保存。没动过的已换成最新的，你改的还留着：看一眼，再点保存。";
+    const text = fresh.rowVersion === view.rowVersion && !(e instanceof ParcelsStale) ? `没存上：${why}。填的都还在，可以再点一次保存。` : "这一单刚在别处改过，没有保存。没动过的已换成最新的，你改的还留着：看一眼，再点保存。";
     return { text, view: fresh, form: next.form };
   }
 }

@@ -14,7 +14,7 @@ import {
 import { refreshOrderStatus } from "./orders.ts";
 import { groupMap } from "../../shared/domain/groupMap.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
-import { clearApart, letGo, markSplit, withBoxes } from "./orders/boxes.ts";
+import { clearApart, markSplit, moveUnits, withBoxes } from "./orders/boxes.ts";
 import { noteOrderListChange } from "./orders/listSnapshot.ts";
 import { withOrder } from "./orders/lock.ts";
 
@@ -117,7 +117,7 @@ async function replaceAllocations(db: AppDb, orderId: string, input: AllocationI
   const actor = input.actor || currentActor();
   const lines = foldRepeats(await withBoxes(db, items)).map((l) => [l.id, ...l.repeats]);
   const inBoxes = (rows: readonly (typeof cleaned)[number][], ids: readonly string[]) => new Map([...groupMap(rows.filter((r) => ids.includes(r.orderItemId)), (r) => r.packageId)].map(([id, list]) => [id, list.reduce((n, r) => n + r.quantity, 0)]));
-  await letGo(db, lines.map((ids) => ({ ids, from: inBoxes(before, ids), to: inBoxes(cleaned, ids) })));
+  await moveUnits(db, lines.map((ids) => ({ ids, from: inBoxes(before, ids), to: inBoxes(cleaned, ids) })));
   await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, itemIds));
   // 人重新分过了：同名的几行是不是分开买的，按这一份算。照原样保存的不算
   if (cleaned.length !== before.length || !cleaned.every((r) => had.has(text(r)))) await clearApart(db, orderId);

@@ -93,6 +93,10 @@ export function shown(view: ParcelsView, form: ParcelsForm): ParcelsView {
   };
 }
 
+/** 要不要人选「在哪个包裹」：有几个包裹；只剩一个、可有货没选在里面的（别的包裹删掉了）也要能选。给没有包裹的单加第一个，都在它里面，不用选。 */
+export const canPick = (view: ParcelsView, form: ParcelsForm): boolean =>
+  form.parcels.length > 1 || (form.parcels.some((p) => p.id && !p.off) && looseShares(view.items, view.parcels).length > 0);
+
 const allIn = (view: ParcelsView, key: string): ParcelsForm["put"] => Object.fromEntries(view.items.filter((i) => !i.cancelled).map((i) => [i.id, { [key]: i.quantity }]));
 
 export function setPrice(view: ParcelsView, form: ParcelsForm, itemId: string, text: string): ParcelsForm {
@@ -245,7 +249,7 @@ export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: 
   if (!checked.ok) return checked;
   const had = new Map(view.parcels.flatMap((p) => p.items.map((s) => [`${s.itemId} ${p.id}`, s.quantity] as const)));
   const moved = view.items.some((i) => form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (had.get(`${i.id} ${p.key}`) ?? 0)));
-  return { ok: true, body: checked.value, changed: moved || counts.length > 0 || newItems.length > 0 || prices.length > 0 || Object.keys(money).length > 0 || parcels.some((p) => !p.id || p.trackingNo !== undefined || p.carrier !== undefined) };
+  return { ok: true, body: { ...checked.value, ...(view.stamp ? { expectedStamp: view.stamp } : {}) }, changed: moved || counts.length > 0 || newItems.length > 0 || prices.length > 0 || Object.keys(money).length > 0 || parcels.some((p) => !p.id || p.trackingNo !== undefined || p.carrier !== undefined) };
 }
 
 /**
