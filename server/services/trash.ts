@@ -41,13 +41,13 @@ import {
   packages,
   brands,
   listings,
-  saleLines,
   stockMoves,
   stockUnits,
   tags,
   taskLinks,
   tasks,
 } from "../db/schema.ts";
+import { usedInBoxMessage, usedMessage, usedUnits, type UsedUnit } from "./orders/usedUnits.ts";
 import { dropSpareMarks, keepApart, markSplit } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
 import { knowTwins, reviveShared } from "./orders/mailCancel.ts";
@@ -194,38 +194,6 @@ function toEntry(r: typeof deletedShipments.$inferSelect, now: number): TrashEnt
 async function orderUnitIds(tx: Exec, orderId: string): Promise<string[]> {
   const rows = await tx.select({ id: stockUnits.id }).from(stockUnits).innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id)).where(eq(orderItems.orderId, orderId));
   return rows.map((r) => r.id);
-}
-
-type UsedUnit = { name: string; seq: number; why: "sold" | "listed" | "written_off" };
-
-/** 这一单里动过的件：卖过的（取消、退货的也算，利润要靠它算）、已上架、已出库。 */
-async function usedUnits(tx: Exec, orderId: string): Promise<UsedUnit[]> {
-  const rows = await tx
-    .select({
-      name: orderItems.name,
-      seq: stockUnits.seq,
-      state: stockUnits.saleState,
-      soldBefore: sql<boolean>`EXISTS (SELECT 1 FROM ${saleLines} WHERE ${saleLines.stockUnitId} = ${stockUnits.id})`,
-    })
-    .from(stockUnits)
-    .innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id))
-    .where(eq(orderItems.orderId, orderId))
-    .orderBy(orderItems.id, stockUnits.seq);
-  return rows
-    .filter((r) => r.soldBefore || r.state !== "unlisted")
-    .map((r) => ({ name: r.name, seq: r.seq, why: r.soldBefore || r.state === "sold" ? "sold" : r.state === "listed" ? "listed" : "written_off" }));
-}
-
-const USED_TEXT: Record<UsedUnit["why"], [what: string, todo: string]> = {
-  listed: ["已上架", "已上架的先下架"],
-  written_off: ["已出库", "已出库的先撤销出库"],
-  sold: ["有卖出记录", "有卖出记录的订单要留着算利润，不能删"],
-};
-
-function usedMessage(list: UsedUnit[]): string {
-  const names = list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${USED_TEXT[u.why][0]}）`);
-  const todo = (Object.keys(USED_TEXT) as UsedUnit["why"][]).filter((w) => list.some((u) => u.why === w)).map((w) => USED_TEXT[w][1]);
-  return `没有删除：${names.join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}还在库存里用着。${todo.join("；")}。`;
 }
 
 async function seatsIn(tx: Exec, orderId: string, packageId: string): Promise<Seat[]> {
@@ -447,6 +415,10 @@ export async function deleteShipments(
   const deleted: TrashEntry[] = [];
   const missing: TrashTarget[] = [];
   const used: UsedUnit[] = [];
+  /** 订单还在，只删包裹：包裹里动过的件 */
+  const usedInBox: UsedUnit[] = [];
+  const picked = new Set(targets.map((t) => `${t.orderId}|${t.packageId || ""}`));
+  const checked = new Set<string>();
   const run = db.transaction(async (tx) => {
     for (const t of targets) {
       const packageId = t.packageId || null;
@@ -477,12 +449,14 @@ export async function deleteShipments(
         continue;
       }
       const orderDeleted = otherPackages === 0;
-      if (orderDeleted) {
-        const list = await usedUnits(tx, t.orderId);
-        if (list.length) {
-          used.push(...list);
-          continue; // 接着看完整批，一次说清
-        }
+      // 几个包裹一起选上的，删到最后也是整单删，按整单说
+      const all = orderDeleted || (await tx.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, t.orderId))).every((r) => picked.has(`${t.orderId}|${r.id}`));
+      const seen = checked.has(t.orderId);
+      if (all) checked.add(t.orderId);
+      const list = all ? (seen ? [] : await usedUnits(tx, t.orderId)) : await usedUnits(tx, t.orderId, packageId!);
+      if (list.length) {
+        (all ? used : usedInBox).push(...list);
+        continue; // 接着看完整批，一次说清
       }
       const flags = { orderDeleted, packageShared };
       const payload = await snapshotRows(tx, t.orderId, packageId, flags);
@@ -526,13 +500,13 @@ export async function deleteShipments(
         diff: { trashId: row!.id, orderId: t.orderId, packageId, orderDeleted, keepBill },
       });
     }
-    if (used.length) throw new StockInUse();
+    if (used.length || usedInBox.length) throw new StockInUse();
   });
   try {
     await run;
   } catch (err) {
     if (!(err instanceof StockInUse)) throw err;
-    return { ok: false, code: "stock_in_use", message: usedMessage(used) };
+    return { ok: false, code: "stock_in_use", message: `没有删除：${[used.length ? usedMessage(used) : "", usedInBox.length ? usedInBoxMessage(usedInBox) : ""].filter(Boolean).join("")}` };
   }
   return { ok: true, deleted, missing };
 }

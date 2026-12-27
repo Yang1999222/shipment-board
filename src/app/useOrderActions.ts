@@ -13,7 +13,7 @@ import {
   undoConfirmServerOrderFulfillment,
 } from "../lib/ordersApi.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
-import { deleteShipments as apiDelete, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
+import { deleteShipments as apiDelete, deleteTargets, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
 
 function errText(err: unknown): string {
@@ -76,9 +76,8 @@ export function useOrderActions({
    * v2.31.0 删除运单（软删除，最近删除保留 30 天）。提示条 10 秒内可撤销。
    */
   async function deleteShipments(list: Shipment[], opts: { withBill: boolean; stageLabel?: (s: Shipment) => string }): Promise<boolean> {
-    const items = list
-      .filter((s) => s.source === "server" && s.serverOrderId)
-      .map((s) => ({ orderId: s.serverOrderId!, packageId: s.serverPackageId || null, stageLabel: opts.stageLabel?.(s) }));
+    const able = list.filter((s) => s.source === "server" && s.serverOrderId);
+    const items = deleteTargets(able).map((t, i) => ({ ...t, stageLabel: opts.stageLabel?.(able[i]!) }));
     if (!items.length) {
       notify("只有服务端台账里的运单可以删除。", "error");
       return false;

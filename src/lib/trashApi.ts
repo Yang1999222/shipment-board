@@ -2,6 +2,7 @@
  * v2.31.0 删除运单 · 最近删除（server/routes/trash.ts）。
  */
 import { boardFetch } from "./boardFetch.ts";
+import type { DeletePreview } from "../../shared/domain/deletePreview.ts";
 import type { Shipment } from "../types.ts";
 
 export type TrashEntry = {
@@ -43,6 +44,15 @@ export async function deleteShipments(
     body: JSON.stringify({ items, withBill }),
   });
   return json<DeleteReply>(res, "删除");
+}
+
+/** 能删的那几个（服务端台账里的）：删除和删之前先看一眼用同一份 */
+export const deleteTargets = (list: readonly Shipment[]) => list.filter((s) => s.source === "server" && s.serverOrderId).map((s) => ({ orderId: s.serverOrderId!, packageId: s.serverPackageId || null }));
+
+/** 删之前先看一眼：是不是整单都删、包裹上记着多少钱 */
+export async function previewDelete(list: readonly Shipment[]): Promise<DeletePreview> {
+  const res = await boardFetch("/api/shipments/delete/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: deleteTargets(list) }) });
+  return (await json<{ preview: DeletePreview }>(res, "查看")).preview;
 }
 
 export async function fetchTrash(): Promise<{ ok: true; days: number; items: TrashEntry[] }> {
