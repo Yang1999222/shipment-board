@@ -75,7 +75,7 @@ export async function explainContext(db: AppDb, packageId: string): Promise<Expl
     forwarder: fwd && fwd.forwarder !== "other" ? forwarderName(fwd.forwarder) : null,
     legs: legs.map((l) => ({ seq: l.seq, carrier: realCarrier(l.carrier, l.trackingNo) || null, trackingNo: l.trackingNo, stage: packageStageLabel(l.stage), origin: l.origin, destination: l.destination })),
     products: (own ?? items.map((i) => i.name)).slice(0, 8),
-    amount: link?.order.amount && link.order.currency ? `${link.order.currency} ${Number(link.order.amount)}` : null,
+    amount: link?.order.amount && link.order.currency ? `${link.order.currency} ${Number(link.order.amount)}${own ? "（整单的，不只这个包裹）" : ""}` : null,
     events: numberEvents(evs),
     eta: await packageEta(db, packageId),
   };

@@ -186,6 +186,8 @@ export const ordersRoutes: Route[] = [
       if (newId) await autoTagOrders(db, [newId]).catch(() => undefined);
       // v2.47.0 按关键词归到货物分类
       if (newId) await autoClassifyOrders(db, [newId]).catch(() => undefined);
+      // 一次填了几个包裹的：有单号的马上各查一次，不等它
+      if (parcels && parcels.length > 1) for (const p of (result.order as { packages?: { id: string; trackingNo?: string | null }[] } | undefined)?.packages ?? []) if (p.trackingNo) void refreshPackageTrackAfterLink(db, p.id, { actor: currentActor() });
       send(res, 201, { ok: true, order: result.order, package: result.package });
       return;
     },

@@ -1,6 +1,5 @@
 /** 新增订单时一次填几个包裹（v3.11.0）：存之前的核对，和要建哪几行商品。页面和服务端用同一份。 */
-import { parseAmountText } from "../../src/domain/orderInput.ts";
-import { MAX_PARCELS, priceText, trackingText } from "./parcels.ts";
+import { isText, MAX_PARCELS, priceText, trackingText, twoCurrencies, wroteCurrency } from "./parcels.ts";
 import { nameKey } from "./stock.ts";
 
 const MAX_COUNT = 9999;
@@ -16,7 +15,6 @@ export type NewParcelsCheck =
 
 const bad = (message: string): NewParcelsCheck => ({ ok: false, message });
 const short = (name: string) => (name.length > 24 ? `${name.slice(0, 24)}…` : name);
-const isText = (v: unknown) => v == null || typeof v === "string";
 
 /** `currency`：整单选的币种。价格里写着另一种的不收，不然数字会按错的币种算。 */
 export function checkNewParcels(input: unknown, currency?: string | null): NewParcelsCheck {
@@ -47,8 +45,8 @@ export function checkNewParcels(input: unknown, currency?: string | null): NewPa
       const raw = it.unitPrice == null ? "" : String(it.unitPrice);
       const unitPrice = priceText(raw);
       if (unitPrice === undefined) return bad(`${nth}里「${short(name)}」的价格看不出是多少，请只写一个大于 0 的数字`);
-      const wrote = unitPrice ? parseAmountText(raw)?.currency : null;
-      if (wrote && said && wrote !== said) return bad(`${nth}里「${short(name)}」的价格写的是 ${wrote}，这一单是 ${said}，一单只能用一种币种`);
+      const wrote = wroteCurrency(raw);
+      if (wrote && said && wrote !== said) return bad(twoCurrencies(`${nth}里「${short(name)}」的价格`, wrote, said));
       if (wrote) said = fromPrice = wrote;
       // 同一个包裹里写了两遍的合成一行：分成两行，库存会当成记重复了，少算一件
       const same = items.find((x) => nameKey(x.name) === nameKey(name));

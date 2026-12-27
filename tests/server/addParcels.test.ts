@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** 新增订单时一次填几个包裹（v3.11.0）：POST /api/orders 的 parcels。商品和单号全是编的。 */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { eq, inArray } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
@@ -11,9 +11,16 @@ import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { pollActivePackages } from "../../server/services/trackRefresh.ts";
 import { call } from "./googleFake.ts";
 
+const query = vi.hoisted(() => vi.fn());
+vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: query }));
+
 let db: AppDb;
 let client: PGlite;
 let n = 0;
+beforeEach(() => {
+  query.mockReset();
+  query.mockResolvedValue({ ok: true, status: "in_transit", provider: "fake", events: [] });
+});
 beforeAll(async () => {
   ({ db, client } = await createMemoryDb());
   await applyMigrations(db);
@@ -38,6 +45,26 @@ async function shape(order: Record<string, any>) {
 }
 const boxes = (order: Record<string, any>) => order.packages.map((p: any) => [p.trackingNo, p.carrier, p.stage]);
 const counts = async () => [(await db.select().from(orders)).length, (await db.select().from(orderItems)).length, (await db.select().from(packages)).length, (await db.select().from(orderPackages)).length];
+
+describe("存完马上查", () => {
+  const asked = () => query.mock.calls.map((c) => JSON.stringify(c).match(/DEMOQ\d+/)?.[0]).sort();
+  const demo = (trackingNo: string) => ({ trackingNo, items: [{ name: `DEMO ${trackingNo || "没单号"}` }] });
+  it("有单号的各查一次，没单号的不查；查不到也不影响存", async () => {
+    await saved({ orderNo: no(), parcels: [demo("DEMOQ1"), demo("DEMOQ2"), demo("")] });
+    await vi.waitFor(() => expect(asked()).toEqual(["DEMOQ1", "DEMOQ2"]));
+    query.mockRejectedValue(new Error("DEMO 连不上"));
+    expect(boxes(await saved({ orderNo: no(), parcels: [demo("DEMOQ3"), demo("DEMOQ4")] })).map((b: string[]) => b[0])).toEqual(["DEMOQ3", "DEMOQ4"]);
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(4));
+  });
+  it("只有一个包裹的（新写法、老写法）、没存成的，和以前一样不查", async () => {
+    const orderNo = no();
+    await saved({ orderNo, parcels: [demo("DEMOQ5")] });
+    await saved({ orderNo: no(), items: [{ name: "DEMO A" }], package: { trackingNo: "DEMOQ6" } });
+    expect((await post({ orderNo, parcels: [demo("DEMOQ7"), demo("DEMOQ8")] })).status).toBe(409);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(query).not.toHaveBeenCalled();
+  });
+});
 
 describe("存", () => {
   it("两个包裹各有单号、承运商、商品和价格；按填的先后列；各开一段运输", async () => {

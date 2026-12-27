@@ -281,7 +281,7 @@ it("AI 助手、AI 解读、合箱、最近删除，写的也是这个包裹装�
   const found = await runTool({ db, privacy, nowMs: Date.now(), refs: new Map(), pending: new Map() } as never, "search_shipments", { query: "DEMO-250-1-B" });
   expect(found).toContain(LAMP);
   expect(found).not.toContain(CUP);
-  expect((await explainContext(db, p2))!.products).toEqual([LAMP]);
+  expect(await explainContext(db, p2)).toMatchObject({ products: [LAMP], amount: "JPY 3000（整单的，不只这个包裹）" });
 
   await db.update(packages).set({ stage: "at_warehouse" });
   await db.insert(packageForwarding).values([p1, p2].map((packageId) => ({ packageId, forwarder: "jchere", warehouse: "大阪仓" })));
