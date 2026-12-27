@@ -5,11 +5,11 @@
  * 「哪件在哪个包裹」只存在 order_item_allocations，库存和费用分摊照它算（stock/reconcile.ts）。
  * 只有一个包裹、也没分过的，不写分配：库存本来就知道都在那一个里。
  */
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { checkParcels, looseShares, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
 import { apartMarks, foldRepeats, nameKey, type BoxShare, type Folded } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
+import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, stockUnits } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts";
 import { savedCarrier } from "../savedNames.ts";
@@ -105,14 +105,42 @@ function onlyNew(raw: unknown, pkgs: All["pkgs"]): ParcelsIn {
   };
 }
 
+/** 改件数。同名并进来的几行一起改，不然还按多的那行算；已经上架、卖出的件数不能再少。 */
+async function saveCounts(db: AppDb, lines: readonly Line[], counts: NonNullable<ParcelsIn["counts"]>) {
+  const done: { name: string; from: number; to: number }[] = [];
+  for (const c of counts) {
+    const line = lines.find((l) => l.id === c.itemId)!;
+    if (line.quantity === c.quantity) continue;
+    const ids = rowIds(line);
+    if (c.quantity < line.quantity) {
+      const used = await db.$count(stockUnits, and(inArray(stockUnits.orderItemId, ids), ne(stockUnits.saleState, "unlisted")));
+      if (used > c.quantity) throw new Stop(`「${line.name.slice(0, 24)}」已经有 ${used} 件上架、卖出或出库了，件数不能少于 ${used}`);
+    }
+    await db.update(orderItems).set({ quantity: c.quantity }).where(inArray(orderItems.id, ids));
+    done.push({ name: line.name.slice(0, 40), from: line.quantity, to: c.quantity });
+  }
+  return done;
+}
+
 async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
-  const all = await readAll(db, orderId);
+  let all = await readAll(db, orderId);
   if (!all) throw new Stop("订单不存在", 404);
-  const { order, rows, lines, pkgs } = all;
-  const checked = checkParcels(onlyNew(raw, pkgs), lines, pkgs.map((p) => p.id), order.currency);
+  const { order, pkgs } = all;
+  const checked = checkParcels(onlyNew(raw, pkgs), all.lines, pkgs.map((p) => p.id), order.currency);
   if (!checked.ok) throw new Stop(checked.message);
   const input = checked.value;
   if (input.expectedVersion !== undefined && input.expectedVersion !== order.rowVersion) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
+
+  // 0. 件数、补登记的商品：先写好再重新读，后面和别的商品一样算
+  const counted = await saveCounts(db, all.lines, input.counts ?? []);
+  const items: { name: string; quantity: number }[] = [];
+  for (const n of input.newItems ?? []) {
+    const [row] = await db.insert(orderItems).values({ orderId, name: n.name, quantity: n.quantity, unitPrice: n.unitPrice }).returning({ id: orderItems.id });
+    for (const p of input.parcels) for (const s of p.items) if (s.itemId === n.key) s.itemId = row!.id;
+    items.push({ name: n.name.slice(0, 40), quantity: n.quantity });
+  }
+  if (counted.length || items.length) all = (await readAll(db, orderId))!;
+  const { rows, lines } = all;
 
   const lineOf = new Map(lines.map((l) => [l.id, l]));
   const pkgOf = new Map(pkgs.map((p) => [p.id, p]));
@@ -207,7 +235,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     if (!r.ok) throw new Stop(r.message);
   }
 
-  const did = assigned || named || prices.length || tracked.length || added.length;
+  const did = assigned || named || counted.length || items.length || prices.length || tracked.length || added.length;
   if (did) {
     await db.update(orders).set({ rowVersion: sql`${orders.rowVersion} + 1`, updatedAt: new Date() }).where(eq(orders.id, orderId));
     await db.insert(auditLogs).values({
@@ -215,9 +243,9 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
       action: "order.parcels",
       objectType: "order",
       objectId: orderId,
-      summary: [added.length ? `加了 ${added.length} 个包裹` : "", assigned ? "重新分了哪件在哪个包裹" : "", prices.length ? `改了 ${prices.length} 样的价格` : "", !added.length && tracked.length ? "改了单号" : "", named ? "写了承运商" : ""].filter(Boolean).join("，"),
+      summary: [added.length ? `加了 ${added.length} 个包裹` : "", items.length ? `加了 ${items.length} 样商品` : "", counted.length ? `改了 ${counted.length} 样的件数` : "", assigned ? "重新分了哪件在哪个包裹" : "", prices.length ? `改了 ${prices.length} 样的价格` : "", !added.length && tracked.length ? "改了单号" : "", named ? "写了承运商" : ""].filter(Boolean).join("，"),
       // assigned：人分过包裹，邮件不再动
-      diff: { assigned, shares: assigned ? [...shares].map(([packageId, items]) => ({ packageId, items })) : undefined, prices, added, tracked },
+      diff: { assigned, shares: assigned ? [...shares].map(([packageId, items]) => ({ packageId, items })) : undefined, counts: counted, items, prices, added, tracked },
     });
     // 只改价格的不重算状态：没有包裹的旧单，状态是人写的「已签收」，一算就变成待发货，货也跟着不在手了
     if (assigned || added.length || tracked.length) await refreshOrderStatus(db, orderId);

@@ -22,7 +22,7 @@ import {
   trackingTail,
   type HomeColumnId,
 } from "../lib/homePipeline.ts";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import type { ApiReviewItem } from "../lib/reviewApi.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import type { ApiTask } from "../lib/tasksApi.ts";
@@ -139,7 +139,7 @@ export function HomeFlowBoard({
     enabled: apiOnline && orderIds.length > 0,
     staleTime: 60_000,
   });
-  const thumbOf = (s: Shipment) => (s.serverOrderId ? thumbs.data?.[s.serverOrderId] : undefined);
+  const thumbIn = (s: Shipment) => thumbOf(s, thumbs.data);
 
   function toggleStaleOnly() {
     const next = !staleOnly;
@@ -278,7 +278,7 @@ export function HomeFlowBoard({
               collapsed={collapsed}
               nowMs={nowMs}
               activeId={lastOpened}
-              thumbOf={thumbOf}
+              thumbOf={thumbIn}
               onToggle={() => setCollapsed(col.id, !collapsed)}
               onOpen={openCard}
             />
@@ -291,7 +291,7 @@ export function HomeFlowBoard({
         <HomeQuickDrawer
           shipment={drawer}
           nowMs={nowMs}
-          thumbId={thumbOf(drawer)}
+          thumbId={thumbIn(drawer)}
           onClose={() => setDrawer(null)}
           onOpenShipment={(id) => {
             setDrawer(null);

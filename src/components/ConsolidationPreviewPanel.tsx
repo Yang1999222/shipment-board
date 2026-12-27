@@ -25,7 +25,7 @@ import {
   type PackageInbound,
 } from "../lib/forwardingApi.ts";
 import { shippingConflicts } from "../domain/shippingTags.ts";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import { currencySymbol, warehouseFor, type Warehouse } from "../lib/warehousesApi.ts";
 import { estimateConsolidation, rateText } from "../domain/shippingRate.ts";
 import type { Shipment } from "../types.ts";
@@ -271,7 +271,7 @@ export function ConsolidationPreviewPanel({
             <tbody>
               {rows.map((r, idx) => {
                 const name = r.s.item || r.s.name || "（未命名商品）";
-                const thumbId = r.s.serverOrderId ? thumbs.data?.[r.s.serverOrderId] : undefined;
+                const thumbId = thumbOf(r.s, thumbs.data);
                 const par = parcels[idx]!;
                 const i = info(r);
                 const issues = issuesOf(r.s.id);

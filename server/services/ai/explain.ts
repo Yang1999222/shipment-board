@@ -21,6 +21,7 @@ import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
 import { redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import { EXPLAIN_SCHEMA, numberEvents, parseExplain, type ExplainContent, type NumberedEvent } from "../../../src/lib/aiExplain.ts";
 import { readAiSettings, routeFor } from "./aiSettings.ts";
+import { packedNames } from "../orders/boxes.ts";
 import { runAi, type RunAiFail } from "./run.ts";
 
 const SH = 8 * 3_600_000;
@@ -63,6 +64,7 @@ export async function explainContext(db: AppDb, packageId: string): Promise<Expl
     .innerJoin(orders, eq(orders.id, orderPackages.orderId))
     .where(eq(orderPackages.packageId, packageId))
     .limit(1);
+  const own = link && (await packedNames(db, [link.order.id]))(link.order.id, packageId);
   const items = link ? await db.select({ name: orderItems.name }).from(orderItems).where(eq(orderItems.orderId, link.order.id)) : [];
   const fwd = (await listPackageForwarding(db)).get(packageId);
   return {
@@ -72,7 +74,7 @@ export async function explainContext(db: AppDb, packageId: string): Promise<Expl
     stageLabel: packageStageLabel(pkg.stage),
     forwarder: fwd && fwd.forwarder !== "other" ? forwarderName(fwd.forwarder) : null,
     legs: legs.map((l) => ({ seq: l.seq, carrier: realCarrier(l.carrier, l.trackingNo) || null, trackingNo: l.trackingNo, stage: packageStageLabel(l.stage), origin: l.origin, destination: l.destination })),
-    products: items.map((i) => i.name).slice(0, 8),
+    products: (own ?? items.map((i) => i.name)).slice(0, 8),
     amount: link?.order.amount && link.order.currency ? `${link.order.currency} ${Number(link.order.amount)}` : null,
     events: numberEvents(evs),
     eta: await packageEta(db, packageId),

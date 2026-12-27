@@ -4,6 +4,7 @@
  */
 import { normalizeCurrency } from "../../src/fx/currencyCode.ts";
 import { parseAmountText } from "../../src/domain/orderInput.ts";
+import { nameKey } from "./stock.ts";
 
 /** 一个包裹里装了哪几件 */
 export type ParcelShare = { itemId: string; quantity: number };
@@ -23,6 +24,10 @@ export type ParcelsIn = {
   /** 订单实付；不带 = 不改，null = 清空 */
   amount?: string | null;
   currency?: string | null;
+  /** 只列改了件数的 */
+  counts?: { itemId: string; quantity: number }[];
+  /** 补登记的商品；key 是页面起的临时编号，parcels 里用它写在哪个包裹 */
+  newItems?: { key: string; name: string; quantity: number; unitPrice?: string | null }[];
   /** 只列改了价的：这一样一件多少钱；null = 清空 */
   prices?: { itemId: string; unitPrice: string | null }[];
   /** 这一单的全部包裹。没列到的已有包裹保持原样，不删 */
@@ -32,6 +37,8 @@ export type ParcelsIn = {
 export type NewParcel = { trackingNo?: string; carrier?: string; items: { name: string; quantity?: number; unitPrice?: string }[] };
 
 export const MAX_PARCELS = 20;
+const MAX_ITEMS = 50;
+const MAX_COUNT = 9999;
 
 export type ParcelItem = { id: string; name: string; quantity: number; cancelled?: boolean };
 type Bad = { ok: false; message: string };
@@ -65,6 +72,33 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
   // 早就有二十多个的，还能改别的，只是不能再加
   const fresh = list.filter((p) => !p?.id).length;
   if (fresh && mine.size + fresh > MAX_PARCELS) return bad(`一单最多 ${MAX_PARCELS} 个包裹`);
+  const okCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_COUNT;
+  const counts: NonNullable<ParcelsIn["counts"]> = [];
+  for (const c of input.counts ?? []) {
+    const item = itemOf.get(String(c?.itemId ?? ""));
+    if (!item) return bad("有一样商品已经不在这一单里，刷新看看");
+    const quantity = Number(c.quantity);
+    if (item.cancelled) return bad(`「${short(item.name)}」已经取消了，件数改不了`);
+    if (!okCount(quantity)) return bad(`「${short(item.name)}」的件数不对，请填 1 到 ${MAX_COUNT} 的整数`);
+    itemOf.set(item.id, { ...item, quantity });
+    counts.push({ itemId: item.id, quantity });
+  }
+  const newItems: NonNullable<ParcelsIn["newItems"]> = [];
+  if ((input.newItems?.length ?? 0) + items.length > MAX_ITEMS && input.newItems?.length) return bad(`一单最多 ${MAX_ITEMS} 样商品`);
+  for (const n of input.newItems ?? []) {
+    const key = String(n?.key ?? "");
+    const name = String(n?.name ?? "").trim().slice(0, 500);
+    const quantity = Number(n?.quantity);
+    if (!name) return bad("新加的商品还没写名字");
+    if (!key || itemOf.has(key)) return bad(`「${short(name)}」没加上，刷新后再试`);
+    // 同名的两行会被当成记重复了，只算一份
+    if ([...itemOf.values()].some((i) => !i.cancelled && nameKey(i.name) === nameKey(name))) return bad(`「${short(name)}」这一单里已经有了，改它的件数就行；是两样东西的，名字写得不同`);
+    if (!okCount(quantity)) return bad(`「${short(name)}」的件数不对，请填 1 到 ${MAX_COUNT} 的整数`);
+    const unitPrice = priceText(n.unitPrice);
+    if (unitPrice === undefined) return bad(`「${short(name)}」的价格看不出是多少，请只写一个大于 0 的数字`);
+    itemOf.set(key, { id: key, name, quantity });
+    newItems.push({ key, name, quantity, unitPrice });
+  }
   const numbers = new Map<string, number>();
   const seen = new Set<string>();
   const sums = new Map<string, number>();
@@ -136,6 +170,8 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
     if (two) return two;
     prices.push({ itemId: item.id, unitPrice });
   }
+  if (counts.length) out.counts = counts;
+  if (newItems.length) out.newItems = newItems;
   if (prices.length) out.prices = prices;
   return { ok: true, value: out };
 }

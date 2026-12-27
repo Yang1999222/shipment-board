@@ -132,6 +132,26 @@ describe("一单几个包裹", () => {
     expect((await view(o.id)).items).toHaveLength(2);
   });
 
+  it("登记时只写了一样、一件：补一样商品、改件数，和新包裹一起存", async () => {
+    const o = await order([{ name: "DEMO 相机", unitPrice: 300 }], 300);
+    const v = await view(o.id);
+    const cam = v.items[0]!.id;
+    const r = await save(o.id, { amount: "700", counts: [{ itemId: cam, quantity: 2 }], newItems: [{ key: "new-1", name: "DEMO 三脚架", quantity: 1, unitPrice: "100" }], parcels: [{ id: o.first, items: [one(cam, 2)] }, { trackingNo: `DEMOTRI${n}`, items: [{ itemId: "new-1", quantity: 1 }] }] });
+    const second = r.added[0]!;
+    expect(r.view.items.map((i) => [i.name, i.quantity]).sort()).toEqual([["DEMO 三脚架", 1], ["DEMO 相机", 2]]);
+    expect((await units(o.id)).map((u) => [u.name, u.pkg, Number(u.cost)])).toEqual([["DEMO 三脚架", second, 100], ["DEMO 相机", o.first, 300], ["DEMO 相机", o.first, 300]]);
+    // 上架了 1 件：可以减到 1，不能更少；同名的不能再加
+    const [unit] = await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, cam));
+    await db.update(stockUnits).set({ saleState: "listed" }).where(eq(stockUnits.id, unit!.id));
+    await save(o.id, { counts: [{ itemId: cam, quantity: 1 }], parcels: [{ id: o.first, items: [one(cam, 1)] }] });
+    expect((await units(o.id)).filter((u) => u.name === "DEMO 相机")).toHaveLength(1);
+    await save(o.id, { counts: [{ itemId: cam, quantity: 2 }], parcels: [{ id: o.first, items: [one(cam, 2)] }] });
+    await ensureStock(db);
+    await db.update(stockUnits).set({ saleState: "listed" }).where(eq(stockUnits.orderItemId, cam));
+    expect(await why(o.id, { counts: [{ itemId: cam, quantity: 1 }], parcels: [{ id: o.first, items: [one(cam, 1)] }] })).toContain("件数不能少于 2");
+    expect(await why(o.id, { newItems: [{ key: "new-1", name: "demo 相机", quantity: 1 }], parcels: [] })).toContain("已经有了");
+  });
+
   it("不对的都不存，一点都不留", async () => {
     const o = await order();
     const v = await view(o.id);

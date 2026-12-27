@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { MailRefs } from "../../../shared/contracts/mailRef.ts";
 import type { DuplicateGroup } from "../../../shared/contracts/duplicates.ts";
-import { defaultChoice, dropsOf, DUPLICATES_KEY, factsOf, fetchDuplicates, keepDuplicates, mergeOrders, mergeSummary, ROLE_LABEL, roleOf, separateWhy, setRole, type MergeChoice, type MergeOutcome, type OrderRole } from "../../lib/duplicatesApi.ts";
+import { amountHint, defaultChoice, dropsOf, DUPLICATES_KEY, factsOf, fetchDuplicates, keepDuplicates, mergeOrders, mergeSummary, ROLE_LABEL, roleOf, separateWhy, setRole, type MergeChoice, type MergeOutcome, type OrderRole } from "../../lib/duplicatesApi.ts";
 import { TRADE_KEY } from "../../lib/stockApi.ts";
 import { leadMail, useMailRefs } from "../../lib/mailRefs.ts";
 import { MailLinks } from "../MailLinks.tsx";
@@ -111,6 +111,7 @@ function GroupCard({ group: g, mailsOf, on, choice, error, busy, onToggle, onCho
 }) {
   const traded = g.orders.reduce((n, o) => n + o.traded, 0);
   const merging = dropsOf(g, choice).length > 0;
+  const moneyHint = merging ? amountHint(g, choice) : "";
   const name = g.orders.find((o) => o.id === choice.itemsFrom)?.name || g.orders.find((o) => o.name)?.name || "没有商品名";
   return (
     <li className="dup-card" data-off={!on || undefined}>
@@ -141,6 +142,7 @@ function GroupCard({ group: g, mailsOf, on, choice, error, busy, onToggle, onCho
           );
         })}
       </div>
+      {moneyHint ? <p className="od-muted">{moneyHint}</p> : null}
       {traded ? <p className="od-muted">有 {traded} 件上过架或卖过，合并后记录都还在。</p> : null}
       {error ? <p className="form-msg form-msg-error" role="alert">{error}</p> : null}
     </li>

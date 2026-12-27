@@ -13,6 +13,7 @@ import {
 } from "../db/schema.ts";
 import { refreshOrderStatus } from "./orders.ts";
 import { clearApart } from "./orders/boxes.ts";
+import { noteOrderListChange } from "./orders/listSnapshot.ts";
 import { withOrder } from "./orders/lock.ts";
 
 export async function listAllocationsForOrder(db: AppDb, orderId: string) {
@@ -116,6 +117,7 @@ async function replaceAllocations(db: AppDb, orderId: string, input: AllocationI
   // 人重新分过了：同名的几行是不是分开买的，按这一份算。照原样保存的不算
   if (cleaned.length !== before.length || !cleaned.every((r) => had.has(text(r)))) await clearApart(db, orderId);
   if (cleaned.length) await db.insert(orderItemAllocations).values(cleaned);
+  await noteOrderListChange(db, [orderId]);
   await db.insert(auditLogs).values({
     actor,
     action: "order.allocations_replace",

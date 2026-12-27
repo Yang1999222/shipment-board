@@ -2,7 +2,7 @@
  * 商品 / 运单图片（v2.13.0）。
  *
  *   GET    /api/images?orderId=…          → {images}（不带字节）
- *   GET    /api/images/main-thumbs?orderIds=a,b → {thumbs: {orderId: imageId}}（v2.16.0，列表缩略图）
+ *   GET    /api/images/main-thumbs?orderIds=a,b → {thumbs: {orderId: imageId}, items: {orderItemId: imageId}}（v2.16.0，列表缩略图；items 是 v3.11.0）
  *   GET    /api/images/:id/full | /thumb  → 图片或 PDF 本身（PDF 没有缩略图，/thumb 回 404）
  *   POST   /api/images                    {orderId, orderItemId?, packageId?, kind, fileName?, data, thumb?, width?, height?, isMain?, source?}
  *   POST   /api/images/fetch-url          {url} → {image: {mimeType, data(base64), fileName, url}}（v2.14.0，不存，只取回来给浏览器缩图）
@@ -76,7 +76,7 @@ export const imageRoutes: Route[] = [
     pattern: "/api/images/main-thumbs",
     handle: async ({ res, db, url }) => {
       const ids = [...new Set((url.searchParams.get("orderIds") || "").split(",").filter((id) => UUID.test(id)))].slice(0, 100);
-      send(res, 200, { ok: true, thumbs: await mainThumbsFor(db, ids) });
+      send(res, 200, { ok: true, ...(await mainThumbsFor(db, ids)) });
     },
   },
   {

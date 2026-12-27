@@ -1,7 +1,7 @@
 import type { FilterTag, Shipment, ShipmentStep, Tone } from "../types.ts";
 import { nameLabels, platformName, realCarrier } from "../../shared/domain/names.ts";
-import type { ApiOrder } from "./ordersApi.ts";
-import { formatMoney, resolveTicketTitle } from "./ticketTitle.ts";
+import type { ApiOrder, ApiPackage } from "./ordersApi.ts";
+import { formatMoney, packedView, resolveTicketTitle } from "./ticketTitle.ts";
 import { describeCny } from "./fxApi.ts";
 
 const STATUS_META: Record<
@@ -66,7 +66,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       : [];
   const amountLabel = formatMoney(order.amount, order.currency);
   const etaManual = Boolean((order.fieldLocks as Record<string, { locked?: boolean }> | null | undefined)?.expectedDeliveryDate?.locked);
-  const packages = order.packages?.length
+  const packages: ApiPackage[] = order.packages?.length
     ? order.packages
     : [
         {
@@ -152,6 +152,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       expectedItemUnits,
       fieldLocks: order.fieldLocks || null,
       rowVersion: order.rowVersion ?? 1,
+      ...packedView(order.items, pkg.contents, packages.length),
     };
   });
 }

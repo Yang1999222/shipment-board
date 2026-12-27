@@ -118,17 +118,21 @@ export async function listOrderImages(db: AppDb, orderId: string): Promise<Image
   return rows.map(meta);
 }
 
-/** v2.16.0：一批订单各自的商品主图（没有主图用最早的一张）；没有商品图的订单不在结果里。 */
-export async function mainThumbsFor(db: AppDb, orderIds: string[]): Promise<Record<string, string>> {
-  if (!orderIds.length) return {};
+/** v2.16.0：一批订单各自的商品主图（没有主图用最早的一张）；没有商品图的订单不在结果里。items：指定给某样商品的，每样一张（v3.11.0，分成几个包裹的单用）。 */
+export async function mainThumbsFor(db: AppDb, orderIds: string[]): Promise<{ thumbs: Record<string, string>; items: Record<string, string> }> {
+  const thumbs: Record<string, string> = {};
+  const items: Record<string, string> = {};
+  if (!orderIds.length) return { thumbs, items };
   const rows = await db
-    .select({ id: mediaImages.id, orderId: mediaImages.orderId })
+    .select({ id: mediaImages.id, orderId: mediaImages.orderId, itemId: mediaImages.orderItemId })
     .from(mediaImages)
     .where(and(inArray(mediaImages.orderId, orderIds), eq(mediaImages.kind, "product")))
     .orderBy(sql`${mediaImages.isMain} DESC`, asc(mediaImages.createdAt));
-  const out: Record<string, string> = {};
-  for (const r of rows) if (!(r.orderId in out)) out[r.orderId] = r.id;
-  return out;
+  for (const r of rows) {
+    thumbs[r.orderId] ??= r.id;
+    if (r.itemId) items[r.itemId] ??= r.id;
+  }
+  return { thumbs, items };
 }
 
 export async function readImageBytes(

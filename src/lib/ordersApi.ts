@@ -1,3 +1,4 @@
+import type { PackedItem } from "../../shared/domain/packed.ts";
 import type { CnyValue } from "./fxApi.ts";
 import type { ConfirmedOrderInput } from "../domain/orderInput.ts";
 import { boardFetch } from "./boardFetch.ts";
@@ -13,6 +14,8 @@ export type ApiPackage = {
   lastEventAt?: string | null;
   /** 换上当前单号的时间（第 2 段起）；一直是第一个单号的没有。 */
   trackingSince?: string | null;
+  /** 装着哪几样、几件（v3.11.0）；没分过的没有 */
+  contents?: PackedItem[];
 };
 
 export type ApiOrder = {
