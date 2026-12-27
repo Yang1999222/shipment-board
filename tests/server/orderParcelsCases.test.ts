@@ -503,3 +503,48 @@ describe("改件数、补商品", () => {
     expect((await view(o.id)).items).toHaveLength(1);
   });
 });
+
+describe("随机测试找出来的（orderParcelsFuzz）", () => {
+  const statusOf = async (id: string) => (await db.select({ status: orders.status }).from(orders).where(eq(orders.id, id)))[0]!.status;
+
+  it("到了的货挪走一件、拿出来一件：存完返回的，和重新打开看到的一样", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["delivered", "in_transit"], { at: [[0, 0, 2]] });
+    await units(o.id);
+    const saved = await save(o.id, { parcels: [{ id: o.boxes[0]!, items: [] }, { id: o.boxes[1]!, items: [put(o.items[0]!)] }] });
+    expect(saved.parcels.map((p) => p.items)).toEqual([[], [put(o.items[0]!)]]);
+    expect(await view(o.id)).toEqual(saved);
+  });
+
+  it("一个包裹拿出一件，另一个包裹的挪到第三个：到了的那件不留在原处", async () => {
+    const o = await order([{ name: "DEMO A", quantity: 2 }], ["in_transit", "delivered", "in_transit"], { at: [[0, 0, 1], [0, 1, 1]] });
+    await units(o.id);
+    const saved = await save(o.id, { parcels: [{ id: o.boxes[0]!, items: [] }, { id: o.boxes[1]!, items: [] }, { id: o.boxes[2]!, items: [put(o.items[0]!)] }] });
+    expect(saved.parcels.map((p) => p.items)).toEqual([[], [], [put(o.items[0]!)]]);
+    expect((await units(o.id)).map((u) => [o.boxes.indexOf(u.packageId ?? ""), u.place]).sort()).toEqual([[-1, "transit"], [2, "transit"]]);
+  });
+
+  it("删掉一单里的一个包裹：状态照剩下的算，恢复以后回到原来；人写的状态不动，只剩取消了的包裹也不动", async () => {
+    const drop = async (id: string, packageId: string) => {
+      const r = await ok("POST", "/api/shipments/delete", { items: [{ orderId: id, packageId }] });
+      return (r.deleted as { id: string }[])[0]!.id;
+    };
+    const at: [number, number, number][] = [[0, 0, 1], [1, 1, 1]];
+    const o = await order([{ name: "DEMO A" }, { name: "DEMO B" }], ["delivered", "in_transit"], { at });
+    expect(await statusOf(o.id)).toBe("部分签收");
+    const gone = await drop(o.id, o.boxes[0]!);
+    expect(await statusOf(o.id)).toBe("运输中");
+    await ok("POST", "/api/trash/restore", { ids: [gone] });
+    expect(await statusOf(o.id)).toBe("部分签收");
+
+    const byHand = await order([{ name: "DEMO A" }, { name: "DEMO B" }], ["in_transit", "in_transit"], { at });
+    await db.update(orders).set({ status: "已完成" }).where(eq(orders.id, byHand.id));
+    await drop(byHand.id, byHand.boxes[0]!);
+    expect(await statusOf(byHand.id)).toBe("已完成");
+
+    const off = await order([{ name: "DEMO A" }], ["in_transit", "cancelled"]);
+    const was = await statusOf(off.id);
+    await drop(off.id, off.boxes[0]!);
+    expect(await statusOf(off.id)).toBe(was);
+    expect(await units(off.id)).toHaveLength(1);
+  });
+});

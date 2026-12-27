@@ -58,12 +58,12 @@ export function packedView(
   };
 }
 
-/** 「装 2 样 3 件」「还没分 1 件」；没分过的是空的 */
+/** 「装 2 样 3 件」「没选包裹 1 件」；没分过的是空的 */
 export function packedText(s: Pick<Shipment, "packed" | "products">): string {
   const p = s.packed;
   if (!p) return "";
   const kinds = s.products?.length ?? 1;
-  return `${p.left ? "还没分" : "装"} ${kinds > 1 ? `${kinds} 样 ` : ""}${p.units} 件`;
+  return `${p.left ? "没选包裹" : "装"} ${kinds > 1 ? `${kinds} 样 ` : ""}${p.units} 件`;
 }
 
 /** 分过的包裹旁边写金额：钱是整单的，同一单的几行都是这个数，标明了才不会一行一行加起来。 */
