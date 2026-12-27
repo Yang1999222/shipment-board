@@ -35,14 +35,14 @@ beforeEach(() => {
   [T1, T2, T3] = [1, 2, 3].map((i) => `JD9700${seq}00${i}`) as [string, string, string];
 });
 
-type Line = [name: string, quantity: number];
+type Line = [name: string, quantity: number, price?: number];
 const SUBJECT = { 发货: "已发货：“DEMO”", 派送: "正在派送：“DEMO”", 签收: "已送达：“DEMO”", 确认: "已订购：“DEMO”", 退货: "您的退货已送达：“DEMO”", 延误: "派送延误：“DEMO”" };
 let letters = 0;
-async function mail(track: string, lines: Line[], o: { kind?: keyof typeof SUBJECT; carrier?: string; sender?: string; subject?: string } = {}) {
+async function mail(track: string, lines: Line[], o: { kind?: keyof typeof SUBJECT; carrier?: string; sender?: string; subject?: string; /** 信里没写订单号 */ bare?: boolean } = {}) {
   letters += 1;
   const r = await upsertSourceRecord(db, {
     source: "qq_mail", externalId: `e${letters}`, receivedAt: new Date(Date.UTC(2026, 11, 5, 0, letters)), subject: o.subject ?? SUBJECT[o.kind ?? "发货"], sender: o.sender ?? "shipment-tracking@amazon.co.jp",
-    rawText: `amazon.co.jp\n订单编号 ${no}\n${lines.map(([name, q]) => `* ${name}\n数量: ${q}\n`).join("\n")}\n运单号: ${track}\n${o.carrier ? `承运商: ${o.carrier}\n` : ""}`,
+    rawText: `amazon.co.jp\n${o.bare ? "" : `订单编号 ${no}\n`}${lines.map(([name, q, price]) => `* ${name}\n数量: ${q}\n${price ? `${price} JPY\n` : ""}`).join("\n")}\n运单号: ${track}\n${o.carrier ? `承运商: ${o.carrier}\n` : ""}`,
   });
   if (!r.inserted) throw new Error("没存进去");
   await run(r.record.id);
@@ -260,5 +260,85 @@ describe("人分过的才不动", () => {
     await mail(T1, [[CUP, 1]]);
     await mail(T2, [[LAMP, 1]]);
     expect(await seen()).toEqual(assigned ? [T1, `${T2}｜${CUP} ×1`] : [`${T1}｜${CUP} ×1`, `${T2}｜${LAMP} ×1`]);
+  });
+});
+
+describe("人在「包裹和商品」里改过件数、补过商品，又来一封发货信", () => {
+  const items = async () => (await db.select({ name: orderItems.name, q: orderItems.quantity }).from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId)).where(eq(orders.orderNo, no))).map((i) => `${i.name} ×${i.q}`).sort();
+  /** 发货信自动建的单，人再改：counts 改件数，add 补一样（装在第一个包裹里） */
+  async function edit(o: { counts?: [string, number][]; add?: Line }) {
+    const [row] = await db.select({ id: orders.id }).from(orders).where(eq(orders.orderNo, no));
+    const read = await readParcels(db, row!.id);
+    if (!read.ok) throw new Error(read.message);
+    const { view } = read;
+    const count = (name: string) => o.counts?.find(([x]) => x === name)?.[1];
+    const idOf = (name: string) => view.items.find((i) => i.name === name)!.id;
+    const saved = await saveParcels(db, row!.id, {
+      counts: o.counts?.map(([name, quantity]) => ({ itemId: idOf(name), quantity })),
+      newItems: o.add ? [{ key: "new1", name: o.add[0], quantity: o.add[1] }] : undefined,
+      parcels: view.parcels.map((p, n) => ({ id: p.id, items: [
+        ...p.items.map((s) => ({ ...s, quantity: view.parcels.length === 1 ? (count(view.items.find((i) => i.id === s.itemId)!.name) ?? s.quantity) : s.quantity })),
+        ...(o.add && n === 0 ? [{ itemId: "new1", quantity: o.add[1] }] : []),
+      ] })),
+    });
+    expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true });
+  }
+
+  it("先把件数改成 2，第二箱的信来了：还是 2，一箱一件", async () => {
+    await mail(T1, [[CUP, 1, 900]]);
+    await edit({ counts: [[CUP, 2]] });
+    await mail(T2, [[CUP, 1, 900]]);
+    expect(await items()).toEqual([`${CUP} ×2`]);
+    expect(await seen()).toEqual([`${T1}｜${CUP} ×1`, `${T2}｜${CUP} ×1`]);
+  });
+
+  it("改少了的，信再读一遍、又来别的信，也不加回去", async () => {
+    await mail(T1, [[CUP, 1, 900]]);
+    const second = await mail(T2, [[CUP, 1, 900]]);
+    expect(await items()).toEqual([`${CUP} ×2`]);
+    const [row] = await db.select({ id: orders.id }).from(orders).where(eq(orders.orderNo, no));
+    const read = await readParcels(db, row!.id);
+    if (!read.ok) throw new Error(read.message);
+    const cup = read.view.items[0]!.id;
+    const saved = await saveParcels(db, row!.id, { counts: [{ itemId: cup, quantity: 1 }], parcels: read.view.parcels.map((p, i) => ({ id: p.id, items: i ? [] : [{ itemId: cup, quantity: 1 }] })) });
+    expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true });
+    await run(second);
+    await mail(T3, [[CUP, 1, 900]]);
+    expect(await items()).toEqual([`${CUP} ×1`]);
+    expect((await seen()).slice(0, 2)).toEqual([`${T1}｜${CUP} ×1`, T2]);
+  });
+
+  it("补了一样，那一箱的信来了：对得上的分到那一箱，件数照人写的", async () => {
+    await mail(T1, [[CUP, 1, 900]]);
+    await edit({ add: [LAMP, 1] });
+    await mail(T2, [[LAMP, 1, 700]]);
+    expect(await items()).toEqual([`${CUP} ×1`, `${LAMP} ×1`].sort());
+    expect(await seen()).toEqual([`${T1}｜${CUP} ×1`, `${T2}｜${LAMP} ×1`]);
+    await mail(T3, [[LAMP, 1, 700]]);
+    expect(await items()).toEqual([`${CUP} ×1`, `${LAMP} ×1`].sort());
+  });
+
+  it.each([["发货", true], ["确认", true], ["发货", false]] as const)("补的那样名字写得不一样：%s信来了不再多登记一行（写着订单号：%s）", async (kind, numbered) => {
+    await mail(T1, [[CUP, 1, 900]]);
+    await edit({ add: ["灯", 1] });
+    if (kind === "确认") await mail(T1, [[CUP, 1, 900], [LAMP, 1, 700]], { kind });
+    else await mail(numbered ? T2 : T1, [[LAMP, 1, 700]], { bare: !numbered });
+    expect(await items()).toEqual([`${CUP} ×1`, "灯 ×1"].sort());
+  });
+
+  it.each([false, true])("新增订单时一个包裹一个包裹填的，名字和信里不一样：不多登记，也不把另一样改成信里的名字（第二箱的信先来：%s）", async (back) => {
+    await order({ trackingNo: T1, items: [["送人的礼物", 1]] }, { items: [["床头那个", 1]] });
+    const both: [string, Line[]][] = [[T1, [[CUP, 1, 900]]], [T2, [[LAMP, 1, 700]]]];
+    for (const [track, lines] of back ? both.reverse() : both) await mail(track, lines);
+    expect(await items()).toEqual(["床头那个 ×1", "送人的礼物 ×1"].sort());
+    expect(await seen()).toEqual([`${T1}｜送人的礼物 ×1`, `${T2}｜床头那个 ×1`]);
+  });
+
+  it("只分过包裹、没动商品的：信里又有新的一样，照旧登记", async () => {
+    await mail(T1, [[CUP, 1, 900]]);
+    await mail(T2, [[LAMP, 1, 700]]);
+    await edit({});
+    await mail(T3, [[BOX, 1, 500]]);
+    expect(await items()).toEqual([`${CUP} ×1`, `${LAMP} ×1`, `${BOX} ×1`].sort());
   });
 });

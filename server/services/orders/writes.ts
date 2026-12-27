@@ -634,6 +634,8 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
   if (setCurrency) {
     patch.currency = input.currency;
     lockedNow.push("currency");
+    // 锁定的汇率是「1 旧币种 = 多少人民币」，换了币种就不能再用：清掉，按下单那天的自动查
+    if (existing.fxRate != null && normalizeCurrency(input.currency) !== normalizeCurrency(existing.currency)) patch.fxRate = null;
   }
   if (setEta) {
     // v2.19.0：第一次手动设定前，现在的日期是系统给的，先留到 system_eta。

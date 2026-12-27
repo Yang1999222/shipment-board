@@ -1,8 +1,21 @@
 /** 「包裹和商品」编辑框里的状态（v3.11.0）：字都是人打的原样，存的时候才变成 ParcelsIn。 */
-import { checkParcels, linesTotal, priceText, trackingText, type ParcelIn, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { carrierKey } from "../../shared/domain/names.ts";
+import { checkParcels, linesTotal, looseShares, priceText, trackingText, type ParcelIn, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { guessCarrier } from "./tracking.ts";
 
-export type ParcelRow = { key: string; id?: string; trackingNo: string; carrier: string; boxed: boolean };
+export type ParcelRow = {
+  key: string;
+  id?: string;
+  trackingNo: string;
+  carrier: string;
+  /** 原来存着的、人写的承运商：单号打到一半认错了，打完认不出，还回到它 */
+  own: string;
+  /** 这次人自己写了承运商：再改单号也不换掉它 */
+  typed: boolean;
+  boxed: boolean;
+  /** 包裹取消了：不能再往里放东西 */
+  off: boolean;
+};
 export type ParcelsForm = {
   amount: string;
   currency: string;
@@ -37,7 +50,7 @@ export function amountGap(view: ParcelsView, form: ParcelsForm): number | null {
   return same(gap, 0) ? 0 : gap;
 }
 
-/** 有的填了单价、有的没填：成本只能平均分 */
+/** 有的填了单价、有的没填（写的 0、看不懂的也算没填）：成本只能平均分 */
 export function pricesMixed(items: readonly { cancelled: boolean; price: string | null | undefined }[]): boolean {
   const live = items.filter((i) => !i.cancelled);
   const known = live.filter((i) => i.price).length;
@@ -46,12 +59,15 @@ export function pricesMixed(items: readonly { cancelled: boolean; price: string 
 
 export function formOf(view: ParcelsView): ParcelsForm {
   const put: ParcelsForm["put"] = {};
-  for (const p of view.parcels) for (const s of p.items) (put[s.itemId] ??= {})[p.id] = s.quantity;
+  const most = new Map(view.items.filter((i) => !i.cancelled).map((i) => [i.id, i.quantity]));
+  // 只有一个包裹时页面上没有「在哪个包裹」可改：以前分多了的，照买的件数
+  const cap = (s: { itemId: string; quantity: number }) => (view.parcels.length === 1 ? Math.min(s.quantity, most.get(s.itemId) ?? s.quantity) : s.quantity);
+  for (const p of view.parcels) for (const s of p.items) (put[s.itemId] ??= {})[p.id] = cap(s);
   const form: ParcelsForm = {
     amount: plain(view.amount),
     currency: view.currency ?? "",
     prices: Object.fromEntries(view.items.map((i) => [i.id, plain(i.unitPrice)])),
-    parcels: view.parcels.map((p) => ({ key: p.id, id: p.id, trackingNo: p.trackingNo ?? "", carrier: p.carrier ?? "", boxed: p.boxed })),
+    parcels: view.parcels.map((p) => ({ key: p.id, id: p.id, trackingNo: p.trackingNo ?? "", carrier: p.carrier ?? "", own: p.carrier ?? "", typed: false, boxed: p.boxed, off: p.stage === "cancelled" })),
     counts: Object.fromEntries(view.items.map((i) => [i.id, String(i.quantity)])),
     extra: [],
     put,
@@ -87,26 +103,41 @@ export function takeTotal(view: ParcelsView, form: ParcelsForm): ParcelsForm {
   return total == null ? form : { ...form, amount: String(total), follow: true };
 }
 
-/** 第一个包裹：商品都在里面；后面加的先空着，由人选 */
+/** 第一个包裹（前面的都取消了也算）：商品都在里面；后面加的先空着，由人选 */
 export function addParcel(view: ParcelsView, form: ParcelsForm, key: string): ParcelsForm {
-  return { ...form, parcels: [...form.parcels, { key, trackingNo: "", carrier: "", boxed: false }], put: form.parcels.length ? form.put : allIn(view, key) };
+  const first = form.parcels.every((p) => p.off);
+  return { ...form, parcels: [...form.parcels, { key, trackingNo: "", carrier: "", own: "", typed: false, boxed: false, off: false }], put: first ? { ...form.put, ...allIn(view, key) } : form.put };
 }
 
-/** 去掉刚加、还没存的那个；它里面的东西回到第一个包裹 */
-export function dropParcel(form: ParcelsForm, key: string): ParcelsForm {
+/** 去掉刚加、还没存的那个；它里面的东西回到原来的包裹，原来就没定的还是没定 */
+export function dropParcel(view: ParcelsView, form: ParcelsForm, key: string): ParcelsForm {
   const parcels = form.parcels.filter((p) => p.key !== key);
-  const first = parcels[0]?.key;
+  const was = formOf(view).put;
+  const loose = new Map(looseShares(view.items, view.parcels).map((s) => [s.itemId, s.quantity]));
+  const first = parcels.find((p) => !p.off)?.key;
   const put = Object.fromEntries(
-    Object.entries(form.put).map(([item, { [key]: back = 0, ...rest }]) => [item, first && back ? { ...rest, [first]: (rest[first] ?? 0) + back } : rest]),
+    Object.entries(form.put).map(([item, { [key]: back = 0, ...rest }]) => {
+      let left = back;
+      for (const p of parcels) {
+        const n = Math.min(left, Math.max(0, (was[item]?.[p.key] ?? 0) - (rest[p.key] ?? 0)));
+        if (n) rest[p.key] = (rest[p.key] ?? 0) + n;
+        left -= n;
+      }
+      left -= Math.min(left, loose.get(item) ?? 0);
+      if (first && left) rest[first] = (rest[first] ?? 0) + left;
+      return [item, rest];
+    }),
   );
   return { ...form, parcels, put };
 }
 
-/** 改单号时承运商跟着单号认；认不出就留着原来写的 */
-export function setNumber(form: ParcelsForm, key: string, trackingNo: string): ParcelsForm {
-  const guess = guessCarrier(trackingText(trackingNo))?.name;
-  return { ...form, parcels: form.parcels.map((p) => (p.key === key ? { ...p, trackingNo, carrier: guess || p.carrier } : p)) };
-}
+const editRow = (form: ParcelsForm, key: string, change: (p: ParcelRow) => Partial<ParcelRow>): ParcelsForm => ({ ...form, parcels: form.parcels.map((p) => (p.key === key ? { ...p, ...change(p) } : p)) });
+
+/** 改单号时承运商跟着单号认；认不出就用原来写的。人这次自己写了承运商的，不换 */
+export const setNumber = (form: ParcelsForm, key: string, trackingNo: string): ParcelsForm =>
+  editRow(form, key, (p) => ({ trackingNo, ...(p.typed ? {} : { carrier: guessCarrier(trackingText(trackingNo))?.name || p.own }) }));
+
+export const setCarrier = (form: ParcelsForm, key: string, carrier: string): ParcelsForm => editRow(form, key, () => ({ carrier, own: carrier, typed: carrier.trim() !== "" }));
 
 /** 一件的：整个挪到那个包裹；空 = 还没定 */
 export function moveAll(view: ParcelsView, form: ParcelsForm, itemId: string, key: string): ParcelsForm {
@@ -187,8 +218,57 @@ export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: 
     ...(form.amount.trim() !== old.amount ? { amount: form.amount } : {}),
     ...(form.currency !== old.currency ? { currency: form.currency || null } : {}),
   };
-  const checked = checkParcels({ expectedVersion: view.rowVersion, ...money, ...(counts.length ? { counts } : {}), ...(newItems.length ? { newItems } : {}), ...(prices.length ? { prices } : {}), parcels }, view.items, view.parcels.map((p) => p.id));
+  const checked = checkParcels({ expectedVersion: view.rowVersion, ...money, ...(counts.length ? { counts } : {}), ...(newItems.length ? { newItems } : {}), ...(prices.length ? { prices } : {}), parcels }, view.items, view.parcels.map((p) => p.id), view.currency);
   if (!checked.ok) return checked;
-  const moved = view.items.some((i) => form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (old.put[i.id]?.[p.key] ?? 0)));
+  const had = new Map(view.parcels.flatMap((p) => p.items.map((s) => [`${s.itemId} ${p.id}`, s.quantity] as const)));
+  const moved = view.items.some((i) => form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (had.get(`${i.id} ${p.key}`) ?? 0)));
   return { ok: true, body: checked.value, changed: moved || counts.length > 0 || newItems.length > 0 || prices.length > 0 || Object.keys(money).length > 0 || parcels.some((p) => !p.id || p.trackingNo !== undefined || p.carrier !== undefined) };
+}
+
+/**
+ * 没存上（别处改过、断网）以后重新读到了 `now`：没动过的换成新的，人改过的留着。
+ * 断网时可能其实存进去了：新加的包裹认单号，没单号的认里面装的东西，已经有了就不再加一个。
+ * `saved`：要改的都已经在里面了，不用再存。
+ */
+export function rebase(was: ParcelsView, form: ParcelsForm, now: ParcelsView): { form: ParcelsForm; saved: boolean } {
+  const base = formOf(was);
+  const next = formOf(now);
+  for (const i of now.items) if (form.prices[i.id] !== undefined && form.prices[i.id]!.trim() !== base.prices[i.id]) next.prices[i.id] = form.prices[i.id]!;
+  if (form.amount.trim() !== base.amount) Object.assign(next, { amount: form.amount, follow: form.follow });
+  if (form.currency !== base.currency) next.currency = form.currency;
+
+  const wasRow = new Map(base.parcels.map((p) => [p.key, p]));
+  const nowRow = new Map(next.parcels.map((p) => [p.key, p]));
+  /** 编辑框里的包裹 → 新读到的哪一个 */
+  const to = new Map<string, string>();
+  const holds = (put: ParcelsForm["put"], key: string) => JSON.stringify(now.items.flatMap((i) => (put[i.id]?.[key] ? [[i.id, put[i.id]![key]]] : [])));
+  for (const p of form.parcels) {
+    const old = wasRow.get(p.key);
+    if (old) {
+      const row = nowRow.get(p.key);
+      if (!row) continue;
+      to.set(p.key, p.key);
+      const newNo = trackingText(p.trackingNo) !== trackingText(old.trackingNo) && trackingText(p.trackingNo) !== trackingText(row.trackingNo);
+      const newCarrier = p.carrier.trim() !== old.carrier && carrierKey(p.carrier) !== carrierKey(row.carrier);
+      if (newNo) row.trackingNo = p.trackingNo;
+      // 单号已经是要改成的那个了：承运商存的时候服务端认过，用它的
+      if (newNo || (newCarrier && (p.typed || trackingText(p.trackingNo) === trackingText(old.trackingNo)))) Object.assign(row, { carrier: p.carrier, own: p.own, typed: p.typed });
+      continue;
+    }
+    const no = trackingText(p.trackingNo);
+    const taken = new Set(to.values());
+    const same = next.parcels.find((r) => r.id && !wasRow.has(r.key) && !taken.has(r.key) && trackingText(r.trackingNo) === no && (no || holds(next.put, r.key) === holds(form.put, p.key)));
+    if (same) to.set(p.key, same.key);
+    else {
+      to.set(p.key, p.key);
+      next.parcels.push({ ...p });
+    }
+  }
+  for (const i of now.items) {
+    if (!form.parcels.some((p) => (form.put[i.id]?.[p.key] ?? 0) !== (base.put[i.id]?.[p.key] ?? 0))) continue;
+    next.put[i.id] = {};
+    for (const [key, n] of Object.entries(form.put[i.id] ?? {})) if (to.has(key)) next.put[i.id]![to.get(key)!] = n;
+  }
+  const body = bodyOf(now, next);
+  return { form: next, saved: body.ok && !body.changed };
 }
