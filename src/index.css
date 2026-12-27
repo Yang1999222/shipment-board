@@ -11527,6 +11527,19 @@ html[data-theme="slate"] .cal-page {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin: 0 0 12px;
+}
+
+/* 平时一眨眼就更新好了，等久了才说 */
+.detail-edit-reread {
+  color: var(--muted);
+  animation: detail-edit-reread 0s 0.6s backwards;
+}
+
+@keyframes detail-edit-reread {
+  from {
+    visibility: hidden;
+  }
 }
 
 /* ---- 设置 → 版本更新 (v2.6.0) ---- */

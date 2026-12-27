@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { OrderAddPackagePanel } from "../components/OrderAddPackagePanel.tsx";
 import { ServerTrackPanel } from "../components/ServerTrackPanel.tsx";
 import { ShipmentDetailPage } from "../components/ShipmentDetailPage.tsx";
 import { DeleteShipmentsDialog } from "../components/DeleteShipmentsDialog.tsx";
+import { findDetailRow } from "../lib/detailNav.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import type { OrderActions } from "../app/useOrderActions.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
@@ -15,6 +16,7 @@ export function DetailView({
   data,
   actions,
   onOpen,
+  onRenamed,
   onBack,
   backLabel,
   backHint,
@@ -31,6 +33,8 @@ export function DetailView({
   data: BoardDataActions;
   actions: OrderActions;
   onOpen: (pageId: string) => void;
+  /** 正在看的这一单编号换了（第一次填上运单号）：还是这一页，改个编号 */
+  onRenamed: (from: string, to: string) => void;
   onBack: () => void;
   backLabel?: string;
   backHint?: string;
@@ -46,10 +50,12 @@ export function DetailView({
   onNewWarehouse?: () => void;
   onOpenSettingsSection?: (section: "ai" | "ailog") => void;
 }) {
-  const shipment = useMemo(
-    () => shipments.find((s) => (s.pageId || s.id) === detailId) || null,
-    [shipments, detailId],
-  );
+  const shipment = useMemo(() => findDetailRow(shipments, detailId), [shipments, detailId]);
+  const pageId = shipment ? shipment.pageId || shipment.id : detailId;
+  useEffect(() => {
+    if (pageId !== detailId) onRenamed(detailId, pageId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看编号变没变
+  }, [pageId, detailId]);
 
   const siblings = useMemo(() => {
     const orderId = shipment?.serverOrderId;
@@ -116,6 +122,7 @@ export function DetailView({
       onOrdersChanged={() =>
         orderId ? data.patchOrders([orderId]) : data.refreshOrders()
       }
+      onOrderRead={data.putOrder}
     />
     </>
   );
@@ -139,6 +146,10 @@ function PackagePanels({
     await data.patchOrders([orderId]);
     onOpen(`server-${orderId}-${linkedPackageId}`);
   };
+  // 第一个包裹：还是这一页，读到新的以后 onRenamed 会换编号，不用另开一页
+  const refreshLinked = async () => {
+    if (orderId) await data.patchOrders([orderId]);
+  };
 
   if (!packageId) {
     return orderId ? (
@@ -146,7 +157,7 @@ function PackagePanels({
         key={orderId}
         orderId={orderId}
         mode="first"
-        onLinked={openLinkedPackage}
+        onLinked={refreshLinked}
       />
     ) : null;
   }
