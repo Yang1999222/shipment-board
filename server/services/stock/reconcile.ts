@@ -7,7 +7,7 @@
  *
  * - 一行商品买几件就是几件；邮件重复识别出的同名行不重复算（shared/domain/stock.ts 的 foldRepeats）。
  * - 数量改少、订单取消：没动过的件去掉；已经上架、卖出、出库或卖过的留着，标 surplus 等人处理。
- * - 单独记过费用的件先留。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
+ * - 件数减少时，坐在分好的包裹里的先留（到手的不能替没到的去掉），再留单独记过费用的。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
  * - 没写进分配的货在哪个包裹，和「包裹和商品」卡片用同一条规则（shared/domain/parcels.ts 的 looseParcel）。
  *   分过包裹的单，没分到的货不知道在哪，算在途；已经到手、上架、卖出的件原地不动。
  * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占，单独记过费用的其次。
@@ -214,8 +214,11 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       const own = unitsOf.get(it.id) ?? [];
       const have = seated.get(it.id) ?? own;
       const want = wanted.get(it.id)!;
-      // 先留动过的，再留单独记过费用的，再留序号小的；多出来又动过的标 surplus。都动过的只按序号，免得记一笔费用就换了哪件算多出来的
-      const keep = [...have].sort((a, b) => Number(touched(b)) - Number(touched(a)) || (touched(a) ? 0 : Number(feesOn.has(b.id)) - Number(feesOn.has(a.id))) || a.seq - b.seq);
+      // 分配表说每个包裹里有几件。同名的几行，分配记在哪行都算
+      const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
+      // 先留动过的，再留坐在分好的包裹里的（到手的不能替没到的去掉），再留单独记过费用的，再留序号小的；多出来又动过的标 surplus。都动过的只按序号，免得记一笔费用就换了哪件算多出来的
+      const rank = (u: Unit) => (touched(u) ? 4 : (u.packageId && boxes.includes(u.packageId) ? 2 : 0) + (feesOn.has(u.id) ? 1 : 0));
+      const keep = [...have].sort((a, b) => rank(b) - rank(a) || a.seq - b.seq);
       const kept = keep.slice(0, want);
       for (const u of keep.slice(want)) {
         if (touched(u)) live.push(spare(u));
@@ -233,8 +236,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       const slots = [...kept.sort((a, b) => a.seq - b.seq), ...Array.from({ length: want - kept.length }, () => null)]
         .map((u) => (u?.orderItemId === it.id ? { u, seq: u.seq } : { u, seq: nextSeq(), fresh: true }))
         .sort((a, b) => a.seq - b.seq);
-      // 分配表说每个包裹里有几件，按顺序装；没分配的见 looseParcel。同名的几行，分配记在哪行都算
-      const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
+      // 按顺序装进分好的包裹；没分配的见 looseParcel
       // 已经定在某个包裹里的件先占回原来的包裹，动过的先占，再是单独记过费用的；剩下的位子再按序号补
       const seats = new Map<Unit, string>();
       for (const { u } of [...slots].sort((a, b) => firm(b.u) - firm(a.u))) {

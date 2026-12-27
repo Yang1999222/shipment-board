@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { overShares, type ParcelsView } from "../shared/domain/parcels.ts";
 import { trySave } from "../src/lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, rebase, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../src/lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, rebase, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../src/lib/parcelsForm.ts";
 
 const view = (over: Partial<ParcelsView> = {}): ParcelsView => ({
   orderId: "o",
@@ -268,6 +268,9 @@ describe("没存上以后", () => {
     const v = two();
     net([409, { ok: false, message: "刚改过" }], [200, { ok: true, view: { ...v, rowVersion: 8 } }]);
     expect(await save(v, edited(v))).toMatchObject({ text: expect.stringContaining("你改的还留着"), view: { rowVersion: 8 } });
+    // 删包裹这些不改订单版本号：服务端说改过就是改过
+    net([409, { ok: false, message: "刚改过" }], [200, { ok: true, view: { ...v, stamp: "new" } }]);
+    expect(await save({ ...v, stamp: "old" }, edited(v))).toMatchObject({ text: expect.stringContaining("别处改过"), view: { stamp: "new" } });
     const asked = net([400, { ok: false, message: "第 1 个包裹的单号太长" }]);
     expect(await save(v, edited(v))).toMatchObject({ text: "第 1 个包裹的单号太长" });
     expect(asked).toHaveBeenCalledTimes(1);
@@ -345,5 +348,62 @@ describe("补商品又不加了、没存上", () => {
     // 别人也补了同一样、件数不一样：变成改它的件数
     const other = { ...now, items: now.items.map((i) => (i.id === "c" ? { ...i, quantity: 2 } : i)) };
     expect(rebase(v, f, other)).toMatchObject({ saved: false, form: { extra: [], counts: { c: "1" } } });
+  });
+});
+
+describe("只剩一个包裹、还有货没选在哪", () => {
+  /** 杯子原来在的包裹删掉了：录音笔在 p1，2 个杯子不知道在哪 */
+  const one = (over: Partial<ParcelsView> = {}) => view({ parcels: [{ ...view().parcels[0]!, items: [{ itemId: "a", quantity: 1 }] }], ...over });
+
+  it("能选在哪；都在里面的、第一次加包裹的、只有取消了的包裹的，不用选", () => {
+    const pick = (v: ParcelsView, f = formOf(v)) => canPick(v, f);
+    expect(pick(one())).toBe(true);
+    expect(pick(view())).toBe(false);
+    const none = view({ parcels: [] });
+    expect(pick(none)).toBe(false);
+    const first = addParcel(none, formOf(none), "new-1");
+    expect(first.put).toEqual({ a: { "new-1": 1 }, b: { "new-1": 2 } });
+    expect(pick(none, first)).toBe(false);
+    const off = one({ parcels: [{ ...one().parcels[0]!, stage: "cancelled" }] });
+    expect(pick(off)).toBe(false);
+    expect(pick(off, addParcel(off, formOf(off), "new-1"))).toBe(true);
+  });
+
+  it("只改价格：带上去的分法和打开时一样；选进去、补一样、改件数，各算各的", () => {
+    const v = one();
+    const f = formOf(v);
+    expect(bodyOf(v, f)).toMatchObject({ ok: true, changed: false });
+    expect(bodyOf(v, setPrice(v, f, "a", "310"))).toMatchObject({ body: { parcels: [{ id: "p1", items: [{ itemId: "a", quantity: 1 }] }] } });
+    expect(setCount(v, f, "b", "p1", 1).put.b).toEqual({ p1: 1 });
+    // 补的那样放进剩下的包裹，没选的还是没选
+    expect(addItem(f, "n").put).toMatchObject({ n: { p1: 1 } });
+    expect(placed(addItem(f, "n"), "b")).toBe(0);
+    expect(setQuantity(f, "b", "5").put.b).toEqual({});
+    expect(setQuantity(f, "a", "3").put.a).toEqual({ p1: 3 });
+  });
+
+  it("别处改过：选进去的、改的件数、补的商品都留着", () => {
+    const v = one();
+    let f = setQuantity(formOf(v), "b", "3");
+    f = setCount(shown(v, f), f, "b", "p1", 2);
+    f = { ...addItem(f, "n"), extra: [{ key: "n", name: "DEMO 三脚架" }] };
+    const now = one({ rowVersion: 8, items: one().items.map((i) => (i.id === "a" ? { ...i, unitPrice: "320.0000" } : i)) });
+    const r = rebase(v, f, now);
+    expect(r).toMatchObject({ saved: false, form: { prices: { a: "320" }, counts: { b: "3" }, put: { a: { p1: 1 }, b: { p1: 2 }, n: { p1: 1 } }, extra: [{ key: "n" }] } });
+    expect(canPick(now, r.form)).toBe(true);
+    // 其实存进去了
+    const saved = one({ rowVersion: 8, amount: f.amount, items: [one().items[0]!, { ...one().items[1]!, quantity: 3 }, { id: "c", name: "DEMO 三脚架", quantity: 1, unitPrice: null, cancelled: false }], parcels: [{ ...one().parcels[0]!, items: [{ itemId: "a", quantity: 1 }, { itemId: "b", quantity: 2 }, { itemId: "c", quantity: 1 }] }] });
+    expect(rebase(v, f, saved).saved).toBe(true);
+  });
+
+  it("填着的时候，别处把另一个包裹删了：填的件数、价格都在，那几件变成没选，能选进剩下的", () => {
+    const v = view({ parcels: [one().parcels[0]!, { ...one().parcels[0]!, id: "p2", trackingNo: "DEMO2", items: [{ itemId: "b", quantity: 2 }] }] });
+    const f = setPrice(v, setQuantity(formOf(v), "b", "3"), "b", "60");
+    expect(f.put.b).toEqual({ p2: 3 });
+    const now = one({ rowVersion: 8 });
+    const r = rebase(v, f, now);
+    expect(r.form).toMatchObject({ counts: { b: "3" }, prices: { b: "60" }, put: { a: { p1: 1 }, b: {} } });
+    expect(canPick(now, r.form)).toBe(true);
+    expect(bodyOf(now, setCount(shown(now, r.form), r.form, "b", "p1", 3))).toMatchObject({ ok: true, body: { counts: [{ itemId: "b", quantity: 3 }], parcels: [{ id: "p1", items: [{ itemId: "a", quantity: 1 }, { itemId: "b", quantity: 3 }] }] } });
   });
 });

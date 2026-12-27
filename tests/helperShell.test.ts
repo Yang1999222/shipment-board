@@ -46,24 +46,31 @@ describe("外壳", () => {
   });
 });
 
-/** 从一个文件出发，直接 import（不算 import() 和 import type）能到的所有文件。 */
-function reach(entry: string, seen = new Set<string>()): Set<string> {
+/** 从一个文件出发，直接 import（不算 import type）能到的所有文件；`lazy`：用到才下载的 import() 也算。 */
+function reach(entry: string, seen = new Set<string>(), lazy = false): Set<string> {
   const file = resolve(entry);
   if (seen.has(file)) return seen;
   seen.add(file);
   for (const m of readFileSync(file, "utf8").matchAll(/^(?:import|export)\s+(?!type\b)(?:[^;"']*?\sfrom\s+)?["'](\.[^"']+)["']/gm)) {
     const next = resolve(dirname(file), m[1]!);
-    if (/\.tsx?$/.test(next) && existsSync(next)) reach(next, seen);
+    if (/\.tsx?$/.test(next) && existsSync(next)) reach(next, seen, lazy);
   }
+  if (lazy) for (const m of readFileSync(file, "utf8").matchAll(/\bimport\(\s*["'](\.[^"']+)["']\s*\)/g)) reach(resolve(dirname(file), m[1]!), seen, lazy);
   return seen;
 }
-const names = (entry: string) => [...reach(entry)].map((f) => f.slice(resolve(".").length + 1).replaceAll("\\", "/"));
+const names = (entry: string, lazy = false) => [...reach(entry, new Set(), lazy)].map((f) => f.slice(resolve(".").length + 1).replaceAll("\\", "/"));
 
 describe("帮手不下载老板的页面", () => {
   it("外壳直接用到的文件里没有 App、老板的页面和读数据的代码", () => {
     const files = names("src/helper/HelperShell.tsx");
     expect(files).toContain("src/components/MyAccount.tsx");
     expect(files.filter((f) => /^src\/(App\.tsx|pages\/|queries\/|app\/)/.test(f))).toEqual([]);
+  });
+
+  it("帮手能打开的几页里，没有「包裹和商品」、删除框、查整单包裹的：那几个接口帮手进不去，露出来点了就报错", () => {
+    const files = names("src/helper/HelperShell.tsx", true);
+    expect(files).toEqual(expect.arrayContaining(["src/pages/StockPage.tsx", "src/pages/SalesPage.tsx", "src/components/stock/StockDrawer.tsx", "src/components/stock/TodoPanel.tsx"]));
+    expect(files.filter((f) => /OrderParcelsCard|DeleteShipmentsDialog|FulfillmentAsk|PackageCostsCard|DetailStitchBody|parcelsApi|trashApi/.test(f))).toEqual([]);
   });
 
   it("入口文件不直接带上 App 和外壳，两个都是用到才下载", () => {

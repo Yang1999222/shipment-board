@@ -21,6 +21,8 @@ export type ParcelIn = {
 export type ParcelsIn = {
   /** 打开时订单的版本；对不上说明别处改过，不存 */
   expectedVersion?: number;
+  /** ParcelsView 的 stamp */
+  expectedStamp?: string;
   /** 订单实付；不带 = 不改，null = 清空 */
   amount?: string | null;
   currency?: string | null;
@@ -241,7 +243,7 @@ export type ParcelView = {
   boxed: boolean;
   items: ParcelShare[];
 };
-export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number };
+export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string };
 
 type Packed = readonly { stage?: string; items: readonly ParcelShare[] }[];
 const packedOf = (itemId: string, parcels: Packed) => parcels.reduce((n, p) => n + (gone(p) ? 0 : p.items.reduce((m, s) => (s.itemId === itemId ? m + s.quantity : m), 0)), 0);
