@@ -57,7 +57,7 @@ export async function usedUnits(tx: Pick<AppDb, "select">, orderId: string, pack
 const WHYS = ["listed", "written_off", "sold"] as const;
 const WHAT: Record<UsedUnit["why"], string> = { listed: "已上架", written_off: "已出库", sold: "有卖出记录" };
 const WHOLE_TODO: Record<UsedUnit["why"], string> = { listed: "已上架的先下架", written_off: "已出库的先撤销出库", sold: "有卖出记录的订单要留着算利润，不能删" };
-const PART_TODO: Record<UsedUnit["why"], string> = { listed: "下架", written_off: "撤销出库", sold: "取消这笔卖出（发过货的点「退货退回」）" };
+const PART_TODO: Record<UsedUnit["why"], string> = { listed: "下架", written_off: "撤销出库", sold: "点「取消卖出」（发过货的点「退货退回」）" };
 const named = (list: readonly UsedUnit[], what = WHAT) => `${list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${what[u.why]}）`).join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}`;
 const whysOf = (list: readonly UsedUnit[]) => WHYS.filter((w) => list.some((u) => u.why === w));
 
