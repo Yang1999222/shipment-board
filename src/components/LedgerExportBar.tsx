@@ -13,7 +13,7 @@ export function LedgerExportBar({ apiOnline }: { apiOnline: boolean }) {
       const result = await downloadLedgerExport();
       if (result.ok) {
         setMsg(
-          `已下载 ${result.filename}（约 ${Math.max(1, Math.round(result.bytes / 1024))} KB）。可用 npm run db:restore 对照恢复。`,
+          `已下载 ${result.filename}（约 ${Math.max(1, Math.round(result.bytes / 1024))} KB）。这份用来查账对数，不能拿来恢复；要恢复用「设置 → 备份」里的自动备份。`,
         );
       } else {
         setMsg(result.message);
@@ -26,7 +26,7 @@ export function LedgerExportBar({ apiOnline }: { apiOnline: boolean }) {
   return (
     <section className="ledger-export-bar" aria-label="台账导出">
       <p>
-        正式台账备份：下载一致性 JSON（订单 / 包裹 / 事件 / 审计等），不含供应商密钥。
+        导出台账：下载一致性 JSON（订单 / 包裹 / 事件 / 审计等），不含供应商密钥。
       </p>
       <div className="local-status-row">
         <button

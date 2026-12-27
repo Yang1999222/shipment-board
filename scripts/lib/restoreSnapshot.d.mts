@@ -13,3 +13,7 @@ export function snapshotOffline(
   label: string,
   opts?: { password?: string | null },
 ): Promise<string>;
+export function restoreFolderInto(
+  pgliteDir: string,
+  from: string,
+): Promise<{ ok: true; orders: number; previous: string | null } | { ok: false; message: string }>;
