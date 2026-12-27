@@ -218,7 +218,7 @@ export function capitalOf(units: readonly StockUnitView[]): { capital: Capital; 
   return { capital: { transit: centsText(sum.transit)!, warehouse: centsText(sum.warehouse)!, inhand: centsText(sum.inhand)!, total: centsText(sum.transit + sum.warehouse + sum.inhand)! }, uncosted };
 }
 
-const isTodo: Record<Exclude<TodoKind, "needs" | "stale" | "arriving" | "toship">, (u: StockUnitView) => boolean> = {
+const isTodo: Record<Exclude<TodoKind, "needs" | "stale" | "arriving" | "place" | "toship">, (u: StockUnitView) => boolean> = {
   check: (u) => u.needsCheck && u.place === "inhand" && u.saleState !== "written_off",
   // 旧货一开始都在「到手未上架」，会淹没真正要处理的，另外计数
   unlisted: (u) => u.place === "inhand" && u.saleState === "unlisted" && !u.needsCheck && !u.surplus && !u.old,
@@ -243,10 +243,13 @@ const arrivingSoon = (u: StockUnitView, day: string) => {
   const d = u.dates.at(-1)!;
   return inTransit(u) && u.packageId != null && !d.actual && d.day != null && (d.day === day || d.day === addDays(day, 1));
 };
+/** 到了一个包裹，可这一件没选在哪个包裹、不知道到没到。只有一个包裹的、一个都没到的不催 */
+const placeless = (u: StockUnitView) => u.packageId == null && u.place !== "inhand" && u.saleState !== "written_off" && !u.surplus && u.packages.length > 1 && u.packages.some((p) => p.stage === "delivered");
 export function matchesTodo(u: StockUnitView, kind: TodoKind, data: StockData, now = Date.now()): boolean {
   if (kind === "needs") return false; // 是信，不是货
   if (kind === "stale") return staleOf(u, now).length > 0;
   if (kind === "arriving") return arrivingSoon(u, data.day);
+  if (kind === "place") return placeless(u);
   if (kind === "toship") return u.saleState === "sold" && u.sale?.status === "expected" && !u.sale.shipped;
   return isTodo[kind](u);
 }
@@ -392,7 +395,7 @@ export function salesSummary(data: StockData, year?: number): SalesSummary {
 }
 
 const titleOf = (units: StockUnitView[]) => (units.length > 1 ? `${units[0]!.name} 等 ${units.length} 件` : units[0]!.name);
-const TODO_ORDER: TodoKind[] = ["needs", "stale", "arriving", "check", "unlisted", "unsold", "toship"];
+const TODO_ORDER: TodoKind[] = ["needs", "stale", "arriving", "place", "check", "unlisted", "unsold", "toship"];
 export const TODO_TOP = 20;
 
 /**
@@ -407,7 +410,7 @@ async function homeSummary(db: AppDb, today: string) {
   return weekly ?? null;
 }
 
-/** 首页：三个数 + 七类待处理（每类前 20 条和总数）+ 最近一份 AI 小结。 */
+/** 首页：三个数 + 八类待处理（每类前 20 条和总数）+ 最近一份 AI 小结。 */
 export async function boardToday(db: AppDb): Promise<BoardToday> {
   const data = await loadStock(db);
   const now = Date.now();
@@ -431,12 +434,16 @@ export async function boardToday(db: AppDb): Promise<BoardToday> {
       });
     } else {
       const hit = data.units.filter((u) => matchesTodo(u, kind, data, now));
-      // 快到的按包裹算，一个包裹里几件只出一条
-      const byPackage = kind === "arriving";
+      // 快到的按包裹算，一个包裹里几件只出一条；没选包裹的按订单算，去一次就都选好了
+      const keyOf = (u: StockUnitView) => (kind === "arriving" ? u.packageId! : kind === "place" ? u.orderId : u.id);
       const seen = new Map<string, StockUnitView[]>();
-      for (const u of hit) seen.set(byPackage ? u.packageId! : u.id, [...(seen.get(byPackage ? u.packageId! : u.id) ?? []), u]);
+      for (const u of hit) seen.set(keyOf(u), [...(seen.get(keyOf(u)) ?? []), u]);
       items = [...seen.values()].map((list) => {
         const u = list[0]!;
+        if (kind === "place") {
+          const got = u.packages.filter((p) => p.stage === "delivered");
+          return { kind, unitId: u.id, orderId: u.orderId, packageId: got[0]!.id, title: titleOf(list), detail: `${u.packages.length} 个包裹到了 ${got.length} 个，这 ${list.length} 件还没选在哪个里面`, thumb: u.thumb };
+        }
         const detail =
           kind === "arriving" ? `${u.dates.at(-1)!.day === data.day ? "今天" : "明天"}到 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
           : kind === "unsold" ? `上架 ${u.listedDays} 天，超过 ${u.unsoldLimit} 天${u.listPrice ? ` · 挂牌 ¥${u.listPrice}` : ""}`

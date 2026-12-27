@@ -23,10 +23,10 @@ export function projectForRole<T>(payload: T, role: string = currentIdentity().r
 
 /**
  * 首页「今天要处理」给帮手看的：AI 小结是整段文字，会写到占用资金和利润；
- * 「要你办的」来自核实队列，帮手进不了核实队列，这里也不列、不计数。
+ * 「要你办的」来自核实队列，帮手进不了核实队列，这里也不列、不计数。「没选包裹」要到运单详情里选，帮手打不开，也不列。
  */
 export function todayForRole(d: BoardToday, role: string = currentIdentity().role): BoardToday {
   if (seesMoney(role)) return d;
-  const todos = d.todos.filter((t) => t.kind !== "needs");
+  const todos = d.todos.filter((t) => t.kind !== "needs" && t.kind !== "place");
   return { ...d, summary: null, todos, todoTotal: todos.reduce((n, t) => n + t.total, 0) };
 }

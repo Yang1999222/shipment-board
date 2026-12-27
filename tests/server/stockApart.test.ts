@@ -65,6 +65,13 @@ const sell = (id: string, price = "800") => ok("POST", "/api/sales", { channelId
 const fee = (id: string, amount: string) => ok("POST", `/api/stock/units/${id}/costs`, { kind: "other", amount, currency: "CNY", paidDay: "2026-12-10" });
 const freight = (scopeId: string, amount: string) => db.insert(costEntries).values({ kind: "forwarding_fee", scopeType: "package", scopeId, amount, currency: "CNY", paidAt: new Date("2026-12-03T00:00:00Z") });
 const remove = async (orderId: string, packageId: string) => expect((await ok("POST", "/api/shipments/delete", { items: [{ orderId, packageId }] })).deleted).toHaveLength(1);
+/** v3.11 起：里面有上架、卖出、出库的件，这个包裹不让单独删，什么都不变 */
+const refused = async (orderId: string, packageId: string) => {
+  const was = await look();
+  const r = await call(db, "POST", "/api/shipments/delete", { items: [{ orderId, packageId }] });
+  expect([r.status, r.json.code]).toEqual([409, "stock_in_use"]);
+  expect(await look()).toEqual(was);
+};
 const restore = async () => {
   const { items } = (await ok("GET", "/api/trash")) as { items: { id: string }[] };
   expect((await ok("POST", "/api/trash/restore", { ids: items.map((i) => i.id) })).failed).toEqual([]);
@@ -95,14 +102,15 @@ async function doubled(amount: string | null = "1000", by = "mail_job") {
 }
 
 describe("分开买的两行，删掉一个包裹", () => {
-  it.each([0, 1])("一件卖了、另一件单独记过费用，删第 %i 行的包裹：件数、卖出那件的利润不变；恢复后和删之前一样", async (which) => {
+  it("一件卖了、另一件单独记过费用：卖出那件的包裹不让删；删另一个，件数、卖出那件的利润不变，恢复后和删之前一样", async () => {
     const { id, rows } = await bought([[1, BOX1, "100"], [1, BOX2]]);
     const [sold, other] = [await unitOf(rows[0]!), await unitOf(rows[1]!)];
     await sell(sold);
     await fee(other, "30");
     const was = await look();
     expect([was.件.length, was.利润[sold]]).toEqual([2, "300.00"]);
-    await remove(id, rows[which]!.packageId);
+    await refused(id, rows[0]!.packageId);
+    await remove(id, rows[1]!.packageId);
     const now = await look();
     expect(now.件.map((u) => [u.id, u.多出来, u.成本])).toEqual(was.件.map((u) => [u.id, false, u.成本]));
     expect([now.利润[sold], now.占用, now.单件费用]).toEqual([was.利润[sold], was.占用, was.单件费用]);
@@ -110,10 +118,11 @@ describe("分开买的两行，删掉一个包裹", () => {
     expect(await look()).toEqual(was);
   });
 
-  it.each([0, 1])("2 件加 1 件、各卖过一件，删第 %i 行的包裹：没有多出来的，也不新建；恢复后一样", async (which) => {
+  it.each([0, 1])("2 件加 1 件、另一行卖过一件，删第 %i 行的包裹：没有多出来的，也不新建；恢复后一样", async (which) => {
     const { id, rows } = await bought([[2, BOX1], [1, BOX2]]);
-    for (const row of rows) await sell(await unitOf(row));
+    await sell(await unitOf(rows[1 - which]!));
     const was = await look();
+    await refused(id, rows[1 - which]!.packageId);
     await remove(id, rows[which]!.packageId);
     const now = await look();
     expect(now.件.map((u) => [u.id, u.多出来])).toEqual(was.件.map((u) => [u.id, false]));
@@ -282,7 +291,7 @@ describe("合并把分开买的两行的包裹并掉", () => {
 });
 
 describe("件先坐回自己原来的包裹", () => {
-  it.each([[1, 1], [1, 2], [2, 1], [2, 2]])("一行 2 件分两箱、运费 10 和 100，卖出第 %i 件，删第 %i 件的箱子再恢复：卖出那件的包裹、利润不变", async (soldSeq, goneSeq) => {
+  it.each([[1, 1], [1, 2], [2, 1], [2, 2]])("一行 2 件分两箱、运费 10 和 100，卖出第 %i 件，删第 %i 件的箱子（是卖出那件的就不让删）再恢复：卖出那件的包裹、利润不变", async (soldSeq, goneSeq) => {
     const { id, rows } = await bought([[2, BOX1]]);
     const box2 = await addBox(id, BOX2);
     await allocate(id, [[rows[0]!, rows[0]!.packageId, 1], [rows[0]!, box2, 1]]);
@@ -290,7 +299,9 @@ describe("件先坐回自己原来的包裹", () => {
     await freight(box2, "100");
     await sell(await unitOf(rows[0]!, soldSeq));
     const was = await look();
-    await remove(id, was.件.find((u) => u.第几件 === goneSeq)!.包裹!);
+    const box = was.件.find((u) => u.第几件 === goneSeq)!.包裹!;
+    if (goneSeq === soldSeq) return refused(id, box);
+    await remove(id, box);
     expect(await count()).toBe(2);
     await restore();
     expect(await look()).toEqual(was);

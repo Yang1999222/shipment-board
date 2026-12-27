@@ -23,10 +23,13 @@ import type { Shipment } from "../types.ts";
  */
 export function EtaCard({
   shipment,
+  parcels = 1,
   onChanged,
   onOpenCalendar,
 }: {
   shipment: Shipment;
+  /** 这一单有几个包裹：手动定的日期是整单的，几个包裹一起变，要说 */
+  parcels?: number;
   onChanged?: () => void | Promise<void>;
   onOpenCalendar?: () => void;
 }) {
@@ -180,6 +183,7 @@ export function EtaCard({
                 </div>
               ) : null}
 
+              {parcels > 1 && (editing || v.manual) ? <p className="field-hint">手动定的日期是整单的：这一单 {parcels} 个包裹，没签收的都用它。</p> : null}
               {editing ? (
                 <div className="eta-edit">
                   <input

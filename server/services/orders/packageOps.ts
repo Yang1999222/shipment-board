@@ -12,7 +12,9 @@ import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { keepApart } from "./boxes.ts";
+import { ensureStock } from "../stock/reconcile.ts";
+import { dropShares, keepApart } from "./boxes.ts";
+import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { resolveOrderRef } from "./queries.ts";
@@ -152,6 +154,10 @@ export async function unlinkPackageFromOrder(
   }
   const orderId = resolved.orderId;
   const links = await db.select({ orderId: orderPackages.orderId }).from(orderPackages).where(eq(orderPackages.packageId, packageId));
+  // 件在哪个包裹先对齐；和「最近删除」同一条：里面有上架、卖出、出库的件，先挪走
+  await ensureStock(db).catch((err) => console.error("[解绑包裹] 解绑之前对账失败", err instanceof Error ? err.message : err));
+  const used = links.some((l) => l.orderId === orderId) ? await usedUnits(db, orderId, packageId) : [];
+  if (used.length) return { ok: false as const, message: `没有解绑：${usedInBoxMessage(used)}` };
   if (links.length === 1 && links[0]!.orderId === orderId) {
     // 解绑后包裹会一起删掉；挂在它上面的费用留着，账单和成本就对不上了
     const [cost] = await db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, packageId))).limit(1);
@@ -176,6 +182,10 @@ export async function unlinkPackageFromOrder(
     .set({ packageId: null })
     .where(and(eq(mediaImages.orderId, orderId), eq(mediaImages.packageId, packageId), inArray(mediaImages.kind, [...DOC_KINDS])));
 
+  // 分配跟着去掉：分开买的几行先记下来，不然件数会变少
+  await keepApart(db, packageId, orderId);
+  await dropShares(db, orderId, packageId);
+
   const stillLinked = await db
     .select()
     .from(orderPackages)
@@ -188,8 +198,6 @@ export async function unlinkPackageFromOrder(
       .where(
         and(eq(events.objectType, "package"), eq(events.objectId, packageId)),
       );
-    // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
-    await keepApart(db, packageId);
     await db.delete(packages).where(eq(packages.id, packageId));
     packageDeleted = true;
   }

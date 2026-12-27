@@ -29866,6 +29866,10 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 /* v3.11.0 运单详情「包裹和商品」：一单几个包裹，各自的单号、商品和价格 */
+.parcels {
+  scroll-margin-top: 76px;
+}
+
 .parcel-total {
   margin: 0 0 10px;
   font-size: 0.875rem;

@@ -2,7 +2,7 @@
  * §5.1 transport legs — independent segments under a physical package.
  */
 import { currentActor } from "../identity.ts";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { PackageStage } from "../../src/domain/types.ts";
 import { eventFingerprint } from "../../src/lib/eventDedupe.ts";
 import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
@@ -291,6 +291,15 @@ export async function openPackageLeg(
  * Manually set / fill the package's current tracking number onto the open leg.
  * Prefer this over openPackageLeg when the first waybill is still missing.
  */
+/** 同一单里另一个包裹已经用着这个单号的，返回要说的话。合箱里的几个本来就同号，走合箱那边改，不经过这里。 */
+export async function sameNumberInOrder(db: AppDb, packageId: string, trackingNo: string): Promise<string | null> {
+  const no = trackingNo.replace(/\s+/g, "").toUpperCase();
+  if (!no) return null;
+  const mine = db.select({ id: orderPackages.orderId }).from(orderPackages).where(eq(orderPackages.packageId, packageId));
+  const others = await db.select({ no: packages.trackingNo }).from(packages).innerJoin(orderPackages, eq(orderPackages.packageId, packages.id)).where(and(inArray(orderPackages.orderId, mine), ne(packages.id, packageId), ne(packages.stage, "cancelled")));
+  return others.some((o) => String(o.no ?? "").replace(/\s+/g, "").toUpperCase() === no) ? "这一单里已经有一个包裹在用这个单号，没有改" : null;
+}
+
 export async function setPackageTracking(
   db: AppDb,
   packageId: string,

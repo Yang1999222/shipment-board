@@ -5,8 +5,9 @@
  * 「哪件在哪个包裹」只存在 order_item_allocations，库存和费用分摊照它算（stock/reconcile.ts）。
  * 只有一个包裹、也没分过的，不写分配：库存本来就知道都在那一个里。
  */
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
-import { checkParcels, looseShares, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { groupMap } from "../../../shared/domain/groupMap.ts";
+import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
 import { apartMarks, foldRepeats, nameKey, type BoxShare, type Folded } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, stockUnits } from "../../db/schema.ts";
@@ -14,8 +15,8 @@ import { currentActor } from "../../identity.ts";
 import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts";
 import { savedCarrier } from "../savedNames.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
-import { markApart, withBoxes } from "./boxes.ts";
-import { refreshOrderStatus } from "./lifecycle.ts";
+import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
+import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
 import { linkPackage } from "./packageOps.ts";
 import { patchOrderFields } from "./writes.ts";
@@ -33,7 +34,14 @@ async function readAll(db: AppDb, orderId: string) {
   const legs = pkgs.length ? await db.select({ packageId: packageLegs.packageId, seq: packageLegs.seq, box: packageLegs.consolidationId }).from(packageLegs).where(inArray(packageLegs.packageId, pkgs.map((p) => p.id))) : [];
   const lastLeg = new Map<string, { seq: number; box: string | null }>();
   for (const l of legs) if ((lastLeg.get(l.packageId)?.seq ?? -1) < l.seq) lastLeg.set(l.packageId, l);
-  return { order, rows, lines: linesOf(rows), pkgs, boxed: new Set([...lastLeg].filter(([, l]) => l.box).map(([id]) => id)) };
+  const split = rows.some((r) => r.boxes.length || isSplit(r.raw, orderId));
+  // 分过的单，没写进分配、可已经到手（上架、卖出）的件坐在哪
+  const units = split
+    ? await db.select({ itemId: stockUnits.orderItemId, packageId: stockUnits.packageId, saleState: stockUnits.saleState, receivedAt: stockUnits.receivedAt }).from(stockUnits)
+        .where(and(inArray(stockUnits.orderItemId, rows.map((r) => r.id)), isNotNull(stockUnits.packageId), eq(stockUnits.surplus, false)))
+    : [];
+  const waiting = (await finalPackages(db, pkgs)).filter((p) => p.stage !== "delivered" && p.stage !== "cancelled").length;
+  return { order, rows, lines: linesOf(rows), split, units, waiting, pkgs, boxed: new Set([...lastLeg].filter(([, l]) => l.box).map(([id]) => id)) };
 }
 type All = NonNullable<Awaited<ReturnType<typeof readAll>>>;
 
@@ -49,16 +57,32 @@ function sharesOf(all: Pick<All, "rows" | "lines">, packageId: string): ParcelSh
 function viewOf(all: All): ParcelsView {
   const items = all.lines.map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: l.cancelled }));
   const parcels = all.pkgs.map((p) => ({ id: p.id, trackingNo: p.trackingNo?.trim() || null, carrier: p.carrier?.trim() || null, stage: p.stage, boxed: all.boxed.has(p.id), items: sharesOf(all, p.id) }));
-  // 只有一个包裹：没分过的都在它里面，和库存算的一样
+  // 没写进分配的，和库存算的一样放（looseParcel）
   const live = parcels.filter((p) => p.stage !== "cancelled");
-  if (live.length === 1) {
-    for (const s of looseShares(items, live)) {
-      const same = live[0]!.items.find((x) => x.itemId === s.itemId);
-      if (same) same.quantity += s.quantity;
-      else live[0]!.items.push(s);
+  const ids = live.map((p) => p.id);
+  const put = (packageId: string | null, itemId: string, quantity: number) => {
+    const to = live.find((p) => p.id === packageId)?.items;
+    const same = to?.find((x) => x.itemId === itemId);
+    if (same) same.quantity += quantity;
+    else if (quantity > 0) to?.push({ itemId, quantity });
+  };
+  for (const s of looseShares(items, parcels)) {
+    if (!all.split) {
+      put(looseParcel({ split: false, live: ids }), s.itemId, s.quantity);
+      continue;
+    }
+    const own = rowIds(all.lines.find((l) => l.id === s.itemId)!);
+    const units = groupMap(all.units.filter((u) => own.includes(u.itemId)), (u) => looseParcel({ split: true, live: ids, sat: u.packageId }));
+    let left = s.quantity;
+    for (const [packageId, list] of units) {
+      // 写进分配的先占位子，多出来的才是没写进的
+      const seated = live.find((p) => p.id === packageId)?.items.find((x) => x.itemId === s.itemId)?.quantity ?? 0;
+      const n = packageId ? Math.min(left, list.filter(staysPut).length, Math.max(0, list.length - seated)) : 0;
+      put(packageId, s.itemId, n);
+      left -= n;
     }
   }
-  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels };
+  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting };
 }
 
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {
@@ -193,7 +217,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
   const sums = new Map<string, number>();
   for (const list of shares.values()) for (const s of list) sums.set(s.itemId, (sums.get(s.itemId) ?? 0) + s.quantity);
   for (const [id, n] of sums) if (n > lineOf.get(id)!.quantity && !lineOf.get(id)!.cancelled) throw new Stop(`「${lineOf.get(id)!.name.slice(0, 24)}」一共 ${lineOf.get(id)!.quantity} 件，分到包裹里的有 ${n} 件`);
-  const split = shares.size > 1 || rows.some((r) => r.boxes.length);
+  const split = shares.size > 1 || all.split;
   const text = (m: ReadonlyMap<string, ParcelShare[]>) => [...m].flatMap(([p, list]) => list.map((s) => `${s.itemId}|${p}|${s.quantity}`)).sort().join();
   // 照打开时看到的原样存回来的，不算重新分：没写过分配的单，只改价格不写
   const shown = new Map(viewOf(all).parcels.map((p) => [p.id, p.items]));
@@ -211,9 +235,13 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     for (const [packageId, list] of shares) for (const s of list) next.set(s.itemId, [...(next.get(s.itemId) ?? []), { packageId, quantity: s.quantity }]);
     // 同名的几行是不是分开买的，照现在的算：只换包裹，件数不能变
     await markApart(db, apartMarks(rows, (r) => next.get(r.id) ?? []));
+    // 卡片上本来在某个包裹里、现在改成「还没定」的
+    const inBoxes = (list: Iterable<readonly [string, readonly ParcelShare[]]>, itemId: string) => new Map([...list].flatMap(([p, items]) => items.filter((s) => s.itemId === itemId).map((s) => [p, s.quantity] as const)));
+    await letGo(db, lines.map((l) => ({ ids: rowIds(l), from: inBoxes(shown, l.id), to: inBoxes(shares, l.id) })));
     await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, rows.map((r) => r.id)));
     const put = [...next].flatMap(([orderItemId, list]) => list.map((b) => ({ orderItemId, packageId: b.packageId, quantity: b.quantity })));
     if (put.length) await db.insert(orderItemAllocations).values(put);
+    else await markSplit(db, orderId);
   }
 
   // 3. 每件多少钱

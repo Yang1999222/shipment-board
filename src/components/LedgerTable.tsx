@@ -183,7 +183,7 @@ export function LedgerTable({
             const anchor = anchorOf(shipment);
             const done = isShipmentDone(shipment);
             const canComplete = !done && shipment.source === "server" && Boolean(onComplete);
-            const canUndo = done && shipment.source === "server" && Boolean(shipment.serverPackageId) && Boolean(onUndoComplete);
+            const canUndo = done && Boolean(shipment.doneByHand) && Boolean(shipment.serverPackageId) && Boolean(onUndoComplete);
             const busy = busyKeys?.has(anchor) ?? false;
             const legs = trackLegs(shipment);
             const isOn = selected?.has(anchor) ?? false;
