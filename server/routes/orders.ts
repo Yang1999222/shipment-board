@@ -482,7 +482,7 @@ export const ordersRoutes: Route[] = [
       const orderRef = decodeURIComponent(unlinkMatch[1]!);
       const packageId = decodeURIComponent(unlinkMatch[2]!);
       const result = await unlinkPackageFromOrder(db, orderRef, packageId);
-      send(res, result.ok ? 200 : 404, result);
+      send(res, result.ok ? 200 : "code" in result ? 409 : 404, result);
       return;
     },
   },

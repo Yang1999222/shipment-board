@@ -188,7 +188,7 @@ describe("删掉一个包裹，里面的货", () => {
     expect((await card(o)).in).toEqual({ p1: ["耳机"], p2: ["水壶"] });
     const why = "「耳机」第 1 件（有卖出记录）在这个包裹里。先在「包裹和商品」里把它挪到别的包裹，或撤销卖出。";
     expect(await deleteShipments(db, [{ orderId: o.id, packageId: o.p1 }], { actor: "test" })).toEqual({ ok: false, code: "stock_in_use", message: `没有删除：${why}` });
-    expect(await unlinkPackageFromOrder(db, o.id, o.p1)).toEqual({ ok: false, message: `没有解绑：${why}` });
+    expect(await call(db, "DELETE", `/api/orders/${o.id}/packages/${o.p1}`)).toMatchObject({ status: 409, json: { ok: false, code: "stock_in_use", message: `没有解绑：${why}` } });
     expect(await where(o)).toEqual({ 耳机: "inhand p1 到过手", 水壶: "transit p2" });
     // 两个一起选上，是整单删：照整单的说法，只说一遍
     const both = await deleteShipments(db, [o.p1, o.p2].map((packageId) => ({ orderId: o.id, packageId })), { actor: "test" });

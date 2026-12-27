@@ -183,7 +183,7 @@ export function EtaCard({
                 </div>
               ) : null}
 
-              {parcels > 1 && (editing || v.manual) ? <p className="field-hint">手动定的日期是整单的：这一单 {parcels} 个包裹，没签收的都用它。</p> : null}
+              {parcels > 1 && (editing || v.manual) ? <p className="field-hint">手动定的日期，这一单的 {parcels} 个包裹一起改。</p> : null}
               {editing ? (
                 <div className="eta-edit">
                   <input
