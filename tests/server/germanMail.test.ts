@@ -21,8 +21,8 @@ afterAll(() => client.close());
 beforeEach(() => client.exec("TRUNCATE orders, packages, source_records, audit_logs, review_items CASCADE"));
 
 const [T1, T2] = ["00340000000000000017", "H9600000000000000002"] as const;
-async function mail(subject: string, rawText: string, sender = "versandbestaetigung@amazon.de") {
-  const r = await upsertSourceRecord(db, { source: "qq_mail", externalId: `g${++n}`, receivedAt: new Date(Date.UTC(2026, 11, 28, 0, n)), subject, sender, rawText });
+async function mail(subject: string, rawText: string, sender = "versandbestaetigung@amazon.de", at = Date.UTC(2026, 11, 28)) {
+  const r = await upsertSourceRecord(db, { source: "qq_mail", externalId: `g${++n}`, receivedAt: new Date(at + n * 60_000), subject, sender, rawText });
   if (!r.inserted) throw new Error("没存进去");
   const done = await processSourceRecord(db, r.record.id);
   expect(done, JSON.stringify(done)).toMatchObject({ ok: true });
@@ -48,7 +48,8 @@ describe("一单从头到尾", () => {
   it("拆两个包裹发：各记各的快递和单号，商品各在各的包裹里；签收信再来不多出包裹", async () => {
     await confirm();
     await sent(CUP, "24,90 €", T1, "DHL");
-    expect(await packed()).toEqual([]);
+    // 台灯还没发，不算在第一个包裹里
+    expect(await packed()).toEqual([`${T1} ${CUP}`]);
     await sent(LAMP, "1.200,00 €", T2, "Hermes");
     await sent(CUP, "24,90 €", T1, "DHL", "Zugestellt");
     expect(await boxes()).toEqual([`DHL ${T1}`, `Hermes ${T2}`]);
@@ -61,12 +62,19 @@ describe("一单从头到尾", () => {
     expect((await list()).map((o) => o.slice(0, 3))).toEqual([[ORDER_B, "Amazon.de", "运输中"]]);
     expect(await boxes()).toEqual(["Amazon Logistics DE9600000001"]);
   });
-  it("没写单号、只有「追踪包裹」链接的发货信、签收信：记最新动态，不挂空包裹", async () => {
+  it("没写单号、只有「追踪包裹」链接：一个编号一个包裹，先建好等填单号；签收信只记最新动态，不多建、不算到手", async () => {
+    // 太旧的信不建包裹，日子照今天往前算
+    const lately = Date.now() - 24 * 3_600_000;
+    const tell = (subject: string, name: string, box: string) => mail(`${subject}: „${name}“`, NEW({ lead: "Guten Tag", lines: [[name, 1, "24,90 €"]], box }), undefined, lately);
+    const now = async () => [(await db.select().from(orders)).map((o) => [o.status, o.latestSummary]), (await db.select().from(packages)).map((p) => [p.trackingNo, p.stage]), await packed()];
     await confirm();
-    for (const [subject, latest] of [["Versandt", "运输中"], ["Zugestellt", "已签收"]] as const) {
-      await mail(`${subject}: „${CUP}“`, NEW({ lead: "Guten Tag", lines: [[CUP, 1, "24,90 €"]], box: "DEMOa1B2c" }));
-      expect([(await db.select().from(orders)).map((o) => o.latestSummary), await boxes()], subject).toEqual([[latest], []]);
-    }
+    await tell("Versandt", CUP, "DEMOa1B2c");
+    expect(await now()).toEqual([[["运输中", "运输中"]], [[null, "in_transit"]], [`null ${CUP}`]]);
+    await tell("Versandt", LAMP, "DEMOd3E4f");
+    const both = [[[null, "in_transit"], [null, "in_transit"]], [`null ${CUP}`, `null ${LAMP}`].sort()];
+    expect(await now()).toEqual([[["运输中", "运输中"]], ...both]);
+    for (const subject of ["In Zustellung", "Zugestellt"]) await tell(subject, CUP, "DEMOa1B2c");
+    expect(await now()).toEqual([[["运输中", "已签收"]], ...both]);
     expect(await goods()).toHaveLength(2);
   });
   it("没送成、延误、还没发：不当成签收、发货，也不多出包裹", async () => {

@@ -141,10 +141,13 @@ function amazonBodyBulletProducts(body: string): string[] {
   return out;
 }
 
+/** 标题里引号中间的名字。引号要成对：后面跟着的「和另外 1 件商品」不是名字；「Men’s」里的撇号不是引号 */
+const QUOTED = new RegExp(["“([^”]#)”", "「([^」]#)」", "『([^』]#)』", '"([^"]#)"', "‘((?:[^’]|’(?=\\p{L}))#)’", "(?<!\\p{L})'((?:[^']|'(?=\\p{L}))#)'"].join("|").replaceAll("#", PRODUCT_CAPTURE), "u");
+
 function quotedItem(subject: string, body: string): string | undefined {
   const fromSubject =
     (germanKind(subject) && germanItem(subject)) ||
-    subject.match(new RegExp(`[「""『'‘]([^」""』'’]${PRODUCT_CAPTURE})[」""』'’]`))?.[1] ||
+    QUOTED.exec(subject)?.slice(1).find(Boolean) ||
     subject.match(
       new RegExp(`已发货[:：]\\s*[「""'‘]?([^」""'’\\n]${PRODUCT_CAPTURE})`),
     )?.[1] ||
@@ -158,7 +161,8 @@ function quotedItem(subject: string, body: string): string | undefined {
   // Prefer labeled product fields; reject email-body prose that starts mid-sentence
   const labeled =
     body.match(
-      new RegExp(`(?:商品|Item|品名)[:：\\s]*([^\\n×]${PRODUCT_CAPTURE})`, "i"),
+      // 「和另外 1 件商品」不是在说下一行是商品
+      new RegExp(`(?:(?<!件)商品|(?<!more |other )\\bItem\\b|品名)[:：\\s]*([^\\n×]${PRODUCT_CAPTURE})`, "i"),
     )?.[1] || body.match(/「([^」]{2,200})」/)?.[1];
 
   const candidates = [

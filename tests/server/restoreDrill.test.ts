@@ -51,7 +51,7 @@ describe("T15 stop-write + restore drill", () => {
         trackingNo: "T15RESTORE001",
         stage: "delivered",
       },
-      actor: "test",
+      actor: "mail_job",
     });
     const orderId = created.order!.id;
     expect(created.order?.status).toBe("部分签收");

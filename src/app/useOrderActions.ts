@@ -4,7 +4,7 @@
  */
 import { useCallback, useRef, useState } from "react";
 import type { ConfirmedOrderInput } from "../components/AddOrderPanel.tsx";
-import type { ToastMessage } from "../components/Toast.tsx";
+import { undoToast, type ToastExtra, type ToastMessage } from "../components/Toast.tsx";
 import {
   completeServerPackage,
   confirmServerOrderFulfillment,
@@ -42,7 +42,7 @@ export function useOrderActions({
     text: string,
     tone: ToastMessage["tone"] = "ok",
     action?: ToastMessage["action"],
-    extra?: Pick<ToastMessage, "durationMs" | "hint">,
+    extra?: ToastExtra,
   ) {
     toastSeq.current += 1;
     setToast({ id: toastSeq.current, text, tone, action, ...extra });
@@ -158,18 +158,46 @@ export function useOrderActions({
         return;
       }
       await data.patchOrdersForPackage(shipment.serverPackageId, shipment.serverOrderId);
+      const mates = result.boxmates ?? [];
       notify(
-        result.already ? `已是签收状态：${shipment.name}` : `已标记完成：${shipment.name}`,
+        result.already ? `已是签收状态：${shipment.name}` : `已标记完成：${shipment.name}${mates.length ? `。同一箱还有 ${mates.length} 个没标` : ""}`,
         "ok",
         result.already
           ? undefined
           : { label: "撤销", run: () => void undoCompleteShipment(shipment) },
+        mates.length ? { durationMs: 10_000, also: { label: "一起标完成", run: () => void completeBoxmates(mates) } } : undefined,
       );
     } catch (err) {
       notify(errText(err), "error");
     } finally {
       setBusy(anchor, false);
     }
+  }
+
+  /** 「一起标完成」：同一箱里剩下的几个逐个标；撤销也只撤这几个。 */
+  async function completeBoxmates(ids: string[], undo = false): Promise<void> {
+    const key = `box:${ids[0]}`;
+    if (!claimBusy(key)) return;
+    const done: string[] = [];
+    const fails: string[] = [];
+    for (const id of ids) {
+      try {
+        const r = undo ? await undoCompleteServerPackage(id) : await completeServerPackage(id);
+        if (r.ok) done.push(id);
+        else fails.push(r.message || "没说原因");
+      } catch (err) {
+        fails.push(errText(err));
+      }
+    }
+    try {
+      await data.refreshAll();
+    } finally {
+      setBusy(key, false);
+    }
+    const text = undo ? `已撤回同一箱的 ${done.length} 个` : `同一箱的另外 ${done.length} 个也标记完成了`;
+    if (fails.length) notify(`${text}；${fails.length} 个没成功：${fails[0]}`, "error");
+    else if (undo) notify(text);
+    else notify(text, "ok", ...undoToast(() => void completeBoxmates(done, true)));
   }
 
   async function undoCompleteShipment(shipment: Shipment) {

@@ -87,7 +87,8 @@ describe("§5.4 undo manual complete / fulfillment", () => {
         trackingNo: "UNDOFUL001",
         stage: "delivered",
       },
-      actor: "test",
+      // 信建的单：可能还有没发的，要人确认一次（人记的单，一个包裹到了就是都到了，见 shopParcels.test.ts）
+      actor: "mail_job",
     });
     const orderId = created.order!.id;
     expect((await getOrder(db, orderId))?.status).toBe("部分签收");

@@ -34,9 +34,9 @@ const [T1, T2] = ["JD9600000001", "JD9600000002"] as const;
 /** 名单里的发件人自动收进来；别人转发的进核实队列 */
 const [AUTO, FORWARDED] = ["shipment-tracking@amazon.co.jp", "demo@example.com"] as const;
 
-async function mail(sender: string, subject: string, names: string[], track?: string, no: string | null = NO) {
-  const rawText = `amazon.co.jp\n${no ? `订单编号 ${no}\n` : ""}${names.map((name) => `* ${name}\n数量: 1\n900 JPY\n`).join("\n")}\n${track ? `运单号: ${track}\n` : ""}`;
-  const r = await upsertSourceRecord(db, { source: "qq_mail", externalId: `r${++n}`, receivedAt: new Date(Date.UTC(2026, 11, 5, 0, n)), subject, sender, rawText });
+async function mail(sender: string, subject: string, names: string[], track?: string, no: string | null = NO, o: { box?: string; at?: number } = {}) {
+  const rawText = `amazon.co.jp\n${no ? `订单编号 ${no}\n` : ""}${names.map((name) => `* ${name}\n数量: 1\n900 JPY\n`).join("\n")}\n${track ? `运单号: ${track}\n` : ""}${o.box ? `追踪包裹\n[https://www.amazon.co.jp/progress-tracker/package?_encoding=UTF8&orderId=${NO}&packageIndex=0&shipmentId=${o.box}&vt=NOTIFICATIONS]\n` : ""}`;
+  const r = await upsertSourceRecord(db, { source: "qq_mail", externalId: `r${++n}`, receivedAt: new Date((o.at ?? Date.UTC(2026, 11, 5)) + n * 60_000), subject, sender, rawText });
   const done = await processSourceRecord(db, r.record.id);
   expect(done, JSON.stringify(done)).toMatchObject({ ok: true });
 }
@@ -66,15 +66,16 @@ describe("点了「关联」", () => {
     await confirm();
     await sent(AUTO, CUP, T1);
     await sent(FORWARDED, LAMP, T2);
-    expect(await packed()).toEqual([]);
+    expect([await packed(), await written()]).toEqual([[BOTH[0]], 1]);
     await answer("link_existing", await theOrder());
-    expect([await packed(), await written()]).toEqual([BOTH, 1]);
+    expect([await packed(), await written()]).toEqual([BOTH, 2]);
   });
   it("第一封是人关联的，第二封自动收：人关联的那封也算", async () => {
     await mail(AUTO, "已订购：“DEMO”", [CUP, LAMP, BOX]);
     await sent(FORWARDED, CUP, T1);
     await answer("link_existing", await theOrder());
-    expect(await written()).toBe(0);
+    // 另外两样还没发，不算在它里面
+    expect(await packed()).toEqual([BOTH[0]]);
     await sent(AUTO, LAMP, T2);
     expect(await packed()).toEqual(BOTH);
   });
@@ -85,6 +86,19 @@ describe("点了「关联」", () => {
     await sent(FORWARDED, CUP, T1);
     await answer("link_existing", id);
     expect(await packed()).toEqual(BOTH);
+  });
+  it("信里没有单号、只有亚马逊自己的包裹编号：先建好等填单号；同一个包裹的下一封信不多建", async () => {
+    // 太旧的信不建包裹，日子照今天往前算
+    const at = Date.now() - 24 * 3_600_000;
+    const tell = (sender: string, subject: string, name: string, box: string) => mail(sender, subject, [name], undefined, NO, { box, at });
+    const id = await manual([]);
+    await tell(FORWARDED, "已发货：“DEMO”", CUP, "DEMOa1");
+    await answer("link_existing", id);
+    expect(await packed()).toEqual([`null ${CUP} ×1`]);
+    await tell(AUTO, "配送途中：“DEMO”", CUP, "DEMOa1");
+    await tell(AUTO, "已发货：“DEMO”", LAMP, "DEMOb2");
+    expect(await packed()).toEqual([`null ${CUP} ×1`, `null ${LAMP} ×1`]);
+    expect(await db.select().from(packages)).toHaveLength(2);
   });
   it("自己分过包裹的单，一样都不动", async () => {
     const id = await manual([T1, T2]);

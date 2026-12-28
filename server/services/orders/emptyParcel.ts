@@ -22,21 +22,27 @@ export async function parcelOnceNumbered(db: AppDb, orderId: string, trackingNo?
   return legs.find((l) => trackingText(l.no) === no)?.id;
 }
 
+/** 这一单里等着填商家单号的包裹，先建的在前。签收了、取消了的不算；合箱、转运后面几段等着填的是转运商的单号，也不算。 */
+export async function waitingParcels(db: AppDb, orderId: string): Promise<{ id: string; carrier: string | null; stage: string }[]> {
+  const bare = (await db.select({ id: packages.id, no: packages.trackingNo, carrier: packages.carrier, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId)).orderBy(asc(orderPackages.createdAt), asc(packages.id)))
+    .filter((p) => !p.no?.trim() && p.stage !== "delivered" && p.stage !== "cancelled");
+  if (!bare.length) return [];
+  const ids = bare.map((p) => p.id);
+  const [legs, out] = await Promise.all([
+    db.select({ packageId: packageLegs.packageId, box: packageLegs.consolidationId }).from(packageLegs).where(inArray(packageLegs.packageId, ids)),
+    db.select({ id: consolidationPackages.packageId }).from(consolidationPackages).where(and(inArray(consolidationPackages.packageId, ids), eq(consolidationPackages.role, "outbound"))),
+  ]);
+  return bare.filter((p) => !out.some((o) => o.id === p.id) && legs.filter((l) => l.packageId === p.id).length < 2 && !legs.some((l) => l.packageId === p.id && l.box)).map(({ id, carrier, stage }) => ({ id, carrier, stage }));
+}
+
 /** 填进哪个包裹；没有合适的返回空的。要在锁着这一单的事务里调。 */
 export async function emptyParcelFor(db: AppDb, orderId: string, mail: { trackingNo: string; carrier?: string; items: readonly MailLine[] }): Promise<string | undefined> {
-  const mine = await db.select({ id: packages.id, no: packages.trackingNo, carrier: packages.carrier, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId)).orderBy(asc(orderPackages.createdAt), asc(packages.id));
-  const bare = mine.filter((p) => !p.no?.trim() && p.stage !== "delivered" && p.stage !== "cancelled");
-  if (!bare.length) return undefined;
-  const [legs, out, items] = await Promise.all([
-    db.select({ packageId: packageLegs.packageId, no: packageLegs.trackingNo, box: packageLegs.consolidationId }).from(packageLegs).where(inArray(packageLegs.packageId, mine.map((p) => p.id))),
-    db.select({ id: consolidationPackages.packageId }).from(consolidationPackages).where(and(inArray(consolidationPackages.packageId, bare.map((p) => p.id)), eq(consolidationPackages.role, "outbound"))),
-    db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id)),
-  ]);
-  // 这个单号是哪个包裹前一段用过的：不是新的包裹
-  if (legs.some((l) => trackingText(l.no) === trackingText(mail.trackingNo))) return undefined;
-  // 合箱、转运后面几段等着填的，是转运商的单号
-  const waiting = bare.filter((p) => !out.some((o) => o.id === p.id) && legs.filter((l) => l.packageId === p.id).length < 2 && !legs.some((l) => l.packageId === p.id && l.box));
+  const waiting = await waitingParcels(db, orderId);
   if (!waiting.length) return undefined;
+  // 这个单号是哪个包裹前一段用过的：不是新的包裹
+  const used = await db.select({ no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId)).where(eq(orderPackages.orderId, orderId));
+  if (used.some((l) => trackingText(l.no) === trackingText(mail.trackingNo))) return undefined;
+  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id));
   const carrier = carrierKey(await savedCarrier(db, mail.carrier, mail.trackingNo));
   const rows = await withBoxes(db, items);
   const boxesOf = new Map(rows.map((r) => [r.id, r.boxes]));

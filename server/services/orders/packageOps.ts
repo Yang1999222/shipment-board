@@ -11,7 +11,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { ensureStock } from "../stock/reconcile.ts";
 import { dropShares, keepApart } from "./boxes.ts";
 import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
@@ -41,6 +41,17 @@ export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: Lin
   const done = await withOrder(db, orderId, async (tx) => ({ ok: true as const, pkg: await link(tx, orderId, pkgInput) }));
   if (!done.ok) throw new Error(done.message);
   return done.pkg;
+}
+
+/**
+ * 把刚加的包裹排在这一单原来的后面，一次加几个的按加的先后。
+ * 不能只写「现在」：电脑的钟往回拨过，新的会插到前面，「包裹 2」就换了一个。
+ */
+export async function putLast(db: AppDb, orderId: string, packageId: string): Promise<void> {
+  await db
+    .update(orderPackages)
+    .set({ createdAt: sql`greatest(now(), (SELECT max(o.created_at) + interval '1 millisecond' FROM order_packages o WHERE o.order_id = ${orderId} AND o.package_id <> ${packageId}))` })
+    .where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, packageId)));
 }
 
 async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
@@ -366,7 +377,21 @@ export async function completePackage(
     .select()
     .from(packages)
     .where(eq(packages.id, packageId));
-  return { ok: true as const, package: fresh, already: false as const };
+  return { ok: true as const, package: fresh, already: false as const, boxmates: await boxmates(db, packageId) };
+}
+
+/** 和它装在同一箱、走着同一段、还没标完的别的包裹：一箱是一起到的，标完一个顺口问一句。已经另开了一段的不算。 */
+async function boxmates(db: AppDb, packageId: string): Promise<string[]> {
+  const last = sql`${packageLegs.seq} = (SELECT max(l.seq) FROM package_legs l WHERE l.package_id = ${packageLegs.packageId})`;
+  const [own] = await db.select({ box: packageLegs.consolidationId }).from(packageLegs).where(and(eq(packageLegs.packageId, packageId), last));
+  if (!own?.box) return [];
+  const rows = await db
+    .select({ id: packages.id })
+    .from(packageLegs)
+    .innerJoin(packages, eq(packages.id, packageLegs.packageId))
+    .where(and(eq(packageLegs.consolidationId, own.box), last, notInArray(packages.stage, ["delivered", "cancelled"])))
+    .orderBy(asc(packages.createdAt), asc(packages.id));
+  return rows.map((r) => r.id);
 }
 
 /**

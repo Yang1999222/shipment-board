@@ -3,7 +3,7 @@
  *
  * 只在说得清时分：
  * - 看发货、派送、签收信，按商家发货的单号认包裹。同一个包裹的几封取最多的，不同包裹的相加；先来后到不影响结果。
- * - 名字对不上、有几行都像、几封加起来比买的还多的，那几样不分，别的照分。
+ * - 名字对不上、有几行都像、几封加起来比买的还多的，那几样不分，别的照分。单里只有一样的，信里写的只能是它，名字不一样也认。
  * - 有一个包裹看不出装了什么，剩下的又只有一件：包裹不会是空的，就是它。剩两件以上的不猜，可能还有一个没发。
  * - 东西都分完了，却还有一个写着单号的包裹是空的：前后矛盾，一样都不分。
  */
@@ -42,6 +42,13 @@ export function isDeliveredMail(subject: string | null | undefined): boolean {
   return DELIVERED.test(frame) && !NOT_SENT.test(frame) && !TO_COLLECT.test(frame) && !PASTED.test(frame) && !isReturnMail(subject);
 }
 
+const JUST_SENT = /已发货|已發貨|已寄出|発送|出荷|\bshipped\b|\bdispatched\b|versandt|verschickt|versendet|abgeschickt|versandbestätigung|übergeben/i;
+/** 刚发出时的那封。派送、签收信来得晚，看不出是哪天发的；德文的先看是哪种信：「versandt … und kommt heute an」是派送那天的。 */
+export function isShippedMail(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  return (german ? german === "shipped" : isParcelMail(subject)) && JUST_SENT.test(subjectFrame(calmSubject(subject)));
+}
+
 /** no：商家发货的那个单号，统一写法；空的 = 还没有单号 */
 export type MailBox = { id: string; no: string };
 /** 一封信说的包裹和里面的商品；没写清装了什么的信不用传 */
@@ -55,6 +62,8 @@ type Known = {
   was?: readonly MailShare[];
   /** 这一行动过的件（上架、卖过、单独记过费用）有多少在这个包裹里：分开买的几行谁进哪个包裹，先顾着它们不动 */
   held?: (row: Row, packageId: string) => number;
+  /** 一单拆成几张记的：信里写的可能是另一张的，名字对不上就不能当成这一张的 */
+  apart?: boolean;
 };
 
 type Want = { box: string; quantity: number };
@@ -74,7 +83,7 @@ function pinned(live: readonly Row[], hits: ReadonlyMap<MailLine, { row: Row; ro
 }
 
 /** `own`：这一单的商品行，foldRepeats 之后的；`sizes`：每一行本来记了几件；`boxes`：没取消的包裹，单号不重复。 */
-export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, number>, boxes: readonly MailBox[], mails: readonly BoxMail[], { was = [], held = () => 0 }: Known = {}): MailShare[] {
+export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, number>, boxes: readonly MailBox[], mails: readonly BoxMail[], { was = [], held = () => 0, apart = false }: Known = {}): MailShare[] {
   const live = own.filter((r) => !r.cancelled && r.quantity > 0).sort((a, b) => (a.id < b.id ? -1 : 1));
   // 先排好再看：几封信写的价不一样时，先看哪封结果会不同
   const letters = mails.map((m) => ({ m, text: JSON.stringify(m) })).sort((a, b) => (a.text < b.text ? -1 : 1)).map((x) => x.m);
@@ -85,6 +94,7 @@ export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, num
   const askOf = new Map<Row, string>();
   /** 说不清的几行 */
   const doubt = new Set<Row>();
+  const sole = live.length === 1 && !apart ? live[0]! : null;
   /** 每封信写的都对得上 */
   let clear = true;
   const unsure = (rows: readonly Row[]) => {
@@ -96,7 +106,7 @@ export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, num
     const lines = orderLinesFromMails(letters.filter((m) => m.no === box.no).map((m) => ({ confirmed: false, trackingNo: m.no, items: m.items })));
     const hits = countLines(live, lines, false);
     for (const l of lines) {
-      const { hit, like } = pinned(live, hits, l);
+      const { hit, like } = sole ? { hit: { rows: [sole] }, like: [sole] } : pinned(live, hits, l);
       if (!hit) {
         unsure(like);
         continue;

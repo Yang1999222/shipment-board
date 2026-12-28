@@ -160,7 +160,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
         await fillOrderDays(tx, id);
       }
       // 件数跟着信改好了，再分哪件在哪个包裹
-      if (done.ok && done.action === "order_updated" && done.orderId) await packFromMails(tx, done.orderId);
+      if (done.ok && (done.action === "order_updated" || done.action === "order_created") && done.orderId) await packFromMails(tx, done.orderId);
       return done;
     });
   } catch (err) {

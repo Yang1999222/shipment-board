@@ -15,11 +15,12 @@ import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { AMAZON_SITES, siteFromPlatform } from "../../../shared/domain/amazonSite.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { mailBody } from "../../../shared/domain/mailBody.ts";
-import { isOrderConfirmation, isReturnMail, type MailRead } from "../../../shared/domain/mailItems.ts";
+import { isOrderConfirmation, isReturnMail, parcelMarks, type MailRead } from "../../../shared/domain/mailItems.ts";
 import { readMailMoney, type MoneyHint, type MoneyReading, type ParsedMoney } from "../../../shared/domain/money.ts";
 import { readNeedsAction } from "../../../shared/domain/needsAction.ts";
 import { listedOrderNos, orderNoKey, wholeOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSameOrder } from "../../../shared/domain/sameOrder.ts";
+import { shopParcelIn } from "../../../shared/domain/shopParcel.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import { extractMail } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -39,7 +40,7 @@ export const MAIL_KEEP = "order.mail_keep";
 const amountFor = sql<string[] | null>`${sourceRecords.processResult}->'amountFor'`;
 const linkedOrder = sql<string | null>`${sourceRecords.processResult}->>'orderId'`;
 
-type Read = MoneyReading & { mailId: string; /** 订单号（统一写法）；信里没写是空的 */ key: string; confirmed: boolean; pieces: number; trackingNo: string | null };
+type Read = MoneyReading & { mailId: string; /** 订单号（统一写法）；信里没写是空的 */ key: string; confirmed: boolean; pieces: number; trackingNo: string | null; shopParcel: string | null };
 const columns = { id: sourceRecords.id, subject: sourceRecords.subject, from: sourceRecords.sender, linkHosts: sourceRecords.linkHosts, bodyText: sourceRecords.rawText };
 type Mail = { id: string; subject: string | null; from: string | null; linkHosts: string | null; bodyText: string | null };
 
@@ -48,9 +49,9 @@ export type StoredMail = MailRead & { from: string | null; /** 订单号（统�
 
 function readMail(m: Mail): StoredMail {
   const e = extractMail(m, true);
-  const about = { confirmed: isOrderConfirmation(m.subject), trackingNo: e.trackingNo ?? null };
-  const items = e.items ?? [];
   const amazon = Boolean(e.merchant?.startsWith("amazon"));
+  const about = { confirmed: isOrderConfirmation(m.subject), trackingNo: e.trackingNo ?? null, shopParcel: amazon ? shopParcelIn(m.bodyText, e.orderNo) : null };
+  const items = e.items ?? [];
   // 转运商的信里是运费。没写订单号的信只认亚马逊的：快递公司的信里也有「Total」，那是税费
   const paidMail = !detectForwarder(`${m.from ?? ""}\n${m.subject ?? ""}`) && e.merchant !== "buyship" && (amazon || Boolean(e.orderNo));
   const pieces = items.reduce((n, l) => n + l.quantity, 0);
@@ -95,13 +96,14 @@ type OrderRow = { id: string; orderNo: string | null; platform: string; currency
 const same = (a: ParsedMoney, b: ParsedMoney) => a.amount === b.amount && a.currency === b.currency;
 const distinct = <T extends ParsedMoney>(list: T[]) => list.filter((a, i) => list.findIndex((b) => same(a, b)) === i);
 
-/** 每个包裹一个数；有一封没写单号、或同一个包裹的几封写的不一样，就分不出来，返回空的。 */
+/** 每个包裹一个数；有一封看不出是哪个包裹、或同一个包裹的几封写的不一样，就分不出来，返回空的。 */
 function byParcel(paid: ({ r: Read } & ParsedMoney)[]): ParsedMoney[] {
   const own = new Map<string, ParsedMoney>();
-  for (const p of paid) {
-    const had = p.r.trackingNo ? own.get(p.r.trackingNo) : undefined;
-    if (!p.r.trackingNo || (had && !same(had, p))) return [];
-    own.set(p.r.trackingNo, p);
+  const marks = parcelMarks(paid.map((p) => p.r));
+  for (const [i, p] of paid.entries()) {
+    const had = own.get(marks[i]!);
+    if (!marks[i] || (had && !same(had, p))) return [];
+    own.set(marks[i]!, p);
   }
   return [...own.values()];
 }
@@ -115,7 +117,7 @@ function judge(o: OrderRow, size: { pieces: number; packages: number }, reads: R
   const confirmed = reads.some((r) => r.confirmed);
   const from = confirmed ? reads.filter((r) => r.confirmed) : reads;
   const paid = from.filter((r) => r.paid).map((r) => ({ r, ...money(r, r.paid!) }));
-  // 单号各不相同的几封发货信是几个包裹，各写一部分：加起来才是整单，单独哪个都不是（两个包裹一样贵也别当成一个）
+  // 包裹各不相同的几封发货信，各写一部分：加起来才是整单，单独哪个都不是（两个包裹一样贵也别当成一个）
   const parcels = confirmed ? [] : byParcel(paid);
   if (paidElsewhere && (confirmed || parcels.length > 1)) return { paid: null, maybe: [] };
   if (parcels.length > 1) {

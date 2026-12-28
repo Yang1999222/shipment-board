@@ -232,6 +232,8 @@ export type CompletePackageResult = {
   ok: boolean;
   message?: string;
   already?: boolean;
+  /** 装在同一箱、还没标完的别的包裹 */
+  boxmates?: string[];
 };
 
 export async function openServerPackageLeg(
