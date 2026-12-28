@@ -20,8 +20,14 @@ describe("一单从下单到签收", () => {
     expect(readMailLines(body).map((l) => [l.name, l.quantity, l.unitPrice])).toEqual([[CUP, 2, 24.9], [LAMP, 1, 1200]]);
   });
   it("已发货：新版的排法", () => {
-    const body = NEW({ lead: "Ihr Paket wurde versandt.", when: "Zustellung zwischen 2. und 5. Januar", lines: [[CUP, 1, "24,90 €"]], parcel: "Versand durch DHL\nSendungsnummer: 00340000000000000017" });
+    const body = NEW({ lead: "Ihr Paket wurde versandt.", when: "Zustellung zwischen 2. und 5. Januar", lines: [[CUP, 1, "24,90 €"]], parcel: "Versand durch DHL\nSendungsnummer: 00340000000000000017", box: "DEMOa1B2c" });
     expect(read(`Versandt: „${CUP}“`, body)).toMatchObject({ kind: "shipment", orderNo: ORDER_A, trackingNo: "00340000000000000017", carrier: "DHL", itemName: CUP, status: "运输中", eta: "2027-01-05" });
+  });
+  it("没写单号、只有「追踪包裹」链接的：链接里的编号、订单号都不当快递单号，也不猜承运商", () => {
+    for (const [subject, kind, status] of [["Versandt", "shipment", "运输中"], ["In Zustellung", "tracking", "运输中"], ["Zugestellt", "tracking", "已签收"]] as const) {
+      const body = NEW({ lead: "Ihr Paket ist unterwegs.", when: "Zustellung: Samstag, 2. Januar", lines: [[CUP, 1, "24,90 €"]], box: "DEMOa1B2c" });
+      expect(read(`${subject}: „${CUP}“`, body), subject).toEqual({ kind, orderNo: ORDER_A, trackingNo: undefined, carrier: undefined, itemName: CUP, status, eta: "2027-01-02", amount: undefined, currency: "EUR", site: "Amazon.de" });
+    }
   });
   it("已发货：2020 年公开登过的那种排法", () => {
     const body = OLD({ when: "Samstag, 2 Januar", by: "Amazon Logistics", no: "DE9600000001" });

@@ -9,7 +9,7 @@
  */
 import { countLines } from "./mailCounts.ts";
 import { germanKind } from "./mailGerman.ts";
-import { orderLinesFromMails, sameItem, type MailLine } from "./mailItems.ts";
+import { isReturnMail, orderLinesFromMails, sameItem, type MailLine } from "./mailItems.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
 import { nameKey, type Folded, type RepeatRow } from "./stock.ts";
@@ -24,6 +24,22 @@ export function isParcelMail(subject: string | null | undefined): boolean {
   if (german) return german === "shipped" || german === "out" || german === "delivered" || german === "pickup";
   const frame = subjectFrame(calmSubject(subject));
   return SENT.test(frame) && !NOT_SENT.test(frame);
+}
+
+const DELIVERED = /已送[达達]|已[签簽]收|配達済み|配達完了|お届け済み/;
+/** 到了取件点、便利店，还要人去取 */
+const TO_COLLECT = /取件|取[货貨]|自提|驿站|代收|便利店|受け?取|コンビニ|営業所|ロッカー/;
+/** 整段粘贴进来、挤成一行的：进度条和订单页也在「标题」里，说的不是送到了 */
+const PASTED = /已[发發][货貨]|派件|派送|[将將]于|预计|発送済み|配達中|注文日|下单日期/;
+/**
+ * 说「送到了」的信。只看标题里商品名以外的字：中文信的正文总有一条「已发货、正在派件、已送达」的进度条。退货送到了的不算。
+ * 送到转运仓的信也是这样写，所以只当成最新动态；到没到手看轨迹，不看它。
+ */
+export function isDeliveredMail(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  if (german) return german === "delivered";
+  const frame = subjectFrame(calmSubject(subject));
+  return DELIVERED.test(frame) && !NOT_SENT.test(frame) && !TO_COLLECT.test(frame) && !PASTED.test(frame) && !isReturnMail(subject);
 }
 
 /** no：商家发货的那个单号，统一写法；空的 = 还没有单号 */

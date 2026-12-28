@@ -35,7 +35,7 @@ const packed = async () => (await db.select({ name: orderItems.name, no: package
 
 const TOTAL = "Zwischensumme: 1.224,90 €\nGesamtbetrag der Bestellung: 1.224,90 €";
 const confirm = () => mail(`Bestellt: „${CUP}“ und 1 weiterer Artikel`, NEW({ lead: "vielen Dank für Ihre Bestellung.", when: "Zustellung zwischen 2. und 5. Januar", lines: [[CUP, 1, "24,90 €"], [LAMP, 1, "1.200,00 €"]], total: TOTAL }));
-const sent = (name: string, price: string, no: string, by: string, subject = "Versandt") => mail(`${subject}: „${name}“`, NEW({ lead: "Ihr Paket ist unterwegs.", when: "Zustellung: Samstag, 2. Januar", lines: [[name, 1, price]], parcel: `Versand durch ${by}\nSendungsnummer: ${no}` }));
+const sent = (name: string, price: string, no: string, by: string, subject = "Versandt") => mail(`${subject}: „${name}“`, NEW({ lead: "Ihr Paket ist unterwegs.", when: "Zustellung: Samstag, 2. Januar", lines: [[name, 1, price]], parcel: `Versand durch ${by}\nSendungsnummer: ${no}`, box: no === T1 ? "DEMOa1B2c" : "DEMOd3E4f" }));
 
 describe("一单从头到尾", () => {
   it("下单确认建单：商品、件数、实付、到货日；没有包裹", async () => {
@@ -60,6 +60,14 @@ describe("一单从头到尾", () => {
     await mail(`Ihre Amazon.de-Bestellung ${ORDER_B} (24,90 €) wurde versandt`, OLD({ order: ORDER_B, when: "Samstag, 2 Januar", by: "Amazon Logistics", no: "DE9600000001" }));
     expect((await list()).map((o) => o.slice(0, 3))).toEqual([[ORDER_B, "Amazon.de", "运输中"]]);
     expect(await boxes()).toEqual(["Amazon Logistics DE9600000001"]);
+  });
+  it("没写单号、只有「追踪包裹」链接的发货信、签收信：记最新动态，不挂空包裹", async () => {
+    await confirm();
+    for (const [subject, latest] of [["Versandt", "运输中"], ["Zugestellt", "已签收"]] as const) {
+      await mail(`${subject}: „${CUP}“`, NEW({ lead: "Guten Tag", lines: [[CUP, 1, "24,90 €"]], box: "DEMOa1B2c" }));
+      expect([(await db.select().from(orders)).map((o) => o.latestSummary), await boxes()], subject).toEqual([[latest], []]);
+    }
+    expect(await goods()).toHaveLength(2);
   });
   it("没送成、延误、还没发：不当成签收、发货，也不多出包裹", async () => {
     await confirm();

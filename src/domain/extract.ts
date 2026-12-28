@@ -14,6 +14,7 @@ import {
 import { mailBody } from "../../shared/domain/mailBody.ts";
 import { GERMAN_STATUS, germanItem, germanKind, germanParcel, isGermanText, tellsGermanParcel } from "../../shared/domain/mailGerman.ts";
 import { cancelSubject, findQuantity, isCancelMail, isOrderConfirmation, isReturnMail, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
+import { isDeliveredMail } from "../../shared/domain/mailParcels.ts";
 import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
 import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
 
@@ -239,7 +240,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
           : undefined);
 
   let statusHint: string | undefined;
-  if (/已签收|配達完了|\bDelivered\b/i.test(full)) statusHint = "已签收";
+  if (isDeliveredMail(input.subject) || /已签收|配達完了|\bDelivered\b/i.test(full)) statusHint = "已签收";
   else if (/已发货|発送|出荷|\bShipped\b|\bdispatched\b|Ordered:|配送途中|运输中/i.test(full)) statusHint = "运输中";
   else if (/已订购|ご注文の確認|订单确认|order confirmation|Your Amazon\.[a-z.]+ order/i.test(full)) statusHint = "待发货";
   else if (/已取消|cancell?ed/i.test(full)) statusHint = "已取消";
