@@ -4,7 +4,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { looseShares, MAX_PARCELS, overShares, priceText, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { looseShares, MAX_PARCELS, overShares, priceText, stayedText, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { nameKey } from "../../shared/domain/stock.ts";
 import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
@@ -55,6 +55,12 @@ export function OrderParcelsCard({
 
   /** 打开编辑框时的样子：开着的时候后台又读到新的，不换掉正在填的 */
   const [edit, setEdit] = useState<{ view: ParcelsView; add: boolean } | null>(null);
+  /** 刚存完要说的：拿出来了、却还留在原来包裹里的。再点「编辑」就收起来 */
+  const [stayed, setStayed] = useState<{ orderId: string; lines: string[] } | null>(null);
+  const open = (next: { view: ParcelsView; add: boolean }) => {
+    setStayed(null);
+    setEdit(next);
+  };
   const view = q.data;
   // 编辑框收起来以后光标回到「编辑」，不然键盘要从头按起
   const editButton = useRef<HTMLButtonElement>(null);
@@ -67,6 +73,7 @@ export function OrderParcelsCard({
   function saved(r: ParcelsSaved) {
     qc.setQueryData(parcelsKey(orderId), r.view);
     setEdit(null);
+    setStayed({ orderId, lines: stayedText(r.view, r.stayed ?? []) });
     onNotify?.(r.added.length ? `已存好，加了 ${r.added.length} 个包裹` : "已存好");
     void qc.invalidateQueries({ queryKey: TRADE_KEY });
     void qc.invalidateQueries({ queryKey: ["order-allocations", orderId] });
@@ -81,7 +88,7 @@ export function OrderParcelsCard({
       <header className="detail-stitch-panel-head">
         <h3 id="detail-parcels-h">包裹和商品</h3>
         {view && !edit ? (
-          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => setEdit({ view, add: false })}>
+          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => open({ view, add: false })}>
             编辑
           </button>
         ) : null}
@@ -94,10 +101,17 @@ export function OrderParcelsCard({
           </button>
         </p>
       ) : null}
+      {!edit && stayed?.orderId === orderId
+        ? stayed.lines.map((line) => (
+            <p key={line} className="form-msg form-msg-warn" role="status">
+              {line}
+            </p>
+          ))
+        : null}
       {edit ? (
         <ParcelsEditor opened={edit.view} addOne={edit.add} onCancel={() => setEdit(null)} onSaved={saved} />
       ) : view ? (
-        <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => setEdit({ view, add: true })} />
+        <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => open({ view, add: true })} />
       ) : null}
     </section>
   );

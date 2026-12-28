@@ -1,0 +1,281 @@
+/**
+ * v3.13.0 件在包裹之间挪来挪去，到手日期不丢，也不带错（server/services/stock/arrivals.ts）；拿不动、留在原处的，存完说一声。单号、商品、日期全是编的。
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import { and, asc, eq } from "drizzle-orm";
+import { stayedText, type ParcelsIn, type ParcelsView, type StayedShare } from "../../shared/domain/parcels.ts";
+import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
+import { applyMigrations } from "../../server/db/migrate.ts";
+import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
+import { appendPackageEvent, undoCompletePackage } from "../../server/services/orders.ts";
+import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
+import { dropOtherArrival } from "../../server/services/lastTrack.ts";
+import { setPackageTracking } from "../../server/services/packageLegs.ts";
+import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
+import { call } from "./googleFake.ts";
+
+// 存完会在后台查一次物流：换成查不到的
+vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: async () => ({ ok: false, provider: "fake", events: [] }) }));
+
+let db: AppDb;
+let client: PGlite;
+let n = 0;
+beforeAll(async () => {
+  process.env.FX_REFRESH = "0";
+  ({ db, client } = await createMemoryDb());
+  await applyMigrations(db);
+}, 60_000);
+afterAll(() => client.close());
+beforeEach(() => client.exec("truncate orders, packages, events, cost_entries, deleted_shipments, audit_logs, consolidations, sales cascade"));
+
+const at = (day: number) => new Date(Date.UTC(2026, 11, day, 3));
+const D5 = "2026-12-05";
+const today = () => new Date().toISOString().slice(0, 10);
+const ok = async (method: string, path: string, body?: object) => {
+  const r = await call(db, method, path, body);
+  if (r.status >= 300 || r.json?.ok === false) throw new Error(`${method} ${path} ${r.status} ${r.text.slice(0, 300)}`);
+  return r.json;
+};
+type Order = { id: string; items: string[]; boxes: string[] };
+/** 一单：每样几件，几个包裹（阶段）；put 是第几样放在第几个包裹、几件 */
+async function order(counts: number[], stages: string[], put: [item: number, box: number, quantity: number][]): Promise<Order> {
+  n += 1;
+  const orderNo = `250-${9_700_000 + n}-1000001`;
+  const [o] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo, mergeKey: `Amazon.co.jp｜${orderNo}`, currency: "CNY", amount: "400", status: "运输中" }).returning();
+  const items: string[] = [];
+  for (const [i, quantity] of counts.entries()) items.push((await db.insert(orderItems).values({ orderId: o!.id, name: `DEMO ${"ABC"[i]}`, quantity, unitPrice: "100" }).returning())[0]!.id);
+  const boxes: string[] = [];
+  for (const [i, stage] of stages.entries()) {
+    const [p] = await db.insert(packages).values({ carrier: "京东", trackingNo: `JDARR${n}X${i + 1}`, stage }).returning();
+    await db.insert(orderPackages).values({ orderId: o!.id, packageId: p!.id, createdAt: new Date(Date.UTC(2026, 11, 2, 0, i)) });
+    boxes.push(p!.id);
+  }
+  if (put.length) await db.insert(orderItemAllocations).values(put.map(([l, b, quantity]) => ({ orderItemId: items[l]!, packageId: boxes[b]!, quantity })));
+  await refreshOrderStatus(db, o!.id);
+  await ensureStock(db);
+  return { id: o!.id, items, boxes };
+}
+/** 当作那天到手的：以前对账时记下的 */
+const gotOn = async (o: Order, item: number, day: number) => void (await db.update(stockUnits).set({ receivedAt: at(day) }).where(eq(stockUnits.orderItemId, o.items[item]!)));
+/** 人点「标完成」 */
+const complete = async (box: string, day: number) => {
+  await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, box));
+  await appendPackageEvent(db, box, { occurredAt: at(day).toISOString(), summary: "手动标记已签收", eventType: "user_complete", isUserConfirmed: true });
+};
+const track = (box: string, day: number, summary: string) => appendPackageEvent(db, box, { occurredAt: at(day).toISOString(), summary, eventType: "track_poll" });
+const view = async (o: Order) => (await ok("GET", `/api/orders/${o.id}/parcels`)).view as ParcelsView;
+/** 「包裹和商品」里改成这样再存：每个包裹里第几样几件；没列到的就是还没定 */
+async function put(o: Order, boxes: [item: number, quantity: number][][], more: Partial<ParcelsIn> = {}) {
+  const v = await view(o);
+  return ok("PUT", `/api/orders/${o.id}/parcels`, { expectedVersion: v.rowVersion, parcels: o.boxes.map((id, i) => ({ id, items: (boxes[i] ?? []).map(([l, quantity]) => ({ itemId: o.items[l]!, quantity })) })), ...more });
+}
+/** 每件：哪样、在第几个包裹（0 = 没选）、哪天到手 */
+const units = async (o: Order) => {
+  await ensureStock(db);
+  expect(await reconcileStock(db), "再对一次账不该有变化").toBe(false);
+  const rows = await db.select({ u: stockUnits, name: orderItems.name }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId)).where(eq(orderItems.orderId, o.id)).orderBy(asc(orderItems.name), asc(stockUnits.seq));
+  return rows.map(({ u, name }) => `${name.slice(-1)} 包裹${o.boxes.indexOf(u.packageId ?? "") + 1} ${u.receivedAt?.toISOString().slice(0, 10) ?? "没到手"}`);
+};
+
+describe("挪走又挪回来", () => {
+  it.each([["挪到在路上的包裹", 1], ["改成还没定", null]] as const)("没有轨迹的包裹，%s再挪回来：还是原来那天", async (_, to) => {
+    const o = await order([1, 1], ["delivered", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await gotOn(o, 0, 5);
+    await put(o, to === null ? [[], [[1, 1]]] : [[], [[0, 1], [1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹${to === null ? 0 : 2} 没到手`, "B 包裹2 没到手"]);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 没到手"]);
+  });
+
+  it("先改成还没定，又放到别的包裹，再挪回来：还是原来那天", async () => {
+    const o = await order([2, 1], ["delivered", "in_transit"], [[0, 0, 2], [1, 1, 1]]);
+    await gotOn(o, 0, 5);
+    await put(o, [[], [[1, 1]]]);
+    await put(o, [[], [[0, 2], [1, 1]]]);
+    expect(await units(o)).toEqual(["A 包裹2 没到手", "A 包裹2 没到手", "B 包裹2 没到手"]);
+    await put(o, [[[0, 1]], [[0, 1], [1, 1]]]);
+    await put(o, [[[0, 2]], [[1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, `A 包裹1 ${D5}`, "B 包裹2 没到手"]);
+  });
+
+  it("用旧的「商品分配」挪，也一样", async () => {
+    const o = await order([1, 1], ["delivered", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await gotOn(o, 0, 5);
+    const allocate = (box: number | null) => ok("PUT", `/api/orders/${o.id}/allocations`, { allocations: [...(box === null ? [] : [{ orderItemId: o.items[0], packageId: o.boxes[box], quantity: 1 }]), { orderItemId: o.items[1], packageId: o.boxes[1], quantity: 1 }] });
+    for (const away of [1, null]) {
+      await allocate(away);
+      expect((await units(o))[0]).toBe(`A 包裹${away === null ? 0 : 2} 没到手`);
+      await allocate(0);
+      expect((await units(o))[0]).toBe(`A 包裹1 ${D5}`);
+    }
+  });
+
+  it("签收以后又记过别的（关联了一封信、补了一条轨迹）：不跟着变", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await complete(o.boxes[0]!, 5);
+    expect((await units(o))[0]).toBe(`A 包裹1 ${D5}`);
+    await appendPackageEvent(db, o.boxes[0]!, { occurredAt: at(20).toISOString(), summary: "关联了一封信", eventType: "review_link" });
+    await put(o, [[], [[0, 1], [1, 1]]]);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect((await units(o))[0]).toBe(`A 包裹1 ${D5}`);
+  });
+
+  it("记下来的那条给人看得懂，不露编号", async () => {
+    const o = await order([2], ["delivered", "in_transit"], [[0, 0, 2]]);
+    await gotOn(o, 0, 5);
+    await put(o, [[[0, 1]], [[0, 1]]]);
+    await ensureStock(db);
+    const [log, ...more] = await db.select().from(auditLogs).where(eq(auditLogs.action, "stock.left_parcel"));
+    expect(more).toEqual([]);
+    expect(log).toMatchObject({ actor: "system", objectType: "package", objectId: o.boxes[0] });
+    expect(log!.summary).toBe("有 1 件从签收了的包裹里挪走，到手日期先记着：2026-12-05");
+  });
+});
+
+describe("挪到另一个已签收的包裹", () => {
+  it("用那个包裹的日期，不带着旧的过去；挪回来又是原来的", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await complete(o.boxes[0]!, 5);
+    await complete(o.boxes[1]!, 10);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 2026-12-10"]);
+    await put(o, [[], [[0, 1], [1, 1]]]);
+    expect(await units(o)).toEqual(["A 包裹2 2026-12-10", "B 包裹2 2026-12-10"]);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 2026-12-10"]);
+  });
+
+  it("两个包裹都没有记录，里面的两样对调：各用那个包裹原来的日期", async () => {
+    const o = await order([1, 1], ["delivered", "delivered"], [[0, 0, 1], [1, 1, 1]]);
+    await gotOn(o, 0, 5);
+    await gotOn(o, 1, 10);
+    await put(o, [[[1, 1]], [[0, 1]]]);
+    expect(await units(o)).toEqual(["A 包裹2 2026-12-10", `B 包裹1 ${D5}`]);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 2026-12-10"]);
+  });
+
+  it("那个包裹什么记录都没有：不带旧日期，照它最后一次变动的时间", async () => {
+    const o = await order([1], ["delivered", "delivered"], [[0, 0, 1]]);
+    await gotOn(o, 0, 5);
+    await db.update(packages).set({ updatedAt: at(12) }).where(eq(packages.id, o.boxes[1]!));
+    await put(o, [[], [[0, 1]]]);
+    expect(await units(o)).toEqual(["A 包裹2 2026-12-12"]);
+  });
+
+  it("以前没分过、两个包裹都到了的，分好以后各用自己那个包裹的日期", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], []);
+    await complete(o.boxes[0]!, 5);
+    await complete(o.boxes[1]!, 10);
+    expect(await units(o)).toEqual([`A 包裹0 ${today()}`, `B 包裹0 ${today()}`]);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 2026-12-10"]);
+  });
+});
+
+describe("这个包裹到底哪天到的", () => {
+  it("有签收轨迹：照签收那一条，不照后面的", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], [[1, 0, 1]]);
+    await track(o.boxes[0]!, 4, "派送中");
+    await track(o.boxes[0]!, 5, "已签收，签收人：前台");
+    await track(o.boxes[0]!, 9, "电子回单已上传");
+    await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, o.boxes[0]!));
+    await put(o, [[[0, 1], [1, 1]], []]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, `B 包裹1 ${D5}`]);
+  });
+
+  it("撤销过的「标完成」不算：照后来标的那次", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await complete(o.boxes[0]!, 5);
+    await ensureStock(db);
+    await put(o, [[], [[0, 1], [1, 1]]]);
+    await ensureStock(db);
+    expect((await undoCompletePackage(db, o.boxes[0]!)).ok).toBe(true);
+    await complete(o.boxes[0]!, 12);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect((await units(o))[0]).toBe("A 包裹1 2026-12-12");
+  });
+
+  it("没有记录的包裹里补了一件：跟同一个包裹里的别的件一样", async () => {
+    const o = await order([1, 1], ["delivered", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await gotOn(o, 0, 5);
+    await put(o, [[[0, 2]], [[1, 1]]], { counts: [{ itemId: o.items[0]!, quantity: 2 }] });
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, `A 包裹1 ${D5}`, "B 包裹2 没到手"]);
+  });
+
+  it("填错的单号写过已签收，改对以后清掉的日期：挪走再挪回来也不找回来", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    const box = o.boxes[0]!;
+    await track(box, 5, "已签收");
+    await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, box));
+    expect((await units(o))[0]).toBe(`A 包裹1 ${D5}`);
+    // 改成对的单号；还没查到新单号的轨迹时，把件挪走
+    expect((await setPackageTracking(db, box, { trackingNo: `JDARRFIX${n}` })).ok).toBe(true);
+    await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, box));
+    await put(o, [[], [[0, 1], [1, 1]]]);
+    await ensureStock(db);
+    // 新单号查到了：是 8 号签收的
+    await track(box, 8, "妥投");
+    await dropOtherArrival(db, box);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect((await units(o))[0]).toBe("A 包裹1 2026-12-08");
+  });
+});
+
+describe("没动过的不变", () => {
+  it("同一个包裹里的别的件、卖出的件，日期都不变", async () => {
+    const o = await order([3, 1], ["delivered", "in_transit"], [[0, 0, 3], [1, 1, 1]]);
+    await gotOn(o, 0, 5);
+    // 后来才查到的签收轨迹，日子和记着的不一样：没动过的件不改
+    await track(o.boxes[0]!, 7, "已签收");
+    const [sold] = await db.select().from(stockUnits).where(and(eq(stockUnits.orderItemId, o.items[0]!), eq(stockUnits.seq, 1)));
+    await ok("POST", "/api/sales", { channelId: (await db.select().from(salesChannels))[0]!.id, unitIds: [sold!.id], price: "300" });
+    await put(o, [[[0, 2]], [[0, 1], [1, 1]]]);
+    expect((await units(o)).filter((u) => u.startsWith("A")).sort()).toEqual([`A 包裹1 ${D5}`, `A 包裹1 ${D5}`, "A 包裹2 没到手"]);
+    await put(o, [[[0, 3]], [[1, 1]]]);
+    expect((await units(o)).filter((u) => u.startsWith("A"))).toEqual([`A 包裹1 ${D5}`, `A 包裹1 ${D5}`, `A 包裹1 ${D5}`]);
+    expect(await db.$count(events)).toBe(1);
+  });
+});
+
+describe("改成没选包裹、却留在原处的，存完说一声", () => {
+  const said = (r: unknown) => stayedText((r as { view: ParcelsView }).view, (r as { stayed: StayedShare[] }).stayed);
+  const channel = async () => (await db.select().from(salesChannels))[0]!.id;
+  const ids = async (o: Order, item: number) => (await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items[item]!)).orderBy(asc(stockUnits.seq))).map((u) => u.id);
+
+  it("上架、卖出、验过货的各说各的；没动过的拿出来了，不说", async () => {
+    const o = await order([2, 1, 2], ["delivered", "in_transit"], [[0, 0, 2], [1, 0, 1], [2, 0, 2]]);
+    const [a] = await ids(o, 0);
+    const [b] = await ids(o, 1);
+    const c = await ids(o, 2);
+    await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: [a], price: "300" });
+    await ok("POST", "/api/sales", { channelId: await channel(), unitIds: [b], price: "300" });
+    await ok("POST", "/api/stock/check", { unitIds: c, state: "done" });
+    const r = await put(o, [[], []]);
+    expect(said(r).sort()).toEqual([
+      "「DEMO A」有 1 件已经上架，还留在包裹 1。放错了的话，直接选它在哪个包裹。",
+      "「DEMO B」有 1 件已经卖出，还留在包裹 1。放错了的话，直接选它在哪个包裹。",
+      "「DEMO C」有 2 件验过货了，还留在包裹 1。放错了的话，直接选它在哪个包裹。",
+    ]);
+    // 说的和卡片上列的一样
+    expect((r as { view: ParcelsView }).view.parcels.map((p) => p.items.map((s) => s.quantity).sort())).toEqual([[1, 1, 2], []]);
+  });
+
+  it("照提示直接选另一个包裹：挪得过去，也不再说", async () => {
+    const o = await order([1, 1, 1], ["delivered", "in_transit"], [[0, 0, 1], [1, 0, 1], [2, 0, 1]]);
+    await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: await ids(o, 0), price: "300" });
+    await ok("POST", "/api/sales", { channelId: await channel(), unitIds: await ids(o, 1), price: "300" });
+    await ok("POST", "/api/stock/check", { unitIds: await ids(o, 2), state: "done" });
+    const r = await put(o, [[], [[0, 1], [1, 1], [2, 1]]]);
+    expect(said(r)).toEqual([]);
+    expect(await units(o)).toEqual(["A 包裹2 没到手", "B 包裹2 没到手", "C 包裹2 没到手"]);
+  });
+
+  it("只改价格、只拿出没动过的：不说", async () => {
+    const o = await order([2], ["delivered", "in_transit"], [[0, 0, 2]]);
+    await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: [(await ids(o, 0))[0]!], price: "300" });
+    expect(said(await put(o, [[[0, 2]], []], { prices: [{ itemId: o.items[0]!, unitPrice: "90" }] }))).toEqual([]);
+    expect(said(await put(o, [[[0, 1]], []]))).toEqual([]);
+    expect((await units(o)).sort()).toEqual([`A 包裹0 没到手`, `A 包裹1 ${today()}`]);
+  });
+});

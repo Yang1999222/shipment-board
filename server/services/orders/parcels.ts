@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
-import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
+import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView, type StayedShare } from "../../../shared/domain/parcels.ts";
 import { apartMarks, foldRepeats, nameKey, type BoxShare, type Folded } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, stockUnits } from "../../db/schema.ts";
@@ -99,7 +99,31 @@ export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: tru
   return all ? { ok: true, view: viewOf(all) } : { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
 }
 
-type Saved = { ok: true; view: ParcelsView; /** 换了、加了单号的包裹：存完去查一次 */ tracked: string[]; added: string[] };
+/** 对过账以后，哪几件人拿出来了、却还留在原来的包裹里：上架、卖出、验过货的不挪（boxes.ts 的 letGo）。 */
+export async function stayedOf(db: AppDb, orderId: string, asked: ReadonlyMap<string, readonly ParcelShare[]>): Promise<StayedShare[]> {
+  const all = await readAll(db, orderId);
+  if (!all?.split) return [];
+  const lineOf = new Map(all.lines.flatMap((l) => rowIds(l).map((id) => [id, l] as const)));
+  const more = viewOf(all).parcels.flatMap((p) => p.items.flatMap((s) => {
+    const line = lineOf.get(s.itemId)!;
+    const wanted = (asked.get(p.id) ?? []).reduce((n, a) => (lineOf.get(a.itemId) === line ? n + a.quantity : n), 0);
+    return asked.has(p.id) && s.quantity > wanted ? [{ packageId: p.id, line, n: s.quantity - wanted }] : [];
+  }));
+  if (!more.length) return [];
+  const units = await db.select({ itemId: stockUnits.orderItemId, packageId: stockUnits.packageId, saleState: stockUnits.saleState, checkedAt: stockUnits.checkedAt }).from(stockUnits)
+    .where(and(inArray(stockUnits.orderItemId, all.rows.map((r) => r.id)), inArray(stockUnits.packageId, more.map((m) => m.packageId)), eq(stockUnits.surplus, false)));
+  return more.flatMap(({ packageId, line, n }) => {
+    const here = units.filter((u) => u.packageId === packageId && lineOf.get(u.itemId) === line);
+    let left = n;
+    return (["sold", "written_off", "listed", "checked"] as const).flatMap((why) => {
+      const quantity = Math.min(left, here.filter((u) => (u.saleState === "unlisted" ? u.checkedAt != null && why === "checked" : u.saleState === why)).length);
+      left -= quantity;
+      return quantity ? [{ packageId, name: line.name, quantity, why }] : [];
+    });
+  });
+}
+
+type Saved = { ok: true; view: ParcelsView; /** 换了、加了单号的包裹：存完去查一次 */ tracked: string[]; added: string[]; /** 重新分过的：人要的每个包裹里几件 */ asked?: ReadonlyMap<string, ParcelShare[]> };
 type NotSaved = { ok: false; status: 400 | 404 | 409; message: string };
 /** 事务里半路发现不对：抛出去整个退回，不留半截 */
 class Stop extends Error {
@@ -301,5 +325,5 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     if (assigned || added.length || tracked.length || ((counted.length || items.length) && pkgs.length)) await refreshOrderStatus(db, orderId);
     await enqueueNotionMirrorJob(db, orderId);
   }
-  return { ok: true, view: viewOf((await readAll(db, orderId))!), tracked, added };
+  return { ok: true, view: viewOf((await readAll(db, orderId))!), tracked, added, ...(assigned ? { asked: shares } : {}) };
 }

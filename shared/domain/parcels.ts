@@ -232,6 +232,19 @@ export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels">, packageI
   return own.items.length ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
 }
 
+/** 改成「没选包裹」、存完却还在原来那个包裹里的几件，和为什么 */
+export type StayedShare = { packageId: string; name: string; quantity: number; why: "sold" | "written_off" | "listed" | "checked" };
+const STAYED_WHY: Record<StayedShare["why"], string> = { sold: "已经卖出", written_off: "已经出库", listed: "已经上架", checked: "验过货了" };
+
+/** 存完写在卡片上的话，一样一句 */
+export function stayedText(view: Pick<ParcelsView, "parcels">, stayed: readonly StayedShare[]): string[] {
+  const other = view.parcels.filter((p) => !gone(p)).length > 1;
+  return stayed.flatMap((s) => {
+    const nth = view.parcels.findIndex((p) => p.id === s.packageId) + 1;
+    return nth ? [`「${short(s.name)}」有 ${s.quantity} 件${STAYED_WHY[s.why]}，还留在包裹 ${nth}。${other ? "放错了的话，直接选它在哪个包裹。" : ""}`] : [];
+  });
+}
+
 /** GET /api/orders/:id/parcels：「包裹和商品」卡片要的全部 */
 export type ParcelLine = { id: string; name: string; quantity: number; unitPrice: string | null; cancelled: boolean };
 export type ParcelView = {

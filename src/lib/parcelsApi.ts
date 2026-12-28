@@ -1,5 +1,5 @@
 /** 一单几个包裹（v3.11.0）：读和存。 */
-import type { ParcelsIn, ParcelsView } from "../../shared/domain/parcels.ts";
+import type { ParcelsIn, ParcelsView, StayedShare } from "../../shared/domain/parcels.ts";
 import type { ApiOrder } from "./ordersApi.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { rebase, type ParcelsForm } from "./parcelsForm.ts";
@@ -26,7 +26,7 @@ async function call<T>(orderId: string, body?: ParcelsIn): Promise<T> {
 }
 
 export const fetchParcels = (orderId: string) => call<{ view: ParcelsView }>(orderId).then((r) => r.view);
-export type ParcelsSaved = { view: ParcelsView; added: string[]; tracked: string[]; order: ApiOrder | null };
+export type ParcelsSaved = { view: ParcelsView; added: string[]; tracked: string[]; /** 拿出来了、却还留在原来包裹里的 */ stayed?: StayedShare[]; order: ApiOrder | null };
 export const saveParcels = (orderId: string, body: ParcelsIn) => call<ParcelsSaved>(orderId, body);
 
 export type SaveTry =
