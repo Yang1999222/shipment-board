@@ -1,6 +1,7 @@
 /**
  * 商品 / 运单图片（v2.13.0）的前端：接口、在浏览器里缩图、文件检查。
  */
+import type { Shipment } from "../types.ts";
 import { boardFetch, LOGIN_REQUIRED_EVENT } from "./boardFetch.ts";
 
 export type ImageKind = "product" | "inbound" | "delivery" | DocKind | "invoice";
@@ -94,17 +95,37 @@ async function jsonOrThrow(res: Response, fallback: string) {
   return data;
 }
 
-/** v2.16.0：一批订单的商品主图 id（列表缩略图）。 */
+/** v2.16.0：一批订单的商品主图 id（列表缩略图）；items 按商品行给。 */
 export const MAIN_THUMBS_KEY = ["main-thumbs"] as const;
-export async function fetchMainThumbs(orderIds: string[]): Promise<Record<string, string>> {
+export type MainThumbs = { thumbs?: Record<string, string>; items?: Record<string, string> };
+export async function fetchMainThumbs(orderIds: string[]): Promise<MainThumbs> {
   if (!orderIds.length) return {};
   const res = await boardFetch(`/api/images/main-thumbs?orderIds=${orderIds.map(encodeURIComponent).join(",")}`, { cache: "no-store" });
   if (!res.ok) return {};
-  return ((await res.json()) as { thumbs?: Record<string, string> }).thumbs || {};
+  return (await res.json()) as MainThumbs;
+}
+
+/** 这一行的缩略图：分过的包裹先用它自己装的那几样的图，没有再用整单的主图；那张是别的商品的，就不显示图，免得认错货。 */
+export function thumbOf(s: Pick<Shipment, "serverOrderId" | "packed">, t: MainThumbs | undefined): string | undefined {
+  const own = s.packed?.itemIds.find((id) => t?.items?.[id]);
+  if (own) return t!.items![own];
+  const main = s.serverOrderId ? t?.thumbs?.[s.serverOrderId] : undefined;
+  return main && s.packed && Object.values(t?.items ?? {}).includes(main) ? undefined : main;
 }
 
 export async function setMainImage(id: string) {
   await jsonOrThrow(await boardFetch(`/api/images/${encodeURIComponent(id)}/main`, { method: "POST" }), "设为主图失败");
+}
+
+/** 看大图时能改成的类别（v3.11.0）；入库实拍、签收照片是某个包裹的，不能改。 */
+export const switchKinds = (img: { kind: ImageKind; mimeType: string }): { id: ImageKind; label: string }[] =>
+  img.kind === "inbound" || img.kind === "delivery" ? [] : [...ORDER_IMAGE_KINDS, INVOICE_KIND].filter((k) => k.id !== "product" || !isPdf(img));
+
+export async function setImageKind(id: string, kind: ImageKind) {
+  await jsonOrThrow(
+    await boardFetch(`/api/images/${encodeURIComponent(id)}/kind`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) }),
+    "改类别失败",
+  );
 }
 
 export async function deleteImage(id: string) {

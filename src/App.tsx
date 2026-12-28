@@ -6,6 +6,7 @@
  * navigation, ledger filters and order actions live in src/app/ hooks; the
  * larger views are in src/pages/.
  */
+import { goToCard } from "./lib/goToCard.ts";
 import { GlobalSearch } from "./components/GlobalSearch.tsx";
 import { SearchReturnBar } from "./components/SearchReturnBar.tsx";
 import { requestSearchOpen } from "./lib/globalSearch.ts";
@@ -23,6 +24,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HomeToday } from "./components/HomeToday.tsx";
 import { HomeFlowPanel } from "./components/HomeFlowPanel.tsx";
 import { fetchStock, fetchToday, HOME_STOCK, stockKey, TODAY_KEY, TRADE_KEY } from "./lib/stockApi.ts";
+import { PARCELS_KEY } from "./lib/parcelsApi.ts";
 import { BoardSidebar } from "./components/BoardSidebar.tsx";
 import { BoardTopBar } from "./components/BoardTopBar.tsx";
 import { DailySyncBar } from "./components/DailySyncBar.tsx";
@@ -208,13 +210,15 @@ export default function App() {
   // Sidebar badge = the 「轨迹停更」 chip on 物流动态检测 (Stitch _2), so the two numbers match.
   const trackWatchIssues = useStaleCount(shipments);
   const todo = (kinds: string[]) => (today.data?.todos ?? []).reduce((n, t) => n + (kinds.includes(t.kind) ? t.total : 0), 0);
-  // 订单、包裹变了，库存跟着变。第一次读到的不算变：三个数和货表是同时去要的，别再要一遍
+  // 订单、包裹变了，库存和运单详情里的「包裹和商品」跟着变。第一次读到的不算变：三个数和货表是同时去要的，别再要一遍
   const lastOrders = useRef(ordersLoaded ? serverOrders : null);
   useEffect(() => {
     if (!ordersLoaded || lastOrders.current === serverOrders) return;
     const first = !lastOrders.current;
     lastOrders.current = serverOrders;
-    if (!first) void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
+    if (first) return;
+    void queryClient.invalidateQueries({ queryKey: TRADE_KEY });
+    void queryClient.invalidateQueries({ queryKey: PARCELS_KEY });
   }, [serverOrders, ordersLoaded, queryClient]);
   const navCounts = {
     stock: todo(["check", "unlisted", "unsold"]),
@@ -234,19 +238,21 @@ export default function App() {
   }
 
   /** 从库存、首页打开一单的运单详情。刚打开看板、台账还没算好就点了：记着，算好马上打开 */
-  const [openSoon, setOpenSoon] = useState<{ orderId: string; packageId?: string } | null>(null);
+  const [openSoon, setOpenSoon] = useState<{ orderId: string; packageId?: string; card?: string } | null>(null);
   const bookReady = (bookOpen && ordersLoaded) || Boolean(loadError);
   useEffect(() => {
     if (!bookReady || !openSoon) return;
     setOpenSoon(null);
-    openOrder(openSoon.orderId, openSoon.packageId);
+    openOrder(openSoon.orderId, openSoon.packageId, openSoon.card);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookReady, openSoon]);
-  function openOrder(orderId: string, packageId?: string) {
-    if (!bookReady) return setOpenSoon({ orderId, packageId });
+  function openOrder(orderId: string, packageId?: string, card?: string) {
+    if (!bookReady) return setOpenSoon({ orderId, packageId, card });
     const hit = shipments.find((s) => s.serverOrderId === orderId && (!packageId || s.serverPackageId === packageId)) ?? shipments.find((s) => s.serverOrderId === orderId);
-    if (hit) openShipment(hit.pageId || hit.id);
-    else actions.notify("看板里没找到这一单（可能已删除）", "error");
+    if (hit) {
+      openShipment(hit.pageId || hit.id);
+      if (card) goToCard(card);
+    } else actions.notify("看板里没找到这一单（可能已删除）", "error");
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
 

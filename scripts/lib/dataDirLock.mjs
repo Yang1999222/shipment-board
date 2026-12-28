@@ -7,7 +7,6 @@ import {
   readFileSync,
   linkSync,
   renameSync,
-  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -15,19 +14,11 @@ import {
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
+import { ownerAlive } from "./lockOwner.mjs";
+import { removeSync } from "./files.mjs";
 
 export function lockPathForDataDir(dataDir) {
   return `${dataDir.replace(/[\\/]+$/, "")}.lock.json`;
-}
-
-function pidAlive(pid) {
-  if (!Number.isFinite(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function readDataDirLock(dataDir) {
@@ -79,7 +70,7 @@ function createLock(path, info) {
       throw again;
     }
   } finally {
-    rmSync(tmp, { force: true });
+    removeSync(tmp);
   }
 }
 
@@ -95,7 +86,7 @@ const readText = (path) => {
 /** 主人已经不在了；内容读不出来的可能正写到一半，放了一会儿还这样才算坏的。 */
 function isStale(path, text) {
   try {
-    return !pidAlive(Number(JSON.parse(text).pid));
+    return !ownerAlive(JSON.parse(text));
   } catch {
     try {
       return Math.abs(Date.now() - statSync(path).mtimeMs) > 1_000;
@@ -122,7 +113,7 @@ function clearStale(path, target, text, info) {
   } catch {
     /* Windows 上别人正读着：下一轮再清 */
   } finally {
-    rmSync(claim, { force: true });
+    removeSync(claim);
   }
 }
 
@@ -145,7 +136,7 @@ export function acquireDataDirLock(dataDir, input) {
   for (let tries = 0; ; tries++) {
     if (createLock(path, info)) return info;
     const current = readDataDirLock(dataDir);
-    if (current && pidAlive(current.pid)) {
+    if (current && ownerAlive(current)) {
       if (current.pid === process.pid && current.mode === input.mode) return current;
       if (input.force) {
         writeLockAtomic(path, info);
@@ -173,7 +164,7 @@ export function releaseDataDirLock(dataDir, opts = {}) {
   const path = lockPathForDataDir(dataDir);
   const current = readDataDirLock(dataDir);
   if (!current) return false;
-  if (!opts.force && current.pid !== process.pid && pidAlive(current.pid)) {
+  if (!opts.force && current.pid !== process.pid && ownerAlive(current)) {
     const err = new Error(
       `无法释放锁：由其他进程持有（pid ${current.pid} · ${current.owner}）`,
     );

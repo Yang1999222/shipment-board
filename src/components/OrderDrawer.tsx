@@ -93,7 +93,7 @@ export function OrderDrawer({
   const nowMs = useNow();
   const closeRef = useRef<HTMLButtonElement>(null);
   // v2.13.0 图片：一单的商品图 / 入库实拍 / 签收照片。
-  const { images, refresh, makeMain, remove } = useOrderImages(orderId);
+  const { images, refresh, makeMain, setKind, remove } = useOrderImages(orderId);
   const [adding, setAdding] = useState<{ kind: ImageKind; orderItemId?: string | null; packageId?: string | null; title: string } | null>(null);
   const [viewing, setViewing] = useState<{ list: OrderImage[]; id: string } | null>(null);
   const closeAdding = useCallback(() => setAdding(null), []);
@@ -339,7 +339,7 @@ export function OrderDrawer({
                                   ))}
                                 </span>
                               ) : !it.cancelled && pkgs.length > 1 ? (
-                                <span className="od-muted">还没分到运单（录入与运维 → 商品分配）</span>
+                                <span className="od-muted">还没选在哪个包裹（打开运单详情，在「包裹和商品」里选）</span>
                               ) : null}
                               <span>图片 {pics.length}</span>
                             </div>
@@ -449,6 +449,7 @@ export function OrderDrawer({
           caption={caption}
           onClose={closeViewer}
           onSetMain={makeMain}
+          onSetKind={setKind}
           onDelete={remove}
         />
       ) : null}

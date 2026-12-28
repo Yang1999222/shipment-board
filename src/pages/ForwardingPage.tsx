@@ -8,7 +8,7 @@ import { DeleteShipmentsDialog, TrashIcon } from "../components/DeleteShipmentsD
 import { MoreMenu } from "../components/MoreMenu.tsx";
 import type { OrderActions } from "../app/useOrderActions.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import { pollActiveTracks } from "../lib/dailySync.ts";
 import {
   FORWARDER_TABS,
@@ -581,16 +581,18 @@ export function ForwardingPage({
           <thead>
             <tr>
               <th className="fwd-pick">
-                <input
-                  type="checkbox"
-                  aria-label="全选本页运单"
-                  checked={allShownPicked}
-                  ref={(el) => {
-                    if (el) el.indeterminate = !allShownPicked && someShownPicked;
-                  }}
-                  disabled={!shown.length || !actions}
-                  onChange={(e) => togglePage(e.target.checked)}
-                />
+                <label className="pick-hit">
+                  <input
+                    type="checkbox"
+                    aria-label="全选本页运单"
+                    checked={allShownPicked}
+                    ref={(el) => {
+                      if (el) el.indeterminate = !allShownPicked && someShownPicked;
+                    }}
+                    disabled={!shown.length || !actions}
+                    onChange={(e) => togglePage(e.target.checked)}
+                  />
+                </label>
               </th>
               <th>商品</th>
               <th>转运商 / 仓库</th>
@@ -609,7 +611,7 @@ export function ForwardingPage({
                 nowMs={nowMs}
                 data={q.data}
                 warehouses={whs.data}
-                thumbId={r.s.serverOrderId ? thumbs.data?.[r.s.serverOrderId] : undefined}
+                thumbId={thumbOf(r.s, thumbs.data)}
                 picked={picked.has(r.s.id)}
                 onPick={actions ? (on) => togglePick(r.s.id, on) : undefined}
                 onDelete={actions ? () => setConfirmDel([r.s]) : undefined}
@@ -845,13 +847,15 @@ function FwdRow({
   return (
     <tr data-stale={stale || undefined} data-picked={picked || undefined}>
       <td className="fwd-pick">
-        <input
-          type="checkbox"
-          aria-label={`选择 ${name}`}
-          checked={Boolean(picked)}
-          disabled={!onPick}
-          onChange={(e) => onPick?.(e.target.checked)}
-        />
+        <label className="pick-hit">
+          <input
+            type="checkbox"
+            aria-label={`选择 ${name}`}
+            checked={Boolean(picked)}
+            disabled={!onPick}
+            onChange={(e) => onPick?.(e.target.checked)}
+          />
+        </label>
       </td>
       <td className="fwd-c-item">
         <div className="fwd-item">

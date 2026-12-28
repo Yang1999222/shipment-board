@@ -17,7 +17,7 @@ function ship(id: string, serverOrderId?: string, over: Partial<Shipment> = {}):
 
 function render(shipments: Shipment[], opts: { apiOnline?: boolean; kind?: "all" | "stale" | "no_tracking"; thumbs?: [string, Record<string, string>] } = {}) {
   const qc = new QueryClient();
-  if (opts.thumbs) qc.setQueryData([...MAIN_THUMBS_KEY, opts.thumbs[0]], opts.thumbs[1]);
+  if (opts.thumbs) qc.setQueryData([...MAIN_THUMBS_KEY, opts.thumbs[0]], { thumbs: opts.thumbs[1] });
   return renderToStaticMarkup(
     createElement(
       QueryClientProvider,

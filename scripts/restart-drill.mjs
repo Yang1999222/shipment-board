@@ -4,10 +4,11 @@
  * hit /api/health, SIGTERM, restart, health again. Does not require Vite.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeSync } from "./lib/files.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = mkdtempSync(join(tmpdir(), "wuliu-restart-"));
@@ -131,9 +132,9 @@ async function main() {
     process.exitCode = 1;
   } finally {
     try {
-      rmSync(dataDir, { recursive: true, force: true });
-      rmSync(`${dataDir}.lock.json`, { force: true });
-      rmSync(`${dataDir}.write-freeze.json`, { force: true });
+      removeSync(dataDir);
+      removeSync(`${dataDir}.lock.json`);
+      removeSync(`${dataDir}.write-freeze.json`);
     } catch {
       /* ignore */
     }

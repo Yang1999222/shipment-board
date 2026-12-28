@@ -1,3 +1,4 @@
+import { orderMoney } from "../lib/ticketTitle.ts";
 import type { CSSProperties, ReactNode } from "react";
 import {
   carrierOfficialUrl,
@@ -135,7 +136,7 @@ export function ShipmentDetail({
         <Fact label="承运商" value={(shipment.carrierName ?? shipment.carrier) || "—"} />
         <Fact
           label="金额"
-          value={shipment.amountCny ? `${shipment.amount} ${shipment.amountCny}` : shipment.amount}
+          value={orderMoney(shipment, shipment.amountCny ? `${shipment.amount} ${shipment.amountCny}` : shipment.amount)}
         />
         <Fact label={arrivalLabel(shipment)?.name ?? "预计"} value={arrivalLabel(shipment)?.overdue ? arrivalLabel(shipment)!.text : shipment.eta} />
         <Fact label="最后物流轨迹（时间）" value={shipment.eventAt || "—"} />

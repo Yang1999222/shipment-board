@@ -3,6 +3,8 @@
  * 存在 sessionStorage，切到别的页面再回来、刷新页面都还在；提交成功 / 点「清空」后删掉，
  * 关掉这个浏览器标签页也就没了。每个放表单的地方（录入与运维、清单）各存一份。
  */
+import { MAX_PARCELS } from "../../shared/domain/parcels.ts";
+import { EMPTY_ITEM, itemTyped, MAX_NEW_ITEMS, parcelTyped, type ItemDraft, type ParcelDraft } from "./newParcelForm.ts";
 import type { PasteCandidate } from "./pasteParse.ts";
 
 export type AddOrderDraft = {
@@ -23,6 +25,10 @@ export type AddOrderDraft = {
   /** v2.48.0 数量（默认 "1"）和下单日期（YYYY-MM-DD，默认今天；清空 = 不填） */
   manualQty: string;
   manualDate: string;
+  /** v3.11.0 第 1 样物品每件多少钱（加过别的物品、别的包裹才有这一格）；第 1 个包裹里第 2 样起的物品；第 2 个起的包裹 */
+  manualPrice: string;
+  moreItems: ItemDraft[];
+  parcels: ParcelDraft[];
 };
 
 /** 本地时区的今天，YYYY-MM-DD（给日期框做默认值）。 */
@@ -50,6 +56,9 @@ export function emptyDraft(mode: AddOrderDraft["mode"]): AddOrderDraft {
     manualCurrency: "",
     manualQty: "1",
     manualDate: todayDay(),
+    manualPrice: "",
+    moreItems: [],
+    parcels: [],
   };
 }
 
@@ -59,7 +68,9 @@ export function draftHasContent(d: AddOrderDraft | null | undefined): boolean {
   return (
     Boolean(d.paste.trim()) ||
     d.candidates.length > 0 ||
-    [d.trackingNo, d.itemNote, d.carrier, d.platform, d.orderNo, d.remark, d.manualAmount].some((v) => Boolean(v.trim()))
+    d.parcels.some(parcelTyped) ||
+    d.moreItems.some(itemTyped) ||
+    [d.trackingNo, d.itemNote, d.carrier, d.platform, d.orderNo, d.remark, d.manualAmount, d.manualPrice].some((v) => Boolean(v.trim()))
   );
 }
 
@@ -81,6 +92,9 @@ export function loadDraft(key: string): AddOrderDraft | null {
     if (d.mode !== "paste" && d.mode !== "manual") return null;
     const base = emptyDraft(d.mode);
     const str = (v: unknown, fallback: string) => (typeof v === "string" ? v : fallback);
+    const objects = <T extends object>(v: unknown, max: number) => (Array.isArray(v) ? (v as Partial<T>[]) : []).filter((x) => x && typeof x === "object").slice(0, max);
+    const item = (it: Partial<ItemDraft>): ItemDraft => ({ itemNote: str(it.itemNote, ""), qty: str(it.qty, EMPTY_ITEM.qty), price: str(it.price, "") });
+    const more = (v: unknown) => objects<ItemDraft>(v, MAX_NEW_ITEMS - 1).map(item);
     const candidates = Array.isArray(d.candidates) ? d.candidates.filter((c) => c && typeof c === "object" && typeof c.id === "string") : [];
     const draft: AddOrderDraft = {
       mode: d.mode,
@@ -99,6 +113,9 @@ export function loadDraft(key: string): AddOrderDraft | null {
       manualCurrency: str(d.manualCurrency, base.manualCurrency),
       manualQty: str(d.manualQty, base.manualQty),
       manualDate: str(d.manualDate, base.manualDate),
+      manualPrice: str(d.manualPrice, ""),
+      moreItems: more(d.moreItems),
+      parcels: objects<ParcelDraft>(d.parcels, MAX_PARCELS - 1).map((p) => ({ trackingNo: str(p.trackingNo, ""), carrier: str(p.carrier, ""), ...item(p), more: more(p.more) })),
     };
     return draftHasContent(draft) ? draft : null;
   } catch {

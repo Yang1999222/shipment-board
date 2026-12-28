@@ -60,15 +60,19 @@ export function OrderImagePicker({
       named.map((f, i) => ({ name: f.name, size: f.size, type: f.type, hash: hashes[i]! })),
     );
     setRejected(bad);
+    let hasProduct = entriesRef.current.some((e) => e.kind === "product");
     const added: DraftImage[] = accept.map((i) => {
       const f = named[i]!;
+      // 按原来的文件名认：粘贴的会改名成「粘贴的截图」
+      const kind = guessKind(files[i]!.name, hasProduct);
+      hasProduct ||= kind === "product";
       return {
         key: nextKey(),
         file: f,
         name: f.name,
         size: f.size,
         preview: URL.createObjectURL(f),
-        kind: guessKind(f.name, source),
+        kind,
         source,
         hash: hashes[i]!,
         status: "processing",
@@ -323,7 +327,7 @@ export function OrderImagePicker({
         <summary>图片规则</summary>
         <ul>
           <li>支持拖入、点击选择、粘贴截图，手机上可以直接拍照；</li>
-          <li>图片分商品图 / 面单 / 订单截图 / 其他，第一张商品图默认作为主图，显示在列表和运单详情中；</li>
+          <li>放进来的先当商品图，不是的在图下面改成面单 / 订单截图 / 其他；第一张商品图作为主图，显示在列表和运单详情中；</li>
           <li>单张超过 10 MB、格式不支持的不会加进来，上面会说明原因；满 {ORDER_MAX_IMAGES} 张后不能再加；</li>
           <li>确认写入前图片只暂存在本机（切到别的页面再回来还在，刷新浏览器会清空）；某张上传失败可以单独重试，不影响其他图片。</li>
         </ul>

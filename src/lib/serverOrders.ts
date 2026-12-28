@@ -1,7 +1,7 @@
 import type { FilterTag, Shipment, ShipmentStep, Tone } from "../types.ts";
 import { nameLabels, platformName, realCarrier } from "../../shared/domain/names.ts";
-import type { ApiOrder } from "./ordersApi.ts";
-import { formatMoney, resolveTicketTitle } from "./ticketTitle.ts";
+import type { ApiOrder, ApiPackage } from "./ordersApi.ts";
+import { formatMoney, packedView, resolveTicketTitle } from "./ticketTitle.ts";
 import { describeCny } from "./fxApi.ts";
 
 const STATUS_META: Record<
@@ -66,7 +66,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       : [];
   const amountLabel = formatMoney(order.amount, order.currency);
   const etaManual = Boolean((order.fieldLocks as Record<string, { locked?: boolean }> | null | undefined)?.expectedDeliveryDate?.locked);
-  const packages = order.packages?.length
+  const packages: ApiPackage[] = order.packages?.length
     ? order.packages
     : [
         {
@@ -83,7 +83,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
     ? order.items.reduce((n, it) => n + Math.max(0, Number(it.quantity) || 0), 0)
     : null;
 
-  return packages.map((pkg) => {
+  return packages.map((pkg, at) => {
     const carrier = realCarrier(pkg.carrier, pkg.trackingNo);
     const carrierDisp = [carrier, pkg.trackingNo].filter(Boolean).join(" · ") || "—";
     // Prefer package stage for board card status (manual complete updates stage first)
@@ -127,6 +127,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       // (poll/refresh bumps write clocks even when no new track nodes arrive).
       eventAt: asIso(pkg.lastEventAt),
       trackingSince: asIso(pkg.trackingSince) || null,
+      ...(pkg.doneByHand ? { doneByHand: true } : {}),
       // v2.19.0：订单上手动设定的预计送达（字段锁）优先于包裹自带的日期。
       eta: (etaManual ? order.expectedDeliveryDate : pkg.expectedDeliveryDate || order.expectedDeliveryDate) || "",
       amount: amountLabel,
@@ -144,6 +145,8 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       source: "server",
       serverOrderId: order.id,
       serverPackageId: pkg.id.endsWith("-none") ? undefined : pkg.id,
+      packageNo: at + 1,
+      packageTotal: packages.length,
       packageStage: pkg.stage,
       orderStatus: order.status,
       fulfillmentConfirmedAt: asIso(order.fulfillmentConfirmedAt) || null,
@@ -151,6 +154,7 @@ export function apiOrderToShipments(order: ApiOrder): Shipment[] {
       expectedItemUnits,
       fieldLocks: order.fieldLocks || null,
       rowVersion: order.rowVersion ?? 1,
+      ...packedView(order.items, pkg),
     };
   });
 }

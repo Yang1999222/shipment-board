@@ -13,7 +13,7 @@ import {
   undoConfirmServerOrderFulfillment,
 } from "../lib/ordersApi.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
-import { deleteShipments as apiDelete, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
+import { deleteShipments as apiDelete, deleteTargets, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
 import type { Shipment } from "../types.ts";
 
 function errText(err: unknown): string {
@@ -76,9 +76,8 @@ export function useOrderActions({
    * v2.31.0 删除运单（软删除，最近删除保留 30 天）。提示条 10 秒内可撤销。
    */
   async function deleteShipments(list: Shipment[], opts: { withBill: boolean; stageLabel?: (s: Shipment) => string }): Promise<boolean> {
-    const items = list
-      .filter((s) => s.source === "server" && s.serverOrderId)
-      .map((s) => ({ orderId: s.serverOrderId!, packageId: s.serverPackageId || null, stageLabel: opts.stageLabel?.(s) }));
+    const able = list.filter((s) => s.source === "server" && s.serverOrderId);
+    const items = deleteTargets(able).map((t, i) => ({ ...t, stageLabel: opts.stageLabel?.(able[i]!) }));
     if (!items.length) {
       notify("只有服务端台账里的运单可以删除。", "error");
       return false;
@@ -267,12 +266,18 @@ export function useOrderActions({
         if (result.order?.id) await data.patchOrders([result.order.id]);
         else await data.refreshOrders();
         onCreated?.();
+        const waiting = input.parcels?.filter((p) => !p.trackingNo?.trim()).length ?? 0;
         return {
           ok: true,
-          message: "订单已保存。",
+          message:
+            (input.parcels?.length ?? 1) > 1
+              ? `订单已保存，一共 ${input.parcels!.length} 个包裹${waiting ? `，${waiting} 个还没有单号` : ""}。`
+              : (input.parcels?.[0]?.items.length ?? 1) > 1
+                ? `订单已保存，一共 ${input.parcels![0]!.items.length} 样物品。`
+                : "订单已保存。",
           // v2.32.0 新增订单里的图片传到这一单
           orderId: result.order?.id,
-          orderItemId: result.order?.items?.[0]?.id ?? null,
+          orderItemId: (result.order?.items?.find((i) => i.name === input.itemNote.trim()) ?? result.order?.items?.[0])?.id ?? null,
           packageId: result.order?.packages?.[0]?.id ?? null,
         };
       }

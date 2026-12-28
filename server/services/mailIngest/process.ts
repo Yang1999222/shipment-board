@@ -11,7 +11,9 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
+import { packFromMails, tellsParcel } from "../orders/mailParcels.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
+import { listedByHand, recounted } from "../orders/touched.ts";
 import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
 import { followMailQuantities, type MailExtractUpdateInput } from "../orders/writes.ts";
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
@@ -157,6 +159,8 @@ export async function processSourceRecord(db: AppDb, id: string) {
         await fillFromMail(tx, id);
         await fillOrderDays(tx, id);
       }
+      // 件数跟着信改好了，再分哪件在哪个包裹
+      if (done.ok && done.action === "order_updated" && done.orderId) await packFromMails(tx, done.orderId);
       return done;
     });
   } catch (err) {
@@ -178,15 +182,15 @@ export async function processSourceRecord(db: AppDb, id: string) {
 
 /**
  * 件数能不能跟着信走：邮件自动建的单才行，手动录入的以人填的为准。
- * 改过商品、点过「不用改」、还并着别的单的，件数是人定的，也不动。
+ * 改过商品、改过件数、点过「不用改」、还并着别的单的，件数是人定的，也不动。
  */
 async function countsFollowMail(db: AppDb, orderId: string): Promise<boolean> {
   const logs = await db
-    .select({ action: auditLogs.action, actor: auditLogs.actor, renamed: sql<boolean>`${auditLogs.diff}->'patch'->'itemName' IS NOT NULL` })
+    .select({ action: auditLogs.action, actor: auditLogs.actor, byHand: sql<boolean>`coalesce(${auditLogs.diff}->'patch'->'itemName' IS NOT NULL OR (${recounted}), false)` })
     .from(auditLogs)
-    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, ["order.create", "order.field_patch", "order.merge", MAIL_KEEP])));
+    .where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId), inArray(auditLogs.action, ["order.create", "order.field_patch", "order.parcels", "order.merge", MAIL_KEEP])));
   const byMail = logs.some((l) => l.action === "order.create" && l.actor === "mail_job");
-  if (!byMail || logs.some((l) => l.action === MAIL_KEEP || l.renamed)) return false;
+  if (!byMail || logs.some((l) => l.action === MAIL_KEEP || l.byHand)) return false;
   return !logs.some((l) => l.action === "order.merge") || !(await mergedInto(db, [orderId])).has(orderId);
 }
 
@@ -203,6 +207,7 @@ const leftTo = (orderId: string) => sql`(${sourceRecords.processResult}->>'actio
 async function unmatchedItems(db: AppDb, orderId: string, split: SplitOrders, mail: { subject: string | null; trackingNo?: string }): Promise<MailExtractUpdateInput["unmatched"]> {
   const confirmed = isOrderConfirmation(mail.subject);
   if (isReturnMail(mail.subject) || (split.has(orderId) && (confirmed || split.holds(orderId, mail.trackingNo)))) return "skip";
+  if (await listedByHand(db, orderId)) return "skip";
   if (confirmed || !(await countsFollowMail(db, orderId))) return "same";
   const earlier = await db.select({ subject: sourceRecords.subject }).from(sourceRecords).where(or(linkedTo(orderId), leftTo(orderId)));
   return earlier.some((m) => isOrderConfirmation(m.subject)) ? "same" : "other";
@@ -429,6 +434,9 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     return { ok: true as const, action: "review_enqueued" as const, reviewItemId, matchReason: reason };
   };
 
+  // 看板里有「待填单号」的包裹：商家发货信里的单号填进去
+  const fillEmpty = tellsParcel(row) ? (proposed.items ?? []) : undefined;
+
   // 取消信要先认准是哪张：「号」和「号-2」都在的，不能默认是整号那张
   const cancelling = extracted.statusHint === "已取消";
   const pieces = cancelling && several.length ? [...new Set([...several, ...splitPieces(ref, matchExisting).map((o) => o.id)])] : several;
@@ -448,6 +456,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
           package: proposed.package,
+          fillEmpty,
           actor: "mail_job",
           matchReason,
         });
@@ -493,6 +502,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
             stage?: "in_transit";
           }
         | undefined,
+      fillEmpty,
       actor: "mail_job",
       matchReason: decision.reason,
     });

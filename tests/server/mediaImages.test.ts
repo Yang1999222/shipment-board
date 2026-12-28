@@ -2,6 +2,7 @@
 /** v2.13.0 商品 / 运单图片：上传、格式和大小检查、主图、删除、备份。 */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { orderItems, orderPackages, orders, packages } from "../../server/db/schema.ts";
@@ -142,6 +143,42 @@ describe("图片接口", () => {
     for (const id of [shot.json.image.id, label.json.image.id]) await call(db, "DELETE", `/api/images/${id}`);
     const others = (await call(db, "GET", `/api/images?orderId=${orderId}`)).json.images.filter((i: any) => i.kind === "other");
     for (const i of others) await call(db, "DELETE", `/api/images/${i.id}`);
+  });
+
+  it("v3.11.0 放错类别的能改：主图让出来、改回来，PDF 和包裹的照片不行", async () => {
+    const [o] = await db.insert(orders).values({ platform: "Demo Shop", orderNo: "DEMO-O-KIND" }).returning();
+    const [line, gone] = await db.insert(orderItems).values([{ orderId: o!.id, name: "DEMO 杯子" }, { orderId: o!.id, name: "DEMO 退了的", cancelled: true }]).returning();
+    const [box] = await db.insert(packages).values({ trackingNo: "DEMO-INT-KIND", stage: "in_transit" }).returning();
+    await db.insert(orderPackages).values({ orderId: o!.id, packageId: box!.id });
+    const put = async (body: Record<string, unknown>) => (await up({ orderId: o!.id, ...body })).json.image.id as string;
+    const change = (id: string, kind: unknown) => call(db, "POST", `/api/images/${id}/kind`, { kind });
+    const all = async () => new Map<string, any>((await call(db, "GET", `/api/images?orderId=${o!.id}`)).json.images.map((i: any) => [i.id, i]));
+
+    // 粘贴的商品图以前算订单截图：改成商品图，挂到唯一那样商品上，当主图
+    const shot = await put({ kind: "order_shot", packageId: box!.id });
+    expect((await change(shot, "product")).json).toEqual({ ok: true });
+    expect((await all()).get(shot)).toMatchObject({ kind: "product", orderItemId: line!.id, packageId: null, isMain: true });
+    // 已经有主图的，后来的不抢
+    const second = await put({ kind: "other" });
+    await change(second, "product");
+    expect((await all()).get(second)).toMatchObject({ kind: "product", isMain: false });
+    // 主图改成单据，剩下那张接着当主图
+    await change(shot, "label");
+    expect([(await all()).get(shot), (await all()).get(second)]).toMatchObject([{ kind: "label", orderItemId: null, isMain: false }, { kind: "product", isMain: true }]);
+
+    const pdf = await put({ kind: "invoice", data: b64(Buffer.from("%PDF-1.4 demo")), fileName: "a.pdf" });
+    expect((await change(pdf, "product")).status).toBe(415);
+    expect((await change(pdf, "other")).status).toBe(200);
+    const photo = await put({ kind: "inbound", packageId: box!.id });
+    expect((await change(photo, "product")).status).toBe(400);
+    for (const bad of ["inbound", "x", null, 3]) expect((await change(shot, bad)).status, String(bad)).toBe(400);
+    expect((await change("00000000-0000-4000-8000-000000000000", "label")).status).toBe(404);
+    expect((await change("x", "label")).status).toBe(404);
+
+    // 有两样商品的：分不清是哪样的图，算整单的
+    await db.update(orderItems).set({ cancelled: false }).where(eq(orderItems.id, gone!.id));
+    await change(shot, "product");
+    expect((await all()).get(shot)).toMatchObject({ kind: "product", orderItemId: null, isMain: true });
   });
 
   it("main-thumbs: one product image per order, main first; others and bad ids left out (v2.16.0)", async () => {

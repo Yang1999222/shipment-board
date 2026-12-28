@@ -99,12 +99,12 @@ function apartRows(rows: readonly RepeatRow[]): string[] {
 }
 
 /**
- * 分配要变成 `after` 那样了，不是人重新分的：是不是分开买的照现在的算，要给哪几行记上什么。
+ * 分配要变成 `after` 那样、件数要变成 `count` 那样了，不是人重新分的：是不是分开买的照现在的算，要给哪几行记上什么。
  * 现在算分开买的都记上；现在不算、少了几个包裹反倒像分开买的，记上「不是」。
  */
-export function apartMarks<T extends RepeatRow>(rows: readonly T[], after: (r: T) => readonly BoxShare[]): Map<string, boolean> {
+export function apartMarks<T extends RepeatRow>(rows: readonly T[], after: (r: T) => readonly BoxShare[], count: (r: T) => number = (r) => r.quantity): Map<string, boolean> {
   const now = new Set(apartRows(rows));
-  const marked = rows.map((r) => ({ ...r, boxes: after(r), apart: now.has(r.id) || r.apart }));
+  const marked = rows.map((r) => ({ ...r, boxes: after(r), quantity: count(r), apart: now.has(r.id) || r.apart }));
   const old = new Map(rows.map((r) => [r.id, r.apart]));
   return new Map([...[...now].map((id) => [id, true] as const), ...apartRows(marked).filter((id) => !now.has(id)).map((id) => [id, false] as const)].filter(([id, v]) => old.get(id) !== v));
 }
@@ -154,11 +154,12 @@ export function repeatsOf(rows: readonly Omit<RepeatRow, "boxes" | "apart">[], i
 }
 
 /** needs = 转运商、快递来信要你办的事（资料、凭证、税费），不是库存里的货 */
-export type TodoKind = "needs" | "stale" | "arriving" | "check" | "unlisted" | "unsold" | "toship";
+export type TodoKind = "needs" | "stale" | "arriving" | "place" | "check" | "unlisted" | "unsold" | "toship";
 export const TODO_LABEL: Record<TodoKind, string> = {
   needs: "要你办的",
   stale: "轨迹停更",
   arriving: "今明到货",
+  place: "没选包裹",
   check: "待验货",
   unlisted: "到手未上架",
   unsold: "压货",

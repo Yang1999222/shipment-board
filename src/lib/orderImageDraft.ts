@@ -32,10 +32,13 @@ export type Rejected = { name: string; size: number; reason: string };
 let seq = 0;
 export const nextKey = () => `oi-${Date.now().toString(36)}-${++seq}`;
 
-/** 默认类别：粘贴的截图、文件名像截图的算订单截图；像面单的算面单；其余商品图。 */
-export function guessKind(name: string, source: "upload" | "paste"): OrderImageKind {
+/**
+ * 默认类别：名字像面单的算面单；其余是商品图（粘贴的多半就是商品的截图）。
+ * 已经有商品图了，名字又写着截图的，算订单截图。
+ */
+export function guessKind(name: string, hasProduct: boolean): OrderImageKind {
   if (/面单|waybill|label|運送状|送り状/i.test(name)) return "label";
-  if (source === "paste" || /截图|截屏|screenshot|screen ?shot|スクリーンショット|屏幕快照/i.test(name)) return "order_shot";
+  if (hasProduct && /截图|截屏|screenshot|screen ?shot|スクリーンショット|屏幕快照/i.test(name)) return "order_shot";
   return "product";
 }
 

@@ -3,12 +3,16 @@
  *
  * 记号（order_items.raw 的 apart，是、不是）只在分配要跟着包裹没了的时候写：包裹从单上删掉、解绑、合并时并掉。
  * 包裹恢复回来、分配又看得出来了，就去掉；人在「商品分配」里改过再保存，也按保存的那份重新算，记号去掉。没记过的照旧从分配推，升级时一行都不改。
+ *
+ * 另一个记号 split（里面是订单编号）：这一单分过包裹，可是分配一条都不剩了。不记的话，货会被当成从没分过，全算进剩下的那个包裹。
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { apartMarks, isApart, spareMarks, type BoxShare } from "../../../shared/domain/stock.ts";
+import { and, asc, desc, eq, exists, inArray, notExists, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { apartMarks, foldRepeats, isApart, spareMarks, type BoxShare } from "../../../shared/domain/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
+import { packedGoods, type Packed, type PackedItem } from "../../../shared/domain/packed.ts";
 import type { AppDb } from "../../db/client.ts";
-import { orderItemAllocations, orderItems } from "../../db/schema.ts";
+import { costEntries, orderItemAllocations, orderItems, orderPackages, packages, saleLines, stockUnits } from "../../db/schema.ts";
 
 /** 行多时整张表一起读，比列几千个编号快 */
 const MANY = 500;
@@ -24,6 +28,95 @@ export async function withBoxes<T extends { id: string; raw: unknown }>(db: Pick
   return rows.map((r) => ({ ...r, boxes: of.get(r.id) ?? [], apart: isApart(r.raw) }));
 }
 
+const spot = (orderId: string, packageId: string) => `${orderId}|${packageId}`;
+
+/**
+ * 每个包裹里装着哪几样、几件，按单问（合过箱的一个包裹会有几单的货）；没分过的给 undefined。`where`：只看这几单的商品行。
+ * 让数据库拼成一段文字、一次给回来：两千单的列表每次整张读都要它，一行一行给要慢好几倍（编号和数字里没有空格、逗号，拆得开）。
+ */
+async function contentsOf(db: Pick<AppDb, "select">, where?: SQL): Promise<(orderId: string, packageId: string) => PackedItem[] | undefined> {
+  const a = orderItemAllocations;
+  const [row] = await db
+    .select({ all: sql<string | null>`string_agg(concat_ws(' ', ${orderItems.orderId}, ${a.packageId}, ${a.orderItemId}, ${a.quantity}, CASE WHEN ${orderItems.cancelled} THEN 'x' END), ',' ORDER BY ${a.createdAt}, ${a.orderItemId})` })
+    .from(a)
+    .innerJoin(orderItems, eq(orderItems.id, a.orderItemId))
+    .where(where);
+  const of = new Map<string, PackedItem[]>();
+  for (const one of row?.all?.split(",") ?? []) {
+    const [orderId, packageId, itemId, quantity, cancelled] = one.split(" ") as [string, string, string, string, string?];
+    const key = spot(orderId, packageId);
+    const item: PackedItem = { itemId, quantity: Number(quantity), ...(cancelled ? { cancelled: true } : {}) };
+    const list = of.get(key);
+    if (list) list.push(item);
+    else of.set(key, [item]);
+  }
+  return (orderId, packageId) => of.get(spot(orderId, packageId));
+}
+
+/** 这几单还没分到哪个包裹的那几样、几件。重复读出来的几行只算一份、取消了的不算，和库存、「包裹和商品」卡片一样。`boxesOf`：这行商品分到了哪些包裹（前面读过了，不再读一遍）。 */
+async function leftOf(db: Pick<AppDb, "select">, orderIds: string[], boxesOf: ReadonlyMap<string, BoxShare[]>): Promise<Map<string, PackedItem[]>> {
+  const { id, orderId, name, quantity, unitPrice, sku, cancelled, raw } = orderItems;
+  const found = await db
+    .select({ id, orderId, name, quantity, unitPrice, sku, cancelled, apart: sql<unknown>`${raw}->'apart'` })
+    .from(orderItems)
+    .where(inArray(orderId, orderIds))
+    .orderBy(asc(id));
+  const rows = found.map((r) => ({ ...r, boxes: boxesOf.get(r.id) ?? [], apart: isApart(r) }));
+  const put = (itemId: string) => (boxesOf.get(itemId) ?? []).reduce((n, b) => n + b.quantity, 0);
+  return new Map([...groupMap(rows, (r) => r.orderId)].map(([order, own]) => [order, foldRepeats(own).flatMap((line) => {
+    const loose = line.quantity - [line.id, ...line.repeats].reduce((n, x) => n + put(x), 0);
+    return !line.cancelled && loose > 0 ? [{ itemId: line.id, quantity: loose }] : [];
+  })]));
+}
+
+type Link = { orderId: string; packageId: string; stage: string };
+
+/**
+ * 每个包裹写哪几样（packed.ts）。`links`：这几单各挂着哪些包裹，要给全；`where`：只看这几单的商品行，不给就是全部。
+ * 分过的单，没分出去的不知道在哪：别的包裹取消了、删掉了，也不算剩下这个装的，和库存、「包裹和商品」卡片一样（parcels.ts 的 looseParcel）。
+ * 取消了的包裹不等着装货，不写没分出去的。
+ */
+export async function packedOf(db: Pick<AppDb, "select">, links: readonly Link[], where?: SQL): Promise<(orderId: string, packageId: string) => Packed> {
+  if (!links.length) return () => ({});
+  const contents = await contentsOf(db, where);
+  const of = new Map<string, Packed>();
+  const half: { id: string; list: Link[] }[] = [];
+  const boxesOf = new Map<string, BoxShare[]>();
+  for (const [id, list] of groupMap(links, (l) => l.orderId)) {
+    let packed = 0;
+    for (const { packageId } of list) {
+      const inside = contents(id, packageId);
+      if (!inside) continue;
+      packed++;
+      of.set(spot(id, packageId), { contents: inside });
+      for (const x of inside) boxesOf.set(x.itemId, [...(boxesOf.get(x.itemId) ?? []), { packageId, quantity: x.quantity }]);
+    }
+    if (packed && (list.length === 1 || packed < list.length)) half.push({ id, list });
+  }
+  const loose = half.length ? await leftOf(db, half.map((h) => h.id), boxesOf) : null;
+  for (const { id, list } of half) {
+    const left = loose!.get(id);
+    // 就一个包裹、都在它里面：和没分过一样，写整单的
+    if (list.length === 1 && !left?.length) of.delete(spot(id, list[0]!.packageId));
+    if (!left?.length) continue;
+    for (const { packageId, stage } of list) if (stage !== "cancelled" && !of.has(spot(id, packageId))) of.set(spot(id, packageId), { left });
+  }
+  return (orderId, packageId) => of.get(spot(orderId, packageId)) ?? {};
+}
+
+/** 这几单里，分过包裹的单每个包裹写的商品名；没分过的给 undefined，照旧写整单的。 */
+export async function packedNames(db: Pick<AppDb, "select">, orderIds: readonly string[]): Promise<(orderId: string, packageId: string) => string[] | undefined> {
+  const ids = [...new Set(orderIds)];
+  if (!ids.length) return () => undefined;
+  const mine = inArray(orderItems.orderId, ids);
+  const packed = await packedOf(db, await db.select({ orderId: orderPackages.orderId, packageId: orderPackages.packageId, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)), mine);
+  const items = groupMap(await db.select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name }).from(orderItems).where(mine).orderBy(asc(orderItems.id)), (i) => i.orderId);
+  return (orderId, packageId) => {
+    const goods = packedGoods(items.get(orderId) ?? [], packed(orderId, packageId));
+    return goods ? [...new Set(goods.map((g) => g.item.name))] : undefined;
+  };
+}
+
 /** 记上是不是分开买的；raw 里别的东西留着。 */
 export async function markApart(db: Pick<AppDb, "update">, marks: ReadonlyMap<string, boolean>): Promise<void> {
   for (const apart of [true, false]) {
@@ -37,6 +130,61 @@ export async function clearApart(db: Pick<AppDb, "update">, orderId: string, ite
   await db.update(orderItems).set({ raw: sql`nullif(${orderItems.raw} - 'apart', '{}'::jsonb)` }).where(and(eq(orderItems.orderId, orderId), itemIds && inArray(orderItems.id, itemIds), sql`${orderItems.raw}->'apart' IS NOT NULL`));
 }
 
+/** 这一单一条分配都没有了，可是分过：记在每一行上，哪行以后去掉了都还在。还有分配的不用记。`itemIds`：合并时已经知道没有了，只记这几行。 */
+export async function markSplit(db: Pick<AppDb, "select" | "update">, orderId: string, itemIds?: readonly string[]): Promise<void> {
+  await db.update(orderItems).set({ raw: sql`(CASE WHEN jsonb_typeof(${orderItems.raw}) = 'object' THEN ${orderItems.raw} ELSE '{}'::jsonb END) || jsonb_build_object('split', ${orderId}::text)` })
+    .where(itemIds ? inArray(orderItems.id, [...itemIds]) : and(eq(orderItems.orderId, orderId), notExists(sharesOfOrder(db, orderId))));
+}
+const sharesOfOrder = (db: Pick<AppDb, "select">, orderId: string) => {
+  const it = alias(orderItems, "it");
+  return db.select({ id: orderItemAllocations.orderItemId }).from(orderItemAllocations).innerJoin(it, eq(it.id, orderItemAllocations.orderItemId)).where(eq(it.orderId, orderId));
+};
+
+/** 去掉「分过」的记号 */
+export async function clearSplit(db: Pick<AppDb, "update">, orderId: string, when?: SQL): Promise<void> {
+  await db.update(orderItems).set({ raw: sql`nullif(${orderItems.raw} - 'split', '{}'::jsonb)` }).where(and(eq(orderItems.orderId, orderId), sql`${orderItems.raw}->'split' IS NOT NULL`, when));
+}
+
+/** 这一单装在这个包裹里的分配去掉（包裹从单上解绑）。去完一条都不剩的，记下分过。 */
+export async function dropShares(db: Pick<AppDb, "select" | "update" | "delete">, orderId: string, packageId: string): Promise<void> {
+  const mine = db.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, orderId));
+  const gone = await db.delete(orderItemAllocations).where(and(eq(orderItemAllocations.packageId, packageId), inArray(orderItemAllocations.orderItemId, mine))).returning({ id: orderItemAllocations.orderItemId });
+  if (gone.length) await markSplit(db, orderId);
+}
+
+/** 一样商品在每个包裹里几件：改之前、改之后。`ids` 是这样商品的几行 */
+export type ShareMove = { ids: readonly string[]; from: ReadonlyMap<string, number>; to: ReadonlyMap<string, number> };
+
+/**
+ * 人把货从包裹里拿出来、还没说放哪的：不再算坐在那个包裹里，到手时间也不作数。
+ * 只挪到别的包裹的不用管，对账会跟着分配走。上架、卖出、验过货的原地不动。
+ * 件数减掉的也算在里面：对账先去掉没坐在包裹里的。卖过又退回来的、单独记过费用的，对账会留下（stock/reconcile.ts 的 keep），
+ * 所以最后才拿它们，不然留下的那件丢了到手时间。
+ */
+export async function letGo(db: Pick<AppDb, "select" | "update">, moves: readonly ShareMove[]): Promise<void> {
+  const sum = (m: ReadonlyMap<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+  for (const { ids, from, to } of moves) {
+    let loose = sum(from) - sum(to);
+    for (const [packageId, had] of from) {
+      const stay = to.get(packageId) ?? 0;
+      if (Math.min(loose, had - stay) <= 0) continue;
+      const { id, saleState, checkedAt } = stockUnits;
+      const units = await db
+        .select({ id, saleState, checkedAt })
+        .from(stockUnits)
+        .where(and(inArray(stockUnits.orderItemId, [...ids]), eq(stockUnits.packageId, packageId), eq(stockUnits.surplus, false)))
+        .orderBy(exists(db.select({ id: saleLines.stockUnitId }).from(saleLines).where(eq(saleLines.stockUnitId, id))), exists(db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), eq(costEntries.scopeId, id)))), desc(stockUnits.seq));
+      const real = Math.max(0, units.length - stay);
+      // 以前分多了的，单子上写的比真坐在里面的多：多写的那几件本来就没有，先从名额里扣掉
+      loose -= Math.min(loose, Math.max(0, had - stay - real));
+      const out = units.filter((u) => u.saleState === "unlisted" && !u.checkedAt).slice(0, Math.min(loose, real));
+      // 卖出、上架的没拿动，不占名额：名额留给别的包裹里拿得动的
+      loose -= out.length;
+      if (out.length) await db.update(stockUnits).set({ packageId: null, receivedAt: null }).where(inArray(stockUnits.id, out.map((u) => u.id)));
+    }
+  }
+}
+
 /** 包裹恢复回来以后：分配看得出来了的，记号去掉，和删之前一样。 */
 export async function dropSpareMarks(db: Pick<AppDb, "select" | "update">, orderIds: readonly string[]): Promise<void> {
   const rows = await db.select().from(orderItems).where(and(inArray(orderItems.orderId, [...orderIds]), sql`${orderItems.orderId} IN (SELECT ${orderItems.orderId} FROM ${orderItems} WHERE ${orderItems.raw}->'apart' IS NOT NULL)`));
@@ -44,6 +192,8 @@ export async function dropSpareMarks(db: Pick<AppDb, "select" | "update">, order
     const spare = spareMarks(list);
     if (spare.length) await clearApart(db, orderId, spare);
   }
+  // 「分过」的：又有分配了，或者是合着时照保留的单记的、商品已经拆回来了
+  for (const orderId of new Set(orderIds)) await clearSplit(db, orderId, or(exists(sharesOfOrder(db, orderId)), sql`${orderItems.raw}->>'split' <> ${orderId}`));
 }
 
 /** 这个包裹要从单上拿走了，趁分配还在：装着它的几单里，是不是分开买的照现在的记下来。`orderId`：只看这一单。 */

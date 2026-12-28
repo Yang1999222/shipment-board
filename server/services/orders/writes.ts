@@ -1,4 +1,5 @@
 /** orders · writes (split from server/services/orders.ts). */
+import { randomUUID } from "node:crypto";
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
@@ -10,13 +11,14 @@ import type { PackageStage } from "../../../src/domain/types.ts";
 import { countFix, countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
 import type { OrderLine } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
+import { type CheckedParcel, newOrderLines } from "../../../shared/domain/newParcels.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats, repeatsOf } from "../../../shared/domain/stock.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
-import { savedCarrier, savedPlatform } from "../savedNames.ts";
+import { carrierForNumber, savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
+import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
@@ -25,6 +27,7 @@ import { dropMailDay } from "./fillDays.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
+import { emptyParcelFor, parcelOnceNumbered } from "./emptyParcel.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
 import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
@@ -81,6 +84,8 @@ export type CreateOrderInput = {
     trackingNo?: string;
     stage?: PackageStage;
   };
+  /** 几个包裹、几样物品时用它，不用 items 和 package；先过 checkNewParcels */
+  parcels?: CheckedParcel[];
   actor?: string;
 };
 
@@ -100,7 +105,39 @@ function readableDate(v: unknown): Date | undefined {
   return iso ? new Date(iso) : undefined;
 }
 
-export async function createOrder(db: AppDb, input: CreateOrderInput) {
+/** 一次存几样商品时的编号，从小到大：各处都按编号列商品，这样顺序和填的一样（v3.11.0）。 */
+const idsInOrder = (n: number) => Array.from({ length: n }, () => randomUUID()).sort();
+
+/** 几个包裹各建一条，商品按包裹分好；哪件在哪个包裹写进 order_item_allocations。返回第一个包裹。 */
+async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean) {
+  const { ensurePackageLeg } = await import("../packageLegs.ts");
+  const boxes: (typeof packages.$inferSelect)[] = [];
+  const at = Date.now();
+  for (const [i, p] of parcels.entries()) {
+    const carrier = (await carrierForNumber(tx, p.carrier, p.trackingNo)) || undefined;
+    // 错开 1 毫秒：页面按关联的先后列包裹，一样的时间就排不出第 1 个、第 2 个
+    const createdAt = new Date(at + i);
+    const [pkg] = await tx
+      .insert(packages)
+      .values({ carrier, trackingNo: p.trackingNo, carrierTrackingKey: buildTrackingKey(carrier, p.trackingNo), stage: dead ? "cancelled" : p.trackingNo ? stage : "pending_ship", createdAt })
+      .returning();
+    await tx.insert(orderPackages).values({ orderId, packageId: pkg!.id, linkSource: "manual", createdAt });
+    await ensurePackageLeg(tx, pkg!.id);
+    boxes.push(pkg!);
+  }
+  const lines = newOrderLines(parcels);
+  const ids = idsInOrder(lines.length);
+  const rows = await tx.insert(orderItems).values(lines.map((l, n) => ({ id: ids[n], orderId, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: dead }))).returning({ id: orderItems.id });
+  await tx.insert(orderItemAllocations).values(lines.flatMap((l, n) => l.boxes.map((b) => ({ orderItemId: rows[n]!.id, packageId: boxes[b.parcel]!.id, quantity: b.quantity }))));
+  return boxes[0]!;
+}
+
+export async function createOrder(db: AppDb, given: CreateOrderInput) {
+  // 只有一个包裹的，和以前的写法一样存
+  const only = given.parcels?.length === 1 ? given.parcels[0]! : null;
+  const input: CreateOrderInput = only
+    ? { ...given, parcels: undefined, items: only.items.map((it) => ({ ...it, unitPrice: it.unitPrice ?? undefined })), package: { carrier: await carrierForNumber(db, only.carrier, only.trackingNo), trackingNo: only.trackingNo ?? undefined, stage: only.trackingNo ? statusToStage(given.status) : undefined } }
+    : given;
   const platform = await savedPlatform(db, input.platform);
   const orderNo = cleanOrderNo(input.orderNo) || undefined;
   const ref = { platform, orderNo, accountKey: input.accountKey };
@@ -148,8 +185,10 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
 
     const dead = input.status === CANCELLED;
     if (input.items?.length) {
+      const ids = idsInOrder(input.items.length);
       await dbTx.insert(orderItems).values(
-        input.items.map((it) => ({
+        input.items.map((it, n) => ({
+          id: ids[n],
           orderId: order!.id,
           name: it.name,
           quantity: it.quantity ?? 1,
@@ -184,6 +223,7 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
       const { ensurePackageLeg } = await import("../packageLegs.ts");
       await ensurePackageLeg(dbTx, createdPkg!.id);
     }
+    if (input.parcels?.length) pkg = await insertParcels(dbTx, order!.id, input.parcels, statusToStage(input.status) ?? "pending_ship", dead);
 
     await dbTx.insert(auditLogs).values({
       actor: input.actor || currentActor(),
@@ -191,7 +231,8 @@ export async function createOrder(db: AppDb, input: CreateOrderInput) {
       objectType: "order",
       objectId: order!.id,
       summary: `创建订单 ${mergeKey || order!.id}`,
-      diff: { input },
+      // 只有一个包裹的也留着页面交来的 parcels：几样东西是人列的（listedByHand）
+      diff: { input: { ...input, parcels: given.parcels } },
     });
 
     if (dead) await bornCancelled(dbTx, order!.id, input.actor || currentActor());
@@ -227,6 +268,8 @@ export type MailExtractUpdateInput = {
     trackingNo?: string;
     stage?: PackageStage;
   };
+  /** 商家的发货、派送、签收信里写的商品（没写的是 []）：单号先往「待填单号」的包裹里填，不另建 */
+  fillEmpty?: { name: string; quantity: number; unitPrice?: number }[];
   actor?: string;
   matchReason?: string;
 };
@@ -380,6 +423,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           .set({ stage, updatedAt: new Date() })
           .where(eq(packages.id, already.pkg.id));
       }
+    } else if ((linkedPackageId = await parcelOnceNumbered(db, orderId, input.package.trackingNo))) {
+      // 合过箱、换过后续单号的，商家的信还写着前一段的：说的是那个包裹，不另建；它现在走到哪了，不看前一段的
     } else {
       const pkg = await linkPackage(db, orderId, {
         carrier: input.package.carrier,
@@ -389,6 +434,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           statusToStage(input.status) ||
           "in_transit",
         linkSource: "auto",
+        fillEmpty: input.fillEmpty && input.package.trackingNo ? await emptyParcelFor(db, orderId, { trackingNo: input.package.trackingNo, carrier: input.package.carrier, items: input.fillEmpty }) : undefined,
       });
       linkedPackageId = pkg?.id;
     }
@@ -596,6 +642,8 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
   if (setCurrency) {
     patch.currency = input.currency;
     lockedNow.push("currency");
+    // 锁定的汇率是「1 旧币种 = 多少人民币」，换了币种就不能再用：清掉，按下单那天的自动查
+    if (existing.fxRate != null && normalizeCurrency(input.currency) !== normalizeCurrency(existing.currency)) patch.fxRate = null;
   }
   if (setEta) {
     // v2.19.0：第一次手动设定前，现在的日期是系统给的，先留到 system_eta。

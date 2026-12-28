@@ -1,3 +1,4 @@
+import type { Packed } from "../../shared/domain/packed.ts";
 import type { CnyValue } from "./fxApi.ts";
 import type { ConfirmedOrderInput } from "../domain/orderInput.ts";
 import { boardFetch } from "./boardFetch.ts";
@@ -13,7 +14,9 @@ export type ApiPackage = {
   lastEventAt?: string | null;
   /** 换上当前单号的时间（第 2 段起）；一直是第一个单号的没有。 */
   trackingSince?: string | null;
-};
+  /** 人点「完成 / 已到手」签收的，能撤销；承运商签收的没有这一项 */
+  doneByHand?: boolean;
+} & Packed; // v3.11.0 一单分成几个包裹、分过的：装着哪几样，或者还没分出去的那几样
 
 export type ApiOrder = {
   id: string;
@@ -138,6 +141,7 @@ function mapStatusToStage(status?: string): string | undefined {
 
 export function confirmedInputToApiBody(input: ConfirmedOrderInput) {
   const platform = input.platform?.trim() || "本地录入";
+  const parcels = input.parcels?.length ? input.parcels : undefined;
   return {
     platform,
     orderNo: input.orderNo?.trim() || undefined,
@@ -148,11 +152,12 @@ export function confirmedInputToApiBody(input: ConfirmedOrderInput) {
     notes: input.itemNote,
     remark: input.remark?.trim() || undefined,
     expectedDeliveryDate: input.eta || undefined,
-    items: input.itemNote
+    parcels,
+    items: input.itemNote && !parcels
       ? [{ name: input.itemNote, quantity: input.quantity && input.quantity > 0 ? Math.floor(input.quantity) : 1 }]
       : undefined,
     package:
-      input.trackingNo || input.carrier
+      !parcels && (input.trackingNo || input.carrier)
         ? {
             carrier: input.carrier,
             trackingNo: input.trackingNo,

@@ -29,7 +29,8 @@ import { inTrash, MERGED } from "../trashState.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { settleSummary } from "./mailCancel.ts";
 import { apartMarks } from "../../../shared/domain/stock.ts";
-import { markApart, withBoxes } from "./boxes.ts";
+import { isSplit } from "../../../shared/domain/parcels.ts";
+import { markApart, markSplit, withBoxes } from "./boxes.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
 import type { MergeDiff } from "./mergedInto.ts";
@@ -142,7 +143,10 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     if (u.surplus) Object.assign(set, { surplus: true, place: u.place, itemCostCny: u.itemCostCny, feesCny: u.feesCny, costCny: u.costCny, costApprox: u.costApprox, feesByCount: u.feesByCount });
     return { id: u.id, o: orderOf.get(u.orderItemId)!, set };
   });
-  for (const log of logs.values()) Object.assign(log.undo, { units, keepStatus: keep.status, off: items.filter((i) => i.cancelled).map((i) => i.id) });
+  // 以前合进来的还没拆开的，当时记的才是保留的单自己的
+  const [earlier] = await stillMerged(tx, { keepId, dropId: keepId });
+  const ownSplit = earlier ? earlier.undo.split : boxed.some((i) => i.orderId === keepId && (i.boxes.length > 0 || isSplit(i.raw, keepId)));
+  for (const log of logs.values()) Object.assign(log.undo, { units, keepStatus: keep.status, split: ownSplit, off: items.filter((i) => i.cancelled).map((i) => i.id) });
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
@@ -195,12 +199,16 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   if (base !== keepId) save(logs.get(base)!, "orderItems", items.filter((i) => i.orderId === base));
   await fixItems(tx, { items: counted, base, keep, rows, match, logs });
   // 分配换了包裹、跟着包裹没了：分开买的几行先记下来，不然件数会变少。排在 fixItems 后面，恢复时先退
-  if (moved) {
-    const was = new Map(boxed.filter((i) => i.orderId === base).map((i) => [i.id, i]));
+  const was = new Map(boxed.filter((i) => i.orderId === base).map((i) => [i.id, i]));
+  const split = [...was.values()].some((i) => i.boxes.length || isSplit(i.raw, base));
+  if (moved || split) {
     const after = new Map((await withBoxes(tx, [...was.values()])).map((i) => [i.id, i.boxes]));
-    const marks = apartMarks([...was.values()], (i) => after.get(i.id)!);
+    const marks = moved ? apartMarks([...was.values()], (i) => after.get(i.id)!) : new Map<string, boolean>();
     await markApart(tx, marks);
-    for (const { id, raw } of await tx.select({ id: orderItems.id, raw: orderItems.raw }).from(orderItems).where(inArray(orderItems.id, [...marks.keys()]))) {
+    // 分过，合完一条分配都不剩：记在保留的那张上
+    const bare = split && ![...after.values()].some((b) => b.length) ? [...was.values()].filter((i) => !isSplit(i.raw, keepId)).map((i) => i.id) : [];
+    if (bare.length) await markSplit(tx, keepId, bare);
+    for (const { id, raw } of await tx.select({ id: orderItems.id, raw: orderItems.raw }).from(orderItems).where(inArray(orderItems.id, [...new Set([...marks.keys(), ...bare])]))) {
       anchor.undo.moved.push({ t: "orderItems", id, own: "orderId", from: { orderId: keepId, raw: was.get(id)!.raw as Plain }, to: { orderId: keepId, raw: raw as Plain } });
     }
   }

@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton.tsx";
 import { INBOUND_KEY, fetchInbound, type PackageInbound } from "../lib/forwardingApi.ts";
-import { MAIN_THUMBS_KEY, fetchMainThumbs, imageUrl } from "../lib/imagesApi.ts";
+import { MAIN_THUMBS_KEY, fetchMainThumbs, imageUrl, thumbOf, type MainThumbs } from "../lib/imagesApi.ts";
+import { orderMoney } from "../lib/ticketTitle.ts";
 import { fetchServerOrderDetail } from "../lib/ordersApi.ts";
 import {
   MINI_STEPS,
@@ -156,7 +157,7 @@ function Group({
   nowMs: number;
   pkgs: WarehousePackage[];
   w: Warehouse;
-  thumbs: Record<string, string> | undefined;
+  thumbs: MainThumbs | undefined;
   inbound: Record<string, PackageInbound> | undefined;
   onOpenShipment: (pageId: string) => void;
   onViewAll: () => void;
@@ -182,7 +183,7 @@ function Group({
           key={p.s.id}
           p={p}
           w={w}
-          thumbId={p.s.serverOrderId ? thumbs?.[p.s.serverOrderId] : undefined}
+          thumbId={thumbOf(p.s, thumbs)}
           inbound={p.s.serverPackageId ? inbound?.[p.s.serverPackageId] : undefined}
           nowMs={nowMs}
           onOpenShipment={onOpenShipment}
@@ -227,7 +228,7 @@ function PackageRow({
   const qty = s.expectedItemUnits && s.expectedItemUnits > 1 ? s.expectedItemUnits : null;
   // 外币单写「原币 · 约 CNY …」；人民币单只写金额
   const cny = s.amountCny && typeof s.amountCnyValue === "number" ? `约 ${cnyText(s.amountCnyValue)}` : "";
-  const amount = [s.amount, cny].filter(Boolean).join(" · ");
+  const amount = orderMoney(s, [s.amount, cny].filter(Boolean).join(" · "));
   const left = stage === "at_warehouse" ? freeDaysLeft(w.freeDays, inbound?.inboundAt, nowMs) : null;
 
   let dateText = "";

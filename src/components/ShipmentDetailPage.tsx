@@ -14,21 +14,17 @@ import { DetailTimeOverview } from "./DetailTimeOverview.tsx";
 import { DetailFocusCard } from "./DetailFocusCard.tsx";
 import { OrderCategoryPicker } from "./OrderCategoryPicker.tsx";
 import { FieldLockNotes } from "./FieldLockNotes.tsx";
+import { FulfillmentAsk } from "./FulfillmentAsk.tsx";
+import { mayAskFulfillment } from "../lib/fulfillment.ts";
 import { OrderRemark } from "./OrderRemark.tsx";
 import { OrderTagPicker } from "./OrderTagPicker.tsx";
+import { orderMoney } from "../lib/ticketTitle.ts";
 import { ShipmentDetail } from "./ShipmentDetail.tsx";
 import { ShipmentEditPanel } from "./ShipmentEditPanel.tsx";
 import { MoreMenu, type MoreMenuItem } from "./MoreMenu.tsx";
 import { downloadText, trackCsv, trackFileName } from "../lib/exportTrack.ts";
 import { useNow } from "../lib/useNow.ts";
 import type { Notify } from "./Toast.tsx";
-
-function canConfirmFulfillment(shipment: Shipment): boolean {
-  if (shipment.source !== "server" || !shipment.serverOrderId) return false;
-  if (shipment.fulfillmentConfirmedAt) return false;
-  const orderStatus = shipment.orderStatus || shipment.status;
-  return orderStatus === "部分签收" || orderStatus === "待核实";
-}
 
 export function ShipmentDetailPage({
   shipment,
@@ -240,7 +236,7 @@ export function ShipmentDetailPage({
   ]);
 
   const showConfirm =
-    display && onConfirmFulfillment && canConfirmFulfillment(display);
+    display && onConfirmFulfillment && mayAskFulfillment(display);
 
   const [syncing, setSyncing] = useState(false);
   const syncNow = async () => {
@@ -402,7 +398,7 @@ export function ShipmentDetailPage({
               ) : null}
             </div>
             <p className="detail-stitch-meta">
-              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", display.amount]
+              {[display.platform, display.orderId ? `订单 ${display.orderId}` : "", orderMoney(display, display.amount)]
                 .filter((v) => v && v !== "—")
                 .join(" · ")}
             </p>
@@ -462,9 +458,7 @@ export function ShipmentDetailPage({
               const sibLight = shipmentLight(active && display ? display : sib, nowMs);
               const label =
                 sib.trackingNo ||
-                (sib.serverPackageId
-                  ? `包裹 ${sib.serverPackageId.slice(0, 8)}…`
-                  : `第 ${index + 1} 票`);
+                `包裹 ${sib.packageNo ?? index + 1} · 还没有单号`;
               return (
                 <button
                   key={pageId}
@@ -476,7 +470,7 @@ export function ShipmentDetailPage({
                   title={sib.carrier || label}
                 >
                   <StatusLight light={sibLight} />
-                  <span className="detail-sibling-index">#{index + 1}</span>
+                  {sib.trackingNo ? <span className="detail-sibling-index">#{sib.packageNo ?? index + 1}</span> : null}
                   <span className="detail-sibling-track">{label}</span>
                   <span className="detail-sibling-status" data-stale={sibLight.staleHours != null ? "true" : undefined}>
                     {sibLight.text}
@@ -509,21 +503,7 @@ export function ShipmentDetailPage({
         </div>
       ) : null}
 
-      {showConfirm ? (
-        <div className="fulfillment-confirm">
-          <p>
-            已知包裹已齐，但商品数量覆盖不足或数量未知。确认无更多待发件后，可放行整单签收。
-          </p>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={confirmingFulfillment}
-            onClick={() => void onConfirmFulfillment?.()}
-          >
-            {confirmingFulfillment ? "确认中…" : "确认履约已齐"}
-          </button>
-        </div>
-      ) : null}
+      {showConfirm ? <FulfillmentAsk orderId={display.serverOrderId!} busy={confirmingFulfillment} onConfirm={onConfirmFulfillment} /> : null}
 
       {!display || !light ? (
         <p className="empty">
@@ -547,7 +527,7 @@ export function ShipmentDetailPage({
             onOpenCalendar={onOpenCalendar}
             onOpenForwarding={onOpenForwarding}
           />
-          <DetailStitchBody shipment={display} light={light} nowMs={nowMs} events={events} orderEvents={orderEvents} loading={loading} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} />
+          <DetailStitchBody shipment={display} light={light} nowMs={nowMs} events={events} orderEvents={orderEvents} loading={loading} trackProviderName={trackProviderName} onOrdersChanged={onOrdersChanged} onOpenCalendar={onOpenCalendar} onOpenMap={onOpenMap} shipments={shipments} onOpenWarehouses={onOpenWarehouses} onNewWarehouse={onNewWarehouse} onOpenSettingsSection={onOpenSettingsSection} onNotify={onNotify} siblingPackages={siblingPackages} onSelectSibling={onSelectSibling} onOrderRead={onOrderRead} />
           <details
             className="detail-ops-fold"
             open={opsOpen}

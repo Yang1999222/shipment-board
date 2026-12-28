@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import {
   formatEventClock,
@@ -150,7 +150,7 @@ export function RecentUpdates({
                           <RecentEventIcon
                             kind={iconKind(item)}
                             tone={tone}
-                            thumbId={item.serverOrderId ? thumbs.data?.[item.serverOrderId] : undefined}
+                            thumbId={thumbOf(item.shipment, thumbs.data)}
                           />
                         </span>
                         <div className="recent-event-body">

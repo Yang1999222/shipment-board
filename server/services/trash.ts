@@ -41,14 +41,14 @@ import {
   packages,
   brands,
   listings,
-  saleLines,
   stockMoves,
   stockUnits,
   tags,
   taskLinks,
   tasks,
 } from "../db/schema.ts";
-import { dropSpareMarks, keepApart } from "./orders/boxes.ts";
+import { usedInBoxMessage, usedMessage, usedUnits, type UsedUnit } from "./orders/usedUnits.ts";
+import { dropSpareMarks, keepApart, markSplit, packedNames } from "./orders/boxes.ts";
 import { refreshOrderStatus } from "./orders/lifecycle.ts";
 import { knowTwins, reviveShared } from "./orders/mailCancel.ts";
 import { broughtBy, rememberLinks, settleBoxes, takeInBox } from "./orders/mergeBoxes.ts";
@@ -194,38 +194,6 @@ function toEntry(r: typeof deletedShipments.$inferSelect, now: number): TrashEnt
 async function orderUnitIds(tx: Exec, orderId: string): Promise<string[]> {
   const rows = await tx.select({ id: stockUnits.id }).from(stockUnits).innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id)).where(eq(orderItems.orderId, orderId));
   return rows.map((r) => r.id);
-}
-
-type UsedUnit = { name: string; seq: number; why: "sold" | "listed" | "written_off" };
-
-/** 这一单里动过的件：卖过的（取消、退货的也算，利润要靠它算）、已上架、已出库。 */
-async function usedUnits(tx: Exec, orderId: string): Promise<UsedUnit[]> {
-  const rows = await tx
-    .select({
-      name: orderItems.name,
-      seq: stockUnits.seq,
-      state: stockUnits.saleState,
-      soldBefore: sql<boolean>`EXISTS (SELECT 1 FROM ${saleLines} WHERE ${saleLines.stockUnitId} = ${stockUnits.id})`,
-    })
-    .from(stockUnits)
-    .innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id))
-    .where(eq(orderItems.orderId, orderId))
-    .orderBy(orderItems.id, stockUnits.seq);
-  return rows
-    .filter((r) => r.soldBefore || r.state !== "unlisted")
-    .map((r) => ({ name: r.name, seq: r.seq, why: r.soldBefore || r.state === "sold" ? "sold" : r.state === "listed" ? "listed" : "written_off" }));
-}
-
-const USED_TEXT: Record<UsedUnit["why"], [what: string, todo: string]> = {
-  listed: ["已上架", "已上架的先下架"],
-  written_off: ["已出库", "已出库的先撤销出库"],
-  sold: ["有卖出记录", "有卖出记录的订单要留着算利润，不能删"],
-};
-
-function usedMessage(list: UsedUnit[]): string {
-  const names = list.slice(0, 3).map((u) => `「${u.name.slice(0, 24)}」第 ${u.seq} 件（${USED_TEXT[u.why][0]}）`);
-  const todo = (Object.keys(USED_TEXT) as UsedUnit["why"][]).filter((w) => list.some((u) => u.why === w)).map((w) => USED_TEXT[w][1]);
-  return `没有删除：${names.join("、")}${list.length > 3 ? ` 等 ${list.length} 件` : ""}还在库存里用着。${todo.join("；")}。`;
 }
 
 async function seatsIn(tx: Exec, orderId: string, packageId: string): Promise<Seat[]> {
@@ -409,14 +377,16 @@ function billOf(order: Record<string, unknown> | undefined, title: string): Reco
   };
 }
 
-export async function titleFor(tx: Exec, orderId: string): Promise<{ title: string; platform: string | null } | null> {
+/** 最近删除里写的名字；删的是一单里的一个包裹、又分过的，写它自己装的。 */
+export async function titleFor(tx: Exec, orderId: string, packageId?: string | null): Promise<{ title: string; platform: string | null } | null> {
   const [o] = await tx
     .select({ platform: orders.platform, orderNo: orders.orderNo, notes: orders.notes })
     .from(orders)
     .where(eq(orders.id, orderId));
   if (!o) return null;
   const [item] = await tx.select({ name: orderItems.name }).from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
-  const title = item?.name || o.notes?.split(/[；;\n]/)[0]?.trim() || o.orderNo || o.platform || "未命名运单";
+  const own = packageId ? (await packedNames(tx, [orderId]))(orderId, packageId)?.join("、") : null;
+  const title = own || item?.name || o.notes?.split(/[；;\n]/)[0]?.trim() || o.orderNo || o.platform || "未命名运单";
   return { title: String(title).slice(0, 120), platform: o.platform };
 }
 
@@ -447,10 +417,14 @@ export async function deleteShipments(
   const deleted: TrashEntry[] = [];
   const missing: TrashTarget[] = [];
   const used: UsedUnit[] = [];
+  /** 订单还在，只删包裹：包裹里动过的件 */
+  const usedInBox: UsedUnit[] = [];
+  const picked = new Set(targets.map((t) => `${t.orderId}|${t.packageId || ""}`));
+  const checked = new Set<string>();
   const run = db.transaction(async (tx) => {
     for (const t of targets) {
       const packageId = t.packageId || null;
-      const head = await titleFor(tx, t.orderId);
+      const head = await titleFor(tx, t.orderId, packageId);
       if (!head) {
         missing.push(t);
         continue;
@@ -477,12 +451,14 @@ export async function deleteShipments(
         continue;
       }
       const orderDeleted = otherPackages === 0;
-      if (orderDeleted) {
-        const list = await usedUnits(tx, t.orderId);
-        if (list.length) {
-          used.push(...list);
-          continue; // 接着看完整批，一次说清
-        }
+      // 几个包裹一起选上的，删到最后也是整单删，按整单说
+      const all = orderDeleted || (await tx.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, t.orderId))).every((r) => picked.has(`${t.orderId}|${r.id}`));
+      const seen = checked.has(t.orderId);
+      if (all) checked.add(t.orderId);
+      const list = all ? (seen ? [] : await usedUnits(tx, t.orderId)) : await usedUnits(tx, t.orderId, packageId!);
+      if (list.length) {
+        (all ? used : usedInBox).push(...list);
+        continue; // 接着看完整批，一次说清
       }
       const flags = { orderDeleted, packageShared };
       const payload = await snapshotRows(tx, t.orderId, packageId, flags);
@@ -494,7 +470,12 @@ export async function deleteShipments(
         // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
         await keepApart(tx, packageId, packageShared ? t.orderId : undefined);
       }
+      // 状态本来就是照包裹算出来的，少了一个包裹再算一次；人手写的不动，恢复时也是这条（isSettled）
+      const settled = !orderDeleted && (await isSettled(tx as unknown as AppDb, t.orderId));
       await removeRows(tx, payload, t.orderId, packageId, flags);
+      if (!orderDeleted && payload.orderItemAllocations?.length) await markSplit(tx, t.orderId);
+      // 剩下的包裹都是取消了的，不算：一算整单就变成已取消，货也跟着没了
+      if (settled && (await hasLiveBox(tx, t.orderId))) await refreshOrderStatus(tx as unknown as AppDb, t.orderId);
       const keepBill = orderDeleted ? !opts.withBill : true;
       const stageBefore = cleanLabel(t.stageLabel) || (pkg ? STAGE_NAMES[pkg.stage] || pkg.stage : "待发货");
       const [row] = await tx
@@ -525,13 +506,13 @@ export async function deleteShipments(
         diff: { trashId: row!.id, orderId: t.orderId, packageId, orderDeleted, keepBill },
       });
     }
-    if (used.length) throw new StockInUse();
+    if (used.length || usedInBox.length) throw new StockInUse();
   });
   try {
     await run;
   } catch (err) {
     if (!(err instanceof StockInUse)) throw err;
-    return { ok: false, code: "stock_in_use", message: usedMessage(used) };
+    return { ok: false, code: "stock_in_use", message: `没有删除：${[used.length ? usedMessage(used) : "", usedInBox.length ? usedInBoxMessage(usedInBox) : ""].filter(Boolean).join("")}` };
   }
   return { ok: true, deleted, missing };
 }
@@ -638,6 +619,12 @@ async function goneBoxes(tx: Exec, r: TrashRow, payload: Payload, given: Readonl
   return new Set(missing);
 }
 
+/** 这一单还有没取消的包裹吗 */
+async function hasLiveBox(tx: Exec, orderId: string): Promise<boolean> {
+  const live = await tx.select({ id: packages.id }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(and(eq(orderPackages.orderId, orderId), ne(packages.stage, "cancelled"))).limit(1);
+  return live.length > 0;
+}
+
 /** 合掉的单更早删掉的、已取消的包裹，单独恢复会挂到保留的单上：那张单没有还在走的包裹时，整单会跟着变成已取消。 */
 async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Promise<void> {
   if (payload.packages?.find((p) => p.id === r.packageId)?.stage !== "cancelled") return;
@@ -645,8 +632,7 @@ async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Prom
   if (!from) return;
   const [keep] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, r.orderId));
   if (!keep || /已取消|cancel/i.test(keep.status)) return;
-  const live = await tx.select({ id: packages.id }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(and(eq(orderPackages.orderId, r.orderId), ne(packages.stage, "cancelled"))).limit(1);
-  if (!live.length) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张${named(from)}，再恢复它`);
+  if (!(await hasLiveBox(tx, r.orderId))) throw new NotYet(`这个包裹已取消，它原来的那张单合并进来了。单独恢复，整单会变成已取消。先恢复那一张${named(from)}，再恢复它`);
 }
 
 /** 合掉的单搬回来之前：后来又合进同一单的、拿着它东西的，都要先回来。 */

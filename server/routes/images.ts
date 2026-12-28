@@ -2,11 +2,12 @@
  * 商品 / 运单图片（v2.13.0）。
  *
  *   GET    /api/images?orderId=…          → {images}（不带字节）
- *   GET    /api/images/main-thumbs?orderIds=a,b → {thumbs: {orderId: imageId}}（v2.16.0，列表缩略图）
+ *   GET    /api/images/main-thumbs?orderIds=a,b → {thumbs: {orderId: imageId}, items: {orderItemId: imageId}}（v2.16.0，列表缩略图；items 是 v3.11.0）
  *   GET    /api/images/:id/full | /thumb  → 图片或 PDF 本身（PDF 没有缩略图，/thumb 回 404）
  *   POST   /api/images                    {orderId, orderItemId?, packageId?, kind, fileName?, data, thumb?, width?, height?, isMain?, source?}
  *   POST   /api/images/fetch-url          {url} → {image: {mimeType, data(base64), fileName, url}}（v2.14.0，不存，只取回来给浏览器缩图）
  *   POST   /api/images/:id/main           设为主图
+ *   POST   /api/images/:id/kind           {kind} 改类别：商品图、面单、订单截图、其他、发票之间（v3.11.0）
  *   DELETE /api/images/:id
  */
 import type { Route } from "../http/router.ts";
@@ -23,6 +24,7 @@ import {
   PDF_TYPE,
   readImageBytes,
   removeImage,
+  setImageKind,
   setMainImage,
 } from "../services/mediaImages.ts";
 
@@ -76,7 +78,7 @@ export const imageRoutes: Route[] = [
     pattern: "/api/images/main-thumbs",
     handle: async ({ res, db, url }) => {
       const ids = [...new Set((url.searchParams.get("orderIds") || "").split(",").filter((id) => UUID.test(id)))].slice(0, 100);
-      send(res, 200, { ok: true, thumbs: await mainThumbsFor(db, ids) });
+      send(res, 200, { ok: true, ...(await mainThumbsFor(db, ids)) });
     },
   },
   {
@@ -169,6 +171,20 @@ export const imageRoutes: Route[] = [
         return;
       }
       const r = await setMainImage(db, id);
+      send(res, r.ok ? 200 : r.status, r);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/images\/([^/]+)\/kind$/,
+    handle: async ({ req, res, db, match }) => {
+      const id = match[1]!;
+      if (!UUID.test(id)) {
+        send(res, 404, notFound);
+        return;
+      }
+      const body = (await readJsonBody(req)) as { kind?: unknown } | null;
+      const r = await setImageKind(db, id, body?.kind);
       send(res, r.ok ? 200 : r.status, r);
     },
   },

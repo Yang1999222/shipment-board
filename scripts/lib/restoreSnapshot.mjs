@@ -12,9 +12,11 @@
  *   3. rename the new one into place
  * Any failure before step 3 leaves the current database untouched.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BackupPasswordError, ENC_SUFFIX, encryptBackup, readBackupFile } from "./backupCrypto.mjs";
+import { ownerAlive } from "./lockOwner.mjs";
+import { copySync, removeSync } from "./files.mjs";
 
 /**
  * renameSync, retried for a few seconds on Windows: antivirus and the search
@@ -33,16 +35,11 @@ function renameRetry(from, to) {
   }
 }
 
-const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-
 /** Pid holding the folder's lock, if it is alive and not us. */
 export function lockHolder(pgliteDir) {
   try {
     const lock = JSON.parse(readFileSync(`${pgliteDir.replace(/[\\/]+$/, "")}.lock.json`, "utf8"));
-    const pid = Number(lock.pid);
-    if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) return null;
-    process.kill(pid, 0);
-    return pid;
+    return Number(lock.pid) !== process.pid && ownerAlive(lock) ? Number(lock.pid) : null;
   } catch {
     return null;
   }
@@ -58,6 +55,59 @@ async function openAndCount(dir, loadDataDir) {
   } finally {
     await pg.close().catch(() => {});
   }
+}
+
+/** `<pglite>.restoring` 已经打开看过没问题：换上去，原来的留在 `<pglite>.before-restore`。 */
+function swapIn(dir, orders) {
+  const staging = `${dir}.restoring`;
+  const previous = `${dir}.before-restore`;
+  let kept = null;
+  if (existsSync(dir)) {
+    removeSync(previous, 20);
+    renameRetry(dir, previous);
+    kept = previous;
+  }
+  try {
+    renameRetry(staging, dir);
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      /* Windows */
+    }
+  } catch (err) {
+    // Put the old one back: the board must keep a database.
+    if (kept) renameRetry(previous, dir);
+    removeSync(staging, 20);
+    return { ok: false, message: `替换数据库失败，已恢复原样：${err instanceof Error ? err.message : String(err)}` };
+  }
+  return { ok: true, orders, previous: kept };
+}
+
+/**
+ * 从文件夹恢复（`npm run db:backup` 拷出来的那种）。先拷一份、打开数得出订单，才动现在的数据库：
+ * 以前不看是什么就换，拿台账 JSON 来「恢复」，数据库就没了。
+ * @param {string} pgliteDir
+ * @param {string} from
+ * @returns {Promise<{ ok: true, orders: number, previous: string | null } | { ok: false, message: string }>}
+ */
+export async function restoreFolderInto(pgliteDir, from) {
+  const dir = pgliteDir.replace(/[\\/]+$/, "");
+  if (!statSync(from, { throwIfNoEntry: false })?.isDirectory() || !existsSync(join(from, "PG_VERSION")))
+    return { ok: false, message: `这不是数据库备份，没有恢复（当前数据没动）：${from}\n能恢复的有两种：backups/auto 里的 pglite-….tar.gz（或 .tar.gz.enc），和 npm run db:backup 拷出来的文件夹。台账 JSON 只用来查账对数，不能恢复。` };
+  const holder = lockHolder(dir);
+  if (holder) return { ok: false, message: `数据库正被另一个看板使用（进程 ${holder}），先关掉它再恢复。` };
+  const staging = `${dir}.restoring`;
+  removeSync(staging, 20);
+  let orders;
+  try {
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    copySync(from, staging);
+    orders = await openAndCount(staging);
+  } catch (err) {
+    removeSync(staging, 20);
+    return { ok: false, message: `备份打不开，没有恢复（当前数据没动）：${(err instanceof Error ? err.message : String(err)).slice(0, 200)}` };
+  }
+  return swapIn(dir, orders);
 }
 
 /**
@@ -79,37 +129,17 @@ export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
     throw err;
   }
   const staging = `${dir}.restoring`;
-  const previous = `${dir}.before-restore`;
-  rmSync(staging, RM);
+  removeSync(staging, 20);
   let orders;
   try {
     mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
     orders = await openAndCount(staging, new Blob([data]));
   } catch (err) {
-    rmSync(staging, RM);
+    removeSync(staging, 20);
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, message: `备份文件打不开，没有恢复（当前数据没动）：${msg.slice(0, 200)}` };
   }
-  let kept = null;
-  if (existsSync(dir)) {
-    rmSync(previous, RM);
-    renameRetry(dir, previous);
-    kept = previous;
-  }
-  try {
-    renameRetry(staging, dir);
-    try {
-      chmodSync(dir, 0o700);
-    } catch {
-      /* Windows */
-    }
-  } catch (err) {
-    // Put the old one back: the board must keep a database.
-    if (kept) renameRetry(previous, dir);
-    rmSync(staging, RM);
-    return { ok: false, message: `替换数据库失败，已恢复原样：${err instanceof Error ? err.message : String(err)}` };
-  }
-  return { ok: true, orders, previous: kept };
+  return swapIn(dir, orders);
 }
 
 /**

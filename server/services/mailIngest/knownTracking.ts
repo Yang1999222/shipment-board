@@ -2,6 +2,7 @@
 import type { MailExtract } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
 import { applyMailExtractUpdate, type TrackingOwner } from "../orders.ts";
+import { listedByHand } from "../orders/touched.ts";
 import { newerArrivalKnown } from "./arrivals.ts";
 
 type KnownMail = {
@@ -26,7 +27,7 @@ export async function applyKnownTracking(db: AppDb, known: TrackingOwner[], mail
     const r = await applyMailExtractUpdate(db, orderId, {
       ...(current ? { status: e.statusHint, latestSummary: e.statusHint || undefined, package: { trackingNo: current.no, stage: "in_transit" as const } } : {}),
       expectedDeliveryDate: eta,
-      ...(named ? { notes: e.itemName || undefined, items: mail.items } : {}),
+      ...(named ? { notes: e.itemName || undefined, items: mail.items, unmatched: mail.items?.length && (await listedByHand(db, orderId)) ? ("skip" as const) : undefined } : {}),
       actor: "mail_job",
       matchReason: "tracking_fallback",
     });

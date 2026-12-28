@@ -2,7 +2,7 @@ import { carrierMismatch, isMismatchDismissed } from "../lib/carrierCheck.ts";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { pollActiveTracks } from "../lib/dailySync.ts";
-import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY } from "../lib/imagesApi.ts";
+import { fetchMainThumbs, imageUrl, MAIN_THUMBS_KEY, thumbOf } from "../lib/imagesApi.ts";
 import { fetchSyncStatus } from "../lib/syncStatusApi.ts";
 import { isShipmentDone } from "../lib/shipmentDone.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
@@ -36,6 +36,7 @@ type Row = {
   packageId?: string;
   /** v3.3.0 商品图：按订单取主图；不在服务端的单没有 */
   orderId?: string;
+  packed?: Shipment["packed"];
   carrierRaw: string;
   kind: TrackWatchKind | "ok" | "customs";
   reason: string;
@@ -78,6 +79,7 @@ function toRow(s: Shipment, issue: TrackWatchItem | undefined, nowMs: number): R
     trackingNo: String(s.trackingNo || "").trim(),
     packageId: s.serverPackageId,
     orderId: s.serverOrderId,
+    packed: s.packed,
     carrierRaw,
     kind: issue?.kind ?? (light.phase === "customs" ? "customs" : "ok"),
     reason: issue?.reason || s.latest || "在途正常",
@@ -302,9 +304,9 @@ export function TrackWatchBoard({
                         <div className="track-watch-item">
                           <WatchThumb
                             name={item.name}
-                            imageId={item.orderId ? thumbs.data?.[item.orderId] : undefined}
+                            imageId={thumbOf({ serverOrderId: item.orderId, packed: item.packed }, thumbs.data)}
                             state={!item.orderId || !apiOnline ? "none" : thumbs.data ? "ready" : "loading"}
-                            onOpen={(imageId) => setImage({ mode: imageId ? "view" : "add", imageId, orderId: item.orderId!, name: item.name, packageId: item.packageId })}
+                            onOpen={(imageId) => setImage({ mode: imageId ? "view" : "add", imageId, orderId: item.orderId!, name: item.name, packageId: item.packageId, itemIds: item.packed?.itemIds })}
                           />
                           <div className="track-watch-product">
                             <span className="track-watch-name-line">

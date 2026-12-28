@@ -12,7 +12,9 @@ import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { keepApart } from "./boxes.ts";
+import { ensureStock } from "../stock/reconcile.ts";
+import { dropShares, keepApart } from "./boxes.ts";
+import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { resolveOrderRef } from "./queries.ts";
@@ -25,9 +27,9 @@ type LinkInput = {
   /**
    * Put the tracking number into a package of this order that has none yet
    * (e.g. only a carrier was entered) instead of adding a second package,
-   * which would leave the empty one under 「缺运单号」.
+   * which would leave the empty one under 「缺运单号」. A package id fills that one only.
    */
-  fillEmpty?: boolean;
+  fillEmpty?: boolean | string;
 };
 
 export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
@@ -64,10 +66,10 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
       pkgInput.trackingNo && row.pkg.trackingNo === pkgInput.trackingNo,
     );
   });
+  // 从邮件、核实队列来的默认写「运输中」，不能把已签收的改回去；人手动改的照办
+  const auto = pkgInput.linkSource === "auto" || pkgInput.linkSource === "review";
   if (existing) {
     const stage = pkgInput.stage;
-    // 从邮件、核实队列来的默认写「运输中」，不能把已签收的改回去；人手动改的照办
-    const auto = pkgInput.linkSource === "auto" || pkgInput.linkSource === "review";
     if (stage && stage !== existing.pkg.stage && !(auto && stageGoesBack(existing.pkg.stage, stage))) {
       await db
         .update(packages)
@@ -83,6 +85,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
     const inputCarrier = carrierKey(newCarrier);
     const empty = linked.find(
       (row) =>
+        (pkgInput.fillEmpty === true || row.pkg.id === pkgInput.fillEmpty) &&
         !String(row.pkg.trackingNo || "").trim() &&
         row.pkg.stage !== "delivered" &&
         row.pkg.stage !== "cancelled" &&
@@ -98,7 +101,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
           carrier,
           trackingNo: pkgInput.trackingNo,
           carrierTrackingKey: buildTrackingKey(carrier, pkgInput.trackingNo) ?? null,
-          stage: pkgInput.stage || empty.pkg.stage,
+          stage: pkgInput.stage && !(auto && stageGoesBack(empty.pkg.stage, pkgInput.stage)) ? pkgInput.stage : empty.pkg.stage,
           updatedAt: new Date(),
         })
         .where(eq(packages.id, empty.pkg.id))
@@ -151,6 +154,10 @@ export async function unlinkPackageFromOrder(
   }
   const orderId = resolved.orderId;
   const links = await db.select({ orderId: orderPackages.orderId }).from(orderPackages).where(eq(orderPackages.packageId, packageId));
+  // 件在哪个包裹先对齐；和「最近删除」同一条：里面有上架、卖出、出库的件，先挪走
+  await ensureStock(db).catch((err) => console.error("[解绑包裹] 解绑之前对账失败", err instanceof Error ? err.message : err));
+  const used = links.some((l) => l.orderId === orderId) ? await usedUnits(db, orderId, packageId) : [];
+  if (used.length) return { ok: false as const, code: "stock_in_use" as const, message: `没有解绑：${usedInBoxMessage(used)}` };
   if (links.length === 1 && links[0]!.orderId === orderId) {
     // 解绑后包裹会一起删掉；挂在它上面的费用留着，账单和成本就对不上了
     const [cost] = await db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, packageId))).limit(1);
@@ -175,6 +182,10 @@ export async function unlinkPackageFromOrder(
     .set({ packageId: null })
     .where(and(eq(mediaImages.orderId, orderId), eq(mediaImages.packageId, packageId), inArray(mediaImages.kind, [...DOC_KINDS])));
 
+  // 分配跟着去掉：分开买的几行先记下来，不然件数会变少
+  await keepApart(db, packageId, orderId);
+  await dropShares(db, orderId, packageId);
+
   const stillLinked = await db
     .select()
     .from(orderPackages)
@@ -187,8 +198,6 @@ export async function unlinkPackageFromOrder(
       .where(
         and(eq(events.objectType, "package"), eq(events.objectId, packageId)),
       );
-    // 分配跟着包裹没了：分开买的几行先记下来，不然件数会变少
-    await keepApart(db, packageId);
     await db.delete(packages).where(eq(packages.id, packageId));
     packageDeleted = true;
   }

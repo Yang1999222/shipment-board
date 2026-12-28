@@ -38,12 +38,15 @@ describe("新增订单 · 插入图片", () => {
     expect(admitFiles([], [f("x.jpg", MB, "image/jpeg", "same"), f("y.jpg", MB, "image/jpeg", "same")]).accept).toEqual([0]);
   });
 
-  it("默认类别：粘贴的、像截图的是订单截图；像面单的是面单；其余商品图", () => {
-    expect(guessKind("粘贴的截图-101530.png", "paste")).toBe("order_shot");
-    expect(guessKind("Screenshot 2026-12-13.png", "upload")).toBe("order_shot");
-    expect(guessKind("顺丰面单.jpg", "upload")).toBe("label");
-    expect(guessKind("shipping-label.png", "upload")).toBe("label");
-    expect(guessKind("IMG_0001.jpg", "upload")).toBe("product");
+  it("默认类别：像面单的是面单，其余是商品图；已经有商品图了，名字写着截图的才算订单截图", () => {
+    for (const has of [false, true]) {
+      expect(guessKind("顺丰面单.jpg", has)).toBe("label");
+      expect(guessKind("shipping-label.png", has)).toBe("label");
+      expect(guessKind("image.png", has)).toBe("product"); // 粘贴进来的都叫这个名字
+      expect(guessKind("IMG_0001.jpg", has)).toBe("product");
+    }
+    expect(guessKind("Screenshot 2026-12-13.png", false)).toBe("product");
+    expect(guessKind("Screenshot 2026-12-13.png", true)).toBe("order_shot");
   });
 
   it("主图是第一张商品图；排序", () => {

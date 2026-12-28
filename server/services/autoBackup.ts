@@ -18,7 +18,6 @@ import {
   mkdirSync,
   readdirSync,
   renameSync,
-  rmSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -31,6 +30,7 @@ import { createGzip } from "node:zlib";
 import { ENC_SUFFIX, encryptBackup } from "../../scripts/lib/backupCrypto.mjs";
 import { readAppSettings } from "./appSettings.ts";
 import { msSinceUserRequest } from "../http/activity.ts";
+import { removeSync } from "../../scripts/lib/files.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -173,7 +173,7 @@ export function runBackup(
       // 打不开的备份等于没有备份：当场试一次，不行就不留，也不删旧的
       const broken = await checkBackupFile(tmp, password);
       if (broken) {
-        rmSync(tmp, { force: true });
+        removeSync(tmp);
         return { ok: false, message: `刚做的备份打不开，没有保留（${broken}）` };
       }
       renameSync(tmp, finalPath);
@@ -185,7 +185,7 @@ export function runBackup(
       const pruned = listBackups(dir)
         .slice(keep)
         .map((f) => {
-          rmSync(join(dir, f.name), { force: true });
+          removeSync(join(dir, f.name));
           return f.name;
         });
       const at = new Date().toISOString();

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DuplicateDrawer } from "../src/components/tidy/DuplicateDrawer.tsx";
-import { defaultChoice, dropsOf, DUPLICATES_KEY, factsOf, mergeOrders, mergeSummary, separateWhy, setRole } from "../src/lib/duplicatesApi.ts";
+import { amountHint, defaultChoice, dropsOf, DUPLICATES_KEY, factsOf, mergeOrders, mergeSummary, separateWhy, setRole } from "../src/lib/duplicatesApi.ts";
 import type { DuplicateGroup, DuplicateOrder } from "../shared/contracts/duplicates.ts";
 
 const order = (id: string, over: Partial<DuplicateOrder> = {}): DuplicateOrder => ({ id, orderNo: "250-9400001-1000001", platform: "Amazon.co.jp", status: "运输中", name: "DEMO 保温杯", quantity: 1, amount: "3000", currency: "JPY", packages: 1, trackingNos: ["JD9400000001"], separate: false, createdDay: "2026-12-01", source: "manual", traded: 0, recommended: false, ...over });
@@ -29,6 +29,13 @@ describe("重复的订单抽屉", () => {
       { what: "包裹", text: "JD9400000001", differs: true },
     ]);
     expect(factsOf(group("g", { platform: "邮件导入" }), order("x")).map((f) => f.what)).toContain("平台");
+  });
+
+  it("商品照另一张、两张金额不一样：写明合好以后金额是哪个", () => {
+    const g: DuplicateGroup = { key: "m", orderNo: "x", orders: [order("a", { amount: "4000" }), order("b", { amount: "24000" })] };
+    expect(amountHint(g, { keepId: "a", itemsFrom: "b", separateIds: [] })).toContain("金额还是保留那张的 4,000 JPY（第 2 张写的是 24,000 JPY）");
+    expect(amountHint(g, { keepId: "b", itemsFrom: "b", separateIds: [] })).toBe("");
+    expect(amountHint({ ...g, orders: [g.orders[0]!, order("b", { amount: null })] }, { keepId: "a", itemsFrom: "b", separateIds: [] })).toBe("");
   });
 
   it("画得出来：组数、来源、件数、卖过的提示；没有时写没有", () => {

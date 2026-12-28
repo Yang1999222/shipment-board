@@ -9,6 +9,7 @@ import { mdTime } from "../lib/detailTimes.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
 import { StatusLight } from "./StatusLight.tsx";
+import { packedText } from "../lib/ticketTitle.ts";
 import { TagChips } from "./TagChips.tsx";
 import { routeFor, type ForwardingData } from "../lib/forwardingApi.ts";
 import { RouteChip } from "./RouteChip.tsx";
@@ -53,14 +54,16 @@ function TrackCell({
   );
 }
 
-/** 整单的成本；有件没填就标出来，不当 0。 */
-function OrderCost({ cost: c }: { cost?: OrderCosts[string] }) {
+/** 整单的成本；有件没填就标出来，不当 0。一单几个包裹的标明「整单」：几行都是这个数，不标看着像花了两倍。 */
+function OrderCost({ cost: c, shipment }: { cost?: OrderCosts[string]; shipment: Shipment }) {
   if (!c) return <span className="track-none">—</span>;
   if (c.cost == null) return <span className="trade-missing">未填</span>;
+  // 「整单」放在下面那行：和钱写在一行会把这一列撑宽，1440 的屏幕上「操作」就露不全
+  const under = [(shipment.packageTotal ?? 1) > 1 && "整单", c.units > 1 && `${c.units} 件${c.uncosted ? `，${c.uncosted} 件没填` : ""}`].filter(Boolean).join(" ");
   return (
     <span className="ledger-cost" title={c.approx ? "旧货按订单金额估的，不含后来的税费和运费" : undefined}>
       {c.approx ? "约 " : ""}{yuan(c.cost)}
-      {c.units > 1 ? <small>{c.units} 件{c.uncosted ? `，${c.uncosted} 件没填` : ""}</small> : null}
+      {under ? <small>{under}</small> : null}
     </span>
   );
 }
@@ -77,14 +80,16 @@ function HeadCheckbox({
     if (ref.current) ref.current.indeterminate = state === "some";
   }, [state]);
   return (
-    <input
-      ref={ref}
-      type="checkbox"
-      className="ledger-check"
-      aria-label="全选当前页"
-      checked={state === "all"}
-      onChange={onToggle}
-    />
+    <label className="pick-hit">
+      <input
+        ref={ref}
+        type="checkbox"
+        className="ledger-check"
+        aria-label="全选当前页"
+        checked={state === "all"}
+        onChange={onToggle}
+      />
+    </label>
   );
 }
 
@@ -182,11 +187,12 @@ export function LedgerTable({
             const anchor = anchorOf(shipment);
             const done = isShipmentDone(shipment);
             const canComplete = !done && shipment.source === "server" && Boolean(onComplete);
-            const canUndo = done && shipment.source === "server" && Boolean(shipment.serverPackageId) && Boolean(onUndoComplete);
+            const canUndo = done && Boolean(shipment.doneByHand) && Boolean(shipment.serverPackageId) && Boolean(onUndoComplete);
             const busy = busyKeys?.has(anchor) ?? false;
             const legs = trackLegs(shipment);
             const isOn = selected?.has(anchor) ?? false;
             const title = productTitle(shipment);
+            const packed = packedText(shipment);
             const route = routeFor(shipment, forwarding);
             const light = shipmentLight(shipment, nowMs);
             return (
@@ -199,20 +205,22 @@ export function LedgerTable({
               >
                 {selectable ? (
                   <td className="ledger-col-check">
-                    <input
-                      type="checkbox"
-                      className="ledger-check"
-                      aria-label={`选择 ${title}`}
-                      checked={isOn}
-                      onChange={() => onToggleRow?.(anchor)}
-                    />
+                    <label className="pick-hit">
+                      <input
+                        type="checkbox"
+                        className="ledger-check"
+                        aria-label={`选择 ${title}`}
+                        checked={isOn}
+                        onChange={() => onToggleRow?.(anchor)}
+                      />
+                    </label>
                   </td>
                 ) : null}
                 <th scope="row" className="ledger-col-name" data-after-check={selectable ? "true" : undefined}>
                   <button
                     type="button"
                     className="summary-link"
-                    title={[title, routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
+                    title={[title, shipment.packed?.left && "这个包裹里还没选商品，写的是这一单还没选在哪个包裹的", routeLine(shipment), shipment.remark && `备注：${shipment.remark}`].filter(Boolean).join("\n")}
                     onClick={() => onSelect?.(shipment)}
                   >
                     <span className="summary-name-line">
@@ -221,6 +229,7 @@ export function LedgerTable({
                     </span>
                     <span className="summary-route">
                       {route ? <RouteChip view={route} /> : null}
+                      {packed ? `${packed} · ` : null}
                       {routeLine(shipment)}
                     </span>
                   </button>
@@ -257,7 +266,7 @@ export function LedgerTable({
                     <span className="ledger-clip">{shipment.latest || "—"}</span>
                   </td>
                 ) : null}
-                {show.has("cost") ? <td className="ledger-col-cost"><OrderCost cost={shipment.serverOrderId ? costs?.[shipment.serverOrderId] : undefined} /></td> : null}
+                {show.has("cost") ? <td className="ledger-col-cost"><OrderCost shipment={shipment} cost={shipment.serverOrderId ? costs?.[shipment.serverOrderId] : undefined} /></td> : null}
                 {show.has("eventAt") ? (
                   <td className="ledger-col-eventAt">{mdTime(shipment.eventAt) || "—"}</td>
                 ) : null}

@@ -1,4 +1,4 @@
-/** 金额是不是人定的：人定的，邮件不能改，也不提示要改。 */
+/** 金额、件数、有哪几样商品，是不是人定的：人定的，邮件不能改。 */
 import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs } from "../../db/schema.ts";
@@ -51,4 +51,20 @@ export async function moneyBeforeMails(db: AppDb, order: Money & { id: string },
   let back: Money | null = null;
   for (const { money: m } of moves) if (m && sameMoney(back ?? order, m.now)) back = m.was;
   return back && !(await amountTyped(db, order.id)) ? back : null;
+}
+
+const about = (orderId: string) => and(eq(auditLogs.objectType, "order"), eq(auditLogs.objectId, orderId));
+/** 在运单详情「包裹和商品」里补过商品 */
+const itemsAdded = sql<boolean>`${auditLogs.action} = 'order.parcels' AND ${auditLogs.diff}->'items'->0 IS NOT NULL`;
+/** 在「包裹和商品」里改过件数、补过商品：件数是人定的 */
+export const recounted = sql<boolean>`${auditLogs.action} = 'order.parcels' AND (${auditLogs.diff}->'counts'->0 IS NOT NULL OR ${auditLogs.diff}->'items'->0 IS NOT NULL)`;
+
+/**
+ * 这一单有哪几样是人列的：补过商品，或者新增订单时填了几个包裹、几样物品。
+ * 人写的名字常和信里不一样，对不上的不能当成新的一样加进去，不然同一件算两份；由「按邮件核对」列出来。
+ */
+export async function listedByHand(db: AppDb, orderId: string): Promise<boolean> {
+  const rows = await db.select({ id: auditLogs.id }).from(auditLogs)
+    .where(and(about(orderId), or(itemsAdded, sql`${auditLogs.action} = 'order.create' AND (${auditLogs.diff}->'input'->'parcels'->1 IS NOT NULL OR ${auditLogs.diff}->'input'->'parcels'->0->'items'->1 IS NOT NULL)`))).limit(1);
+  return rows.length > 0;
 }

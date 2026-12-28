@@ -9,7 +9,7 @@ html[data-theme="sand"] {
   --surface-2: #f1f4f3;
   --ink: #181c1c;
   --muted: #3e4947;
-  --faint: #6e7977;
+  --faint: #66716f;
   --line: #bdc9c6;
   --line-strong: #6e7977;
   --accent: #0f766e;
@@ -46,7 +46,7 @@ html[data-theme="ocean"] {
   --surface-2: #e8eef8;
   --ink: #1a2d44;
   --muted: #4d5d6a;
-  --faint: #617484;
+  --faint: #5b6d7c;
   --line: #cfdce6;
   --line-strong: #b3c5d3;
   --accent: #225da8;
@@ -1622,9 +1622,8 @@ h1 {
 }
 
 .detail-sibling-chip {
-  display: inline-grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 6px 10px;
+  display: inline-flex;
+  gap: 10px;
   align-items: center;
   max-width: 100%;
   padding: 7px 10px;
@@ -12959,8 +12958,8 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .fwd-tab[aria-selected="true"] .fwd-tab-n {
-  background: color-mix(in srgb, var(--on-accent) 20%, transparent);
-  color: var(--on-accent);
+  background: var(--on-accent);
+  color: var(--accent);
 }
 
 .fwd-filters {
@@ -14303,6 +14302,24 @@ button.od-thumb {
 
 .img-lightbox-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.16);
+}
+
+.img-lightbox-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  font-size: 0.82rem;
+}
+
+.img-lightbox-kind select {
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: #1f2937;
+  color: #fff;
+  font: inherit;
 }
 
 .img-lightbox-btn[data-danger] {
@@ -18922,7 +18939,7 @@ html[data-theme="ink"] .tm-page {
 .gs-row mark {
   padding: 0;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: inherit;
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -29862,5 +29879,452 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .dup-orders select {
     height: 42px;
     font-size: 16px;
+  }
+}
+
+/* v3.11.0 运单详情「包裹和商品」：一单几个包裹，各自的单号、商品和价格 */
+.parcels {
+  scroll-margin-top: 110px; /* 手机上顶栏两行 */
+}
+
+.parcel-total {
+  margin: 0 0 10px;
+  font-size: 0.875rem;
+}
+
+.parcel-total b {
+  font-variant-numeric: tabular-nums;
+}
+
+.parcel-list,
+.parcel-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.parcel-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.parcel,
+.parcel-loose,
+.parcel-edit-box {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.parcel[data-here="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.parcel-loose {
+  margin-bottom: 10px;
+  border-style: dashed;
+}
+
+.parcel-loose p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.parcel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 0.875rem;
+}
+
+.parcel-head small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.parcel-head .fwd-link {
+  margin-left: auto;
+}
+
+.parcel-no {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.parcel-no code {
+  overflow-wrap: anywhere;
+}
+
+.parcel-none {
+  color: var(--faint);
+}
+
+.parcel-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 0.8125rem;
+}
+
+.parcel-items li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.parcel-items li[data-off="true"] {
+  color: var(--faint);
+}
+
+.parcel-item-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parcel-item-n,
+.parcel-item-price {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.parcel-item-n {
+  color: var(--muted);
+}
+
+.parcel-edit {
+  display: grid;
+  gap: 14px;
+}
+
+.parcel-edit fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.parcel-edit legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.parcel-edit p {
+  margin: 0;
+}
+
+.parcel-edit-box {
+  display: grid;
+  gap: 8px;
+}
+
+.parcel-edit-name {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.parcel-edit-name small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.parcel-edit-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.parcel-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 0.8125rem;
+}
+
+.parcel-counts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.parcel-counts input {
+  width: 64px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+
+.parcel-price-row {
+  grid-template-columns: minmax(0, 1fr) 84px;
+}
+
+.parcel-left {
+  color: var(--muted);
+}
+
+.parcel-left[data-bad="true"] {
+  color: var(--danger);
+  font-size: 0.8125rem;
+}
+
+/* 东西多的单编辑框有好几屏高：保存、哪里不对一直贴在屏幕下边 */
+.parcel-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: 0 -14px -12px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  background: var(--surface);
+}
+
+/* 按 Tab 走到的格子不被上面的顶栏、下面的保存条盖住 */
+.parcel-edit fieldset :is(input, select, button) {
+  scroll-margin: 90px 0 120px;
+}
+
+/* 打开时光标放在整个编辑框上，不画框 */
+.parcel-edit:focus {
+  outline: none;
+}
+
+/* ---- v3.11.0 新增订单 · 一单几个包裹 ---- */
+.add-parcel {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 14px;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.add-parcel-head,
+.add-parcel-more {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.add-parcel-head {
+  justify-content: space-between;
+  min-height: 32px;
+}
+
+.add-parcel-sum {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.add-parcel-sum.warn {
+  color: var(--warning);
+}
+
+/* 物品一行一样：名称占得最宽；只有一样的单没有价格那一格 */
+.add-items {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.add-item {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  gap: 12px 14px;
+  width: 100%;
+}
+
+.add-item[data-priced] {
+  grid-template-columns: minmax(0, 2fr) minmax(72px, 0.5fr) minmax(0, 1fr) auto;
+}
+
+/* 和同一行的输入框对齐：让开上面那行字 */
+.add-item > button {
+  align-self: start;
+  margin-top: 26px;
+}
+
+.tools-intake-panel > .section {
+  scroll-margin-top: 90px; /* 别滚到顶栏底下 */
+}
+
+@media (max-width: 800px) {
+  .add-parcel {
+    grid-template-columns: 1fr;
+  }
+
+  .add-item,
+  .add-item[data-priced] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .add-item > .field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .add-item > button {
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin-top: 0;
+  }
+
+  .tools-intake-panel > .section {
+    scroll-margin-top: 110px; /* 手机上顶栏两行 */
+  }
+}
+
+/* ---- v3.11.0 走查：占位字看得清；手机宽度上按钮、勾选框至少 40px 高 ---- */
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+.detail-sibling-index,
+.detail-sibling-status {
+  flex: none;
+}
+
+.add-section > .section-label h2 {
+  white-space: nowrap;
+}
+
+/* 商品名放不下就写两行：只露五个字时，一单的几个包裹分不出来 */
+.fwd-c-item .fwd-name-line strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* 勾选框外面一圈也能点 */
+.pick-hit {
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .detail-sibling-chip,
+  .add-section .tab,
+  .oi-drop-btns .btn-secondary,
+  .track-watch-filter,
+  .track-watch-track-row .btn-ghost,
+  .fwd-tab,
+  .fwd-stages button,
+  .fwd-stale,
+  .fwd-search,
+  .fwd-platform select,
+  .fwd-no .copy-btn,
+  .fwd-act-row .fwd-link,
+  .wh-seg button,
+  .recent-event-cta,
+  .ledger-stitch .ledger-table .btn-complete,
+  .ledger-stitch .ledger-table .summary-detail-link {
+    min-height: 40px;
+  }
+
+  .oi-rules summary {
+    padding-block: 10px;
+  }
+
+  /* 「包裹和商品」卡片：小字按钮能点的地方变高，行距不变 */
+  .parcels .detail-route-map,
+  .parcels .fwd-link {
+    min-height: 40px;
+    min-width: 40px;
+    margin-block: -8px;
+  }
+
+  .parcels .copy-btn,
+  .parcel-counts input,
+  .parcel-save .btn-sm,
+  .parcels .detail-leg-add {
+    min-height: 40px;
+  }
+
+  .fwd-act-row .more-menu-btn,
+  .ledger-copy,
+  .pick-hit {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* 单号夹在一行字里：能点的地方变高，行距不变 */
+  button.recent-event-track {
+    min-height: 40px;
+    margin-block: -10px;
+  }
+
+  /* 两个按钮并排，行不变高 */
+  .ledger-stitch .ledger-table .summary-actions {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .ledger-table .ledger-col-check {
+    padding-inline: 2px;
+  }
+
+  .ledger-table thead .pick-hit {
+    margin-block: -6px;
+  }
+
+  /* 卡片右上角的勾选框：往外扩，看着还在原来的地方 */
+  .fwd-table td.fwd-pick .pick-hit {
+    margin: -12px;
+  }
+
+  .add-section > .section-label {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-bottom: 8px;
+  }
+
+  /* 搜索里的订单：商品名自己占一行，不挤成一个字 */
+  .gs-one {
+    flex-wrap: wrap;
+  }
+
+  .gs-one code ~ strong {
+    flex: 1 0 100%;
+    order: -1;
   }
 }

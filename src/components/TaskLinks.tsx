@@ -123,7 +123,8 @@ function LinkPicker({
   const [files, setFiles] = useState<DriveFile[]>([]);
   const [chosen, setChosen] = useState<Map<string, DriveFile>>(new Map());
   const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsgState] = useState({ text: "", bad: false });
+  const setMsg = (text: string, bad = false) => setMsgState({ text, bad });
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
   const canSearch = Boolean(google?.driveAccess);
@@ -138,7 +139,7 @@ function LinkPicker({
         .then((r) => {
           if (mine !== seq.current) return;
           setFiles(r.files);
-          setMsg(r.ok ? "" : r.message || "搜索失败");
+          setMsg(r.ok ? "" : r.message || "搜索失败", !r.ok);
         })
         .finally(() => {
           if (mine === seq.current) setLoading(false);
@@ -162,7 +163,7 @@ function LinkPicker({
     try {
       const r = await addTaskLinks(taskId, isUrl ? { urls: [q.trim()] } : { files: [...chosen.values()] });
       if (r.ok) onLinked();
-      else setMsg(r.message || "关联失败");
+      else setMsg(r.message || "关联失败", true);
     } finally {
       setBusy(false);
     }
@@ -170,14 +171,18 @@ function LinkPicker({
 
   async function allowDrive() {
     const win = openBlankPopup();
+    // 连点会开出两个 Google 窗口
+    setBusy(true);
+    setMsg("");
     const r = await startGoogleConnect(["drive"]);
+    setBusy(false);
     const safeUrl = r.ok && r.url ? safeExternalUrl(r.url, GOOGLE_OAUTH_HOSTS) : null;
     if (safeUrl) {
       if (win) win.location.href = safeUrl;
       setMsg("在打开的 Google 页面上同意后，回到这里重新点「关联 Google 文档」。");
     } else {
       win?.close();
-      setMsg(r.ok && r.url ? "授权地址异常，已阻止跳转" : r.message || "没能开始授权");
+      setMsg(r.ok && r.url ? "授权地址异常，已阻止跳转" : r.message || "没能开始授权", true);
     }
   }
 
@@ -223,7 +228,7 @@ function LinkPicker({
                 </li>
               );
             })}
-            {!loading && !files.length ? <li className="field-hint">没有找到，换个关键词，或直接粘贴链接。</li> : null}
+            {!loading && !files.length && !msg.bad ? <li className="field-hint">没有找到，换个关键词，或直接粘贴链接。</li> : null}
           </ul>
         </>
       ) : (
@@ -231,8 +236,8 @@ function LinkPicker({
           {google?.connected && !google.expired ? (
             <>
               <p>要搜索云端硬盘，需要再允许看板读取文件名（看不到文件内容）。也可以直接粘贴链接。</p>
-              <button type="button" className="btn-ghost btn-sm" onClick={() => void allowDrive()}>
-                允许读取云端硬盘文件名
+              <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void allowDrive()}>
+                {busy ? "正在打开 Google…" : "允许读取云端硬盘文件名"}
               </button>
             </>
           ) : (
@@ -240,7 +245,11 @@ function LinkPicker({
           )}
         </div>
       )}
-      {msg ? <p className="form-msg">{msg}</p> : null}
+      {msg.text ? (
+        <p className={msg.bad ? "form-msg form-msg-error" : "form-msg"} role={msg.bad ? "alert" : "status"}>
+          {msg.text}
+        </p>
+      ) : null}
       <div className="link-picker-foot">
         <button type="button" className="btn-ghost btn-sm" onClick={onClose}>
           取消

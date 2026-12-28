@@ -30,6 +30,8 @@ export interface Shipment {
   item: string;
   /** Full product line(s) for detail / 订单备注 (never card-truncated). */
   products?: string[];
+  /** v3.11.0 一单分成几个包裹、分过：装着哪几样、一共几件（商品名、件数只写它自己的）。left：它还没分到东西，写的是这一单还没分出去的。金额、成本还是整单的，写的时候标「整单」 */
+  packed?: { itemIds: string[]; units: number; left?: true };
   platform: string;
   orderId: string;
   carrier: string;
@@ -47,6 +49,8 @@ export interface Shipment {
   eventAt: string;
   /** 换上当前单号的时间（合箱发出、填后续单号）；停更从它和 eventAt 里晚的那个算起 */
   trackingSince?: string | null;
+  /** 人点「完成 / 已到手」签收的：清单上才有「撤销」 */
+  doneByHand?: boolean;
   eta: string;
   /** eta 是到转运仓的日期（走转运的，withArrivalKind 标的）；没有这一项就是送到手的 */
   etaAt?: "warehouse";
@@ -76,6 +80,10 @@ export interface Shipment {
   source?: "notion" | "server";
   serverOrderId?: string;
   serverPackageId?: string;
+  /** 这一单的第几个包裹（从 1 数，按加进来的先后） */
+  packageNo?: number;
+  /** 这一单一共几个包裹 */
+  packageTotal?: number;
   /** Raw package stage from server (transport segment). */
   packageStage?: string;
   /** Order-level status (may differ from package card label). */
@@ -83,7 +91,7 @@ export interface Shipment {
   /** Human confirmed expected shipments are complete (coverage escape hatch). */
   fulfillmentConfirmedAt?: string | null;
   fulfillmentConfirmedBy?: string | null;
-  /** Sum of live item quantities when manifesto is known. */
+  /** Sum of live item quantities when manifesto is known; only this parcel's units when `packed`. */
   expectedItemUnits?: number | null;
   /** Human-locked fields on the server order (T11). */
   fieldLocks?: Record<

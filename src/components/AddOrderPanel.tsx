@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { imagesKey, MAIN_THUMBS_KEY, prepareImage, ORDER_EDGE, uploadImage } from "../lib/imagesApi.ts";
 import { loadImages, mainKeyOf, nextKey, saveImages, type DraftImage } from "../lib/orderImageDraft.ts";
@@ -16,7 +16,11 @@ import { savePasteSource } from "../lib/sourceRecords.ts";
 import { guessCarrier, normalizeTrackingNo } from "../lib/tracking.ts";
 import { boardFetch } from "../lib/boardFetch.ts";
 import { parseAmountText, parseLooseDay, parseOrderedAt } from "../domain/orderInput.ts";
+import { MAX_PARCELS } from "../../shared/domain/parcels.ts";
+import { EMPTY_PARCEL, itemsOf, itemTyped, parcelsTotal, parcelTyped, readParcels, sameNumberAt, totalNote, withItems, type ItemDraft, type ParcelDraft } from "../lib/newParcelForm.ts";
 import { AmountCurrencyInput } from "./AmountCurrencyInput.tsx";
+import { NewItemRows } from "./NewItemRows.tsx";
+import { NewParcelBlock } from "./NewParcelBlock.tsx";
 import type { Shipment } from "../types.ts";
 
 type Mode = "paste" | "manual";
@@ -45,7 +49,15 @@ type ManualValues = {
   manualCurrency: string;
   manualQty: string;
   manualDate: string;
+  manualPrice: string;
+  moreItems: ItemDraft[];
+  parcels: ParcelDraft[];
 };
+
+/** 第 1 个包裹就是表单原来那几格 */
+const firstParcel = (v: ManualValues): ParcelDraft => ({ trackingNo: v.trackingNo, carrier: v.carrier, itemNote: v.itemNote, qty: v.manualQty, price: v.manualPrice, more: v.moreItems });
+/** 有别的包裹、别的物品、填了每件多少钱的，一个包裹一个包裹、一样一样地存；不然是空的，照老写法。 */
+const parcelList = (v: ManualValues): ParcelDraft[] => (v.parcels.length || v.moreItems.length || v.manualPrice.trim() ? [firstParcel(v), ...v.parcels] : []);
 
 /** 上传失败的图片重试时挂到哪一单。 */
 type UploadTarget = { orderId: string; orderItemId: string | null; packageId: string | null };
@@ -103,7 +115,24 @@ export function AddOrderPanel({
   // v2.48.0 数量、下单日期
   const [manualQty, setManualQty] = useState(restored.manualQty ?? "1");
   const [manualDate, setManualDate] = useState(restored.manualDate ?? todayDay());
+  // v3.11.0 一单几个包裹、几样物品：第 1 个用上面那几格，这里是第 2 个起的
+  const [manualPrice, setManualPrice] = useState(restored.manualPrice);
+  const [moreItems, setMoreItems] = useState<ItemDraft[]>(restored.moreItems);
+  const [parcels, setParcels] = useState<ParcelDraft[]>(restored.parcels);
+  /** 「每件多少钱」那一格：加过一样就一直在，删回只剩一样也不把填的数藏起来 */
+  const [priced, setPriced] = useState(Boolean(restored.manualPrice.trim()));
+  /** 刚删掉的第几个包裹；带 item 的是只删了它里面的第几样物品（都从 0 数） */
+  const [removed, setRemoved] = useState<{ at: number; parcel: ParcelDraft } | { at: number; item: number; was: ItemDraft } | null>(null);
+  const parcelId = useId();
+  const focusLast = useRef(false);
+  useEffect(() => {
+    if (!focusLast.current) return;
+    focusLast.current = false;
+    document.getElementById(`${parcelId}-${parcels.length}`)?.focus();
+  }, [parcelId, parcels.length]);
 
+  const manual: ManualValues = { trackingNo, itemNote, carrier, platform, orderNo, remark, manualAmount, manualCurrency, manualQty, manualDate, manualPrice, moreItems, parcels };
+  const allParcels = [firstParcel(manual), ...parcels];
   const draft: AddOrderDraft = {
     mode,
     paste,
@@ -121,6 +150,9 @@ export function AddOrderPanel({
     manualCurrency,
     manualQty,
     manualDate,
+    manualPrice,
+    moreItems,
+    parcels,
   };
   const draftJson = JSON.stringify(draft);
   useEffect(() => {
@@ -128,13 +160,7 @@ export function AddOrderPanel({
   }, [draftKey, draftJson]);
   const hasContent = draftHasContent(draft) || images.length > 0;
 
-  function clearAll() {
-    const e = emptyDraft(mode);
-    setPaste(e.paste);
-    setCandidates(e.candidates);
-    setWarnings(e.warnings);
-    setSelectedIdx(0);
-    setSourceId(undefined);
+  function resetManual() {
     setTrackingNo("");
     setItemNote("");
     setCarrier("");
@@ -145,6 +171,70 @@ export function AddOrderPanel({
     setManualCurrency("");
     setManualQty("1");
     setManualDate(todayDay());
+    setManualPrice("");
+    setMoreItems([]);
+    setPriced(false);
+    setParcels([]);
+    setRemoved(null);
+  }
+
+  function addParcel() {
+    focusLast.current = true;
+    setPriced(true);
+    setParcels((prev) => [...prev, EMPTY_PARCEL]);
+    setRemoved(null);
+  }
+
+  /** i：第几个包裹，0 是表单原来那几格 */
+  function changeParcel(i: number, patch: Partial<ParcelDraft>) {
+    // 价格里写了币种（「$12」），整单还没选的就跟着选上
+    const wrote = manualCurrency ? null : [patch, ...(patch.more ?? [])].map((it) => (it.price ? parseAmountText(it.price)?.currency : null)).find(Boolean);
+    if (wrote) setManualCurrency(wrote);
+    if (i > 0) {
+      setParcels((prev) => prev.map((p, n) => (n === i - 1 ? { ...p, ...patch } : p)));
+      return;
+    }
+    if (patch.trackingNo !== undefined) setTrackingNo(patch.trackingNo);
+    if (patch.carrier !== undefined) setCarrier(patch.carrier);
+    if (patch.itemNote !== undefined) setItemNote(patch.itemNote);
+    if (patch.qty !== undefined) setManualQty(patch.qty);
+    if (patch.price !== undefined) setManualPrice(patch.price);
+    if (patch.more === undefined) return;
+    setMoreItems(patch.more);
+    if (patch.more.length) setPriced(true);
+  }
+
+  /** 删掉第 i 个包裹里的第 n 样；第一样删掉，第二样顶上来 */
+  function removeItem(i: number, n: number) {
+    const items = itemsOf(allParcels[i]!);
+    const was = items[n]!;
+    setRemoved(itemTyped(was) ? { at: i, item: n, was } : null);
+    changeParcel(i, withItems(items.filter((_, k) => k !== n)));
+  }
+
+  function removeParcel(i: number) {
+    const parcel = parcels[i - 1]!;
+    setRemoved(parcelTyped(parcel) ? { at: i, parcel } : null);
+    setParcels((prev) => prev.filter((_, n) => n !== i - 1));
+  }
+
+  function putBack() {
+    if (!removed) return;
+    if ("item" in removed) {
+      const items = itemsOf(allParcels[removed.at]!);
+      changeParcel(removed.at, withItems([...items.slice(0, removed.item), removed.was, ...items.slice(removed.item)]));
+    } else setParcels((prev) => [...prev.slice(0, removed.at - 1), removed.parcel, ...prev.slice(removed.at - 1)]);
+    setRemoved(null);
+  }
+
+  function clearAll() {
+    const e = emptyDraft(mode);
+    setPaste(e.paste);
+    setCandidates(e.candidates);
+    setWarnings(e.warnings);
+    setSelectedIdx(0);
+    setSourceId(undefined);
+    resetManual();
     setError("");
     setOk("");
     setSaved(null);
@@ -276,9 +366,10 @@ export function AddOrderPanel({
     if (saving) return;
     try {
       if (mode === "manual" || override) {
-        const v: ManualValues = override?.v ?? { trackingNo, itemNote, carrier, platform, orderNo, remark, manualAmount, manualCurrency, manualQty, manualDate };
+        const v: ManualValues = override?.v ?? manual;
         const imgs = override?.imgs ?? images;
-        if (!v.itemNote.trim()) {
+        const list = parcelList(v);
+        if (!list.length && !v.itemNote.trim()) {
           setError("请填写物品名称");
           return;
         }
@@ -289,10 +380,18 @@ export function AddOrderPanel({
         }
         const qtyText = v.manualQty.trim();
         const qty = qtyText ? Number(qtyText) : 1;
-        if (!Number.isInteger(qty) || qty < 1 || qty > 9999) {
+        if (!list.length && (!Number.isInteger(qty) || qty < 1 || qty > 9999)) {
           setError(`数量「${v.manualQty}」不对，请填 1 到 9999 的整数`);
           return;
         }
+        const many = list.length ? readParcels(list, v.manualCurrency || money?.currency) : null;
+        if (many && !many.ok) {
+          setError(many.message);
+          return;
+        }
+        // 没填实付、每件都填了价的，整单就是加起来的数
+        const total = list.length ? parcelsTotal(list) : null;
+        const hasMoney = Boolean(money) || list.some((p) => itemsOf(p).some((it) => it.price.trim()));
         const orderedAt = v.manualDate.trim() ? parseOrderedAt(v.manualDate) : null;
         if (v.manualDate.trim() && !orderedAt) {
           setError(`下单日期「${v.manualDate}」看不懂，请从日历里选`);
@@ -308,8 +407,8 @@ export function AddOrderPanel({
         }
         setSaving(true);
         const result = await onConfirm({
-          amount: money?.amount,
-          currency: money ? v.manualCurrency || money.currency || undefined : undefined,
+          amount: money?.amount ?? (total == null ? undefined : String(total)),
+          currency: hasMoney ? v.manualCurrency || money?.currency || many?.currency || undefined : undefined,
           trackingNo: normalizeTrackingNo(v.trackingNo),
           itemNote: v.itemNote,
           carrier: v.carrier.trim() || guessCarrier(v.trackingNo)?.name,
@@ -318,6 +417,11 @@ export function AddOrderPanel({
           remark: v.remark.trim() || undefined,
           quantity: qty,
           orderedAt: orderedAt ?? undefined,
+          parcels: many?.parcels.map((p) => ({
+            trackingNo: p.trackingNo ?? "",
+            carrier: p.carrier || undefined,
+            items: p.items.map((it) => ({ name: it.name, quantity: it.quantity, unitPrice: it.unitPrice ?? undefined })),
+          })),
         });
         if (result && !result.ok) {
           // Keep what was typed: nothing was saved, so the user can retry.
@@ -325,16 +429,7 @@ export function AddOrderPanel({
           return;
         }
         if (result?.orderId) setSaved({ orderId: result.orderId, packageId: result.packageId ?? undefined });
-        setTrackingNo("");
-        setItemNote("");
-        setCarrier("");
-        setPlatform("");
-        setOrderNo("");
-        setRemark("");
-        setManualAmount("");
-        setManualCurrency("");
-        setManualQty("1");
-        setManualDate(todayDay());
+        resetManual();
         const pending = imgs.filter((im) => im.status !== "done");
         if (pending.length && result?.orderId) {
           const target: UploadTarget = {
@@ -471,6 +566,9 @@ export function AddOrderPanel({
       manualCurrency: vals.amount !== undefined ? vals.currency ?? "" : manualCurrency,
       manualQty,
       manualDate,
+      manualPrice,
+      moreItems,
+      parcels,
     };
     setTrackingNo(next.trackingNo);
     setItemNote(next.itemNote);
@@ -488,6 +586,11 @@ export function AddOrderPanel({
       setError(`物品名称没认出来：其他项已填入，补上物品名称再点「保存并跟踪」。${note}`);
       return true;
     }
+    if (parcels.length || moreItems.length) {
+      setMode("manual");
+      setError(`手动填写里这一单有 ${parcels.length ? `${parcels.length + 1} 个包裹` : `${moreItems.length + 1} 样物品`}：识别结果已填进第 1 ${parcels.length ? "个" : "样"}，核对后再点「保存并跟踪」。${note}`);
+      return true;
+    }
     await confirmCreate(false, { v: next, imgs });
     if (note) setOk((m) => `${m} ${note}`.trim());
     return true;
@@ -497,6 +600,61 @@ export function AddOrderPanel({
     e.preventDefault();
     void confirmCreate();
   }
+
+  const list = parcelList(manual);
+  const sum = totalNote(list, manualAmount, manualCurrency);
+  const orderNoField = (
+    <label className="field">
+      <span>订单号（可选）</span>
+      <input
+        value={orderNo}
+        onChange={(e) => setOrderNo(e.target.value)}
+        autoComplete="off"
+      />
+    </label>
+  );
+  const platformField = (
+    <label className="field">
+      <span>购物平台（可选）</span>
+      <input
+        value={platform}
+        onChange={(e) => setPlatform(e.target.value)}
+        placeholder="Amazon.co.jp / Buy&Ship…"
+        autoComplete="off"
+      />
+    </label>
+  );
+  const amountField = (
+    <AmountCurrencyInput
+      id="manual-amount"
+      label={list.length ? "金额（整单实付，可选）" : "金额（可选）"}
+      amount={manualAmount}
+      currency={manualCurrency}
+      onChange={(next) => {
+        setManualAmount(next.amount);
+        setManualCurrency(next.currency);
+      }}
+    />
+  );
+  const dateField = (
+    <label className="field">
+      <span>下单日期（可选）</span>
+      <input
+        type="date"
+        value={manualDate}
+        max={todayDay()}
+        onChange={(e) => setManualDate(e.target.value)}
+        aria-label="下单日期"
+      />
+      {manualDate !== todayDay() ? (
+        <button type="button" className="field-hint field-link" onClick={() => setManualDate(todayDay())}>
+          改回今天
+        </button>
+      ) : (
+        <span className="field-hint">默认今天；清空表示不记日期</span>
+      )}
+    </label>
+  );
 
   return (
     <section className="section add-section" aria-labelledby={headingId}>
@@ -732,93 +890,86 @@ export function AddOrderPanel({
         </div>
       ) : (
         <form className="add-form" onSubmit={handleManualSubmit}>
-          <label className="field">
-            <span>运单号</span>
-            <input
-              value={trackingNo}
-              onChange={(e) => setTrackingNo(e.target.value)}
-              placeholder="例如 1234567890 或 SF1234567890"
-              autoComplete="off"
-            />
-            {guessed ? (
-              <span className="field-hint">识别为 {guessed.name}</span>
-            ) : null}
-          </label>
-          <label className="field">
-            <span>订单号（可选）</span>
-            <input
-              value={orderNo}
-              onChange={(e) => setOrderNo(e.target.value)}
-              autoComplete="off"
-            />
-          </label>
-          <label className="field">
-            <span>购物平台（可选）</span>
-            <input
-              value={platform}
-              onChange={(e) => setPlatform(e.target.value)}
-              placeholder="Amazon.co.jp / Buy&Ship…"
-              autoComplete="off"
-            />
-          </label>
-          <label className="field">
-            <span>物品名称</span>
-            <input
-              value={itemNote}
-              onChange={(e) => setItemNote(e.target.value)}
-              placeholder="例如 Whoop 表带"
-              required
-            />
-          </label>
-          <label className="field">
-            <span>承运商（可选）</span>
-            <input
-              value={carrier}
-              onChange={(e) => setCarrier(e.target.value)}
-              placeholder={guessed?.name || "DHL / 顺丰 / ECMS…"}
-              autoComplete="off"
-            />
-          </label>
-          <AmountCurrencyInput
-            id="manual-amount"
-            label="金额（可选）"
-            amount={manualAmount}
-            currency={manualCurrency}
-            onChange={(next) => {
-              setManualAmount(next.amount);
-              setManualCurrency(next.currency);
-            }}
-          />
-          <label className="field">
-            <span>数量</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={9999}
-              step={1}
-              value={manualQty}
-              onChange={(e) => setManualQty(e.target.value)}
-              aria-label="数量"
-            />
-          </label>
-          <label className="field">
-            <span>下单日期（可选）</span>
-            <input
-              type="date"
-              value={manualDate}
-              max={todayDay()}
-              onChange={(e) => setManualDate(e.target.value)}
-              aria-label="下单日期"
-            />
-            {manualDate !== todayDay() ? (
-              <button type="button" className="field-hint field-link" onClick={() => setManualDate(todayDay())}>
-                改回今天
+          {parcels.length ? (
+            <>
+              {orderNoField}
+              {platformField}
+              {dateField}
+              {amountField}
+              {list.map((p, i) => (
+                <NewParcelBlock
+                  key={i}
+                  index={i}
+                  value={p}
+                  currency={manualCurrency}
+                  sameAs={sameNumberAt(list, i)}
+                  numberId={`${parcelId}-${i}`}
+                  onChange={(patch) => changeParcel(i, patch)}
+                  onRemove={i ? () => removeParcel(i) : undefined}
+                  onRemoveItem={(n) => removeItem(i, n)}
+                />
+              ))}
+            </>
+          ) : (
+            <>
+              <label className="field">
+                <span>运单号</span>
+                <input
+                  value={trackingNo}
+                  onChange={(e) => setTrackingNo(e.target.value)}
+                  placeholder="例如 1234567890 或 SF1234567890"
+                  autoComplete="off"
+                />
+                {guessed ? (
+                  <span className="field-hint">识别为 {guessed.name}</span>
+                ) : null}
+              </label>
+              {orderNoField}
+              {platformField}
+              <label className="field">
+                <span>承运商（可选）</span>
+                <input
+                  value={carrier}
+                  onChange={(e) => setCarrier(e.target.value)}
+                  placeholder={guessed?.name || "DHL / 顺丰 / ECMS…"}
+                  autoComplete="off"
+                />
+              </label>
+              {amountField}
+              {dateField}
+              <NewItemRows
+                items={itemsOf(allParcels[0]!)}
+                currency={manualCurrency}
+                priced={priced || moreItems.length > 0}
+                idBase={`${parcelId}-0-item`}
+                placeholder="例如 Whoop 表带"
+                onChange={(items) => changeParcel(0, withItems(items))}
+                onRemove={(n) => removeItem(0, n)}
+              />
+            </>
+          )}
+          {sum ? (
+            <p className={sum.warn ? "add-parcel-sum warn" : "add-parcel-sum"} role="status">
+              {sum.text}
+            </p>
+          ) : null}
+          <div className="add-parcel-more">
+            {allParcels.length < MAX_PARCELS ? (
+              <button type="button" className="btn-secondary btn-sm" onClick={addParcel}>
+                {parcels.length ? "＋ 再加一个包裹" : "＋ 这一单还有别的包裹"}
               </button>
             ) : (
-              <span className="field-hint">默认今天；清空表示不记日期</span>
+              <span className="field-hint">一单最多 {MAX_PARCELS} 个包裹</span>
             )}
-          </label>
+            {removed ? (
+              <span className="field-hint" role="status">
+                {"item" in removed ? `「${removed.was.itemNote.trim() || `第 ${removed.item + 1} 样物品`}」删掉了` : `第 ${removed.at + 1} 个包裹删掉了`}
+                <button type="button" className="btn-ghost btn-sm" onClick={putBack}>
+                  撤销
+                </button>
+              </span>
+            ) : null}
+          </div>
           <label className="field field-wide">
             <span>备注（可选）</span>
             <textarea
@@ -832,6 +983,11 @@ export function AddOrderPanel({
           </label>
           <div className="field field-wide">
             <OrderImagePicker entries={images} setEntries={setImages} disabled={saving || !apiOnline} pasteActive={mode === "manual"} />
+            {parcels.length ? (
+              <span className="field-hint">商品图、面单会放在第 1 个包裹上；别的包裹的，存好后到运单详情里加。</span>
+            ) : moreItems.length ? (
+              <span className="field-hint">商品图会放在第 1 样物品上；别的物品的，存好后到运单详情里加。</span>
+            ) : null}
           </div>
           <div className="add-actions">
             {retryTarget ? (

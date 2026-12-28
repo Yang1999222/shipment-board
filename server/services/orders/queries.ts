@@ -10,6 +10,7 @@ import { events, orderItems, orderPackages, orders, packageLegs, packages } from
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
 import { tagIdsByOrder } from "../tags.ts";
+import { packedOf } from "./boxes.ts";
 import { orderGone } from "./lock.ts";
 import { maybeSameNo, maybeSameTracking, sameTracking, trackingText } from "./roughMatch.ts";
 import { categoryIdByOrder } from "../categories.ts";
@@ -35,6 +36,7 @@ export function stageToPackageView(stage: string): PackageStage {
  * 看板页面用到的列（`?view=board`，v1.9.2）：和 src/lib/ordersApi.ts 的 ApiOrder /
  * ApiPackage 对齐。少传的列：订单 anomalyFlags，包裹 carrierTrackingKey /
  * anomalyFlags / createdAt / updatedAt，商品 orderId / unitPrice / sku / cancelled / raw。
+ * 一单分成几个包裹、分过的，两种都给包裹带上 contents（装着哪几样）或 left（还没分出去的）；别的包裹没有这两项。
  * 5000 单时 JSON 从 6.9 MB 降到约 4.9 MB，PGlite 传回的列也少了。
  * 不带 view 的请求（脚本、导出）照旧返回所有列。
  */
@@ -100,6 +102,13 @@ export async function listOrdersByIds(db: AppDb, ids: string[], view: OrderListV
   return buildOrderList(db, inArray(orders.id, ids), view);
 }
 
+/** 人点「完成 / 已到手」签收的包裹：只有这些能撤销，承运商签收的不能（undoCompletePackage 同一条）。 */
+async function doneByHand(db: AppDb, packageIds: readonly string[]): Promise<Set<string>> {
+  if (!packageIds.length) return new Set();
+  const some = packageIds.length <= 500 ? inArray(events.objectId, [...packageIds]) : undefined;
+  return new Set((await db.selectDistinct({ id: events.objectId }).from(events).where(and(eq(events.objectType, "package"), eq(events.eventType, "user_complete"), some))).map((r) => r.id));
+}
+
 async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderListView) {
   const board = view === "board";
   // The board view selects fewer columns; the row type is the same for the
@@ -112,9 +121,8 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
 
   // Three queries in total instead of two per order (N+1): with 2000 orders
   // the old loop made ~4000 round trips and took ~5 s.
-  const scope = where
-    ? db.select({ id: orders.id }).from(orders).where(where)
-    : undefined;
+  // 这几单的编号上面已经读出来了，直接用，不再子查询一遍（改一单时每趟省一点，v3.11.0）
+  const scope = where ? rows.map((r) => r.id) : undefined;
   const [linked, itemRows] = await Promise.all([
     db
       .select({ orderId: orderPackages.orderId, pkg: board ? BOARD_PACKAGE_COLUMNS : packages })
@@ -151,7 +159,9 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
     else itemsByOrder.set(item.orderId, [out]);
   }
 
+  const packed = await packedOf(db, linked.map((l) => ({ orderId: l.orderId, packageId: l.pkg.id, stage: l.pkg.stage })), scope && inArray(orderItems.orderId, scope));
   const times = await trackTimesByPackageIds(db, allPkgIds);
+  const byHand = await doneByHand(db, linked.flatMap((l) => (l.pkg.stage === "delivered" ? [l.pkg.id] : [])));
   const fx = await loadFxIndex(db);
   // v2.37.0 标签：只带 id，名字和颜色由 GET /api/tags 给
   const tagMap = await tagIdsByOrder(db, where ? rows.map((r) => r.id) : "all");
@@ -168,6 +178,8 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
       ...pkg,
       lastEventAt: times.get(pkg.id)?.lastEventAt ?? null,
       trackingSince: times.get(pkg.id)?.trackingSince ?? null,
+      ...(pkg.stage === "delivered" && byHand.has(pkg.id) ? { doneByHand: true as const } : {}),
+      ...packed(order.id, pkg.id),
     })),
   }));
 }
@@ -195,6 +207,7 @@ export async function getOrder(db: AppDb, id: string) {
     .orderBy(desc(events.occurredAt));
   const pkgIds = linked.map((l) => l.pkg.id);
   const times = await trackTimesByPackageIds(db, pkgIds, { withId: true });
+  const byHand = await doneByHand(db, pkgIds);
   const packageEvents = [];
   for (const l of linked) {
     const ev = await db
@@ -207,6 +220,7 @@ export async function getOrder(db: AppDb, id: string) {
     // latest = 最后轨迹：灯挂在这一条上
     packageEvents.push({ packageId: l.pkg.id, events: ev.map((e) => (e.id === times.get(l.pkg.id)?.lastEventId ? { ...e, latest: true } : e)) });
   }
+  const packed = await packedOf(db, linked.map((l) => ({ orderId: id, packageId: l.pkg.id, stage: l.pkg.stage })), eq(orderItems.orderId, id));
   const fx = await loadFxIndex(db);
   const tagMap = await tagIdsByOrder(db, [id]);
   const catMap = await categoryIdByOrder(db, [id]);
@@ -221,6 +235,8 @@ export async function getOrder(db: AppDb, id: string) {
       linkSource: l.linkSource,
       lastEventAt: times.get(l.pkg.id)?.lastEventAt ?? null,
       trackingSince: times.get(l.pkg.id)?.trackingSince ?? null,
+      ...(l.pkg.stage === "delivered" && byHand.has(l.pkg.id) ? { doneByHand: true as const } : {}),
+      ...packed(id, l.pkg.id),
     })),
     timeline,
     packageEvents,

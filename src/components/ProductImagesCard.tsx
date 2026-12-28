@@ -53,8 +53,9 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
     queryFn: () => fetchServerOrderDetail(orderId),
     staleTime: 15_000,
   });
-  const { images, loading, error, refresh, makeMain, remove } = useOrderImages(orderId);
-  const [tab, setTab] = useState<Tab>("product");
+  const { images, loading, error, refresh, makeMain, setKind, remove } = useOrderImages(orderId);
+  /** 人点过的那一栏；没点过时，商品图是空的就直接打开有图的 */
+  const [picked, setPicked] = useState<Tab | null>(null);
   // v2.15.0：在页面上直接粘贴 / 拖进来的图片，带进添加对话框。
   const [adding, setAdding] = useState<false | { got?: ClipboardImages; source?: "paste" | "upload" }>(false);
   const [dropOver, setDropOver] = useState(false);
@@ -121,6 +122,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
     }),
     [images, packageId],
   );
+  const tab: Tab = picked ?? (byTab.product.length ? "product" : (TABS.find((k) => byTab[k.id].length)?.id ?? "product"));
   const shown = byTab[tab];
 
   const caption = (img: OrderImage) =>
@@ -145,7 +147,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
           orderNo={order?.orderNo}
           items={items}
           packages={packageId ? pkgs.filter((p) => p.id === packageId).concat(pkgs.filter((p) => p.id !== packageId)) : pkgs}
-          initial={{ kind: kindToAdd(tab, adding.got?.files ?? [], Boolean(packageId)), packageId }}
+          initial={{ kind: kindToAdd(expanded && !adding.source ? tab : (picked ?? "product"), adding.got?.files ?? [], Boolean(packageId)), packageId, orderItemId: shipment.packed?.itemIds[0] }}
           initialFiles={adding.got?.files}
           initialUrls={adding.got?.urls}
           initialSource={adding.source}
@@ -161,6 +163,14 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
           caption={caption}
           onClose={closeViewer}
           onSetMain={makeMain}
+          onSetKind={async (img, kind) => {
+            await setKind(img, kind);
+            const to: Tab = isDocKind(kind) ? "docs" : kind;
+            if (!expanded || to === tab) return;
+            // 换到别的栏了：跟着过去，不然像是不见了
+            setPicked(to);
+            closeViewer();
+          }}
           onDelete={remove}
         />
       ) : null}
@@ -249,7 +259,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
               type="button"
               role="tab"
               aria-selected={tab === k.id}
-              onClick={() => setTab(k.id)}
+              onClick={() => setPicked(k.id)}
             >
               {k.label} <span className="tabular-nums">{byTab[k.id].length}</span>
             </button>

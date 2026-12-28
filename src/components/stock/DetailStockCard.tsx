@@ -3,13 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import type { StockQuery } from "../../../shared/contracts/stock.ts";
 import { fetchStock, stockKey } from "../../lib/stockApi.ts";
+import type { Notify } from "../Toast.tsx";
 import { Cost, paidText, StatusChip } from "./parts.tsx";
 import { useTrade } from "./useTrade.tsx";
 
-export function DetailStockCard({ orderId, onNotify, onOrdersChanged }: { orderId: string; onNotify?: (text: string, tone?: "ok" | "error") => void; onOrdersChanged?: () => void | Promise<void> }) {
+export function DetailStockCard({ orderId, onNotify, onOrdersChanged }: { orderId: string; onNotify?: Notify; onOrdersChanged?: () => void | Promise<void> }) {
   const query: StockQuery = { order: orderId, status: "all", size: 200 };
   const q = useQuery({ queryKey: stockKey(query), queryFn: () => fetchStock(query), staleTime: 30_000 });
-  const trade = useTrade({ notify: (text, tone) => onNotify?.(text, tone ?? "ok"), onOrdersChanged: () => void onOrdersChanged?.() });
+  const trade = useTrade({ notify: (...said) => onNotify?.(...said), onOrdersChanged: () => void onOrdersChanged?.() });
   const units = q.data?.units ?? [];
   if (!units.length && !q.error) return null;
   const free = units.filter((u) => u.saleState !== "sold" && u.saleState !== "written_off" && !u.surplus);

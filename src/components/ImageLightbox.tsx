@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatBytes, imageUrl, isPdf, kindLabel, pdfName, type OrderImage } from "../lib/imagesApi.ts";
+import { formatBytes, imageUrl, isPdf, kindLabel, pdfName, switchKinds, type ImageKind, type OrderImage } from "../lib/imagesApi.ts";
 import { PdfIcon } from "./PdfFile.tsx";
 
 /**
  * 大图查看（v2.13.0，Stitch「运单详情 · 大图查看」）：遮罩上看原图，← → 翻页，Esc 关闭。
- * 商品图可以设为主图；每张都能删（要再点一次确认）、在新标签打开原图。
+ * 商品图可以设为主图；放错类别的能直接改（v3.11.0）；每张都能删（要再点一次确认）、在新标签打开原图。
  * 翻到 PDF（v3.10.0）时放一张文件卡：在新标签打开，或下载。
  */
 export function ImageLightbox({
@@ -13,6 +13,7 @@ export function ImageLightbox({
   caption,
   onClose,
   onSetMain,
+  onSetKind,
   onDelete,
 }: {
   images: OrderImage[];
@@ -21,6 +22,7 @@ export function ImageLightbox({
   caption?: (img: OrderImage) => string;
   onClose: () => void;
   onSetMain?: (img: OrderImage) => Promise<void>;
+  onSetKind?: (img: OrderImage, kind: ImageKind) => Promise<void>;
   onDelete?: (img: OrderImage) => Promise<void>;
 }) {
   // 按 id 记住看的是哪张：设为主图后列表会重新排序，不能跟着跳到别的图。
@@ -152,6 +154,18 @@ export function ImageLightbox({
           </span>
         ) : null}
         <span className="img-lightbox-actions">
+          {onSetKind && switchKinds(img).length ? (
+            <label className="img-lightbox-kind">
+              类别
+              <select value={img.kind} disabled={busy} onChange={(e) => void run(() => onSetKind(img, e.target.value as ImageKind))}>
+                {switchKinds(img).map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           {onSetMain && img.kind === "product" && !img.isMain ? (
             <button type="button" className="img-lightbox-btn" disabled={busy} onClick={() => void run(() => onSetMain(img))}>
               设为主图

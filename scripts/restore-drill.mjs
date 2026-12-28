@@ -11,12 +11,9 @@
  *   node scripts/restore-drill.mjs --work /tmp/pglite-drill
  */
 import {
-  cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +22,7 @@ import {
   acquireDataDirLock,
   releaseDataDirLock,
 } from "./lib/dataDirLock.mjs";
+import { copySync, removeSync } from "./lib/files.mjs";
 
 const workFlag = process.argv.indexOf("--work");
 const workRoot =
@@ -42,7 +40,7 @@ writeFileSync(join(live, "DRILL_SEED.txt"), `seededAt=${new Date().toISOString()
 acquireDataDirLock(live, { mode: "maintenance", owner: "restore-drill" });
 try {
   mkdirSync(backup, { recursive: true });
-  cpSync(live, backup, { recursive: true });
+  copySync(live, backup);
   writeFileSync(
     join(backup, "BACKUP_META.json"),
     JSON.stringify(
@@ -56,8 +54,8 @@ try {
     ),
   );
 
-  if (existsSync(restored)) rmSync(restored, { recursive: true, force: true });
-  cpSync(backup, restored, { recursive: true });
+  removeSync(restored);
+  copySync(backup, restored);
 
   const seed = readFileSync(join(restored, "DRILL_SEED.txt"), "utf8");
   const meta = JSON.parse(

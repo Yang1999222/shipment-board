@@ -4,7 +4,7 @@ import { carrierKey } from "../../shared/domain/names.ts";
  * v2.61.1 常用承运商标签：点一下填进承运商。
  * 查件服务按这里的承运商查（TrackingMore 不再自己猜成别家，比如把 FedEx 的 12 位单号认成意大利邮政）。
  */
-const COMMON_CARRIERS = [
+export const COMMON_CARRIERS = [
   "FedEx",
   "UPS",
   "DHL",

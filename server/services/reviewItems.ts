@@ -8,6 +8,7 @@ import {
   reviewSaysCancelled,
 } from "../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../db/client.ts";
+import { checkNewParcels } from "../../shared/domain/newParcels.ts";
 import { needsText, senderWarning } from "../../shared/domain/needsAction.ts";
 import { isDeadEnd } from "./mailIngest/deadEnd.ts";
 import { needsOfSources } from "./mailIngest/needsRead.ts";
@@ -41,6 +42,12 @@ function asProposedRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
   }
   return {};
+}
+
+/** 新增订单时一次填了几个包裹、撞上同一个订单号进来的；别的来路是空的。 */
+function parcelsOf(proposed: Record<string, unknown>) {
+  const r = proposed.parcels ? checkNewParcels(proposed.parcels) : null;
+  return r?.ok && r.parcels.length > 1 ? r.parcels : undefined;
 }
 
 /** Seed a first timeline node so 运单详情 is not empty after link. */
@@ -572,6 +579,13 @@ export async function resolveReviewItem(
         await seedLinkedPackageFromReview(db, linked.id, proposed);
       }
       said = pkg.trackingNo ? `${pkg.trackingNo} 已记到 ${name}` : `已并进 ${name}`;
+      // 一次填了几个包裹的：有单号的都挂上，不能只剩第一个
+      const more = (parcelsOf(proposed) ?? []).filter((p) => p.trackingNo && p.trackingNo !== pkg.trackingNo);
+      for (const p of more) {
+        const next = await linkPackage(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, stage: "in_transit", linkSource: "review", fillEmpty: true });
+        if (next?.id) await seedLinkedPackageFromReview(db, next.id, { ...proposed, package: p });
+      }
+      if (more.length) said = `${[pkg.trackingNo, ...more.map((p) => p.trackingNo)].join("、")} 已记到 ${name}。哪件在哪个包裹，打开这一单再分一下`;
       sideEffect = {
         // packageId matches confirm_create so the UI can open 运单详情.
         packageId: linked?.id,
@@ -635,8 +649,7 @@ export async function resolveReviewItem(
           .filter(Boolean)
           .join("；") || undefined,
       expectedDeliveryDate: norm.expectedDeliveryDate,
-      items: norm.items,
-      package: norm.package,
+      ...(parcelsOf(proposed) ? { parcels: parcelsOf(proposed) } : { items: norm.items, package: norm.package }),
       actor,
     });
     if (created.conflict) {

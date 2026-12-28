@@ -31,10 +31,17 @@ describe("库存的灯", () => {
   it("没分到包裹的按最急的亮；没有包裹的等着；没有包裹、已经签收的是绿的", () => {
     const two = unit([box({ stage: "delivered" }), box({ id: "p2", latest: "清关中" })]);
     expect(stockLight(two, NOW)).toMatchObject({ color: "yellow", text: "清关中 · 1/2 已签收" });
-    expect(stockLatest(two)).toBe("单里有 2 个包裹，还没分到哪个");
+    expect(stockLatest(two)).toBe("单里有 2 个包裹，还没选在哪个");
     expect(stockLight(unit([]), NOW)).toMatchObject({ color: "gray", text: "待入仓", title: "还没有包裹" });
     expect(stockLatest(unit([]))).toBe("还没有包裹");
     expect(stockLight(unit([], { place: "inhand" }), NOW)).toMatchObject({ color: "green", text: "已签收" });
+  });
+
+  it("包裹都签收了、这件没选在哪个里面：不写已签收；已经在手的照旧", () => {
+    const left = unit([box({ stage: "delivered" })], { packageId: null });
+    expect(stockLight(left, NOW)).toMatchObject({ color: "gray", text: "没选包裹" });
+    expect(stockLight({ ...left, place: "inhand" }, NOW)).toMatchObject({ color: "green", text: "已签收" });
+    expect(stockLight(unit([box({ stage: "delivered" })]), NOW)).toMatchObject({ color: "green", text: "已签收" });
   });
 
   it("有包裹没轨迹：空心，写明还没有轨迹", () => {

@@ -118,17 +118,21 @@ export async function listOrderImages(db: AppDb, orderId: string): Promise<Image
   return rows.map(meta);
 }
 
-/** v2.16.0：一批订单各自的商品主图（没有主图用最早的一张）；没有商品图的订单不在结果里。 */
-export async function mainThumbsFor(db: AppDb, orderIds: string[]): Promise<Record<string, string>> {
-  if (!orderIds.length) return {};
+/** v2.16.0：一批订单各自的商品主图（没有主图用最早的一张）；没有商品图的订单不在结果里。items：指定给某样商品的，每样一张（v3.11.0，分成几个包裹的单用）。 */
+export async function mainThumbsFor(db: AppDb, orderIds: string[]): Promise<{ thumbs: Record<string, string>; items: Record<string, string> }> {
+  const thumbs: Record<string, string> = {};
+  const items: Record<string, string> = {};
+  if (!orderIds.length) return { thumbs, items };
   const rows = await db
-    .select({ id: mediaImages.id, orderId: mediaImages.orderId })
+    .select({ id: mediaImages.id, orderId: mediaImages.orderId, itemId: mediaImages.orderItemId })
     .from(mediaImages)
     .where(and(inArray(mediaImages.orderId, orderIds), eq(mediaImages.kind, "product")))
     .orderBy(sql`${mediaImages.isMain} DESC`, asc(mediaImages.createdAt));
-  const out: Record<string, string> = {};
-  for (const r of rows) if (!(r.orderId in out)) out[r.orderId] = r.id;
-  return out;
+  for (const r of rows) {
+    thumbs[r.orderId] ??= r.id;
+    if (r.itemId) items[r.itemId] ??= r.id;
+  }
+  return { thumbs, items };
 }
 
 export async function readImageBytes(
@@ -285,6 +289,44 @@ export async function setMainImage(db: AppDb, id: string): Promise<{ ok: true } 
   return { ok: true };
 }
 
+/** 主图拿走了：同一行最早的那张接着当主图。 */
+async function nextMain(tx: AppDb, orderId: string, orderItemId: string | null) {
+  const [next] = await tx.select({ id: mediaImages.id }).from(mediaImages).where(mainScope(orderId, orderItemId)).orderBy(asc(mediaImages.createdAt)).limit(1);
+  if (next) await tx.update(mediaImages).set({ isMain: true }).where(eq(mediaImages.id, next.id));
+}
+
+/** 整单的几类之间能互相改（v3.11.0）；入库实拍、签收照片是某个包裹的，不在里面。 */
+const ORDER_KINDS: readonly string[] = ["product", ...DOC_KINDS];
+
+/**
+ * 放错类别的改过来（v3.11.0），不用删了重传。改成商品图时，这一单只有一样商品就挂在它上面，
+ * 不然算整单的；还没有主图的就当主图。
+ */
+export async function setImageKind(db: AppDb, id: string, kind: unknown): Promise<{ ok: true } | Fail> {
+  if (typeof kind !== "string" || !ORDER_KINDS.includes(kind)) return fail(400, "invalid_field", "图片类别不对");
+  return db.transaction(async (tx) => {
+    const [r] = await tx
+      .select({ orderId: mediaImages.orderId, orderItemId: mediaImages.orderItemId, kind: mediaImages.kind, isMain: mediaImages.isMain, mimeType: mediaImages.mimeType })
+      .from(mediaImages)
+      .where(eq(mediaImages.id, id))
+      .for("update");
+    if (!r) return fail(404, "not_found", "图片不存在");
+    if (!ORDER_KINDS.includes(r.kind)) return fail(400, "invalid_field", "入库实拍、签收照片不能改类别");
+    if (kind === "product" && r.mimeType === PDF_TYPE) return fail(415, "unsupported_type", "PDF 只能放在单据或发票里");
+    if (kind === r.kind) return { ok: true };
+    if (kind !== "product") {
+      await tx.update(mediaImages).set({ kind, orderItemId: null, isMain: false }).where(eq(mediaImages.id, id));
+      if (r.isMain) await nextMain(tx as unknown as AppDb, r.orderId, r.orderItemId);
+      return { ok: true };
+    }
+    const lines = await tx.select({ id: orderItems.id }).from(orderItems).where(and(eq(orderItems.orderId, r.orderId), eq(orderItems.cancelled, false))).limit(2);
+    const orderItemId = lines.length === 1 ? lines[0]!.id : null;
+    const [main] = await tx.select({ id: mediaImages.id }).from(mediaImages).where(and(mainScope(r.orderId, orderItemId), eq(mediaImages.isMain, true)));
+    await tx.update(mediaImages).set({ kind, orderItemId, packageId: null, isMain: !main }).where(eq(mediaImages.id, id));
+    return { ok: true };
+  });
+}
+
 /** 删掉一张；删的是主图时，同一行最早的那张接着当主图。 */
 export async function removeImage(db: AppDb, id: string): Promise<boolean> {
   return db.transaction(async (tx) => {
@@ -293,15 +335,7 @@ export async function removeImage(db: AppDb, id: string): Promise<boolean> {
       .where(eq(mediaImages.id, id))
       .returning({ orderId: mediaImages.orderId, orderItemId: mediaImages.orderItemId, isMain: mediaImages.isMain });
     if (!r) return false;
-    if (r.isMain) {
-      const [next] = await tx
-        .select({ id: mediaImages.id })
-        .from(mediaImages)
-        .where(mainScope(r.orderId, r.orderItemId))
-        .orderBy(asc(mediaImages.createdAt))
-        .limit(1);
-      if (next) await tx.update(mediaImages).set({ isMain: true }).where(eq(mediaImages.id, next.id));
-    }
+    if (r.isMain) await nextMain(tx as unknown as AppDb, r.orderId, r.orderItemId);
     return true;
   });
 }
