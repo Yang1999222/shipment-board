@@ -128,7 +128,7 @@ describe("没做成的，不当成做完了", () => {
 
   it.each(["Ihr Paket ist in der Packstation eingetroffen", "Ihr Paket wurde in einer Filiale hinterlegt", "Ihr Paket wurde im Paketshop abgegeben", "Ihr Paket ist an der Abholstation angekommen", "Ihr Paket wurde an den Amazon Locker geliefert"])("到了取件点，还要去取：%s", (s) => expect([germanKind(s), status(s)]).toEqual(["pickup", "待取件"]));
 
-  it.each(["Ihr Paket ist angekommen", "Ihr Paket ist heute bei Ihnen angekommen", "Ihr Paket wurde heute Morgen zugestellt", "Ihr Paket wurde heute erfolgreich zugestellt", "Ihr Paket wurde an der Haustür abgelegt", "Ein Teil Ihrer Bestellung wurde zugestellt"])("真到了：%s", (s) => expect([isDeliveredMail(s), status(s)]).toEqual([true, "已签收"]));
+  it.each(["Ihr Paket ist angekommen", "Ihr Paket ist gut angekommen", "Ihr Paket wurde morgens zugestellt", "Ihr Paket ist heute bei Ihnen angekommen", "Ihr Paket wurde heute Morgen zugestellt", "Ihr Paket wurde heute erfolgreich zugestellt", "Ihr Paket wurde an der Haustür abgelegt", "Ein Teil Ihrer Bestellung wurde zugestellt"])("真到了：%s", (s) => expect([isDeliveredMail(s), status(s)]).toEqual([true, "已签收"]));
 
   it.each(["Zugestellt: Ihre Rücksendung", `Geliefert: Ihre Rücksendung zu Bestellung ${NO}`, "Versandt: Ihre Rücksendung", "Ihre Rücksendung ist bei uns eingetroffen", "Ihr zurückgesendeter Artikel ist eingetroffen", "Versandt: Ihre Ersatzlieferung"])("退货、换货的：%s", (s) => {
     expect([germanKind(s), isReturnMail(s), isParcelMail(s), status(s)]).toEqual(["returned", true, false, undefined]);

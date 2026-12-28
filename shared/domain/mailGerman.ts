@@ -57,7 +57,7 @@ const NOT = "(?<!\\p{L})(?:nicht|keine?[nmrs]?|nie)(?!\\p{L})";
 /** 要人自己去取的地方 */
 const PICKUP = "(?:packstation|paketshop|abholstation|abholpunkt|abholort|abholfach|filiale|locker)";
 /** 「ist angekommen」中间只能隔着这些字；隔着地名的（in Deutschland、beim Zoll）不是到手 */
-const HERE = "(?:(?:heute|gestern|gerade|soeben|eben|jetzt|nun|bereits|schon|sicher|erfolgreich|bei (?:ihnen|dir)|an (?:ihrer|deiner) \\p{L}+)\\s){0,3}";
+const HERE = "(?:(?:heute|gestern|gerade|soeben|eben|jetzt|nun|bereits|schon|sicher|gut|wohlbehalten|pünktlich|erfolgreich|bei (?:ihnen|dir)|an (?:ihrer|deiner) \\p{L}+)\\s){0,3}";
 /** 排前面的先认：带「nicht」的在前，免得把没做成的当成做了 */
 const SENTENCES: [GermanKind, RegExp][] = [
   ["noise", /bewert|rezension|feedback|umfrage|zufrieden|gefällt|gefallen|wie war|rechnung|newsletter|\?\s*$/i],
@@ -68,7 +68,7 @@ const SENTENCES: [GermanKind, RegExp][] = [
   ["pickup", new RegExp(`abholbereit|zur abholung|wartet auf (?:die |ihre |deine )?abholung|abgeholt werden|abholcode|an (?:ihren|deinen|den) abholort|${PICKUP}.{0,40}(?:${HANDED}|angekommen|eingetroffen|bereit)`, "i")],
   ["waiting", new RegExp(`(?:wird|werden)\\s.{0,60}${SENT}|${SENT} (?:wird|werden)|versand.{0,20}vorbereit|vorbereit.{0,20}versand|(?:${NOT}|(?<!\\p{L})(?:bald|demnächst|in kürze|fast)).{0,40}(?:${SENT}|unterwegs|auf dem weg|übergeben)`, "iu")],
   ["shipped", new RegExp(`${BOX}.{0,60}(?:zentrum|depot|zustellbasis|land|zoll|flughafen|versanddienstleister|transportdienstleister|zusteller|dhl|hermes|dpd|gls|ups|deutsche post) (?:eingetroffen|angekommen|übergeben|erreicht)`, "i")],
-  ["delivered", new RegExp(`${BOX}.{0,60}\\s(?:wurden?|ist|sind)\\s(?:(?!.*(?:wird|werden|soll|unterwegs|auf dem weg|(?<!heute )morgen|voraussichtlich)).{0,60}${HANDED}|${HERE}(?:angekommen|eingetroffen))|erfolgreich zugestellt|zustellung erfolgreich`, "iu")],
+  ["delivered", new RegExp(`${BOX}.{0,60}\\s(?:wurden?|ist|sind)\\s(?:(?!.*(?:wird|werden|soll|unterwegs|auf dem weg|(?<!heute )morgen(?!\\p{L})|voraussichtlich)).{0,60}${HANDED}|${HERE}(?:angekommen|eingetroffen))|erfolgreich zugestellt|zustellung erfolgreich`, "iu")],
   ["eta", /verspät|verzöger/i],
   ["out", new RegExp(`in zustellung|${BOX}.{0,60}\\s(?:kommt|trifft|wird)\\s.{0,40}(?<!\\p{L})heute|(?:zustellung|lieferung|ankunft)(?: voraussichtlich)? heute`, "iu")],
   ["shipped", new RegExp(`${BOX}.{0,60}\\s(?:wurden?|ist|sind)\\s.{0,60}(?:${SENT}|unterwegs|auf dem weg)|${BOX} (?:unterwegs|auf dem weg)|versandbestätigung`, "i")],
