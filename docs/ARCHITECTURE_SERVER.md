@@ -83,7 +83,10 @@
 | `orderPoints.ts` | v2.17.0 订单积分：`checkPoints`、`setOrderPoints`（写 `orders.points_used / points_earned / points_status / pre_discount_amount` + 审计 `order.points_set`）。`orders.amount` 始终是实付 |
 | `mediaImages.ts` | v2.13.0 图片：`sniffImage`（看文件头，只认 JPEG/PNG/WEBP）、`isPdf`（v3.10.0：只有 `DOC_KINDS` 面单 / 订单截图 / 其他 / 发票收 PDF，原样存，没有缩略图和宽高）、`decodeBase64`、`setImageKind`（v3.11.0：商品图、单据、发票之间改类别，主图让出来时换下一张顶上）、`addImage`（校验订单 / 商品行 / 包裹归属，第一张商品图自动成主图）、`setMainImage`、`removeImage`（删主图时同一行最早的接替）、`readImageBytes` |
 | `orders/parcels.ts` | v3.11.0 一单几个包裹：`readParcels` 给「包裹和商品」卡片要的全部，`saveParcels` 在 `withOrder` 里一次存单号（`setPackageTracking` / `linkPackage`）、分配、每件价格、实付（`patchOrderFields`），半路不对抛 `Stop` 整个退回；操作记录 `order.parcels`，`diff.assigned` 是 true 的才算人分过。存完由路由在后台各查一次新单号 |
-| `orders/mailParcels.ts` | v3.11.0 发货、派送、签收信里写的商品分到各自的包裹：`packFromMails` 每次把这一单收到过的信合起来重算，重读、先后颠倒结果一样；怎么分在 `shared/domain/mailParcels.ts`，只在说得清时分。人分过的、还并着别的单的不动 |
+| `orders/mailParcels.ts` | v3.11.0 发货、派送、签收信里写的商品分到各自的包裹：`packFromMails` 每次把这一单收到过的信合起来重算，重读、先后颠倒结果一样；怎么分在 `shared/domain/mailParcels.ts`，只在说得清时分。人分过的、还并着别的单的不动。v3.13.0 起亚马逊的信照它自己的包裹编号认（`shared/domain/shopParcel.ts` 从链接里读），信里的包裹是看板里哪一个由 `shared/domain/pairParcels.ts` 对：对上的、新的、说不准的、人删掉过的分开；新的先建一个没有单号的（`addBare`），每封信对上了哪个包裹记在它的 `process_result.packageId`。说不准的由 `mailedBoxes` 交给页面列出来 |
+| `orders/addByHand.ts` | v3.13.0 人填一个单号（运单详情、录入、粘贴、我的转运）：这一单只有一个包裹在等单号的，填进它；有几个的回 409 说到哪里填；没有的照旧新建 |
+| `orders/wholeParcel.ts` | v3.13.0 一单只有一个包裹时，看不看得出整单都在里面（`allInOne`），`lifecycle.ts` 算订单状态时用 |
+| `stock/arrivals.ts` | v3.13.0 件的到手日期 = 所在的包裹哪天到的，按先后找：挪走时记下的 → 签收轨迹 → 人标的已签收 → 同一包裹里别的件 → 最后一条动态。挪走、跟着整单算到手，各在操作记录里记一笔（`stock.left_parcel`、`stock.whole_order`），撤销时照着退回 |
 | `orders/emptyParcel.ts` | v3.11.0 信里带来新单号时：`emptyParcelFor` 找这一单里「还没有单号」的包裹填进去，不再多建；`parcelOnceNumbered` 认出换过后续单号的那个包裹 |
 | `orders/boxes.ts` · 分过没有 | v3.11.0 `order_items.raw.split`（里面是订单编号）记「这一单分过包裹」：分配跟着包裹删光以后，没选在哪的货不算进剩下的那个（`shared/domain/parcels.ts` 的 `looseParcel`，库存对账和卡片共用）。`packedOf` 给每个包裹写自己装的那几样（`shared/domain/packed.ts`），清单、首页、合箱、AI、最近删除都用它 |
 | `deletePreview.ts` | v3.11.0 删运单之前先看一眼：`POST /api/shipments/delete/preview`，只读，返回会整单删掉几单、包裹上记着多少费用；算法和 `trash.ts` 的 `deleteShipments` 一样。带金额，不对帮手开放。单独删、解绑包裹时，里面有上架、卖出、出库的件就回 409（`orders/usedUnits.ts`） |

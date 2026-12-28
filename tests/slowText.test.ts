@@ -14,7 +14,10 @@ import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/d
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
 import { mailBody } from "../shared/domain/mailBody.ts";
 import { buildMailSample } from "../shared/domain/mailSample.ts";
+import { listsAll } from "../shared/domain/mailItems.ts";
+import { isShippedMail } from "../shared/domain/mailParcels.ts";
 import { subjectFrame } from "../shared/domain/mailSubject.ts";
+import { shopParcelIn } from "../shared/domain/shopParcel.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
 import { senderDomains } from "../shared/domain/mailCompanies.ts";
 import { carrierName, platformName } from "../shared/domain/names.ts";
@@ -101,6 +104,8 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   看邮件原文: (s) => [hideLinks(s), readableMailBody(s), plainLinks(s), plainLinks(s, "shop.example"), hasMismatch(s), senderParts(s)],
   "看邮件原文（网页）": (s) => [readableMailBody(`<p>x</p>${s}`), originalText(`<p>x</p>${s}`), originalText(`<a href="https://x.example">${s}</a>`), originalText(`<a ${s}>x</a>`)],
   信的正文: (s) => [mailBody(s), mailBody(`<div>x</div>${s}`), mailBody(`<style>${s}`), mailBody(`body{a:b}${s}`), mailBody(`<div><!--${s}`), mailBody(`<div><a href="${s}`)],
+  亚马逊的包裹编号: (s) => ["", "https://www.amazon.de/x?shipmentId=", "https://www.amazon.co.jp/gp/r.html?U=%2Fx%3FshipmentId%3DDEMOa1%26orderId%3D", "shipmentId https://", "shipmentId %25"].map((p) => shopParcelIn(p + s, "250-0000001-0000001")),
+  发货信的标题: (s) => ["", "已发货：“", "已发货 1 ", "Shipped: 1 ", "已发货：“DEMO” 和另外 "].map((p) => [isShippedMail(p + s), listsAll(p + s, [])]),
   轨迹说的证件: (s) => [papersState(s), papersState(`身份证${s}`), papersState(`additional ${s} information`)],
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类

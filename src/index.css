@@ -3432,6 +3432,23 @@ h1 {
   color: var(--ink);
 }
 
+/* 手机上有两个按钮的（「一起标完成」和「撤销」）：按钮放到下一行，不把字挤成一长条 */
+@media (max-width: 480px) {
+  .toast:has(.toast-action ~ .toast-action) {
+    flex-wrap: wrap;
+  }
+  .toast:has(.toast-action ~ .toast-action) .toast-text {
+    flex-basis: calc(100% - 70px);
+  }
+  .toast:has(.toast-action ~ .toast-action) .toast-action {
+    order: 1;
+    min-height: 36px;
+  }
+  .toast-text + .toast-action:has(~ .toast-action) {
+    margin-left: auto;
+  }
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -8936,6 +8953,9 @@ button.track-watch-thumb:focus-visible {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
+.review-compare-card[data-tone="candidate"] .field-hint {
+  color: var(--muted);
+}
 
 .review-compare-label {
   font-size: 0.75rem;
@@ -10960,7 +10980,7 @@ html[data-theme="slate"] .cal-page {
 
 .cal-panel-group h4 {
   margin: 0 0 4px;
-  color: var(--c);
+  color: color-mix(in srgb, var(--c) 62%, var(--ink));
   font-size: 0.8125rem;
 }
 
@@ -12251,8 +12271,8 @@ html[data-theme="slate"] .cal-page {
    深色主题（石墨夜间 / 墨）换成 Notion 深色那套。 */
 .nt-tasks {
   --nt-ink: #37352f;
-  --nt-muted: #6e6d6a;
-  --nt-faint: #9b9a97;
+  --nt-muted: #5f5e5b;
+  --nt-faint: #6e6d6a;
   --nt-line: #e9e9e7;
   --nt-row-line: #f1f1ef;
   --nt-hover: #f7f7f5;
@@ -12273,7 +12293,7 @@ html[data-theme="slate"] .cal-page {
   --nt-gray-bg: #f4f4f2;
   --nt-gray-ink: #5f5e5b;
   --nt-gray-line: #e3e3e0;
-  --nt-red-ink: #c4554d;
+  --nt-red-ink: #b3453d;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -12287,8 +12307,8 @@ html[data-theme="slate"] .cal-page {
 html[data-theme="ink"] .nt-tasks,
 html[data-theme="slate"] .nt-tasks {
   --nt-ink: rgba(255, 255, 255, 0.86);
-  --nt-muted: rgba(255, 255, 255, 0.55);
-  --nt-faint: rgba(255, 255, 255, 0.4);
+  --nt-muted: rgba(255, 255, 255, 0.62);
+  --nt-faint: rgba(255, 255, 255, 0.52);
   --nt-line: rgba(255, 255, 255, 0.11);
   --nt-row-line: rgba(255, 255, 255, 0.06);
   --nt-hover: rgba(255, 255, 255, 0.05);
@@ -22782,7 +22802,8 @@ html[data-theme="ink"] .tm-page {
   font-size: 0.75rem;
 }
 
-/* 停更那条底色是红的，--faint 在上面太淡 */
+/* 停更那条底色是红的、最新那条带主色，--faint 在上面太淡 */
+.detail-tl-row[data-current="true"] .detail-tl-rel,
 .detail-tl-row[data-stale="true"] .detail-tl-rel {
   color: var(--muted);
 }
@@ -27949,7 +27970,6 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-tabs small {
   margin-left: 5px;
-  opacity: 0.75;
   font-variant-numeric: tabular-nums;
 }
 
