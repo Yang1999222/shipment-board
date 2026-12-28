@@ -8,7 +8,6 @@ import type { PGlite } from "@electric-sql/pglite";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { stockKey } from "../../src/lib/stockApi.ts";
-import { OwnerStockPage } from "../../src/pages/OwnerStockPage.tsx";
 import { StockPage } from "../../src/pages/StockPage.tsx";
 import { LOCAL_IDENTITY, runAs } from "../../server/identity.ts";
 import { call } from "./googleFake.ts";
@@ -74,8 +73,8 @@ describe("库存里删一单", () => {
     const q = new QueryClient();
     q.setQueryData(stockKey({ status: "instock", q: "", size: 50 }), page);
     const show = (el: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client: q }, el));
-    const props = { apiOnline: true, notify: () => {}, shipments: [], onDelete: async () => true };
-    expect(show(createElement(OwnerStockPage, props))).toContain('aria-label="删除 DEMO 杯"');
+    const props = { apiOnline: true, notify: () => {}, canDelete: () => true, renderDelete: () => null };
+    expect(show(createElement(StockPage, props))).toContain('aria-label="删除 DEMO 杯"');
     const helper = show(createElement(StockPage, { ...props, full: false }));
     expect(helper).toContain("DEMO 杯");
     expect(helper).not.toContain("删除");
