@@ -14,7 +14,7 @@ import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts"
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, nameLabels, platformKey, realCarrier } from "../../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
-import { dayDiff, holdsMoney, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
+import { dayDiff, holdsMoney, nameKey, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
 import {
@@ -415,13 +415,36 @@ async function homeSummary(db: AppDb, today: string) {
   return weekly ?? null;
 }
 
+/**
+ * 「到手未上架」「压货」：同一单买的几件一样的并成一行，一次上架、改价（v3.13）。
+ * 买入单价、挂牌价不一样的，不是同一天到手（上架）的，不并。「待验货」不并：要一件一件看，点一下不能算都看过了。
+ */
+async function sameBuy(db: AppDb): Promise<(u: StockUnitView, kind: "unlisted" | "unsold") => string> {
+  const [units, items] = await Promise.all([unitRows(db), itemRows(db)]);
+  const priceOf = new Map(items.map((i) => [i.id, i.unitPrice == null ? "" : String(Number(i.unitPrice))]));
+  const itemOf = new Map(units.map((u) => [u.id, u.orderItemId]));
+  return (u, kind) => {
+    const price = priceOf.get(itemOf.get(u.id) ?? "");
+    if (price == null) return u.id;
+    const when = kind === "unlisted" ? [u.receivedAt ? shanghaiDay(new Date(u.receivedAt)) : ""] : [u.listedDays, u.unsoldLimit, ...[...u.channelIds].sort()];
+    return JSON.stringify([u.orderId, nameKey(u.name), price, u.listPrice, u.sku, ...when]);
+  };
+}
+
+/** 并在一行里的每一件是第几件；几行商品并的，件号会重，就从 1 数起。 */
+const piecesOf = (list: readonly StockUnitView[]) => {
+  const own = new Set(list.map((u) => u.seq)).size === list.length;
+  return list.map((u, i) => ({ id: u.id, no: own ? u.seq : i + 1 }));
+};
+
 /** 首页：三个数 + 九类待处理（每类前 20 条和总数）+ 最近一份 AI 小结。 */
 export async function boardToday(db: AppDb): Promise<BoardToday> {
   const data = await loadStock(db);
   const now = Date.now();
-  const [summary, needs] = await Promise.all([homeSummary(db, data.day), needsTodos(db)]);
+  const [summary, needs, buyOf] = await Promise.all([homeSummary(db, data.day), needsTodos(db), sameBuy(db)]);
   const todos = TODO_ORDER.map((kind): TodoGroup => {
     let items: TodoItem[];
+    let pieces = 0;
     if (kind === "needs") items = needs;
     else if (kind === "toship") {
       items = data.sales.filter(toShip).map((s) => {
@@ -441,7 +464,8 @@ export async function boardToday(db: AppDb): Promise<BoardToday> {
     } else {
       const hit = data.units.filter((u) => matchesTodo(u, kind, data, now));
       // 快到的按包裹算，一个包裹里几件只出一条；没选包裹的按订单算，去一次就都选好了
-      const keyOf = (u: StockUnitView) => (kind === "arriving" ? u.packageId! : kind === "place" ? u.orderId : u.id);
+      const keyOf = (u: StockUnitView) => (kind === "arriving" ? u.packageId! : kind === "place" ? u.orderId : kind === "unlisted" || kind === "unsold" ? buyOf(u, kind) : u.id);
+      if (kind === "unlisted" || kind === "unsold") pieces = hit.length;
       const seen = new Map<string, StockUnitView[]>();
       for (const u of hit) seen.set(keyOf(u), [...(seen.get(keyOf(u)) ?? []), u]);
       items = [...seen.values()].map((list) => {
@@ -454,10 +478,10 @@ export async function boardToday(db: AppDb): Promise<BoardToday> {
           kind === "arriving" ? `${u.dates.at(-1)!.day === data.day ? "今天" : "明天"}到 · ${u.carrier ?? ""} ${u.trackingNo ?? ""}`
           : kind === "unsold" ? `上架 ${u.listedDays} 天，超过 ${u.unsoldLimit} 天${u.listPrice ? ` · 挂牌 ¥${u.listPrice}` : ""}`
           : `${u.receivedAt ? shanghaiDay(new Date(u.receivedAt)) : ""} 到手`;
-        return { kind, unitId: u.id, orderId: u.orderId, ...(u.packageId ? { packageId: u.packageId } : {}), title: titleOf(list), detail: detail.trim(), thumb: u.thumb };
+        return { kind, unitId: u.id, orderId: u.orderId, ...(list.length > 1 && pieces ? { pieces: piecesOf(list) } : {}), ...(u.packageId && list.every((x) => x.packageId === u.packageId) ? { packageId: u.packageId } : {}), title: titleOf(list), detail: detail.trim(), thumb: u.thumb };
       });
     }
-    return { kind, total: items.length, items: items.slice(0, TODO_TOP) };
+    return { kind, total: pieces || items.length, items: items.slice(0, TODO_TOP) };
   });
   const month = monthProfits(data, Number(data.day.slice(0, 4)))[Number(data.day.slice(5, 7)) - 1]!;
   return {

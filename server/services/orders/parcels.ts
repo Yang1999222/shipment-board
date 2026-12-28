@@ -17,6 +17,7 @@ import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts"
 import { savedCarrier } from "../savedNames.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
+import { idsAfter } from "./itemIds.ts";
 import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
@@ -199,9 +200,12 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
   // 0. 件数、补登记的商品：先写好再重新读，后面和别的商品一样算
   const counted = await saveCounts(db, all, input.counts ?? []);
   const items: { name: string; quantity: number }[] = [];
-  for (const n of input.newItems ?? []) {
-    const [row] = await db.insert(orderItems).values({ orderId, name: n.name, quantity: n.quantity, unitPrice: n.unitPrice }).returning({ id: orderItems.id });
-    for (const p of input.parcels) for (const s of p.items) if (s.itemId === n.key) s.itemId = row!.id;
+  const more = input.newItems ?? [];
+  const ids = idsAfter(all.rows.map((r) => r.id).sort().at(-1), more.length);
+  for (const [i, n] of more.entries()) {
+    const id = ids[i]!;
+    await db.insert(orderItems).values({ id, orderId, name: n.name, quantity: n.quantity, unitPrice: n.unitPrice });
+    for (const p of input.parcels) for (const s of p.items) if (s.itemId === n.key) s.itemId = id;
     items.push({ name: n.name.slice(0, 40), quantity: n.quantity });
   }
   if (counted.length || items.length) all = (await readAll(db, orderId))!;

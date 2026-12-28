@@ -27,6 +27,8 @@ export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }:
   const [all, setAll] = useState(false);
   const kind = tab ?? d?.todos.find((t) => t.total)?.kind ?? "stale";
   const group = d?.todos.find((t) => t.kind === kind);
+  /** 列出来的这些行一共几件：比总数少，就是还有没列的 */
+  const listed = (group?.items ?? []).reduce((n, t) => n + (t.pieces?.length ?? 1), 0);
   return (
     <section className="trade-panel" id="home-todo" aria-labelledby="home-todo-title">
       <h2 id="home-todo-title">今天要处理</h2>
@@ -37,10 +39,10 @@ export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }:
       {kind === "needs" ? <NeedsList items={(group?.items ?? []).slice(0, all ? undefined : FIRST)} trade={trade} onOpenShipment={onOpenShipment} /> : <ul className="home-todos">
         {(group?.items ?? []).slice(0, all ? undefined : FIRST).map((t) => <TodoRow key={t.saleId ?? (PER_PACKAGE.includes(kind) ? t.packageId : t.unitId)} item={t} trade={trade} onOpenShipment={onOpenShipment} />)}
       </ul>}
-      {group && group.total > FIRST ? (
+      {group && group.items.length > FIRST ? (
         <p className="home-todo-more">
-          {!all ? <button type="button" className="od-link" onClick={() => setAll(true)}>再看 {Math.min(group.total, group.items.length) - FIRST} 条</button> : null}
-          {kind !== "needs" && (group.total > group.items.length || all) ? <button type="button" className="od-link" onClick={() => (kind === "toship" ? goSales("toship") : goStock({ todo: kind, status: "all" }))}>去批量处理（共 {group.total}）</button> : null}
+          {!all ? <button type="button" className="od-link" onClick={() => setAll(true)}>再看 {group.items.length - FIRST} 条</button> : null}
+          {kind !== "needs" && (group.total > listed || all) ? <button type="button" className="od-link" onClick={() => (kind === "toship" ? goSales("toship") : goStock({ todo: kind, status: "all" }))}>去批量处理（共 {group.total}）</button> : null}
         </p>
       ) : null}
       {d?.oldUnsorted ? <p className="field-hint">另有旧货 {d.oldUnsorted} 件在手上没上架，没列进来。<button type="button" className="od-link" onClick={() => goStock({ status: "inhand" })}>去整理</button> <button type="button" className="od-link" onClick={() => trade.open({ kind: "batchsell" })}>已经卖掉的，一次补记</button></p> : null}
@@ -59,8 +61,11 @@ function TodoRow({ item: t, trade, onOpenShipment }: { item: TodoItem; trade: Tr
   const open = () => {
     if (onPackage) onOpenShipment?.(t.orderId!, t.packageId, t.kind === "place" || t.kind === "number" ? PARCELS_CARD : undefined);
     else if (t.saleId) trade.openSale(t.saleId);
-    else trade.open({ kind: "unit", id: t.unitId! });
+    else trade.open({ kind: "unit", id: t.unitId!, ...(t.pieces ? { pieces: t.pieces } : {}) });
   };
+  /** 并成一行的，几件一起上架、改价 */
+  const many = t.pieces ? ` ${t.pieces.length} 件` : ""; // 名字长的，标题末尾的「等 2 件」会被省略掉，按钮上再写一遍
+  const list = () => trade.openUnit(t.pieces?.map((p) => p.id) ?? t.unitId!, "list");
   return (
     <li>
       <button type="button" className="trade-item" disabled={onPackage && !onOpenShipment} onClick={open}><Thumb src={t.thumb} name={t.title} /><span><strong>{t.title}</strong><small>{t.detail}</small></span></button>
@@ -68,8 +73,8 @@ function TodoRow({ item: t, trade, onOpenShipment }: { item: TodoItem; trade: Tr
       {(t.kind === "place" || t.kind === "number") && onOpenShipment ? <button type="button" className="btn-secondary btn-sm" onClick={open}>{t.kind === "place" ? "去选" : "去填"}</button> : null}
       {t.kind === "arriving" ? <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void act(() => receivePackages([t.packageId!]), "整个包裹已记成到手")}>已到手</button> : null}
       {t.kind === "check" ? <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void act(() => checkUnits([t.unitId!], "done"), "验好了")}>验好了</button> : null}
-      {t.kind === "unlisted" ? <button type="button" className="btn-secondary btn-sm" onClick={() => trade.openUnit(t.unitId!, "list")}>上架</button> : null}
-      {t.kind === "unsold" ? <button type="button" className="btn-secondary btn-sm" onClick={() => trade.openUnit(t.unitId!, "list")}>改价</button> : null}
+      {t.kind === "unlisted" ? <button type="button" className="btn-secondary btn-sm" onClick={list}>上架{many}</button> : null}
+      {t.kind === "unsold" ? <button type="button" className="btn-secondary btn-sm" onClick={list}>改价{many}</button> : null}
       {t.kind === "toship" ? <button type="button" className="btn-secondary btn-sm" onClick={() => trade.openSale(t.saleId!, "ship")}>记发货</button> : null}
     </li>
   );

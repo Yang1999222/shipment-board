@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { StockUnitView } from "../../../shared/contracts/stock.ts";
+import type { StockUnitView, TodoPiece } from "../../../shared/contracts/stock.ts";
 import { orderDayText } from "../../../shared/domain/orderDayText.ts";
 import { STOCK_STATUS_LABEL } from "../../../shared/domain/stock.ts";
 import { ROUTE_LABEL } from "../../../shared/domain/packageRoute.ts";
@@ -18,8 +18,9 @@ const when = (iso: string) => new Date(iso).toLocaleString("zh-CN", { timeZone: 
 const COST_MOVE = "成本变动";
 const costOf = (v: string | null) => (v == null || !Number.isFinite(Number(v)) ? "未填" : yuan(v));
 
-/** 一件货的详情：现在在哪、成本怎么来的、卖了多少、发生过什么；能做的操作都在底部。 */
-export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeActions; onClose: () => void }) {
+/** 一件货的详情：现在在哪、成本怎么来的、卖了多少、发生过什么；能做的操作都在底部。`pieces`：首页并成一行的几件，换着看。 */
+export function StockDrawer({ id: first, pieces = [], trade, onClose }: { id: string; pieces?: TodoPiece[]; trade: TradeActions; onClose: () => void }) {
+  const [id, setId] = useState(first);
   const q = useQuery({ queryKey: unitKey(id), queryFn: () => fetchUnit(id) });
   const [busy, setBusy] = useState(false);
   const now = useNow();
@@ -29,9 +30,16 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
     await trade.act(run, done);
     setBusy(false);
   };
+  const which = pieces.length > 1 ? (
+    <fieldset key="which" className="trade-channels">
+      <legend>同一单里一样的有 {pieces.length} 件，一件一件看（下面的按钮只管选中的这件）</legend>
+      <div className="wh-seg">{pieces.map((p) => <button key={p.id} type="button" aria-pressed={p.id === id} onClick={() => setId(p.id)}>第 {p.no} 件</button>)}</div>
+    </fieldset>
+  ) : null;
   if (!u) {
     return (
       <Drawer title="这件货" onClose={onClose}>
+        {which}
         {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : <p className="od-muted">读取中…</p>}
       </Drawer>
     );
@@ -45,6 +53,7 @@ export function StockDrawer({ id, trade, onClose }: { id: string; trade: TradeAc
       busy={busy}
       foot={<UnitActions u={u} busy={busy} sellable={sellable} trade={trade} act={act} />}
     >
+      {which}
       <section className="trade-hero">
         <Thumb src={u.thumb} name={u.name} />
         <dl className="trade-facts">
