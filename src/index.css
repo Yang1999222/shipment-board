@@ -30196,6 +30196,21 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     padding-block: 10px;
   }
 
+  /* 「包裹和商品」卡片：小字按钮能点的地方变高，行距不变 */
+  .parcels .detail-route-map,
+  .parcels .fwd-link {
+    min-height: 40px;
+    min-width: 40px;
+    margin-block: -8px;
+  }
+
+  .parcels .copy-btn,
+  .parcel-counts input,
+  .parcel-save .btn-sm,
+  .parcels .detail-leg-add {
+    min-height: 40px;
+  }
+
   .fwd-act-row .more-menu-btn,
   .ledger-copy,
   .pick-hit {

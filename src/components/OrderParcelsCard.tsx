@@ -317,7 +317,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
           const same = twin(it);
           const isNew = fresh.has(it.id);
           const say = isNew ? it.name.trim() || "新加的商品" : same ? `${it.name}（${same}）` : it.name;
-          const note = !many || it.quantity < 1 ? "" : left < 0 ? `分到包裹里的多了 ${-left} 件${it.quantity > 1 ? "" : "，选一下它在哪个包裹"}` : left > 0 && it.quantity > 1 ? `还有 ${left} 件没定在哪个包裹` : "";
+          const note = !many || it.quantity < 1 ? "" : left < 0 ? `分到包裹里的多了 ${-left} 件${it.quantity > 1 ? "" : "，选一下它在哪个包裹"}` : left > 0 && it.quantity > 1 ? `还有 ${left} 件没选在哪个包裹` : "";
           return (
             <div key={it.id} className="parcel-edit-box" role="group" aria-labelledby={`${id}-i${n}`}>
               {isNew ? (
@@ -353,7 +353,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
                 <label className="field">
                   <span>在哪个包裹</span>
                   <select aria-label={`${say} 在哪个包裹`} value={at} onChange={(e) => set(moveAll(now, form, it.id, e.target.value))}>
-                    <option value="">{left < 0 ? "选一个" : "还没定"}</option>
+                    <option value="">{left < 0 ? "选一个" : "没选包裹"}</option>
                     {form.parcels.map((p, i) =>
                       p.off && !form.put[it.id]?.[p.key] ? null : (
                         <option key={p.key} value={p.key}>

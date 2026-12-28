@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-const src = (f: string) => readFileSync(new URL(`../src/pages/${f}`, import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const src = (f: string) => readFileSync(new URL(`../src/pages/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 /** 最后一条写到 selector 的 grid-template-columns 所在的 @media（没有就是 null）。 */
 function lastColumnsRule(selector: string): { media: string | null; value: string } {

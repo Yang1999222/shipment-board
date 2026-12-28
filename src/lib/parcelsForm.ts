@@ -155,7 +155,7 @@ const place = (form: ParcelsForm, itemId: string, put: Record<string, number>): 
   return { ...form, put: { ...form.put, [itemId]: put }, from };
 };
 
-/** 一件的：整个挪到那个包裹；空 = 还没定 */
+/** 一件的：整个挪到那个包裹；空 = 没选包裹 */
 export function moveAll(view: ParcelsView, form: ParcelsForm, itemId: string, key: string): ParcelsForm {
   const n = view.items.find((i) => i.id === itemId)?.quantity || 1;
   return place(form, itemId, key ? { [key]: n } : {});

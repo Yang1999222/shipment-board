@@ -257,7 +257,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     for (const [packageId, list] of shares) for (const s of list) next.set(s.itemId, [...(next.get(s.itemId) ?? []), { packageId, quantity: s.quantity }]);
     // 同名的几行是不是分开买的，照现在的算：只换包裹，件数不能变
     await markApart(db, apartMarks(rows, (r) => next.get(r.id) ?? []));
-    // 卡片上本来在某个包裹里、现在改成「还没定」的
+    // 卡片上本来在某个包裹里、现在改成「没选包裹」的
     const inBoxes = (list: Iterable<readonly [string, readonly ParcelShare[]]>, itemId: string) => new Map([...list].flatMap(([p, items]) => items.filter((s) => s.itemId === itemId).map((s) => [p, s.quantity] as const)));
     await letGo(db, lines.map((l) => ({ ids: rowIds(l), from: inBoxes(shown, l.id), to: inBoxes(shares, l.id) })));
     await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, rows.map((r) => r.id)));

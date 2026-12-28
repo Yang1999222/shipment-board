@@ -86,7 +86,7 @@ async function done(method: string, path: string, body?: unknown, allow?: RegExp
   throw new Wrong(`${method} ${path.replace(/[0-9a-f-]{36}/g, "…")} 没成`, `${r.status} ${r.text.slice(0, 300)}`);
 }
 const viewOf = async (id: string) => (await done("GET", `/api/orders/${id}/parcels`))!.view as ParcelsView;
-const asIs = (v: ParcelsView): ParcelsIn => ({ expectedVersion: v.rowVersion, parcels: v.parcels.map((p) => ({ id: p.id, items: p.items })) });
+const asIs = (v: ParcelsView): ParcelsIn => ({ expectedVersion: v.rowVersion, expectedStamp: v.stamp, parcels: v.parcels.map((p) => ({ id: p.id, items: p.items })) });
 
 const texts = async (q: string) => (await client.query<{ x: string }>(q)).rows.map((r) => r.x);
 /** 和这几单有关的全部内容。`all`：连版本号、「分开买」的记号、操作记录也算，用来看「什么都没变」 */
