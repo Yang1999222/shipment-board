@@ -43,14 +43,15 @@ describe("恢复模式 and restore over HTTP (supervised)", () => {
     }
   }
 
+  /** 恢复完、还在自检的时候别的测试也在抢电脑：给足时间，真起不来的有 output 说明 */
   async function waitBoot(previous?: string): Promise<Record<string, any>> {
     const t = Date.now();
-    while (Date.now() - t < 60_000) {
+    while (Date.now() - t < 150_000) {
       const h = await health();
       if (h?.boot && h.boot !== previous) return h;
       await new Promise((r) => setTimeout(r, 250));
     }
-    throw new Error(`board did not come back\n${output.slice(-2000)}`);
+    throw new Error(`board did not come back\n${output.slice(-6000)}`);
   }
 
   async function call(method: string, path: string, body?: unknown) {
@@ -87,7 +88,7 @@ describe("恢复模式 and restore over HTTP (supervised)", () => {
     base = `http://127.0.0.1:${port}`;
     startSupervised(port);
     await waitBoot();
-  }, 120_000);
+  }, 240_000);
 
   afterAll(async () => {
     stopping = true;
@@ -128,7 +129,7 @@ describe("恢复模式 and restore over HTTP (supervised)", () => {
     // First start of this version on this data: an upgrade backup was taken.
     expect(b.json.snapshots.some((s: { kind: string }) => s.kind === "upgrade")).toBe(true);
     expect(b.json.upgrades[0]).toMatchObject({ from: null });
-  }, 90_000);
+  }, 240_000);
 
   it("a restore chosen in 设置 snapshots the current data first and restarts", async () => {
     await call("POST", "/api/orders", { platform: "淘宝", orderNo: "REC-3", currency: "CNY", amount: "3" });

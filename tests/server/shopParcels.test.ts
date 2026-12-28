@@ -13,7 +13,7 @@ import { mailAmounts } from "../../server/services/mailIngest/amounts.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { confirmOrderFulfillment, correctPackageStage, createOrder, unlinkPackageFromOrder } from "../../server/services/orders.ts";
-import { MAIL_PARCELS, packFromMails } from "../../server/services/orders/mailParcels.ts";
+import { MAIL_PARCELS, mailedBoxes, packFromMails } from "../../server/services/orders/mailParcels.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
 import { setPackageTracking } from "../../server/services/packageLegs.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
@@ -415,5 +415,61 @@ describe("只有一个包裹，到了就是整单都到了", () => {
     await mail("派送", "DEMOa1", [[CUP, 1]]);
     expect(await seen()).toEqual(["待填｜in_transit"]);
     expect(await arrive(0)).toBe("已签收");
+  });
+});
+
+describe("照信分：信里的包裹比看板里的多，又说不准哪个是哪个", () => {
+  const hint = async () => {
+    const o = await order();
+    const names = new Map((await db.select().from(orderItems).where(eq(orderItems.orderId, o.id))).map((i) => [i.id, i.name]));
+    const list = await boxes();
+    return (await mailedBoxes(db, o.id))?.map((b) => [b.packageId ? (list.find((p) => p.id === b.packageId)!.trackingNo ?? "待填") : "新的", ...b.items.map((i) => `${names.get(i.itemId)} ×${i.quantity}`)].join("｜")) ?? null;
+  };
+
+  /** 变成升级以前收到这些信的样子：没认过包裹，也没分过、没建过 */
+  const asBefore = async () => {
+    await db.delete(orderItemAllocations);
+    for (const p of await boxes()) if (!p.trackingNo) await db.delete(packages).where(eq(packages.id, p.id));
+    await db.delete(auditLogs).where(eq(auditLogs.action, MAIL_PARCELS));
+    await db.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} - 'packageId'` });
+  };
+
+  it("升级以前就来了两封发货信、人只填了一个单号，又没有轨迹：不替人猜，列出来给人核对", async () => {
+    const id = await byHand([[CUP, 1], [LAMP, 1]], T1);
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 2 });
+    expect(await hint()).toBeNull();
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 2 });
+    // 信一封封来的，认得出：先填的单号是先发的那个
+    expect(await hint()).toBeNull();
+    await asBefore();
+    await packFromMails(db, id);
+    expect(await seen()).toEqual([`${T1}｜in_transit`]);
+    expect(await hint()).toEqual([`${T1}｜${CUP} ×1`, `新的｜${LAMP} ×1`]);
+    // 人照着分好了：不再提
+    const before = await readParcels(db, id);
+    if (!before.ok) throw new Error(before.message);
+    const [cup, lamp] = [CUP, LAMP].map((name) => before.view.items.find((i) => i.name === name)!.id);
+    const done = await saveParcels(db, id, { parcels: [{ id: before.view.parcels[0]!.id, items: [{ itemId: cup!, quantity: 1 }] }, { trackingNo: "", items: [{ itemId: lamp!, quantity: 1 }] }] });
+    expect(done, JSON.stringify(done)).toMatchObject({ ok: true });
+    expect(await hint()).toBeNull();
+    // 又来第三封：看板里还是两个
+    await mail("发货", "DEMOc3", [[BOX, 1]], { ago: 1 });
+    await db.insert(orderItems).values({ orderId: id, name: BOX, quantity: 1 });
+    expect((await hint())?.at(-1)).toBe(`新的｜${BOX} ×1`);
+  });
+
+  it("有几个包裹、还没选里面是什么的，也列；信里有认不得的商品、确认过全到了、取消了的不列", async () => {
+    const id = await byHand([[CUP, 1], [LAMP, 1]], T1);
+    await db.transaction(async (tx) => { await tx.insert(packages).values({ id: "00000000-0000-4000-8000-0000000000b2", trackingNo: T2, stage: "in_transit" }); await tx.insert(orderPackages).values({ orderId: id, packageId: "00000000-0000-4000-8000-0000000000b2" }); });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 2 });
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 2 });
+    expect(await hint()).toEqual([`${T1}｜${CUP} ×1`, `${T2}｜${LAMP} ×1`]);
+    await db.update(orderItems).set({ name: "DEMO 别的东西" }).where(eq(orderItems.name, LAMP));
+    expect(await hint()).toBeNull();
+    await db.update(orderItems).set({ name: LAMP }).where(eq(orderItems.name, "DEMO 别的东西"));
+    await db.update(orders).set({ fulfillmentConfirmedAt: new Date() }).where(eq(orders.id, id));
+    expect(await hint()).toBeNull();
+    await db.update(orders).set({ fulfillmentConfirmedAt: null, status: "已取消" }).where(eq(orders.id, id));
+    expect(await hint()).toBeNull();
   });
 });

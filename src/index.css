@@ -30037,6 +30037,13 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   font-size: 0.8125rem;
 }
 
+.parcel-mailed ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
 .parcel-head {
   display: flex;
   flex-wrap: wrap;

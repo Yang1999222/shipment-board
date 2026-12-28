@@ -16,11 +16,13 @@ import { and, asc, eq, gte, inArray, isNotNull, min, ne, or, sql } from "drizzle
 import { isOrderConfirmation, isReturnMail, listsAll, orderLinesFromMails, parcelMarks, type MailLine } from "../../../shared/domain/mailItems.ts";
 import { isParcelMail, isShippedMail, parcelShares, type MailShare } from "../../../shared/domain/mailParcels.ts";
 import { pairParcels, type MailedParcel } from "../../../shared/domain/pairParcels.ts";
+import type { MailedBox } from "../../../shared/domain/parcels.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, consolidationPackages, costEntries, events, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, saleLines, sourceRecords, stockUnits } from "../../db/schema.ts";
 import { detectForwarder } from "../forwarding.ts";
+import { shanghaiDay } from "../fxRates.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
@@ -207,6 +209,40 @@ async function pair(db: AppDb, boxes: readonly Box[], letters: readonly Letter[]
     for (const e of await db.select({ id: events.objectId, at: min(events.occurredAt) }).from(events).where(and(eq(events.objectType, "package"), inArray(events.objectId, boxes.map((b) => b.id)), gte(events.occurredAt, from))).groupBy(events.objectId)) if (e.at) since.set(e.id, e.at.getTime());
   }
   return pairParcels(boxes.map((b) => ({ id: b.id, no: b.no, ...(since.has(b.id) ? { since: since.get(b.id)! } : {}) })), told, known);
+}
+
+/**
+ * 给「包裹和商品」那张卡片：信里说的包裹看板里还没有、或者还没选里面是什么，又说不准哪个是哪个的（说得准的 pack 已经写好了）。
+ * 按发货先后列出每个包裹里是什么，人点「照信分好」只是先填进表里，核对过再存。
+ */
+export async function mailedBoxes(db: AppDb, orderId: string): Promise<MailedBox[] | null> {
+  const [order] = await db.select({ status: orders.status, confirmed: orders.fulfillmentConfirmedAt }).from(orders).where(eq(orders.id, orderId));
+  if (!order || order.confirmed || order.status === CANCELLED || order.status === "已签收") return null;
+  const found = await parcels(db, orderId);
+  const split = await splitOrders(db, [orderId]);
+  const letters = found ? await parcelMails(db, orderId, found.boxes, split) : [];
+  if (!found || new Set(letters.map((l) => l.mark)).size < 2 || (await mergedInto(db, [orderId])).has(orderId)) return null;
+  const pairs = await pair(db, found.boxes, letters);
+  const told = [...groupMap(letters.filter((l) => !pairs.gone.includes(l.mark)), (l) => l.mark)].map(([mark, list]) => ({ mark, at: Math.min(...list.map((l) => l.at)), items: list.map((l) => l.items) })).sort((a, b) => a.at - b.at || (a.mark < b.mark ? -1 : 1));
+
+  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id);
+  const rows = await withBoxes(db, items);
+  const own = foldRepeats(rows);
+  const live = own.filter((r) => !r.cancelled && r.quantity > 0);
+  const inBox = sum(rows.filter((r) => !r.cancelled).flatMap((r) => r.boxes));
+  if (told.length < 2 || (told.length <= found.linked && inBox >= sum(live))) return null;
+  const shares = parcelShares(own, new Map(items.map((i) => [i.id, i.quantity])), told.map((t) => ({ id: t.mark, no: t.mark })), told.flatMap((t) => t.items.map((list) => ({ no: t.mark, items: list }))), { apart: split.has(orderId) });
+
+  // 说不准的几个，照看板里的先后、发货的先后一个对一个：人会核对
+  const free = found.boxes.filter((b) => ![...pairs.boxOf.values()].includes(b.id));
+  const out = told.map((t): MailedBox & { said: number } => ({
+    packageId: pairs.boxOf.get(t.mark) ?? (pairs.fresh.includes(t.mark) ? null : (free.shift()?.id ?? null)),
+    day: shanghaiDay(new Date(t.at)),
+    said: sum(orderLinesFromMails(t.items.map((list) => ({ confirmed: false, trackingNo: t.mark, items: list })))),
+    // 卡片上同名并着的几行只列一样
+    items: shares.filter((s) => s.packageId === t.mark).map((s) => ({ itemId: own.find((r) => r.id === s.itemId || r.repeats.includes(s.itemId))!.id, quantity: s.quantity })),
+  }));
+  return out.every((b) => b.said > 0 && sum(b.items) === b.said) ? out.map(({ said: _, ...b }) => b) : null;
 }
 
 /** 哪几个包裹是新消息：旧信说的、早收完了的单，不替人建包裹。 */

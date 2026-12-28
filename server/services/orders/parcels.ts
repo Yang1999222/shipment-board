@@ -20,6 +20,7 @@ import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
 import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
+import { mailedBoxes } from "./mailParcels.ts";
 import { linkPackage } from "./packageOps.ts";
 import { patchOrderFields } from "./writes.ts";
 
@@ -96,7 +97,9 @@ function viewOf(all: All): ParcelsView {
 
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {
   const all = await readAll(db, orderId);
-  return all ? { ok: true, view: viewOf(all) } : { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
+  if (!all) return { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
+  const mailed = await mailedBoxes(db, orderId);
+  return { ok: true, view: { ...viewOf(all), ...(mailed ? { mailed } : {}) } };
 }
 
 type Saved = { ok: true; view: ParcelsView; /** 换了、加了单号的包裹：存完去查一次 */ tracked: string[]; added: string[] };
@@ -206,7 +209,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     // 单号对调的：另一个包裹这次也换掉了，不算撞
     if (owner && owner !== p.id && !input.parcels.some((o) => o.id === owner && o.trackingNo && o.trackingNo !== p.trackingNo)) throw new Stop(`第 ${i + 1} 个包裹的单号，这一单里已经有一个包裹在用`);
     if (!pkg) {
-      const made = await linkPackage(db, orderId, { trackingNo: p.trackingNo || undefined, carrier: p.carrier || undefined, stage: p.trackingNo ? "in_transit" : "pending_ship", linkSource: "manual" });
+      const made = await linkPackage(db, orderId, { trackingNo: p.trackingNo || undefined, carrier: p.carrier || undefined, stage: p.trackingNo || p.shipped ? "in_transit" : "pending_ship", linkSource: "manual" });
       if (!made) throw new Stop(`第 ${i + 1} 个包裹没建出来，再试一次`);
       // 一次加几个的，建立时间一样，先后就乱了：按填的顺序错开
       await db.update(orderPackages).set({ createdAt: sql`now() + ${added.length} * interval '1 millisecond'` }).where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, made.id)));

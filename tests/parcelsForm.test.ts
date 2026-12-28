@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { overShares, type ParcelsView } from "../shared/domain/parcels.ts";
 import { trySave } from "../src/lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, rebase, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../src/lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, rebase, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeMailed, takeTotal, type ParcelsForm } from "../src/lib/parcelsForm.ts";
 
 const view = (over: Partial<ParcelsView> = {}): ParcelsView => ({
   orderId: "o",
@@ -37,6 +37,22 @@ describe("包裹和商品的编辑框", () => {
 
   it("没改：不用存", () => {
     const v = view();
+    expect(bodyOf(v, formOf(v))).toMatchObject({ ok: true, changed: false });
+  });
+
+  it("「照信分好」：看板里有的照信放，没有的加一个（算已经发了）；信里没写的还没选；没核对完就取消，什么都没动", () => {
+    const v = view({ mailed: [{ packageId: "p1", day: "2026-12-20", items: [{ itemId: "a", quantity: 1 }] }, { packageId: null, day: "2026-12-22", items: [{ itemId: "b", quantity: 1 }] }] });
+    const f = takeMailed(v, formOf(v), () => "new-1");
+    expect(f.put).toEqual({ a: { p1: 1 }, b: { "new-1": 1 } });
+    expect(placed(f, "b")).toBe(1);
+    expect(bodyOf(v, f)).toEqual({
+      ok: true,
+      changed: true,
+      body: { expectedVersion: 7, parcels: [{ id: "p1", items: [{ itemId: "a", quantity: 1 }] }, { trackingNo: "", carrier: "", shipped: true, items: [{ itemId: "b", quantity: 1 }] }] },
+    });
+    // 单号对调、挪回来都照常能改
+    expect(bodyOf(v, setNumber(f, "new-1", "demo 22"))).toMatchObject({ ok: true, body: { parcels: [{ id: "p1" }, { trackingNo: "DEMO22", shipped: true }] } });
+    expect(bodyOf(v, dropParcel(v, f, "new-1"))).toMatchObject({ ok: true, body: { parcels: [{ id: "p1", items: [{ itemId: "a", quantity: 1 }, { itemId: "b", quantity: 1 }] }] } });
     expect(bodyOf(v, formOf(v))).toMatchObject({ ok: true, changed: false });
   });
 

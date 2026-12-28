@@ -15,8 +15,12 @@ export type ParcelIn = {
   trackingNo?: string;
   /** 空 = 按单号认 */
   carrier?: string;
+  /** 新加的、发货信里说已经发了的：没有单号也算在路上 */
+  shipped?: boolean;
   items: ParcelShare[];
 };
+/** 发货信里说的一个包裹。packageId：看板里的哪一个，null = 还没有；day：信是哪天来的 */
+export type MailedBox = { packageId: string | null; day: string; items: ParcelShare[] };
 /** PUT /api/orders/:id/parcels */
 export type ParcelsIn = {
   /** 打开时订单的版本；对不上说明别处改过，不存 */
@@ -139,7 +143,7 @@ export function checkParcels(input: ParcelsIn, items: readonly ParcelItem[], pac
       else shares.push({ itemId: item.id, quantity });
     }
     const carrier = p.carrier === undefined ? undefined : String(p.carrier).trim().slice(0, 80);
-    parcels.push({ ...(id ? { id } : {}), ...(trackingNo === undefined ? {} : { trackingNo }), ...(carrier === undefined ? {} : { carrier }), items: shares });
+    parcels.push({ ...(id ? { id } : {}), ...(trackingNo === undefined ? {} : { trackingNo }), ...(carrier === undefined ? {} : { carrier }), ...(!id && p.shipped === true ? { shipped: true } : {}), items: shares });
   }
   for (const [id, n] of sums) {
     const item = itemOf.get(id)!;
@@ -243,7 +247,7 @@ export type ParcelView = {
   boxed: boolean;
   items: ParcelShare[];
 };
-export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string };
+export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string; /** 发货信里说的包裹比看板里的多、或者还没选里面是什么，又说不准哪个是哪个的：列出来给人核对（mailParcels.ts 的 mailedBoxes） */ mailed?: MailedBox[] };
 
 type Packed = readonly { stage?: string; items: readonly ParcelShare[] }[];
 const packedOf = (itemId: string, parcels: Packed) => parcels.reduce((n, p) => n + (gone(p) ? 0 : p.items.reduce((m, s) => (s.itemId === itemId ? m + s.quantity : m), 0)), 0);
