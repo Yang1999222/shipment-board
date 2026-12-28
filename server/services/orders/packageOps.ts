@@ -43,6 +43,17 @@ export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: Lin
   return done.pkg;
 }
 
+/**
+ * 把刚加的包裹排在这一单原来的后面，一次加几个的按加的先后。
+ * 不能只写「现在」：电脑的钟往回拨过，新的会插到前面，「包裹 2」就换了一个。
+ */
+export async function putLast(db: AppDb, orderId: string, packageId: string): Promise<void> {
+  await db
+    .update(orderPackages)
+    .set({ createdAt: sql`greatest(now(), (SELECT max(o.created_at) + interval '1 millisecond' FROM order_packages o WHERE o.order_id = ${orderId} AND o.package_id <> ${packageId}))` })
+    .where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, packageId)));
+}
+
 async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
   // 人填单号时承运商留空，就按单号认（和「自动识别」写的一样）；信里带来的不猜
   const nameFor = pkgInput.linkSource === "manual" ? carrierForNumber : savedCarrier;

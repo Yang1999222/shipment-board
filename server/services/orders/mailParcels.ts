@@ -97,7 +97,7 @@ async function pack(db: AppDb, orderId: string): Promise<void> {
   // 看板里还没有的包裹：里面是什么都清楚的，先建好等人填单号
   const made = new Map<string, string>();
   const news = pairs.fresh.length && !cancelled ? await newsIn(db, orderId, linked, letters) : new Set<string>();
-  for (const mark of pairs.fresh) if (news.has(mark) && clear(mark, spare(mark))) made.set(spare(mark), await addBare(db, orderId, made.size));
+  for (const mark of pairs.fresh) if (news.has(mark) && clear(mark, spare(mark))) made.set(spare(mark), await addBare(db, orderId));
 
   const all = linked + made.size;
   const now = shares.flatMap((s) => (made.has(s.packageId) ? [{ ...s, packageId: made.get(s.packageId)! }] : s.packageId.startsWith("mail:") ? [] : [s]));
@@ -143,7 +143,7 @@ type Box = { id: string; no: string; stage: string; /** 别的单也挂着它 */
 
 /** 这一单没取消的包裹，和商家发货时的单号（单号一样的只列一个，linked 是一共挂着几个）；旧做法合过箱的是 null。cancelled：有取消了的包裹 */
 async function parcels(db: AppDb, orderId: string): Promise<{ boxes: Box[]; linked: number; cancelled: boolean } | null> {
-  const all = await db.select({ id: packages.id, no: packages.trackingNo, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId)).orderBy(asc(packages.createdAt), asc(packages.id));
+  const all = await db.select({ id: packages.id, no: packages.trackingNo, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId)).orderBy(asc(orderPackages.createdAt), asc(packages.id));
   const mine = all.filter((p) => p.stage !== "cancelled");
   const cancelled = mine.length < all.length;
   const ids = mine.map((p) => p.id);
@@ -256,11 +256,11 @@ async function newsIn(db: AppDb, orderId: string, linked: number, letters: reado
   return new Set(letters.flatMap((l) => (l.at > from && (done == null || l.shipped) ? [l.mark] : [])));
 }
 
-/** 建一个待填单号的包裹。一次建几个的，按发货先后错开 1 毫秒：页面按这个列第 1 个、第 2 个。 */
-async function addBare(db: AppDb, orderId: string, nth: number): Promise<string> {
-  const { linkPackage } = await import("./packageOps.ts");
+/** 建一个待填单号的包裹，排在原来的后面。 */
+async function addBare(db: AppDb, orderId: string): Promise<string> {
+  const { linkPackage, putLast } = await import("./packageOps.ts");
   const pkg = await linkPackage(db, orderId, { stage: "in_transit", linkSource: "auto" });
-  await db.update(orderPackages).set({ createdAt: sql`now() + ${nth} * interval '1 millisecond'` }).where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, pkg!.id)));
+  await putLast(db, orderId, pkg!.id);
   return pkg!.id;
 }
 

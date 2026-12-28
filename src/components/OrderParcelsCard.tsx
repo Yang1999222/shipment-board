@@ -54,7 +54,14 @@ export function OrderParcelsCard({
   }, [sign, orderId, qc]);
 
   /** 打开编辑框时的样子：开着的时候后台又读到新的，不换掉正在填的 */
-  const [edit, setEdit] = useState<{ view: ParcelsView; add: boolean; mailed?: boolean } | null>(null);
+  type Opened = { view: ParcelsView; add?: boolean; /** 照发货信先填好 */ mailed?: boolean };
+  const [edit, setEdit] = useState<Opened | null>(null);
+  /** 刚存完要说的：拿出来了、却还留在原来包裹里的。再点「编辑」就收起来 */
+  const [stayed, setStayed] = useState<{ orderId: string; lines: string[] } | null>(null);
+  const open = (next: Opened) => {
+    setStayed(null);
+    setEdit(next);
+  };
   const view = q.data;
   // 编辑框收起来以后光标回到「编辑」，不然键盘要从头按起
   const editButton = useRef<HTMLButtonElement>(null);
@@ -67,6 +74,7 @@ export function OrderParcelsCard({
   function saved(r: ParcelsSaved) {
     qc.setQueryData(parcelsKey(orderId), r.view);
     setEdit(null);
+    setStayed({ orderId, lines: r.stayed ?? [] });
     onNotify?.(r.added.length ? `已存好，加了 ${r.added.length} 个包裹` : "已存好");
     void qc.invalidateQueries({ queryKey: TRADE_KEY });
     void qc.invalidateQueries({ queryKey: ["order-allocations", orderId] });
@@ -81,7 +89,7 @@ export function OrderParcelsCard({
       <header className="detail-stitch-panel-head">
         <h3 id="detail-parcels-h">包裹和商品</h3>
         {view && !edit ? (
-          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => setEdit({ view, add: false })}>
+          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => open({ view })}>
             编辑
           </button>
         ) : null}
@@ -94,12 +102,19 @@ export function OrderParcelsCard({
           </button>
         </p>
       ) : null}
+      {!edit && stayed?.orderId === orderId
+        ? stayed.lines.map((line) => (
+            <p key={line} className="form-msg form-msg-warn" role="status">
+              {line}
+            </p>
+          ))
+        : null}
       {edit ? (
         <ParcelsEditor opened={edit.view} addOne={edit.add} mailed={edit.mailed} onCancel={() => setEdit(null)} onSaved={saved} />
       ) : view ? (
         <>
-          <MailedHint view={view} onTake={() => setEdit({ view, add: false, mailed: true })} />
-          <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => setEdit({ view, add: true })} />
+          <MailedHint view={view} onTake={() => open({ view, mailed: true })} />
+          <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => open({ view, add: true })} />
         </>
       ) : null}
     </section>
@@ -221,7 +236,7 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
 let made = 0;
 const newKey = () => `new-${(made += 1)}`;
 
-function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: ParcelsView; addOne: boolean; /** 打开时先照发货信填好 */ mailed?: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
+function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: ParcelsView; addOne?: boolean; /** 打开时先照发货信填好 */ mailed?: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
   /** view：填的这些是照哪一份改的；没存上、重新读过以后换成新的 */
   const [{ view, form }, setState] = useState<{ view: ParcelsView; form: ParcelsForm }>(() => ({ view: opened, form: addOne ? addParcel(opened, formOf(opened), newKey()) : mailed ? takeMailed(opened, formOf(opened), newKey) : formOf(opened) }));
   const [busy, setBusy] = useState(false);

@@ -236,8 +236,31 @@ export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels">, packageI
   return own.items.length ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
 }
 
+const HELD_WHY: Record<HeldShare["why"], string> = { sold: "已经卖出", written_off: "已经出库", listed: "已经上架", checked: "验过货了" };
+
+/** 存完写在卡片上的话：人改成「没选包裹」、却还在原来那个包裹里的，一样一句。`opened` 是打开时的样子，`now` 是存完的。 */
+export function stayedText(opened: Pick<ParcelsView, "items">, body: Pick<ParcelsIn, "parcels">, now: Pick<ParcelsView, "items" | "parcels">): string[] {
+  const live = now.parcels.filter((p) => !gone(p)).length;
+  return now.parcels.flatMap((p, i) => {
+    const asked = body.parcels.find((x) => x.id === p.id);
+    return p.items.flatMap((s) => {
+      const name = now.items.find((x) => x.id === s.itemId)?.name;
+      if (!asked || !name || !opened.items.some((x) => x.id === s.itemId)) return [];
+      let more = s.quantity - asked.items.reduce((n, a) => (a.itemId === s.itemId ? n + a.quantity : n), 0);
+      return (p.held ?? []).flatMap((h) => {
+        const n = h.itemId === s.itemId ? Math.min(more, h.quantity) : 0;
+        if (n <= 0) return [];
+        more -= n;
+        return [`「${short(name)}」有 ${n} 件${HELD_WHY[h.why]}，还留在包裹 ${i + 1}。${live > 1 ? "要挪走就直接选另一个包裹。" : ""}`];
+      });
+    });
+  });
+}
+
 /** GET /api/orders/:id/parcels：「包裹和商品」卡片要的全部 */
 export type ParcelLine = { id: string; name: string; quantity: number; unitPrice: string | null; cancelled: boolean };
+/** 改成「没选包裹」也挪不走的几件，和为什么 */
+export type HeldShare = ParcelShare & { why: "sold" | "written_off" | "listed" | "checked" };
 export type ParcelView = {
   id: string;
   trackingNo: string | null;
@@ -246,6 +269,8 @@ export type ParcelView = {
   /** 在合箱里发出的：单号跟着箱子走，这里不能改 */
   boxed: boolean;
   items: ParcelShare[];
+  /** 装着的里头挪不走的；没有就不带 */
+  held?: HeldShare[];
 };
 export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string; /** 发货信里说的包裹比看板里的多、或者还没选里面是什么，又说不准哪个是哪个的：列出来给人核对（mailParcels.ts 的 mailedBoxes） */ mailed?: MailedBox[] };
 
