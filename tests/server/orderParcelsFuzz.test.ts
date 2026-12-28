@@ -19,6 +19,8 @@ import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore
 import { withBoxes } from "../../server/services/orders/boxes.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
+import { trySave } from "../../src/lib/parcelsApi.ts";
+import { addItem, addParcel, bodyOf, canPick, formOf, moveAll, rebase, setCount, setNumber, setPrice, setQuantity, shown } from "../../src/lib/parcelsForm.ts";
 import { call } from "./googleFake.ts";
 
 // 存完会在后台查一次物流：换成查不到的，不然什么时候写进来说不准
@@ -212,6 +214,60 @@ const boxesOf = async (id: string) => (await db.select({ id: packages.id, no: pa
 const newNo = (w: World) => `JD98000${String(++w.numbers).padStart(5, "0")}`;
 const trashIds = async () => ((await done("GET", "/api/trash"))!.items as { id: string }[]).map((t) => t.id);
 
+/** 这一单的件：哪样、在哪个包裹、哪天到手；`put`：上架、卖出、验过货的，拿出来了也留在原处 */
+async function seats(id: string) {
+  await ensureStock(db);
+  const rows = await db.select({ name: orderItems.name, u: stockUnits }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId)).where(eq(orderItems.orderId, id));
+  return rows.filter((x) => !x.u.surplus).map(({ name, u }) => ({ id: u.id, key: `${nameKey(name)} ${u.packageId}`, name, packageId: u.packageId, day: u.receivedAt?.getTime() ?? null, stays: u.saleState !== "unlisted" || u.checkedAt != null }));
+}
+/** 存一次以后，原来就在这个包裹里、到了手的几件，还剩几件就该有几件是原来的到手日期 */
+async function sameDays(id: string, was: Awaited<ReturnType<typeof seats>>) {
+  const now = await seats(id);
+  for (const key of new Set(now.map((u) => u.key))) {
+    const [had, have] = [was, now].map((list) => list.filter((u) => u.key === key && u.packageId && u.day != null)) as [typeof now, typeof now];
+    const kept = have.filter((u) => had.some((x) => x.day === u.day)).length;
+    must(kept >= Math.min(had.length, have.length), "⑧ 没挪的件，到手日期变了", () => `「${key}」原来 ${had.length} 件到手，现在 ${have.length} 件，日期没变的只有 ${kept} 件`);
+  }
+}
+
+/** 从签收了的包裹里挪走几件（到别的包裹，或者改成没选），中间也许再挪一次，最后照原样放回去：到手日期和原来一样 */
+async function thereAndBack(w: World): Promise<string | null> {
+  const { r } = w;
+  const first = await viewOf(w.id);
+  const from = first.parcels.filter((p) => p.stage === "delivered" && p.items.length);
+  if (!from.length) return null;
+  const was = await seats(w.id);
+  const box = r.pick(from);
+  const away = r.pick(box.items);
+  if (first.items.find((i) => i.id === away.itemId)?.cancelled) return null;
+  const said: string[] = [];
+  for (let hop = r.int(1, 2); hop > 0; hop--) {
+    const to = r.pick([null, ...first.parcels.filter((p) => p.id !== box.id && p.stage !== "cancelled").map((p) => p.id)]);
+    const n = r.int(1, away.quantity);
+    const body = asIs(await viewOf(w.id));
+    body.parcels = first.parcels.map((p) => {
+      const items = p.items.flatMap((s) => (p.id === box.id && s.itemId === away.itemId ? (s.quantity > n ? [{ ...s, quantity: s.quantity - n }] : []) : [{ ...s }]));
+      if (p.id !== to) return { id: p.id, items };
+      const same = items.find((s) => s.itemId === away.itemId);
+      if (same) same.quantity += n;
+      else items.push({ itemId: away.itemId, quantity: n });
+      return { id: p.id, items };
+    });
+    if (!(await done("PUT", `/api/orders/${w.id}/parcels`, body, /分到包裹里的有/))) return "挪走没让";
+    said.push(`挪走 ${n} 件${to ? "到别的包裹" : "没选包裹"}`);
+    await check(w);
+  }
+  await done("PUT", `/api/orders/${w.id}/parcels`, { ...asIs(await viewOf(w.id)), parcels: first.parcels.map((p) => ({ id: p.id, items: p.items })) });
+  const now = await seats(w.id);
+  const old = new Map(was.map((u) => [`${u.id} ${u.packageId}`, u.day]));
+  for (const u of now.filter((x) => x.packageId && x.day != null)) {
+    const before = old.get(`${u.id} ${u.packageId}`);
+    const days = was.filter((x) => x.packageId === u.packageId).map((x) => x.day);
+    must(before === undefined ? !days.length || days.includes(u.day) : before === u.day, "⑩ 挪走又挪回来，到手日期变了", () => `「${u.name}」${before === undefined ? "换了一件回来" : "同一件"}，原来 ${days.map((d) => d && new Date(d).toISOString()).join("、")}，现在 ${new Date(u.day!).toISOString()}`);
+  }
+  return `${said.join("，")}，又挪回来`;
+}
+
 const brief = (v: ParcelsView) => JSON.stringify([v.items.map((i) => `${i.id} ${i.name} ×${i.quantity}`), v.parcels.map((p) => [p.id, p.stage, ...p.items.map((s) => `${s.itemId} ×${s.quantity}`)])]);
 
 /** 「包裹和商品」里随便改几处再存 */
@@ -273,21 +329,22 @@ async function save(w: World): Promise<string> {
   }
   const was = await picture(true);
   const items = await bought(w.id);
+  const sat = await seats(w.id);
   const saved = await done("PUT", `/api/orders/${w.id}/parcels`, body, /件上架、卖出或出库了|有同名的另一样，价格不能清空/);
   if (!saved) {
     alike("没存上，却留下了改动", await picture(true), was);
     return `存（${said.join("、")}）没让`;
   }
+  await sameDays(w.id, sat);
   // 存成什么样，和要的一样
   const now = saved.view as ParcelsView;
   const named = new Map([...v.items.map((i) => [i.id, i.name] as const), ["new1", body.newItems?.[0]?.name ?? ""] as const]);
   if (now.parcels.length > 1) {
     const nameOf = new Map(now.items.map((i) => [i.id, i.name]));
-    const units = await db.select({ name: orderItems.name, packageId: stockUnits.packageId, state: stockUnits.saleState }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId));
     for (const [i, p] of now.parcels.entries()) for (const name of new Set([...nameOf.values(), ...named.values()])) {
       const [got, asked] = [p.items.map((s) => [nameOf.get(s.itemId), s.quantity] as const), (body.parcels[i]?.items ?? []).map((s) => [named.get(s.itemId), s.quantity] as const)].map((list) => list.reduce((n, [x, q]) => (x === name ? n + q : n), 0)) as [number, number];
-      // 上架、卖出的件拿出来了也留在原处，所以可以多出这几件
-      const stay = units.filter((u) => u.name === name && u.packageId === p.id && u.state !== "unlisted").length;
+      // 上架、卖出、验过货的件拿出来了也留在原处，所以可以多出这几件
+      const stay = sat.filter((u) => u.name === name && u.packageId === p.id && u.stays).length;
       must(got >= asked && got - asked <= stay, "存完分的和要的不一样", () => `第 ${i + 1} 个包裹的「${name}」要 ${asked} 件，写着 ${got} 件\n    改之前 ${brief(v)}\n    存 ${JSON.stringify(body)}\n    存完 ${brief(now)}\n    件 ${was.件.join("\n       ")}`);
     }
   }
@@ -299,6 +356,71 @@ async function save(w: World): Promise<string> {
   for (const n of body.newItems ?? []) want[nameKey(n.name)] = n.quantity;
   alike("存完每样的件数和要的不一样", await bought(w.id), Object.fromEntries(Object.entries(want).sort()));
   return `存（${said.join("、") || "没改"}）`;
+}
+
+/** 真的页面表单：填几处、点保存。有时填着的时候别处动了这一单，有时存进去了、回应却断了 */
+async function page(w: World): Promise<string> {
+  const { r } = w;
+  let v = await viewOf(w.id);
+  let f = formOf(v);
+  const said: string[] = [];
+  for (let i = r.int(1, 3); i > 0; i--) {
+    const now = shown(v, f);
+    const live = now.items.filter((x) => !x.cancelled);
+    if (!live.length) return "页面（没有商品，不填）";
+    const item = r.pick(live);
+    const what = r.pick(["件数", "件数", "放", "放", "放", "补商品", "加包裹", "改价"]);
+    if (what === "件数") f = setQuantity(f, item.id, String(r.int(1, 4)));
+    else if (what === "放" && f.parcels.length && canPick(v, f)) {
+      const box = r.pick(f.parcels.filter((p) => !p.off)).key;
+      f = item.quantity > 1 ? setCount(now, f, item.id, box, r.int(0, item.quantity)) : moveAll(now, f, item.id, r.chance(0.7) ? box : "");
+    } else if (what === "补商品" && !f.extra.length) {
+      const name = NAMES.find((x) => !now.items.some((y) => nameKey(y.name) === nameKey(x)));
+      if (!name) continue;
+      f = addItem(f, "new-1");
+      f = { ...f, extra: f.extra.map((x) => ({ ...x, name })) };
+    } else if (what === "加包裹" && f.parcels.length < 5) f = setNumber(addParcel(now, f, `box-${i}`), `box-${i}`, newNo(w));
+    else if (what === "改价") f = setPrice(now, f, item.id, String(r.int(80, 130)));
+    else continue;
+    said.push(what);
+  }
+  const elsewhere = r.chance(0.4) ? r.pick(["分配", "删包裹", "恢复", "签收", "来信"]) : null;
+  const other = elsewhere && (await ACTIONS[elsewhere]![1](w));
+  if (other) said.push(`这时别处：${other}`);
+  const lost = r.chance(0.25);
+  if (lost) said.push("回应断了");
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    const x = await ask(init.method ?? "GET", url, init.body ? JSON.parse(String(init.body)) : undefined);
+    if (lost && init.method === "PUT" && x.status === 200) throw new TypeError("Failed to fetch");
+    return new Response(x.text, { status: x.status });
+  });
+  try {
+    for (let time = 1; ; time++) {
+      const b = bodyOf(v, f);
+      if (!b.ok) {
+        must(Boolean(other), "⑨ 页面自己填出来的，页面说存不了", () => b.message);
+        return `页面（${said.join("、")}）要人再看一眼：${b.message}`;
+      }
+      const sat = await seats(w.id);
+      const x = await trySave(v, f, b.body);
+      if ("done" in x) {
+        await sameDays(w.id, sat);
+        // 别处删得只剩一个包裹、又没分过的：货就算在它里面，不能是「还没定」
+        const only = Boolean(other) && x.done.view.parcels.length === 1;
+        must(only || sat.some((u) => u.stays) || rebase(v, f, x.done.view).saved, "⑨ 页面存完，和填的不一样", () => `改之前 ${brief(v)}\n    存 ${JSON.stringify(b.body)}\n    存完 ${brief(x.done.view)}`);
+        return `页面（${said.join("、") || "没改"}）`;
+      }
+      if (/件上架、卖出或出库了|有同名的另一样，价格不能清空/.test(x.text)) return `页面（${said.join("、")}）没让`;
+      // 存进去了、回应断了，拿出来的又是留在原处的件：认不出来，人再看一眼
+      if (lost && sat.some((u) => u.stays)) return `页面（${said.join("、")}）认不出存没存`;
+      must(Boolean(other) && time === 1 && x.text.includes("别处改过"), "⑨ 页面一直存不上", () => `第 ${time} 次：${x.text}`);
+      const [typed, base] = [f, formOf(v)];
+      for (const i of x.view.items) if (typed.counts[i.id] !== undefined && typed.counts[i.id] !== base.counts[i.id]) must(x.form.counts[i.id] === typed.counts[i.id], "⑨ 重新读以后，填的件数没留住", () => i.name);
+      [v, f] = [x.view, x.form];
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }
 
 /** 旧的「商品分配」：按每一行自己的件数限，读重了的几行里各是各的 */
@@ -409,6 +531,8 @@ class Stop extends Error {}
 
 const ACTIONS: Record<string, [weight: number, run: (w: World) => Promise<string | null>]> = {
   存: [8, save],
+  页面: [5, page],
+  挪走挪回: [4, thereAndBack],
   分配: [2, allocate],
   删包裹: [3, async (w) => {
     const boxes = await boxesOf(w.id);
@@ -473,6 +597,12 @@ const ACTIONS: Record<string, [weight: number, run: (w: World) => Promise<string
     if (!boxes.length) return null;
     await done("POST", `/api/packages/${w.r.pick(boxes).id}/complete`, {});
     return "一个包裹签收";
+  }],
+  验货: [1, async (w) => {
+    const list = (await free(w)).filter((u) => u.place === "inhand" && !u.checkedAt);
+    if (!list.length) return null;
+    await done("POST", "/api/stock/check", { unitIds: [w.r.pick(list).id], state: "done" });
+    return "验过 1 件";
   }],
   来信: [3, letter],
   合并: [1.5, mergeAndBack],
