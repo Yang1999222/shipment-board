@@ -1,4 +1,5 @@
 /** 从购物邮件正文里读每件商品的名字、数量、标价（亚马逊各站的格式：「* 商品名 / 数量: 1 / 1,980 JPY」）。 */
+import { germanItem, germanKind } from "./mailGerman.ts";
 import { findTotalAmount, readMoneyLine } from "./money.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
@@ -164,11 +165,11 @@ export function orderLinesFromMails(reads: readonly MailRead[], fuller: (a: stri
 
 const RETURNED = /退货|退貨|退款|换货|換貨|取消|返品|返金|交換|キャンセル|\breturn(?:s|ed|ing)?\b|refund|replacement|exchange|cancell?ed|rücksend|rückgabe|retoure|erstattung|umtausch|ersatz|storniert/i;
 /** 退货、退款、取消、换货的信。只看标题，商品名里的字不算。 */
-export const isReturnMail = (subject: string | null | undefined): boolean => RETURNED.test(subjectFrame(calmSubject(subject)));
+export const isReturnMail = (subject: string | null | undefined): boolean => RETURNED.test(subjectFrame(calmSubject(subject))) || germanKind(subject) === "returned";
 
 const CANCEL = /取消|キャンセル|cancell?ed|cancell?ation|storniert|Stornierung/i;
 /** 在申请、办不成、以后才取消的；退货、换货、配送、订阅被取消的，单子还在。 */
-const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|\bnot cancel|request|will be|may be|konnte|nicht|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
+const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|\bnot cancel|request|will be|may be|konnte|nicht|anfrage|antrag|gewünscht|\bwird\b|\bwerden\b|\bkann\b|können|zustellung|abholung|lieferung|mitglied|\babo|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
 /** 「已取消：商品名」 */
 const CANCELLED_NAME = /(已取消|キャンセル済み|cancell?ed|storniert)\s*[:：]\s*(.*)$/i;
 const MORE = /(?:另外|其他|ほか|他)\s*\d+\s*[件点個]|\d+\s+(?:more|other|weitere)/i;
@@ -186,7 +187,7 @@ export function isCancelMail(subject: string | null | undefined): boolean {
 /** 取消信的标题：写了哪样商品；partly = 说的是一部分，不是（或不止是）写出来的那样。 */
 export function cancelSubject(subject: string | null | undefined): { name?: string; partly: boolean } {
   const s = calmSubject(subject);
-  const quoted = /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
+  const quoted = (germanKind(s) && germanItem(s)) || /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
   const name = (quoted ?? CANCELLED_NAME.exec(s)?.[2])?.trim();
   return { ...(name ? { name } : {}), partly: MORE.test(s) || (!name && PART.test(s)) };
 }
@@ -214,6 +215,8 @@ export const isPlacedNow = (subject: string | null | undefined): boolean => isOr
 
 /** 下单确认邮件列的是整单；发货邮件可能只列这个包裹里的几件。 */
 export function isOrderConfirmation(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  if (german) return german === "ordered";
   const frame = subjectFrame(calmSubject(subject));
   return CONFIRMED.test(frame) && !LATER.test(frame);
 }

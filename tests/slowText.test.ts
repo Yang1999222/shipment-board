@@ -13,6 +13,7 @@ import { cleanTitle } from "../server/services/taskSync/types.ts";
 import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/domain/amazonSite.ts";
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
 import { mailBody } from "../shared/domain/mailBody.ts";
+import { germanAmazonMail, germanItem, germanKind, germanParcel, isGermanText } from "../shared/domain/mailGerman.ts";
 import { buildMailSample } from "../shared/domain/mailSample.ts";
 import { subjectFrame } from "../shared/domain/mailSubject.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
@@ -83,6 +84,8 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   // 收信
   "邮件分类（标题）": (s) => classifyMail({ subject: s, from: "", bodyText: "" }),
   "邮件分类（正文）": (s) => classifyMail({ subject: "", from: s, bodyText: s }),
+  "德文信（标题）": (s) => ["", "Versandt: „", "Ihre Amazon.de Bestellung von ", "Ihre Bestellung "].map((p) => [germanKind(p + s), germanItem(p + s), germanAmazonMail({ subject: p + s, body: "", sender: "a@amazon.de" })]),
+  "德文信（正文）": (s) => ["", "Sendungsnummer: ", "Versand durch "].map((p) => [germanParcel("Versandt: „DEMO“", p + s), isGermanText("", p + s), readArrivalDay({ subject: "", body: `Ihr Paket wird ${s} am 2. Januar ${s} zugestellt`, receivedAt: at, site: "de" })]),
   要人处理吗: (s) => [subjectNeedsAction(s), isDeadEnd({ subject: s })],
   "要人去办的信（标题）": (s) => readNeedsAction({ subject: s, body: "", sender: s }),
   "要人去办的信（正文）": (s) => [readNeedsAction({ subject: "", body: s }), readNeedsAction({ subject: "回复：请上传清关资料", body: s })],
@@ -183,6 +186,8 @@ const PIECES = [
   ..." \n\t　01a中.,:-+/*#@=·'\"`<([【「『《}])】",
   ...["\n ", ": ", "- ", "1,", "1.", "1/", "0 ", "<a ", "<p>", "<br>\n", "<meta ", "<meta", "{} ", "a@", "@a.", "@中", "中 ", "a-1", "``` "],
   ...["Order ", "Order # ", "订单 ", "Tracking ", "Total ", "合計 ", "合計: ¥1 ", "Your e ", "Dear Demo,\n", "您好 ", "收货地址:\n", "1% ", "¥1 ", "省市", "市中", "国内", "UPS ", "耳机", "sony ", "iphone 用 ", "対応 ", "今天 ", "12月15日 "],
+  // 德文信里的词
+  ...["„", "“", "»", "wird ", "wurde ", "nicht ", "Ihre Bestellung ", "Ihre Amazon.de Bestellung von ", "Ihr Paket ", "Zustellung ", "Sendungsnummer ", "JJD 1234 ", "1234 ", "versandt mit ", "DHL ", "am 2. Januar ", "statt ", "Danke für "],
 ];
 const EDGES: [string, string][] = [["", "\u0001"], ["1", "x"], ["Order", "x"], ["订单", "x"], ["Tracking", "x"], ["Total", "x"], ["您好", "1"], ["Dear", "\n"], ["¥", "-"], ["a-", "x"]];
 const TEXTS: string[] = [

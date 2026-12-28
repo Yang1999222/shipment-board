@@ -8,6 +8,7 @@
  * - 东西都分完了，却还有一个写着单号的包裹是空的：前后矛盾，一样都不分。
  */
 import { countLines } from "./mailCounts.ts";
+import { germanKind } from "./mailGerman.ts";
 import { orderLinesFromMails, sameItem, type MailLine } from "./mailItems.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
@@ -19,6 +20,8 @@ const NOT_SENT = /未|尚|待发货|即将|无法|失败|延误|延迟|延遲|�
 
 /** 发货、派送、签收信。只看标题，商品名里的字不算。退货、取消、下单确认另有人认（mailItems.ts）。 */
 export function isParcelMail(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  if (german) return german === "shipped" || german === "out" || german === "delivered" || german === "pickup";
   const frame = subjectFrame(calmSubject(subject));
   return SENT.test(frame) && !NOT_SENT.test(frame);
 }
