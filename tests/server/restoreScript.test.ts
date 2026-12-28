@@ -1,13 +1,14 @@
 /** npm run db:restore：不是数据库备份的（台账 JSON、随便一个文件夹）不能把数据库换掉。用临时文件夹里的空库。 */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { copySync, removeSync } from "../../scripts/lib/files.mjs";
 
 const script = resolve(import.meta.dirname, "../../scripts/restore-pglite.mjs");
-const home = mkdtempSync(join(tmpdir(), "restore-script-"));
+const home = mkdtempSync(join(tmpdir(), "恢复数据库-"));
 const db = join(home, "pglite");
 
 const make = async (dir: string, orders: number) => {
@@ -31,7 +32,7 @@ describe("npm run db:restore", () => {
     await make(db, 3);
     await make(join(home, "copy"), 5);
   }, 60_000);
-  afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
+  afterAll(() => removeSync(home, 20));
 
   it("台账 JSON、不是数据库的文件夹、坏的备份：说清楚，数据库没动", async () => {
     const json = join(home, "ledger.json");
@@ -39,8 +40,8 @@ describe("npm run db:restore", () => {
     const junk = join(home, "junk");
     mkdirSync(junk);
     const broken = join(home, "broken");
-    cpSync(join(home, "copy"), broken, { recursive: true });
-    rmSync(join(broken, "global"), { recursive: true });
+    copySync(join(home, "copy"), broken);
+    removeSync(join(broken, "global"));
     for (const from of [json, junk]) expect(restore(from)).toMatchObject({ code: 1, said: expect.stringContaining("这不是数据库备份") });
     expect(restore(broken)).toMatchObject({ code: 1, said: expect.stringContaining("备份打不开") });
     expect(existsSync(`${db}.before-restore`)).toBe(false);

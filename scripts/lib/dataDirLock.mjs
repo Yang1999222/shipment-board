@@ -7,7 +7,6 @@ import {
   readFileSync,
   linkSync,
   renameSync,
-  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -16,6 +15,7 @@ import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { ownerAlive } from "./lockOwner.mjs";
+import { removeSync } from "./files.mjs";
 
 export function lockPathForDataDir(dataDir) {
   return `${dataDir.replace(/[\\/]+$/, "")}.lock.json`;
@@ -70,7 +70,7 @@ function createLock(path, info) {
       throw again;
     }
   } finally {
-    rmSync(tmp, { force: true });
+    removeSync(tmp);
   }
 }
 
@@ -113,7 +113,7 @@ function clearStale(path, target, text, info) {
   } catch {
     /* Windows 上别人正读着：下一轮再清 */
   } finally {
-    rmSync(claim, { force: true });
+    removeSync(claim);
   }
 }
 

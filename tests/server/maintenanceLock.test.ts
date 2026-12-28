@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { removeSync } from "../../scripts/lib/files.mjs";
 import { ownerAlive, type LockOwner } from "../../scripts/lib/lockOwner.mjs";
 import {
   acquireDataDirLock,
@@ -105,7 +106,7 @@ describe("v3.11.0 关机时留下的旧锁，编号给了别的程序", () => {
     } finally {
       other.kill();
       board.kill();
-      rmSync(base, { recursive: true, force: true });
+      removeSync(base);
     }
   }, 60_000);
 });
@@ -165,7 +166,8 @@ describe("v3.1 几个程序同时启动，只有一个拿得到数据库", () =>
   });
 
   it.each(["server/db/dataDirLock.ts", "scripts/lib/dataDirLock.mjs"])("%s：旧锁的编号给了别的程序，几个窗口一起打开也只有一个进得去", async (module) => {
-    const base = mkdtempSync(join(tmpdir(), "pglite-reused-"));
+    // 文件夹名用中文：Node 在 Windows 上会悄悄删不掉里面的临时文件（见 scripts/lib/files.mjs）
+    const base = mkdtempSync(join(tmpdir(), "占用标记-"));
     const other = notBoard();
     // Windows 上看一眼要起一次 PowerShell，少跑几轮
     const rounds = process.platform === "win32" ? 2 : 20;
@@ -177,7 +179,7 @@ describe("v3.1 几个程序同时启动，只有一个拿得到数据库", () =>
       expect(readdirSync(base).filter((n) => !/^\d+\.lock\.json$/.test(n))).toEqual([]);
     } finally {
       other.kill();
-      rmSync(base, { recursive: true, force: true });
+      removeSync(base);
     }
   }, 60_000);
 

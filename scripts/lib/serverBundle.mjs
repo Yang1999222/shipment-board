@@ -9,9 +9,10 @@
  * 不能放 dist/：那里的文件会当网页发出去。
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import { removeSync } from "./files.mjs";
 
 /** 打包方法变了就加 1，旧的包自动作废。 */
 const FORMAT = 1;
@@ -56,7 +57,7 @@ export async function buildServerBundle(folder, dir) {
   const { js, info } = bundleFiles(root, dir);
   const tmp = `${js}.${process.pid}.mjs`;
   mkdirSync(dirname(js), { recursive: true });
-  rmSync(info, { force: true });
+  removeSync(info);
   // esbuild 按系统装；从项目里找，不写死路径
   const { build } = createRequire(join(root, "package.json"))("esbuild");
   /** 用到的源码 → 读它之前的时间和大小：打包期间又改了的，下次看就对不上，会重新打包。 */
@@ -113,8 +114,8 @@ export async function buildServerBundle(folder, dir) {
     writeFileSync(info, JSON.stringify({ format: FORMAT, js: stamp(js), external, inputs: used }));
     return { files: Object.keys(result.metafile.inputs).length, bytes: statSync(js).size, ms: Date.now() - t0 };
   } catch (err) {
-    rmSync(tmp, { force: true });
-    rmSync(js, { force: true });
+    removeSync(tmp);
+    removeSync(js);
     throw err;
   }
 }

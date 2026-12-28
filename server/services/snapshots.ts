@@ -19,7 +19,7 @@
  * next start removes the file).
  */
 import type { PGlite } from "@electric-sql/pglite";
-import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getDataDir } from "../db/client.ts";
 import { restoreSnapshotInto } from "../../scripts/lib/restoreSnapshot.mjs";
@@ -27,6 +27,7 @@ import { BackupPasswordError, readBackupFile } from "../../scripts/lib/backupCry
 import { mailKeyPath } from "./appSettings.ts";
 import { backupDir, backupPassword, listBackups, runBackup, type BackupFile } from "./autoBackup.ts";
 import { openField, seal } from "./secretBox.ts";
+import { removeSync } from "../../scripts/lib/files.mjs";
 
 export const SAFETY_KEEP = 10;
 
@@ -230,7 +231,7 @@ export function restoreStatus(code: string): number {
 
 export function cancelRestore(): boolean {
   if (!existsSync(pendingPath())) return false;
-  rmSync(pendingPath(), { force: true });
+  removeSync(pendingPath());
   return true;
 }
 
@@ -241,7 +242,7 @@ export function cancelRestore(): boolean {
 export async function applyPendingRestore(): Promise<RestoreRecord | null> {
   const pending = pendingRestore();
   if (!pending) return null;
-  rmSync(pendingPath(), { force: true });
+  removeSync(pendingPath());
   const at = new Date().toISOString();
   let record: RestoreRecord;
   try {

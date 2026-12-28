@@ -26,7 +26,6 @@
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -35,7 +34,6 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
-  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -43,6 +41,7 @@ import {
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownerAlive } from "../scripts/lib/lockOwner.mjs";
+import { copySync, removeSync } from "../scripts/lib/files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -185,8 +184,8 @@ export function performMove(from: string, to: string): MoveRecord {
     if (folderHasFiles(src.pglite) && !folderHasFiles(dst.pglite)) {
       // Copy to a temp name first: a half-copied database is never used.
       const tmp = `${dst.pglite}.moving`;
-      rmSync(tmp, { recursive: true, force: true });
-      cpSync(src.pglite, tmp, { recursive: true });
+      removeSync(tmp);
+      copySync(src.pglite, tmp);
       try {
         chmodSync(tmp, 0o700);
       } catch {
@@ -206,7 +205,7 @@ export function performMove(from: string, to: string): MoveRecord {
     ] as const) {
       if (!isEnvLocked(file === "appSettings" ? "APP_SETTINGS_PATH" : "PROVIDER_SETTINGS_PATH")
         && existsSync(src[file]) && !existsSync(dst[file])) {
-        cpSync(src[file], dst[file]);
+        copySync(src[file], dst[file]);
         try {
           chmodSync(dst[file], 0o600);
         } catch {
@@ -223,7 +222,7 @@ export function performMove(from: string, to: string): MoveRecord {
         const a = join(from, name);
         const b = join(to, name);
         if (existsSync(a) && !existsSync(b)) {
-          cpSync(a, b);
+          copySync(a, b);
           try {
             chmodSync(b, 0o600);
           } catch {
@@ -238,7 +237,7 @@ export function performMove(from: string, to: string): MoveRecord {
     // the database, so it goes along only when the database did.
     const version = join(from, "data-version.json");
     if (copied.includes("数据库") && existsSync(version) && !existsSync(join(to, "data-version.json"))) {
-      cpSync(version, join(to, "data-version.json"));
+      copySync(version, join(to, "data-version.json"));
       try {
         chmodSync(join(to, "data-version.json"), 0o600);
       } catch {

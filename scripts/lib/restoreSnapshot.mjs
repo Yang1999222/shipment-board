@@ -12,10 +12,11 @@
  *   3. rename the new one into place
  * Any failure before step 3 leaves the current database untouched.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BackupPasswordError, ENC_SUFFIX, encryptBackup, readBackupFile } from "./backupCrypto.mjs";
 import { ownerAlive } from "./lockOwner.mjs";
+import { copySync, removeSync } from "./files.mjs";
 
 /**
  * renameSync, retried for a few seconds on Windows: antivirus and the search
@@ -33,8 +34,6 @@ function renameRetry(from, to) {
     }
   }
 }
-
-const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
 
 /** Pid holding the folder's lock, if it is alive and not us. */
 export function lockHolder(pgliteDir) {
@@ -64,7 +63,7 @@ function swapIn(dir, orders) {
   const previous = `${dir}.before-restore`;
   let kept = null;
   if (existsSync(dir)) {
-    rmSync(previous, RM);
+    removeSync(previous, 20);
     renameRetry(dir, previous);
     kept = previous;
   }
@@ -78,7 +77,7 @@ function swapIn(dir, orders) {
   } catch (err) {
     // Put the old one back: the board must keep a database.
     if (kept) renameRetry(previous, dir);
-    rmSync(staging, RM);
+    removeSync(staging, 20);
     return { ok: false, message: `替换数据库失败，已恢复原样：${err instanceof Error ? err.message : String(err)}` };
   }
   return { ok: true, orders, previous: kept };
@@ -98,14 +97,14 @@ export async function restoreFolderInto(pgliteDir, from) {
   const holder = lockHolder(dir);
   if (holder) return { ok: false, message: `数据库正被另一个看板使用（进程 ${holder}），先关掉它再恢复。` };
   const staging = `${dir}.restoring`;
-  rmSync(staging, RM);
+  removeSync(staging, 20);
   let orders;
   try {
     mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
-    cpSync(from, staging, { recursive: true });
+    copySync(from, staging);
     orders = await openAndCount(staging);
   } catch (err) {
-    rmSync(staging, RM);
+    removeSync(staging, 20);
     return { ok: false, message: `备份打不开，没有恢复（当前数据没动）：${(err instanceof Error ? err.message : String(err)).slice(0, 200)}` };
   }
   return swapIn(dir, orders);
@@ -130,13 +129,13 @@ export async function restoreSnapshotInto(pgliteDir, file, opts = {}) {
     throw err;
   }
   const staging = `${dir}.restoring`;
-  rmSync(staging, RM);
+  removeSync(staging, 20);
   let orders;
   try {
     mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
     orders = await openAndCount(staging, new Blob([data]));
   } catch (err) {
-    rmSync(staging, RM);
+    removeSync(staging, 20);
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, message: `备份文件打不开，没有恢复（当前数据没动）：${msg.slice(0, 200)}` };
   }

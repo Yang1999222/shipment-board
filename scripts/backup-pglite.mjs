@@ -8,7 +8,7 @@
  *   node scripts/backup-pglite.mjs --out backups/pglite-manual
  *   node scripts/backup-pglite.mjs --force
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardBackupPassword, boardPgliteDir } from "./lib/storageHome.mjs";
@@ -16,6 +16,7 @@ import {
   acquireDataDirLock,
   releaseDataDirLock,
 } from "./lib/dataDirLock.mjs";
+import { copySync } from "./lib/files.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const src = boardPgliteDir(root);
@@ -46,7 +47,7 @@ try {
 
 try {
   mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-  cpSync(src, dest, { recursive: true });
+  copySync(src, dest);
   try {
     chmodSync(dest, 0o700);
   } catch {
