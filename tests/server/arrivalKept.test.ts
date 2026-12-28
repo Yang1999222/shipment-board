@@ -253,9 +253,9 @@ describe("改成没选包裹、却留在原处的，存完说一声", () => {
     await ok("POST", "/api/stock/check", { unitIds: c, state: "done" });
     const r = await put(o, [[], []]);
     expect(said(r).sort()).toEqual([
-      "「DEMO A」有 1 件已经上架，还留在包裹 1。放错了的话，直接选它在哪个包裹。",
-      "「DEMO B」有 1 件已经卖出，还留在包裹 1。放错了的话，直接选它在哪个包裹。",
-      "「DEMO C」有 2 件验过货了，还留在包裹 1。放错了的话，直接选它在哪个包裹。",
+      "「DEMO A」有 1 件已经上架，还留在包裹 1。要挪走就直接选另一个包裹。",
+      "「DEMO B」有 1 件已经卖出，还留在包裹 1。要挪走就直接选另一个包裹。",
+      "「DEMO C」有 2 件验过货了，还留在包裹 1。要挪走就直接选另一个包裹。",
     ]);
     // 说的和卡片上列的一样
     expect((r as { view: ParcelsView }).view.parcels.map((p) => p.items.map((s) => s.quantity).sort())).toEqual([[1, 1, 2], []]);

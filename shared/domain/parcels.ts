@@ -241,7 +241,7 @@ export function stayedText(view: Pick<ParcelsView, "parcels">, stayed: readonly 
   const other = view.parcels.filter((p) => !gone(p)).length > 1;
   return stayed.flatMap((s) => {
     const nth = view.parcels.findIndex((p) => p.id === s.packageId) + 1;
-    return nth ? [`「${short(s.name)}」有 ${s.quantity} 件${STAYED_WHY[s.why]}，还留在包裹 ${nth}。${other ? "放错了的话，直接选它在哪个包裹。" : ""}`] : [];
+    return nth ? [`「${short(s.name)}」有 ${s.quantity} 件${STAYED_WHY[s.why]}，还留在包裹 ${nth}。${other ? "要挪走就直接选另一个包裹。" : ""}`] : [];
   });
 }
 
