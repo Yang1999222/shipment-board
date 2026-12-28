@@ -97,19 +97,32 @@ export function germanKind(subject: string | null | undefined): GermanKind | nul
 }
 
 /**
- * 「Stornierung」一个词说不清成没成（申请、被拒、快要取消都这么写）：只认「Stornierung Ihrer Bestellung」「… bestätigt」这样说完整的。
+ * 「Stornierung」一个词说不清成没成（申请、被拒、快要取消、怎么取消都这么写）：标题里只有下面这些词才算取消了，
+ * 有不认得的一律不算，免得把还在的单收掉。
  * 「storniert」是已经取消了，但要看取消的是不是订单：付款、退款、退货被取消的，单子还在。
  */
-const CANCELLATION = /^[^\p{L}]*(?:bestätigung[^\p{L}]+(?:(?:der|ihrer|deiner)\s+)?)?(?:(?:ihre|deine)\s+)?(?:teil)?stornierung(?:sbestätigung)?(?:\s+(?:ihrer|deiner|der|(?:für|zu) (?:ihre|deine|die)r?)\s+(?:amazon(?:\.de)?[ -])?bestellung(?:\s+(?:bei|vom|nr\.?|nummer)\s[^:,;!?–]{0,40})?)?(?:\s+(?:ist|war|wurde))?(?:\s+(?:bestätigt|erfolgreich|abgeschlossen))?[^\p{L}]*$/iu;
+const CANCELLATION = /^(?:teil|bestell|auftrags)?stornierung(?:sbestätigung)?$/;
+const PLAIN = new Set((
+  "ihre ihrer ihres ihren deine deiner deines deinen die der des dem den das ein eine einer eines einem einen einzelner wir haben hiermit von vom aus in für zu zur zum bei und n nr nummer " +
+  "bestellung bestellungen bestellnummer auftrag auftrags artikel artikeln artikels produkt produkte produkten produkts produktes position positionen teil teile teilen teils amazon de marketplace " +
+  "bestätigung hinweis erfolgreiche erfolgreich bestätigt abgeschlossen durchgeführt vorgenommen erledigt ist war wurde " +
+  "januar februar märz april mai juni juli august september oktober november dezember"
+).split(" "));
+const onlyCancels = (frame: string): boolean => {
+  const words = frame.replace(ORDER_NOS, "").toLowerCase().replace(/(?<!\p{L})wir bestätigen(?!\p{L})/gu, "").match(/\p{L}+/gu) ?? [];
+  return words.some((w) => CANCELLATION.test(w)) && words.every((w) => CANCELLATION.test(w) || PLAIN.has(w));
+};
+/** 「Leider mussten wir Ihre Bestellung stornieren」：已经取消了 */
+export const HAD_TO_CANCEL = /^(?=.*bestellung)(?!.*(?<!\p{L})(?:nicht|keine?)(?!\p{L})).*(?<!\p{L})mussten?(?!\p{L}).{0,80}(?:storniert werden|stornieren)(?!\p{L})/iu;
 const NOT_THE_ORDER = /(?:zahlung|erstattung|gutschrift|gutschein|termin|reservierung)\p{L}*(?:\s[\p{L}\d]+){0,4}\sstorniert|(?<!\p{L})(?:sonst|andernfalls|falls|wenn|bevor|bald|demnächst)(?!\p{L}).{0,60}storniert/iu;
 /** 德文的取消信，是不是真的取消了订单（或者其中的商品） */
 export function germanCancelled(subject: string | null | undefined): boolean {
   const frame = frameOf(subject);
   if (germanKind(subject) === "returned" && LABEL.some(([, re]) => re.test(frame))) return false;
-  return /storniert/i.test(frame) ? !NOT_THE_ORDER.test(frame) : CANCELLATION.test(frame.replace(ORDER_NOS, ""));
+  return /storniert/i.test(frame) ? !NOT_THE_ORDER.test(frame) : HAD_TO_CANCEL.test(frame) || onlyCancels(frame);
 }
 /** 说的是订单的一部分，没说是哪样 */
-export const isGermanPart = (subject: string): boolean => /(?<!\p{L})(?:teile?|einzelne|einige)(?!\p{L})|teilstorn|teilweise|artikel|produkt|position/iu.test(subject);
+export const isGermanPart = (subject: string): boolean => /(?<!\p{L})(?:teil(?:en?|s)?|einzelner?|einige)(?!\p{L})|teilstorn|teilweise|artikel|produkt|position/iu.test(subject);
 
 const FROM_AMAZON = /[@.]amazon\.[a-z]/i;
 const THANKS = /dank .{0,20}(?:ihre|deine) .{0,20}bestellung|bestellbestätigung|bestellung (?:erhalten|aufgegeben|eingegangen)/i;

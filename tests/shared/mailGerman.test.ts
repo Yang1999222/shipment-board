@@ -102,14 +102,17 @@ describe("没做成的，不当成做完了", () => {
     "Ihre Stornierung wurde abgelehnt", "Stornierung abgelehnt: „DEMO Becher“", "Stornierung Ihrer Bestellung fehlgeschlagen", "Stornierung Ihrer Bestellung von DEMO Becher fehlgeschlagen", "Stornierung angefragt", "Stornierung beantragt", "Stornierung in Bearbeitung",
     "Vermeiden Sie die Stornierung Ihrer Bestellung", "Zahlung erforderlich, sonst Stornierung Ihrer Bestellung", "Letzte Erinnerung vor der Stornierung Ihrer Bestellung", "Ihrer Bestellung droht die Stornierung", "Handlung erforderlich: Stornierung Ihrer Bestellung am 5. Januar", "Bestätigen Sie die Stornierung Ihrer Bestellung", "Ihre Stornierung wurde zurückgezogen", "Änderung unserer Stornierungsbedingungen",
     "Ihre Zahlung wurde storniert", "Ihre Erstattung wurde storniert", "Storniert: Ihre Rücksendung",
+    "Stornierung bestätigen", "Stornierung eingeleitet", "Wir haben Ihre Stornierung erhalten", "Fragen zur Stornierung Ihrer Bestellung", "Kostenlose Stornierung bis 5. Januar möglich", "Wir mussten Ihre Bestellung nicht stornieren", "Ihr Abo musste storniert werden",
   ])("没取消：%s", (s) => expect([isCancelMail(s), status(s)]).toEqual([false, undefined]));
 
   it.each([
     "Ihre Bestellung wurde storniert", `Stornierung Ihrer Bestellung ${NO}`, "Stornierung Ihrer Amazon.de-Bestellung", "Stornierung Ihrer Bestellung vom 2. Januar", "Stornierungsbestätigung für Ihre Bestellung", "Bestätigung Ihrer Stornierung", "Ihre Stornierung war erfolgreich", "Ihre Stornierung wurde bestätigt", "Bestellung storniert", "Ihre Bestellung wurde vor dem Versand storniert", "Zahlung fehlgeschlagen: Ihre Bestellung wurde storniert", "Ihre Bestellung wurde storniert – keine Aktion erforderlich", "Ihre Bestellung wurde storniert – Erstattung veranlasst",
+    "Erfolgreiche Stornierung Ihrer Bestellung", `Bestellstornierung ${NO}`, `Stornierung: Ihre Bestellung ${NO}`, `Ihre Stornierung für Bestellung ${NO}`, "Die Stornierung Ihrer Bestellung war erfolgreich", "Wir bestätigen die Stornierung Ihrer Bestellung", "Leider mussten wir Ihre Bestellung stornieren", "Ihre Bestellung musste leider storniert werden",
   ])("真取消了：%s", (s) => expect([isCancelMail(s), status(s)]).toEqual([true, "已取消"]));
 
   it.each([
     "Teilstornierung Ihrer Bestellung", "Ein Teil Ihrer Bestellung wurde storniert", "Teile Ihrer Bestellung wurden storniert", "Ihre Bestellung wurde teilweise storniert", "Ein Produkt Ihrer Bestellung wurde storniert", "Eine Position Ihrer Bestellung wurde storniert", "Storniert: 1 Artikel aus Ihrer Bestellung", "Storniert: 2 Artikel", "Storniert: ein Artikel Ihrer Bestellung",
+    `Erfolgreiche Stornierung von Artikel(n) aus Ihrer Amazon.de-Bestellung ${NO}`, "Stornierung eines Artikels Ihrer Bestellung", "Stornierung von Teilen Ihrer Bestellung", "Ein Artikel Ihrer Bestellung musste storniert werden",
   ])("只取消了一部分、没说哪样，不当整单取消；正文列了的，就是那样：%s", (s) => {
     expect([isCancelMail(s), cancelSubject(s), status(s)]).toEqual([true, { partly: true }, undefined]);
     expect(status(s, "* DEMO Becher\nMenge: 1\n")).toBe("已取消");
