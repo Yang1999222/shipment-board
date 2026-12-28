@@ -32,6 +32,7 @@ import {
   unlinkPackageFromOrder,
   type OrderListView,
 } from "../services/orders.ts";
+import { addNumbered } from "../services/orders/addByHand.ts";
 import { readParcels, saveParcels } from "../services/orders/parcels.ts";
 import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 import { ensureStock } from "../services/stock/reconcile.ts";
@@ -464,9 +465,8 @@ export const ordersRoutes: Route[] = [
         return;
       }
       try {
-        const pkg = await linkPackage(db, resolved.orderId, {
+        const input = {
           carrier: body.carrier as string | undefined,
-          trackingNo: body.trackingNo as string | undefined,
           stage: body.stage as
             | "pending_ship"
             | "in_transit"
@@ -476,7 +476,14 @@ export const ordersRoutes: Route[] = [
             | "unknown"
             | undefined,
           linkSource: (body.linkSource as string) || "manual",
-        });
+        };
+        const trackingNo = typeof body.trackingNo === "string" ? body.trackingNo.trim() : "";
+        const added = trackingNo ? await addNumbered(db, resolved.orderId, { ...input, trackingNo }) : { ok: true as const, pkg: await linkPackage(db, resolved.orderId, input) };
+        if (!added.ok) {
+          send(res, 409, added);
+          return;
+        }
+        const { pkg } = added;
         const order = await getOrder(db, resolved.orderId);
         send(res, 201, { ok: true, package: pkg, order });
       } catch (err) {

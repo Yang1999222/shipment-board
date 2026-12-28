@@ -100,7 +100,9 @@ describe("四站的发货信", () => {
   it.each([...Object.entries(SITES), ["德文", GERMAN] as const])("%s：两个包裹各装一样，每件在自己那个包裹里", async (_, site) => {
     await mail("确认", [[CUP, 1], [LAMP, 1]], { site });
     await mail("发货", [[CUP, 1]], { site, track: T1 });
-    expect(await packed()).toEqual([]);
+    // 第一个包裹里只有杯子：台灯还不知道在哪，不算在它里面
+    expect(await packed()).toEqual([`${T1} ${CUP} ×1`]);
+    expect(await spots()).toEqual([[CUP, T1, "transit"], [LAMP, null, "transit"]]);
     await mail("发货", [[LAMP, 1]], { site, track: T2 });
     const both = [`${T1} ${CUP} ×1`, `${T2} ${LAMP} ×1`];
     expect(await packed()).toEqual(both);
@@ -110,7 +112,7 @@ describe("四站的发货信", () => {
     await mail("派送", [[LAMP, 1]], { site, track: T2 });
     await mail("签收", [[CUP, 1]], { site, track: T1 });
     expect(await packed()).toEqual(both);
-    expect(await logs()).toHaveLength(1);
+    expect(await logs()).toHaveLength(2);
   });
 
   it("信先来后到都一样，每封再读一遍也一样", async () => {
@@ -354,9 +356,17 @@ describe("不该动的不动", () => {
 });
 
 describe("库存", () => {
+  /** v3.12.0 以前：只有一个包裹时，信里写的只是一部分也不记，库存当两件都在里面 */
+  const asBefore = async () => {
+    await db.delete(orderItemAllocations);
+    await db.delete(auditLogs).where(eq(auditLogs.action, MAIL_PARCELS));
+    await db.update(stockUnits).set({ packageId: await boxId(T1) });
+  };
+
   it.each([["上架了", "listed"], ["卖出了", "sold"]])("%s的那件留在原来的包裹，换过去的是没动过的", async (_, state) => {
     await mail("确认", [[CUP, 2]]);
     await ship(T1, [CUP, 1]);
+    await asBefore();
     const all = await units();
     expect(all.map((u) => u.no)).toEqual([T1, T1]);
     const moved = all[1]!;
@@ -371,6 +381,7 @@ describe("库存", () => {
   it("单独记过费用的那件也留在原来的包裹，费用还在它身上", async () => {
     await mail("确认", [[CUP, 2]]);
     await ship(T1, [CUP, 1]);
+    await asBefore();
     const all = await units();
     const paid = all[1]!;
     await db.insert(costEntries).values({ scopeType: "unit", scopeId: paid.id, kind: "other", amount: "10", currency: "CNY", paidAt: new Date("2026-12-05T00:00:00Z") } as typeof costEntries.$inferInsert);
@@ -433,7 +444,7 @@ describe("老路径", () => {
     const id = (await order()).id;
     await db.insert(auditLogs).values({ actor: "user", action: "order.merge", objectType: "order", objectId: id, summary: "DEMO", diff: { dropIds: ["00000000-0000-4000-8000-000000000001"], trashIds: ["00000000-0000-4000-8000-000000000002"], itemsFrom: id, amount: null } });
     await ship(T2, [LAMP, 1]);
-    expect(await packed()).toEqual([]);
+    expect(await packed()).toEqual([`${T1} ${CUP} ×1`]);
     expect(await db.select().from(orderPackages)).toHaveLength(2);
   });
 });

@@ -113,8 +113,8 @@ export function matchLines<T extends Row, L extends Pick<MailLine, "name" | "qua
   return out;
 }
 
-/** 一封信里列的商品。confirmed：是下单确认信（列的是整单）；trackingNo：这封信说的包裹；returned：退货、退款、取消、换货的信。 */
-export type MailRead = { confirmed: boolean; returned?: boolean; trackingNo?: string | null; items: MailLine[] };
+/** 一封信里列的商品。confirmed：是下单确认信（列的是整单）；trackingNo：这封信说的包裹；shopParcel：商家自己给这个包裹的编号（shopParcel.ts）；returned：退货、退款、取消、换货的信。 */
+export type MailRead = { confirmed: boolean; returned?: boolean; trackingNo?: string | null; shopParcel?: string | null; items: MailLine[] };
 /** quantity 是能确定的最少件数；exact 是 false 时可能不止这些，只能往上加，不能据此改少。 */
 export type OrderLine = MailLine & { exact: boolean };
 
@@ -122,11 +122,24 @@ const parcelKey = (v: string | null | undefined) => normalizeTrackingNo(String(v
 const longer = (a: string, b: string): string | undefined => (b.length > a.length ? b : a);
 
 /**
+ * 每封信说的是哪个包裹，同一个包裹的给一样的记号；看不出的是空的。
+ * 商家自己的编号最准；只写了快递单号的，看有没有别的信把两个写在一起。
+ */
+export function parcelMarks(reads: readonly Pick<MailRead, "trackingNo" | "shopParcel">[]): string[] {
+  const shopOf = new Map(reads.flatMap((r) => (r.shopParcel && parcelKey(r.trackingNo) ? [[parcelKey(r.trackingNo), r.shopParcel] as const] : [])));
+  return reads.map((r) => {
+    const no = parcelKey(r.trackingNo);
+    const shop = r.shopParcel || shopOf.get(no);
+    return shop ? `shop:${shop}` : no;
+  });
+}
+
+/**
  * 一单的几封信合起来是哪些商品、各几件。自动建单和「按邮件核对」都按这一条。
  *
  * - 有下单确认信：它列的是整单，只看它；重发的几封取最多的。
- * - 只有发货信：不同快递单号的是不同包裹，件数相加；同一个单号发了几封（发出、派送中、签收）取最多的。
- * - 没写快递单号的信，看不出是另一个包裹还是同一个又发了一封：只当「至少这么多」，exact 是 false。
+ * - 只有发货信：不同包裹的件数相加；同一个包裹发了几封（发出、派送中、签收）取最多的。是不是同一个，看商家自己的编号和快递单号（parcelMarks）。
+ * - 两个都没有的信，看不出是另一个包裹还是同一个又发了一封：只当「至少这么多」，exact 是 false。
  *   整单只有这一封信列了这件商品时没有这个问题，照它写的算。
  * - 退货、退款、取消、换货的信也列商品、也带单号，但不是又买的一箱：不看。
  *
@@ -138,10 +151,11 @@ export function orderLinesFromMails(reads: readonly MailRead[], fuller: (a: stri
   const whole = confirmed.length > 0;
   type Seen = { line: MailLine; key: string; parcels: Map<string, number>; loose: number[] };
   const out: Seen[] = [];
-  for (const r of whole ? confirmed : useful) {
+  const marks = whole ? [] : parcelMarks(useful);
+  for (const [n, r] of (whole ? confirmed : useful).entries()) {
     // 一封信里的两行是两种商品，不能认成同一种
     const used = new Set<Seen>();
-    const parcel = whole ? "order" : parcelKey(r.trackingNo);
+    const parcel = whole ? "order" : marks[n]!;
     for (const l of r.items) {
       const key = itemKey(l.name);
       const free = out.filter((x) => !used.has(x));
@@ -216,4 +230,11 @@ export const isPlacedNow = (subject: string | null | undefined): boolean => isOr
 export function isOrderConfirmation(subject: string | null | undefined): boolean {
   const frame = subjectFrame(calmSubject(subject));
   return CONFIRMED.test(frame) && !LATER.test(frame);
+}
+
+const AND_MORE = /(?:另外|其他|ほか|他)\s*(\d{1,3})\s*[件点個]|(\d{1,3})\s+(?:more|other|weitere)/i;
+/** 标题写着「另外 2 件」，正文却没列那么多：这封信没写全，不能照它说里面就这几样。 */
+export function listsAll(subject: string | null | undefined, items: readonly MailLine[]): boolean {
+  const m = AND_MORE.exec(calmSubject(subject));
+  return !m || items.reduce((n, l) => n + l.quantity, 0) > Number(m[1] ?? m[2]);
 }

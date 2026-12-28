@@ -1,5 +1,5 @@
 /** 金额、件数、有哪几样商品，是不是人定的：人定的，邮件不能改。 */
-import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs } from "../../db/schema.ts";
 import { mergedInto } from "./mergedInto.ts";
@@ -63,8 +63,13 @@ export const recounted = sql<boolean>`${auditLogs.action} = 'order.parcels' AND 
  * 这一单有哪几样是人列的：补过商品，或者新增订单时填了几个包裹、几样物品。
  * 人写的名字常和信里不一样，对不上的不能当成新的一样加进去，不然同一件算两份；由「按邮件核对」列出来。
  */
-export async function listedByHand(db: AppDb, orderId: string): Promise<boolean> {
+export const listedByHand = (db: AppDb, orderId: string): Promise<boolean> => byHand(db, orderId, itemsAdded);
+
+/** 一共几样、几件是人定的：上面那些，加上在「包裹和商品」里改过件数的。只有一个包裹时，人看到的就是都在这一个里面。 */
+export const countedByHand = (db: AppDb, orderId: string): Promise<boolean> => byHand(db, orderId, recounted);
+
+async function byHand(db: AppDb, orderId: string, later: SQL): Promise<boolean> {
   const rows = await db.select({ id: auditLogs.id }).from(auditLogs)
-    .where(and(about(orderId), or(itemsAdded, sql`${auditLogs.action} = 'order.create' AND (${auditLogs.diff}->'input'->'parcels'->1 IS NOT NULL OR ${auditLogs.diff}->'input'->'parcels'->0->'items'->1 IS NOT NULL)`))).limit(1);
+    .where(and(about(orderId), or(later, sql`${auditLogs.action} = 'order.create' AND (${auditLogs.diff}->'input'->'parcels'->1 IS NOT NULL OR ${auditLogs.diff}->'input'->'parcels'->0->'items'->1 IS NOT NULL)`))).limit(1);
   return rows.length > 0;
 }

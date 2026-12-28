@@ -341,7 +341,9 @@ export function AddPackageDrawer({
       }
       if (r.presetSaved) void qc.invalidateQueries({ queryKey: PRODUCT_REUSE_KEY });
       onAdded(
-        `已添加 ${normalized}${r.linked ? `，挂到订单 ${order ? orderLabel(order) : ""}` : ""}，开始追踪${r.presetSaved ? "，已存为常用商品" : ""}${note}。`,
+        r.filled
+          ? `${normalized} 已填进订单 ${order ? orderLabel(order) : ""} 等单号的那个包裹，开始追踪。`
+          : `已添加 ${normalized}${r.linked ? `，挂到订单 ${order ? orderLabel(order) : ""}` : ""}，开始追踪${r.presetSaved ? "，已存为常用商品" : ""}${note}。`,
       );
     } catch (err) {
       setError((err as Error).message || "没加上，请再试一次");

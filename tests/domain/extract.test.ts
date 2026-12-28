@@ -32,6 +32,19 @@ describe("extractMail (P2-3 merchants)", () => {
     expect(got.statusHint).toBe("运输中");
   });
 
+  it.each([
+    ["已发货：“DEMO 杯” 和另外 1 件商品", "DEMO 杯"],
+    ["已订购：“DEMO 保温杯 480m...”以及另外 2 件商品", "DEMO 保温杯 480m"],
+    ["発送済み：「DEMO 保温杯...」ほか1点", "DEMO 保温杯"],
+    ["Shipped: “DEMO Men's cup” and 1 more item", "DEMO Men's cup"],
+    ["Dispatched: ‘DEMO Men’s cup’ and 1 more item", "DEMO Men’s cup"],
+    ["Shipped: \"DEMO Men's cup\"", "DEMO Men's cup"],
+  ])("标题引号里的才是名字，后面的「和另外几件」不算：%s", (subject, name) => {
+    const mail = (body: string) => extractMail({ subject, from: "shipment-tracking@amazon.co.jp", bodyText: `您好\n订单编号 250-9600001-1000001\n${body}` });
+    expect(mail("").itemName).toBe(name);
+    expect(mail("* DEMO 折叠台灯 暖光 带底座 大号\n数量: 1\n900 JPY\n").items).toEqual([{ name: "DEMO 折叠台灯 暖光 带底座 大号", quantity: 1, unitPrice: 900, currency: "JPY" }]);
+  });
+
   it("prefers full product title from Amazon body over truncated subject", () => {
     const full =
       "【国内正規品】Acme Racing アクメレーシング TM Sim Hub シム ハブ 最大アドオン4つ接続可能PS4/Xbox One 対応";

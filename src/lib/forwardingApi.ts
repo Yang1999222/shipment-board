@@ -168,7 +168,7 @@ export type AddPackageBody = {
 };
 
 export type AddPackageReply =
-  | { ok: true; orderId: string; packageId: string; orderItemId: string | null; linked: boolean; imageId?: string | null; presetSaved?: boolean }
+  | { ok: true; orderId: string; packageId: string; orderItemId: string | null; linked: boolean; /** 填进了那一单原来等单号的包裹 */ filled?: boolean; imageId?: string | null; presetSaved?: boolean }
   | { ok: false; code: string; message: string; field?: string; packageId?: string; orderId?: string | null };
 
 export async function addPackage(body: AddPackageBody): Promise<AddPackageReply> {

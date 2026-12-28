@@ -339,13 +339,15 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     held,
   );
   const merged = mergeResult.merged;
+  // 没有包裹的旧单，「已签收」是人写的：晚到的信不能把它算回待发货
+  const closed = existing.status === "已签收" && !(await db.$count(orderPackages, eq(orderPackages.orderId, orderId)));
   const money = { was: { amount: existing.amount, currency: existing.currency }, now: { amount: merged.amount as string | null, currency: merged.currency as string | null } } satisfies MoneyMove;
 
   await db
     .update(orders)
     .set({
       // 取消了的，只有真的发货了才变
-      status: existing.status === CANCELLED && !back ? CANCELLED : (merged.status as string) || existing.status,
+      status: closed ? existing.status : existing.status === CANCELLED && !back ? CANCELLED : (merged.status as string) || existing.status,
       notes: (merged.notes as string | null) ?? existing.notes,
       currency: (merged.currency as string | null) ?? existing.currency,
       amount: (merged.amount as string | null) ?? existing.amount,
@@ -458,7 +460,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     },
   });
 
-  await refreshOrderStatus(db, orderId);
+  if (!closed) await refreshOrderStatus(db, orderId);
   // 别的信里有更全的商品名就补上
   await enrichOrderProductFromMail(db, orderId);
   return {
