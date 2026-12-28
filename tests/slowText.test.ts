@@ -14,7 +14,7 @@ import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/d
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
 import { mailBody } from "../shared/domain/mailBody.ts";
 import { germanAmazonMail, germanItem, germanKind, germanParcel, isGermanText } from "../shared/domain/mailGerman.ts";
-import { isDeliveredMail } from "../shared/domain/mailParcels.ts";
+import { isDeliveredMail, isShippedMail } from "../shared/domain/mailParcels.ts";
 import { buildMailSample } from "../shared/domain/mailSample.ts";
 import { subjectFrame } from "../shared/domain/mailSubject.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
@@ -97,7 +97,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   链接域名: (s) => linkHostsOf(s),
   邮件去标签: (s) => stripTags(s),
   邮件出错提示: (s) => [explainMailError(new Error(s), "demo-secret", "demo@example.com", "imap.example.com"), mailErrorKind(s)],
-  标题去商品名: (s) => [subjectFrame(s), isDeliveredMail(s), isDeliveredMail(`已送达：${s}`)],
+  标题去商品名: (s) => [subjectFrame(s), isDeliveredMail(s), isDeliveredMail(`已送达：${s}`), isShippedMail(`Versandt: ${s}`)],
   认亚马逊站: (s) => [detectAmazonSite({ from: s, linkHosts: s, text: s, currency: s }), looksAmazon(s), mentionsSiteCurrency(s, "jp")],
   "脱敏样本（正文）": (s) =>
     buildMailSample(part({ subject: "DEMO", sender: "a@example.com", text: s }), { extra: ["演示 词"], addresses: ["演示 地址 一号"], phones: ["000-000"] }),
