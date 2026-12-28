@@ -13,6 +13,7 @@
  * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占，单独记过费用的其次。
  * - 分不尽的几分钱按固定的先后给：单子建的时间、有没有标价、行编号、第几件。连着对两遍，第二遍什么都不改。
  *   时间只看到毫秒：最近删除里存的就到毫秒，看得更细，一次导入的几单里恢复回来的那张会排到前面。
+ * - 到手日期跟着包裹走（arrivals.ts）：没换包裹的不变，换了的照新包裹哪天到的，挪回来的用原来的。
  * - 卖出的件成本变了，写一条 stock_moves，利润读的时候现算，跟着变。
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
@@ -28,7 +29,7 @@ import { auditLogs, consolidationPackages, costEntries, orderItemAllocations, sa
 import { onlyReads, tablesEpoch } from "../../db/writeEpoch.ts";
 import { assignBrands } from "../brands.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
-import { trackTimesByPackageIds } from "../lastTrack.ts";
+import { arrivalsOf, noteLeaving, type Leaving } from "./arrivals.ts";
 import { itemRows as readItems, linkRows as readLinks, orderRows as readOrders, packageRows as readPackages, unitRows as readUnits, type StockUnitRow as Unit } from "./rows.ts";
 
 type NewUnit = typeof stockUnits.$inferInsert;
@@ -39,6 +40,12 @@ export const STOCK_TABLES = [
   "orders", "order_items", "order_packages", "order_item_allocations", "packages", "package_legs", "events", "consolidation_packages",
   "cost_entries", "fx_rates", "stock_units", "stock_settings", "sales", "sale_lines", "brands", "product_brands",
 ] as const;
+
+/**
+ * 还看操作记录里挪走时记下的到手日期（arrivals.ts），可是操作记录变了不用重对：
+ * 那一条总是和件一起写的，件变了就会重对；别的操作记录写得很勤，都算上就白对了。
+ */
+const READS = [...STOCK_TABLES, "audit_logs"] as const;
 
 const done = new WeakMap<object, { epoch: number; day: string; /** 到这时有卖出该转已实现了 */ due: number }>();
 const locks = new WeakMap<object, Promise<void>>();
@@ -59,7 +66,7 @@ export function ensureStock(db: AppDb): Promise<void> {
       // 写过东西就再核对一遍；一直有别人在写时最多三遍，下次读再对
       for (let i = 0; i < 3; i++) {
         const before = tablesEpoch(db, STOCK_TABLES);
-        const wrote = await onlyReads(STOCK_TABLES, async () => {
+        const wrote = await onlyReads(READS, async () => {
           const changed = await reconcileStock(db);
           return (await assignBrands(db)) || changed;
         });
@@ -298,19 +305,35 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     });
   }
 
-  // 到手时间：取签收那条轨迹的时间（只认现在这个单号的），没有就用现在
-  const arrived = live.filter((l) => l.place === "inhand" && !l.unit?.receivedAt && l.packageId).map((l) => l.packageId!);
-  const lastTracks = await trackTimesByPackageIds(db, arrived);
+  // 到手时间：在同一个包裹里没动的不变；刚到手的、换了包裹的，照现在这个包裹哪天到的（arrivals.ts）
+  const stayed = (l: Live) => Boolean(l.unit?.receivedAt) && l.unit!.packageId === l.packageId;
+  const arrived = live.filter((l) => l.place === "inhand" && l.packageId && !l.surplus && !stayed(l)).map((l) => l.packageId!);
+  const seated = arrived.length ? group(unitRows.filter((u) => u.packageId && u.receivedAt && !u.surplus && u.place === "inhand"), (u) => u.packageId!) : new Map<string, Unit[]>();
+  const arrivalOf = await arrivalsOf(db, arrived, new Map([...seated].map(([id, list]) => [id, list.map((u) => u.receivedAt!)])));
+  const arrivedAt = ({ unit, packageId, ...l }: Live): Date | null => {
+    if (l.place !== "inhand") return null;
+    const was = unit?.receivedAt ?? null;
+    if (!packageId || (was && unit!.packageId === packageId)) return was ?? now;
+    const { day, touched } = arrivalOf(packageId, unit?.id);
+    if (day) return day;
+    // 包裹没有记录：原来不知道在哪个包裹的、原来那个包裹并掉删掉了的，日期照旧；从别的包裹来的不带着走
+    if (was && !(unit!.packageId && stageOf.has(unit!.packageId))) return was;
+    return touched && touched < now ? touched : now;
+  };
+
+  /** 离开了签收了的包裹：原来的到手日期记下来，挪回去还用它 */
+  const left: Leaving[] = [];
+  const leftBox = (u: Unit) => void (u.packageId && u.receivedAt && u.place === "inhand" && stageOf.get(u.packageId) === "delivered" && left.push({ unitId: u.id, packageId: u.packageId, receivedAt: u.receivedAt }));
+  const removing = new Set(remove);
+  if (removing.size) for (const u of unitRows) if (removing.has(u.id)) leftBox(u);
 
   for (const l of live) {
     const cost = l.item == null ? null : l.item + l.fees;
-    const lastAt = l.packageId ? lastTracks.get(l.packageId)?.lastEventAt : null;
-    const signed = lastAt ? new Date(lastAt) : undefined;
     // 多出来的件订单已经不认它了：包裹、成本保持原样
     const next: Partial<Unit> = l.surplus ? { surplus: true } : {
       packageId: l.packageId, place: l.place, itemCostCny: centsText(l.item), feesCny: centsText(l.fees)!, costCny: centsText(cost),
       costApprox: l.approx, feesByCount: l.byCount, surplus: false, ...l.at,
-      receivedAt: l.place === "inhand" ? (l.unit?.receivedAt ?? signed ?? now) : null,
+      receivedAt: arrivedAt(l),
     };
     if (l.draft) {
       Object.assign(l.draft, next);
@@ -326,6 +349,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     }
     if (!Object.keys(diff).length) continue;
     patches.set(u.id, diff as Partial<Unit>);
+    if ("packageId" in diff) leftBox(u);
     if (diff.place) moves.push({ stockUnitId: u.id, from: u.place, to: l.place, reason: l.place === "inhand" ? "签收入库" : "物流更新", actor: "system", at: now });
     if (diff.costCny !== undefined && u.saleState === "sold") moves.push({ stockUnitId: u.id, from: u.costCny ?? "未填", to: centsText(cost) ?? "未填", reason: COST_MOVE, actor: "system", at: now });
   }
@@ -349,6 +373,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       });
     }
     for (const [id, p] of patches) await tx.update(stockUnits).set({ ...p, updatedAt: now }).where(eq(stockUnits.id, id));
+    await noteLeaving(tx, left);
     for (let i = 0; i < moves.length; i += CHUNK) await tx.insert(stockMoves).values(moves.slice(i, i + CHUNK));
     if (due.length) await tx.update(sales).set({ status: "realized", realizedAt: now, updatedAt: now }).where(inArray(sales.id, due.map((d) => d.id)));
   });
