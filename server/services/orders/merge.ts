@@ -17,7 +17,6 @@ import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSameOrder, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { buildMergeKey } from "../../../src/domain/mergeKey.ts";
 import type { AppDb } from "../../db/client.ts";
-import { itemOrder } from "../../db/itemOrder.ts";
 import {
   auditLogs, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packages, reviewItems, sourceRecords, stockMoves, stockUnits, tasks,
 } from "../../db/schema.ts";
@@ -108,7 +107,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   const notes: string[] = [];
 
   // —— 商品和件：先定以哪张为准，不行就趁什么都没改停下 ——
-  const items = await tx.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(...itemOrder);
+  const items = await tx.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id);
   const { used, idle } = await unitsOfItems(tx, items.map((i) => i.id));
   const orderOf = new Map(items.map((i) => [i.id, i.orderId]));
   const unitsAt = groupMap([...used.map((u) => u.unit), ...idle], (u) => u.orderItemId);

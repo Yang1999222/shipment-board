@@ -198,9 +198,9 @@ async function build(db: AppDb, day: string, tracks: string): Promise<StockData>
       cost, profit, rowVersion: u.rowVersion,
     };
   });
-  // 一单里同名的两行，件号也一样：先填的那行在前，先后才固定
-  const lineOf = new Map(unitList.map((u) => [u.id, itemOf.get(u.orderItemId)]));
-  units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq || lineOf.get(a.id)!.at - lineOf.get(b.id)!.at || (lineOf.get(a.id)!.id < lineOf.get(b.id)!.id ? -1 : 1)));
+  // 一单里同名的两行，件号也一样：按行号排，先后才固定
+  const lineOf = new Map(unitList.map((u) => [u.id, u.orderItemId]));
+  units.sort((a, b) => (a.orderedDay < b.orderedDay ? 1 : a.orderedDay > b.orderedDay ? -1 : a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : a.name.localeCompare(b.name) || a.seq - b.seq || (lineOf.get(a.id)! < lineOf.get(b.id)! ? -1 : 1)));
   const facets = { sites: [...new Set(units.map((u) => u.platform))].filter(Boolean).sort(), brands: uniq(units.map((u) => u.brand)), categories: uniq(units.map((u) => u.category)) };
   return { day, facets, units, byId: new Map(units.map((u) => [u.id, u])), sales: saleList, unsoldDays: globalUnsold };
 }

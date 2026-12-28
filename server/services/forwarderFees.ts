@@ -13,7 +13,6 @@ import type { ForwarderFee, ForwarderFeesDone } from "../../shared/contracts/for
 import type { CostScope } from "../../shared/domain/costs.ts";
 import { readForwarderMail, type ForwarderMail } from "../../shared/domain/forwarderMail.ts";
 import type { AppDb } from "../db/client.ts";
-import { itemOrder } from "../db/itemOrder.ts";
 import { auditLogs, consolidationPackages, costEntries, orderItems, sourceRecords } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
 import { fail, type StockFail } from "./actionResult.ts";
@@ -86,7 +85,7 @@ async function pending(db: AppDb): Promise<Fee[]> {
   const boxes = new Map<string, string[]>();
   for (const b of boxRows) boxes.set(b.box, [...(boxes.get(b.box) ?? []), b.pkg]);
   const orderIds = [...new Set(open.flatMap((m) => m.read.trackingNos.flatMap((n) => (owners.get(trackingText(n)) ?? []).map((o) => o.orderId))))];
-  const goods = orderIds.length ? await db.select({ orderId: orderItems.orderId, name: orderItems.name }).from(orderItems).where(and(inArray(orderItems.orderId, orderIds), eq(orderItems.cancelled, false))).orderBy(...itemOrder) : [];
+  const goods = orderIds.length ? await db.select({ orderId: orderItems.orderId, name: orderItems.name }).from(orderItems).where(and(inArray(orderItems.orderId, orderIds), eq(orderItems.cancelled, false))).orderBy(orderItems.id) : [];
 
   const handled = mails.flatMap((m) => (m.done ? [paidFor(m.done.key)] : []));
   const today = shanghaiDay();

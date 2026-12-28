@@ -9,7 +9,6 @@ import { emptyBoxFor } from "../../../shared/domain/mailParcels.ts";
 import { carrierKey } from "../../../shared/domain/names.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import { itemOrder } from "../../db/itemOrder.ts";
 import { consolidationPackages, orderItems, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { savedCarrier } from "../savedNames.ts";
 import { withBoxes } from "./boxes.ts";
@@ -31,7 +30,7 @@ export async function emptyParcelFor(db: AppDb, orderId: string, mail: { trackin
   const [legs, out, items] = await Promise.all([
     db.select({ packageId: packageLegs.packageId, no: packageLegs.trackingNo, box: packageLegs.consolidationId }).from(packageLegs).where(inArray(packageLegs.packageId, mine.map((p) => p.id))),
     db.select({ id: consolidationPackages.packageId }).from(consolidationPackages).where(and(inArray(consolidationPackages.packageId, bare.map((p) => p.id)), eq(consolidationPackages.role, "outbound"))),
-    db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(...itemOrder),
+    db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id)),
   ]);
   // 这个单号是哪个包裹前一段用过的：不是新的包裹
   if (legs.some((l) => trackingText(l.no) === trackingText(mail.trackingNo))) return undefined;

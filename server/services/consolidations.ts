@@ -11,7 +11,6 @@ import { carrierName, realCarrier } from "../../shared/domain/names.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import type { AppDb } from "../db/client.ts";
-import { itemOrder } from "../db/itemOrder.ts";
 import {
   auditLogs,
   consolidationPackages,
@@ -300,7 +299,7 @@ export async function listBoxes(db: AppDb): Promise<BoxView[]> {
       .leftJoin(orderPackages, eq(orderPackages.packageId, packages.id))
       .leftJoin(orderItems, eq(orderItems.orderId, orderPackages.orderId))
       .where(and(inArray(consolidationPackages.consolidationId, boxIds), eq(consolidationPackages.role, "inbound")))
-      .orderBy(packages.createdAt, packages.id, ...itemOrder),
+      .orderBy(packages.createdAt, packages.id, orderItems.id),
     db
       .select()
       .from(costEntries)

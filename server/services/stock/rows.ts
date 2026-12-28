@@ -4,7 +4,6 @@
  */
 import { asc, sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
-import { itemOrder } from "../../db/itemOrder.ts";
 import { jsonRows, type JsonRow } from "../../db/jsonRows.ts";
 import { keep } from "../../db/keep.ts";
 import { orderItems, orderPackages, orders, packages, stockUnits } from "../../db/schema.ts";
@@ -29,14 +28,13 @@ export const orderRows = (db: AppDb) =>
       fxRate: orders.fxRate, expected: orders.expectedDeliveryDate, systemEta: orders.systemEta, locks: orders.fieldLocks,
     }, { orderBy: sql`date_trunc('milliseconds', ${orders.createdAt}), ${orders.id}` }));
 
-/** 一单里先填的在前（`at` 是第几个填的）。摊钱的零头不看这个先后，对账自己按编号排 */
 export const itemRows = (db: AppDb) =>
   keep(db, "order_items", ["order_items"], async () =>
     (await jsonRows(db, orderItems, {
-      id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled, at: orderItems.seq,
+      id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, unitPrice: orderItems.unitPrice, sku: orderItems.sku, cancelled: orderItems.cancelled,
       // raw 整个搬出来太大，只要「分开买」「分过包裹」两个记号
       apart: sql<unknown>`${orderItems.raw}->'apart'`, split: sql<unknown>`${orderItems.raw}->'split'`,
-    }, { orderBy: sql.join([...itemOrder], sql`, `) })).map((r) => ({ ...r, apart: isApart(r), split: isSplit(r, r.orderId) })));
+    }, { orderBy: sql`${orderItems.id}` })).map((r) => ({ ...r, apart: isApart(r), split: isSplit(r, r.orderId) })));
 
 export const packageRows = (db: AppDb) =>
   keep(db, "packages", ["packages"], () =>

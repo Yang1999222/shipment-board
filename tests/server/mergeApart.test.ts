@@ -302,8 +302,11 @@ describe("包裹在最近删除里的时候，合并、拆开", () => {
   });
   it.each([["留的", "单先"], ["留的", "包裹先"], ["留的", "一起"], ["合掉的", "包裹先"], ["合掉的", "一起"]])("同名、单价不同的两行只有一行分了包裹（在%s那张上），另一行合并时才有；删掉那个包裹再恢复（%s）：不多出「分开买」", async (whose, first) => {
     const [two, one] = [await order([[1, null], [1, null]], [T1, "pending_ship"]), await order([[1, null], [1, null]], [T2, "pending_ship"], [T3, "pending_ship"])];
-    // 合并时一样的几行按填的先后对：先填的对先填的
-    for (const o of [two, one]) for (const [i, unitPrice] of ["30", "40"].entries()) await db.update(orderItems).set({ unitPrice }).where(eq(orderItems.id, o.items[i]!));
+    // 合并时一样的几行按编号先后对：前一行对前一行
+    for (const o of [two, one]) {
+      o.items.sort();
+      for (const [i, unitPrice] of ["30", "40"].entries()) await db.update(orderItems).set({ unitPrice }).where(eq(orderItems.id, o.items[i]!));
+    }
     await ok("PUT", `/api/orders/${two.id}/allocations`, { allocations: [{ orderItemId: two.items[1], packageId: two.boxes[0], quantity: 1 }] });
     await ok("PUT", `/api/orders/${one.id}/allocations`, { allocations: one.items.map((orderItemId, i) => ({ orderItemId, packageId: one.boxes[i], quantity: 1 })) });
     const was = await look();

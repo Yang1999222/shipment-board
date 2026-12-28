@@ -6,7 +6,6 @@ import type { MatchInput } from "../../../src/domain/match.ts";
 import type { MatchCandidate, PackageStage } from "../../../src/domain/types.ts";
 import { carrierName, platformKey } from "../../../shared/domain/names.ts";
 import type { AppDb } from "../../db/client.ts";
-import { itemOrder } from "../../db/itemOrder.ts";
 import { events, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { amountToCny, loadFxIndex, orderDay } from "../fxRates.ts";
@@ -140,7 +139,7 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
           .select({ id: orderItems.id, orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity })
           .from(orderItems)
       : db.select().from(orderItems)
-    ).where(scope ? inArray(orderItems.orderId, scope) : undefined).orderBy(...itemOrder) as unknown as Promise<(typeof orderItems.$inferSelect)[]>,
+    ).where(scope ? inArray(orderItems.orderId, scope) : undefined) as unknown as Promise<(typeof orderItems.$inferSelect)[]>,
   ]);
 
   const pkgsByOrder = new Map<string, (typeof linked)[number]["pkg"][]>();
@@ -194,8 +193,7 @@ export async function getOrder(db: AppDb, id: string) {
   const items = await db
     .select()
     .from(orderItems)
-    .where(eq(orderItems.orderId, id))
-    .orderBy(...itemOrder);
+    .where(eq(orderItems.orderId, id));
   const linked = await db
     .select({ pkg: packages, linkSource: orderPackages.linkSource })
     .from(orderPackages)

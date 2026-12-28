@@ -9,7 +9,6 @@ import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose, realAccount, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import { itemOrder } from "../../db/itemOrder.ts";
 import { keep } from "../../db/keep.ts";
 import { auditLogs, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
@@ -93,7 +92,7 @@ const noted = (o: { notes: string | null }) => o.notes?.split(/[；;\n]/)[0]?.tr
 /** 每张单拿来比的几样：来源、商品、单号、金额。 */
 export async function sidesOf(db: AppDb, rows: readonly (typeof orders.$inferSelect)[]) {
   const ids = rows.map((o) => o.id);
-  const items = await db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(...itemOrder);
+  const items = await db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id);
   const boxes = await db.select({ orderId: orderPackages.orderId, stage: packages.stage, no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
   const born = new Map((await db.select({ id: auditLogs.objectId, actor: auditLogs.actor }).from(auditLogs).where(and(eq(auditLogs.objectType, "order"), eq(auditLogs.action, "order.create"), inArray(auditLogs.objectId, ids)))).map((r) => [r.id, r.actor]));
   const parcels = (id: string) => boxes.filter((b) => b.orderId === id && b.stage !== "cancelled");

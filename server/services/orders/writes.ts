@@ -18,7 +18,6 @@ import { foldRepeats, repeatsOf } from "../../../shared/domain/stock.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
 import { carrierForNumber, savedCarrier, savedPlatform } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
-import { itemOrder } from "../../db/itemOrder.ts";
 import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packages } from "../../db/schema.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { and, eq, inArray } from "drizzle-orm";
@@ -106,7 +105,7 @@ function readableDate(v: unknown): Date | undefined {
   return iso ? new Date(iso) : undefined;
 }
 
-/** 一次存几样商品时的编号，从小到大。先后现在看 seq（v3.13）；退回以前的版本，那边还按编号列，也和填的一样。 */
+/** 一次存几样商品时的编号，从小到大：各处都按编号列商品，这样顺序和填的一样（v3.11.0）。 */
 const idsInOrder = (n: number) => Array.from({ length: n }, () => randomUUID()).sort();
 
 /** 几个包裹各建一条，商品按包裹分好；哪件在哪个包裹写进 order_item_allocations。返回第一个包裹。 */
@@ -366,8 +365,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     const currentItems = await db
       .select()
       .from(orderItems)
-      .where(eq(orderItems.orderId, orderId))
-      .orderBy(...itemOrder);
+      .where(eq(orderItems.orderId, orderId));
     const lines = input.items.map((it) => ({ ...it, quantity: it.quantity ?? 1 }));
     // 还并着别的单的，商品和件数照的是人选的那张：名字对不上的不改名，也不加，由「按邮件核对」列出来。不然恢复以后两张单各有一份
     const unmatched = currentItems.length && (await mergedInto(db, [orderId])).has(orderId) ? "skip" : (input.unmatched ?? "same");
@@ -491,7 +489,7 @@ async function applyCancelMail(db: AppDb, order: typeof orders.$inferSelect, inp
  * 要在锁着这一单的事务里调。
  */
 export async function followMailQuantities(db: AppDb, orderId: string, before: readonly OrderLine[], now: readonly OrderLine[]): Promise<void> {
-  const own = foldRepeats(await withBoxes(db, await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false))).orderBy(...itemOrder)));
+  const own = foldRepeats(await withBoxes(db, await db.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)))));
   const said = new Map([...countLines(own, before)].flatMap(([l, c]) => (c?.rows ?? []).map((r) => [r, l] as const)));
   const changed = [...countLines(own, now)].flatMap(([l, c]) => {
     if (!c) return [];
@@ -681,8 +679,8 @@ async function patchFields(db: AppDb, orderId: string, input: PatchOrderFieldsIn
     .where(eq(orders.id, orderId));
 
   if (itemName) {
-    const own = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(...itemOrder);
-    const first = own[0]; // 清单上打头的那样：和 queries.ts 用同一个先后
+    const own = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+    const first = own[0]; // the same row the list shows first (reads have no ORDER BY either)
     if (first) {
       // 同名重复的几行一起改名：只改一行，库存会当成两样各算一份
       if (first.name !== itemName) await db.update(orderItems).set({ name: itemName }).where(inArray(orderItems.id, repeatsOf(own, first.id)));

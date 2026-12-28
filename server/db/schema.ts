@@ -95,8 +95,6 @@ export const orderItems = pgTable("order_items", {
   /** T17: cancelled lines drop out of fulfillment coverage. */
   cancelled: boolean("cancelled").notNull().default(false),
   raw: jsonb("raw"),
-  /** 一单里第几个填的：给人看的先后都按它（itemOrder），编号是随机的。不写就排到最后；照存着的数写回去以后要 keepItemSeqAhead */
-  seq: bigserial("seq", { mode: "number" }).notNull(),
 }, (t) => [index("order_items_order_idx").on(t.orderId)]);
 
 export const packages = pgTable(
