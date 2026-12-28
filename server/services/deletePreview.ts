@@ -1,9 +1,11 @@
 /** 删运单之前先看一眼：会不会整单删掉、包裹上记着多少钱。只读，和 trash.ts 的 deleteShipments 按同样的算法。 */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { sumFees, type DeletePreview } from "../../shared/domain/deletePreview.ts";
 import { groupMap } from "../../shared/domain/groupMap.ts";
+import { foldRepeats } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { costEntries, orderItems, orderPackages } from "../db/schema.ts";
+import { withBoxes } from "./orders/boxes.ts";
 import { isUuid, TRASH_BATCH_MAX, type TrashTarget } from "./trash.ts";
 
 export async function previewDelete(db: AppDb, targets: readonly TrashTarget[]): Promise<{ ok: true; preview: DeletePreview } | { ok: false; message: string }> {
@@ -21,8 +23,9 @@ export async function previewDelete(db: AppDb, targets: readonly TrashTarget[]):
     else if (goes.length) parts.set(orderId, goes);
   }
   const orders = whole.length;
-  const [sum] = orders ? await db.select({ n: sql<number>`coalesce(sum(${orderItems.quantity}), 0)::int` }).from(orderItems).where(and(inArray(orderItems.orderId, whole), eq(orderItems.cancelled, false))) : [];
-  const pieces = sum?.n ?? 0;
+  const items = orders ? await withBoxes(db, await db.select().from(orderItems).where(and(inArray(orderItems.orderId, whole), eq(orderItems.cancelled, false)))) : [];
+  // 重复读出来的几行只算一份，和库存里的件数一样
+  const pieces = [...groupMap(items, (i) => i.orderId).values()].flatMap((own) => foldRepeats(own)).reduce((n, i) => n + i.quantity, 0);
   const boxes = [...new Set([...parts.values()].flat())];
   if (!boxes.length) return { ok: true, preview: { orders, pieces, fees: [] } };
 

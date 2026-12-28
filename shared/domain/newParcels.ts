@@ -1,5 +1,6 @@
 /** 新增订单时一次填几个包裹、几样物品（v3.11.0）：存之前的核对，和要建哪几行商品。页面和服务端用同一份。 */
 import { normalizeCurrency } from "../../src/fx/currencyCode.ts";
+import { parseCostAmount } from "./costs.ts";
 import { isText, MAX_PARCELS, priceText, trackingText, twoCurrencies, wroteCurrency } from "./parcels.ts";
 import { nameKey } from "./stock.ts";
 
@@ -27,6 +28,8 @@ function readFee(raw: unknown): ParcelFee | null | { error: string } {
   if (/^0*(?:\.0*)?$/.test(text)) return null;
   const amount = priceText(text);
   if (!amount) return { error: "看不出是多少，请只写一个大于 0 的数字" };
+  // 存成费用时最多 4 位小数，这里先说，不然存到一半才出错
+  if ("error" in parseCostAmount(amount)) return { error: "最多写 4 位小数" };
   const wrote = wroteCurrency(text);
   const picked = f.currency ? normalizeCurrency(String(f.currency)) : null;
   if (f.currency && !picked) return { error: `币种「${String(f.currency).slice(0, 12)}」看不懂` };

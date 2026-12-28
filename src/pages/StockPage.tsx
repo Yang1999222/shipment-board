@@ -7,7 +7,7 @@ import { CategoryStarter } from "../components/CategoryStarter.tsx";
 import { CapitalBar } from "../components/stock/CapitalBar.tsx";
 import { MailCheckNotice } from "../components/stock/MailCheck.tsx";
 import { yuan } from "../components/stock/parts.tsx";
-import { DeleteShipmentsDialog } from "../components/DeleteShipmentsDialog.tsx";
+import type { DeleteShipmentsDialog } from "../components/DeleteShipmentsDialog.tsx";
 import { StockTable } from "../components/stock/StockTable.tsx";
 import { useTrade } from "../components/stock/useTrade.tsx";
 import { PaginationBar } from "../components/PaginationBar.tsx";
@@ -22,7 +22,7 @@ const TAB_LABEL = { ...STOCK_STATUS_LABEL, instock: "在库", all: "全部" };
 const SIZE = 50;
 
 /** 库存总表（R2.1–R2.4、R3.3）：每件货一行，勾选后批量上架、卖出、到手。 */
-export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, onOpenUncategorized, shipments, onDelete, full = true }: {
+export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, onOpenUncategorized, shipments, onDelete, DeleteDialog, full = true }: {
   apiOnline: boolean;
   notify: Notify;
   onOrdersChanged?: () => void;
@@ -32,6 +32,8 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
   /** 删除（v3.13.0）：点一件货的「删除」，删的是它那一单，进「最近删除」 */
   shipments?: Shipment[];
   onDelete?: OrderActions["deleteShipments"];
+  /** 删除框由 OwnerStockPage 给：这一页帮手也用，不能直接带着它 */
+  DeleteDialog?: typeof DeleteShipmentsDialog;
   /** 帮手 = false：没有出库、补成本 */
   full?: boolean;
 }) {
@@ -159,14 +161,14 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
             onToggleAll={() => toggle(units)}
             onOpen={(u) => trade.open({ kind: "unit", id: u.id })}
             onStep={(step, u) => (step === "ship" ? trade.openSale(u.sale!.id, "ship") : trade.open({ kind: step, units: [u] }))}
-            onDelete={full && onDelete ? askDelete : undefined}
+            onDelete={full && onDelete && DeleteDialog ? askDelete : undefined}
           />
           <PaginationBar page={d!.page} totalPages={Math.max(1, Math.ceil(d!.total / d!.size))} totalItems={d!.total} pageSize={d!.size} label="库存总表" unit="件货" onChange={(page) => setQuery((old) => ({ ...old, page }))} />
         </>
       ) : null}
       {trade.panel}
-      {del ? (
-        <DeleteShipmentsDialog
+      {del && DeleteDialog ? (
+        <DeleteDialog
           key={del.unit.id}
           shipments={del.rows}
           busy={working === "delete"}

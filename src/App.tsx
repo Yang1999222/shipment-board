@@ -64,7 +64,7 @@ const TrackWatchBoard = pageView(
   (m) => m.TrackWatchBoard,
 );
 const LedgerPage = pageView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
-const StockPage = pageView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
+const StockPage = pageView(() => import("./pages/OwnerStockPage.tsx"), (m) => m.OwnerStockPage);
 const SalesPage = pageView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
 const RecentUpdates = pageView(
   () => import("./components/RecentUpdates.tsx"),

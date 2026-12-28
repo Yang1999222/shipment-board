@@ -12,7 +12,9 @@ import { asc, eq } from "drizzle-orm";
 import { guessCarrier, normalizeTrackingNo } from "../../shared/domain/tracking.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orderPackages, orders, packageLegs, packages } from "../db/schema.ts";
+import { groupMap } from "../../shared/domain/groupMap.ts";
 import { MAX_PACKAGE_GOODS } from "../../shared/domain/parcels.ts";
+import { nameKey } from "../../shared/domain/stock.ts";
 import { currentActor } from "../identity.ts";
 import { isForwarderId, setPackageForwarding, type ForwarderId } from "./forwarding.ts";
 import { addNumbered } from "./orders/addByHand.ts";
@@ -49,24 +51,28 @@ function text(v: unknown, max: number): string {
   return typeof v === "string" ? v.trim().slice(0, max) : "";
 }
 
-type Goods = { name: string; quantity: number; reuseImageId: string };
+/** line：建在第几行。同名的写了两遍合成一行：分成两行，库存会当成记重复了，少算几件（新增订单也是这样合） */
+type Goods = { name: string; quantity: number; reuseImageId: string; line: number };
 
 /** 要建哪几样商品；说不清的返回哪里不对。 */
 function goodsOf(input: AddPackageInput): Goods[] | string {
   if (input.items == null) {
     const name = text(input.productName, 300);
-    return name ? [{ name, quantity: 1, reuseImageId: text(input.reuseImageId, 40) }] : [];
+    return name ? [{ name, quantity: 1, reuseImageId: text(input.reuseImageId, 40), line: 0 }] : [];
   }
   if (!Array.isArray(input.items)) return "items 要是一组商品";
   if (input.items.length > MAX_PACKAGE_GOODS) return `一次最多填 ${MAX_PACKAGE_GOODS} 样商品`;
   const out: Goods[] = [];
+  const keys: string[] = [];
   for (const [i, raw] of (input.items as unknown[]).entries()) {
     const g = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const name = text(g.name, 300);
     if (!name) return `第 ${i + 1} 样还没写名称`;
     const quantity = g.quantity == null ? 1 : Number(g.quantity);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) return `第 ${i + 1} 样的数量要是 1 到 9999 的整数`;
-    out.push({ name, quantity, reuseImageId: text(g.reuseImageId, 40) });
+    const key = nameKey(name);
+    if (!keys.includes(key)) keys.push(key);
+    out.push({ name, quantity, reuseImageId: text(g.reuseImageId, 40), line: keys.indexOf(key) });
   }
   return out;
 }
@@ -120,6 +126,7 @@ export async function addTrackedPackage(db: AppDb, input: AddPackageInput): Prom
   }
 
   const carrier = guessCarrier(trackingNo)?.name;
+  const lines = [...groupMap(goods, (g) => g.line).values()].map((same) => ({ name: same[0]!.name, quantity: same.reduce((n, g) => n + g.quantity, 0) }));
   let orderId: string;
   let packageId: string;
   let linked = false;
@@ -137,8 +144,8 @@ export async function addTrackedPackage(db: AppDb, input: AddPackageInput): Prom
   } else {
     const created = await createOrder(db, {
       platform: text(input.platform, 80) || "本地录入",
-      items: goods.length ? goods.map(({ name, quantity }) => ({ name, quantity })) : undefined,
-      notes: goods.map((g) => g.name).join("；").slice(0, 300) || undefined,
+      items: lines.length ? lines : undefined,
+      notes: lines.map((l) => l.name).join("；").slice(0, 300) || undefined,
       package: { trackingNo, carrier },
       actor: currentActor(),
     });
@@ -153,11 +160,14 @@ export async function addTrackedPackage(db: AppDb, input: AddPackageInput): Prom
   if (forwarder) await setPackageForwarding(db, packageId, { forwarder, warehouse: text(input.warehouse, 80) || null });
 
   // 新建的单：图各挂到自己那一样；关联已有订单：不挂（沿用那一单的图）。编号从小到大就是填的先后（orders/itemIds.ts）
-  const orderItemIds = linked || !goods.length ? [] : (await db.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id))).map((r) => r.id);
+  const rows = linked || !goods.length ? [] : await db.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id));
+  const orderItemIds = linked ? [] : goods.map((g) => rows[g.line]!.id);
   let imageId: string | null = null;
   let presetSaved = false;
   if (!linked) {
     for (const [i, g] of goods.entries()) {
+      // 同名的几样用了同一张图的，只放一张
+      if (goods.findIndex((x) => x.line === g.line && x.reuseImageId === g.reuseImageId) < i) continue;
       if (UUID.test(g.reuseImageId)) imageId = (await copyProductImage(db, g.reuseImageId, { orderId, orderItemId: orderItemIds[i]! })) ?? imageId;
     }
     // 倒着存：填在前面的算最近用的，超过上限先挤掉后面的
