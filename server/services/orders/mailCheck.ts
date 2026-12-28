@@ -21,6 +21,7 @@ import { isSplitOnPurpose, sameOrderKey } from "../../../shared/domain/sameOrder
 import { foldRepeats, type Folded, type RepeatRow } from "../../../shared/domain/stock.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import type { AppDb } from "../../db/client.ts";
+import { itemOrder } from "../../db/itemOrder.ts";
 import { jsonRows } from "../../db/jsonRows.ts";
 import { keep } from "../../db/keep.ts";
 import { auditLogs, orderItems, orders, reviewItems, sourceRecords } from "../../db/schema.ts";
@@ -152,7 +153,7 @@ async function findFixes(db: AppDb, only?: string[]): Promise<MailFix[]> {
   const wanted = rows.filter((o) => !apart.has(o.id) && !/取消/.test(o.status ?? "") && Object.values(may.get(o.id)!).some(Boolean));
   if (!wanted.length) return [];
   const ids = wanted.map((o) => o.id);
-  const [mails, split, items] = await Promise.all([readMails(db, ids, heads), splitOrders(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(orderItems.id).then((l) => withBoxes(db, l))]);
+  const [mails, split, items] = await Promise.all([readMails(db, ids, heads), splitOrders(db, ids, heads), db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).orderBy(...itemOrder).then((l) => withBoxes(db, l))]);
   const itemsOf = groupMap(items.filter((i) => !i.cancelled), (i) => i.orderId);
   const droppedOf = groupMap(items.filter((i) => i.cancelled), (i) => i.orderId);
   const looked = wanted.map((o) => {

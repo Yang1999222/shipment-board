@@ -15,6 +15,7 @@ import type { PackageStage } from "../../../src/domain/types.ts";
 import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
 import { foldRepeats, nameKey, type RepeatRow } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
+import { itemOrder } from "../../db/itemOrder.ts";
 import { auditLogs, deletedShipments, orderItems, orderPackages, orders, packageLegs, packages } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
@@ -210,7 +211,7 @@ export async function bornCancelled(db: AppDb, orderId: string, actor: string) {
 export async function cancelByMail(db: AppDb, orderId: string, lines: readonly Line[], actor: string): Promise<{ summary: string }> {
   const note = (summary: string) => ({ summary });
   if ((await cancelState(db, orderId)).undone) return note("来信说取消了。这一单你恢复过，没有动");
-  const all = await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id));
+  const all = await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(...itemOrder));
   const own = foldRepeats(all.filter((i) => !i.cancelled && i.quantity > 0));
   const told = lines.map((l) => ({ name: l.name, quantity: l.quantity ?? 1, unitPrice: l.unitPrice }));
   // 同一样又来一封取消信：不能再拿它去对剩下的那样
@@ -316,7 +317,7 @@ export async function settleSummary(db: AppDb, orderId: string, status: string, 
   if (!order || asFieldLocks(order.locks).latestSummary?.locked) return;
   const stale = /^(「.*」)?已取消$/s.test(order.said ?? "");
   if (!stale && !turned) return;
-  const off = await db.select({ name: orderItems.name }).from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, true))).orderBy(orderItems.id);
+  const off = await db.select({ name: orderItems.name }).from(orderItems).where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, true))).orderBy(...itemOrder);
   if (!stale && status !== CANCELLED && !off.length) return;
   const latestSummary = status === CANCELLED || !off.length ? status : `${[...new Set(off.map((i) => `「${i.name.slice(0, 40)}」`))].join("")}${CANCELLED}`;
   if (latestSummary !== order.said) await db.update(orders).set({ latestSummary }).where(eq(orders.id, orderId));
@@ -371,7 +372,7 @@ export async function splitCancels(db: AppDb, p: Split): Promise<{ reopened: boo
 /** 一张单从合并前的样子起，把合着时的取消、恢复照做一遍。返回改没改。 */
 async function replay(db: AppDb, orderId: string, p: Split, at: Date, since: readonly Since[], told: Told): Promise<boolean> {
   const [order] = await db.select({ status: orders.status }).from(orders).where(eq(orders.id, orderId));
-  const rows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id);
+  const rows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(...itemOrder);
   const boxes = await linkedPackages(db, orderId);
   // 合着时只算一张单的包裹，拆开以后是两张共用的
   const common = await sharedBoxes(db, orderId, boxes);

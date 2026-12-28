@@ -580,6 +580,17 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_units_brand_idx ON stock_units (brand_id)`);
     },
   },
+  {
+    id: "0041_item_seq",
+    description: "order_items.seq：一单里几样商品的先后，照填的顺序（v3.13）",
+    transactional: true,
+    up: async (db) => {
+      // 加这样一列时库会把整张表照存放的位置抄一遍，边抄边编号：清单以前没写排序，看到的就是这个先后，
+      // 编出来的号和它一样，升级前后打头的不变。大表的扫描可能从半截开始，先关掉。不逐行 UPDATE，触发器不会把每一单都记成改过
+      await db.execute(sql`SET LOCAL synchronize_seqscans = off`);
+      await db.execute(sql`ALTER TABLE order_items ADD COLUMN IF NOT EXISTS seq bigserial NOT NULL`);
+    },
+  },
 ];
 
 /**

@@ -5,6 +5,7 @@
 import { eq, getTableColumns, gte, or } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import type { AppDb } from "../db/client.ts";
+import { itemOrder, keepItemSeqAhead } from "../db/itemOrder.ts";
 import {
   auditLogs,
   consolidations,
@@ -169,7 +170,7 @@ export async function exportLedgerBackup(
     auditRows,
   ] = await Promise.all([
     db.select().from(orders),
-    db.select().from(orderItems),
+    db.select().from(orderItems).orderBy(...itemOrder),
     db.select().from(packages),
     db.select().from(packageLegs),
     db.select().from(orderPackages),
@@ -271,7 +272,9 @@ export async function importLedgerBackup(
     );
   }
   if (payload.orderItems.length) {
-    await db.insert(orderItems).values(payload.orderItems);
+    // 旧备份没有 seq：照备份里的先后编。一次能带的数有上限，分批写
+    for (let i = 0; i < payload.orderItems.length; i += INSERT_CHUNK) await db.insert(orderItems).values(payload.orderItems.slice(i, i + INSERT_CHUNK));
+    await keepItemSeqAhead(db);
   }
   const legs = payload.packageLegs || [];
   if (legs.length) {
@@ -595,7 +598,7 @@ export async function exportLedgerDeltaSince(db: AppDb, sinceIso: string) {
   }
 
   const itemRows = (
-    await db.select().from(orderItems)
+    await db.select().from(orderItems).orderBy(...itemOrder)
   ).filter((i) => orderIds.has(i.orderId));
 
   const allLegs = await db.select().from(packageLegs);

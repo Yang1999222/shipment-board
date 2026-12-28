@@ -1,6 +1,7 @@
 /** 一件货有没有被人动过：动过的件带着上架、卖出、出库、验货、费用记录，合并订单时一件都不能丢。 */
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
+import { itemOrder } from "../../db/itemOrder.ts";
 import { costEntries, orderItems, saleLines, stockMoves, stockUnits } from "../../db/schema.ts";
 
 export type UnitRow = typeof stockUnits.$inferSelect;
@@ -47,7 +48,7 @@ export async function usedUnits(tx: Pick<AppDb, "select">, orderId: string, pack
     .from(stockUnits)
     .innerJoin(orderItems, eq(stockUnits.orderItemId, orderItems.id))
     .where(and(eq(orderItems.orderId, orderId), packageId ? eq(stockUnits.packageId, packageId) : undefined))
-    .orderBy(orderItems.id, stockUnits.seq);
+    .orderBy(...itemOrder, stockUnits.seq);
   return rows
     .map((r) => ({ ...r, soldBefore: r.soldBefore && !packageId }))
     .filter((r) => r.soldBefore || r.state !== "unlisted")

@@ -19,6 +19,7 @@ import { and, eq, getTableColumns, inArray, isNull, ne, or, sql, type SQL } from
 import type { PgTable } from "drizzle-orm/pg-core";
 import { platformName } from "../../shared/domain/names.ts";
 import type { AppDb } from "../db/client.ts";
+import { itemOrder, keepItemSeqAhead } from "../db/itemOrder.ts";
 import {
   auditLogs,
   consolidationPackages,
@@ -384,7 +385,7 @@ export async function titleFor(tx: Exec, orderId: string, packageId?: string | n
     .from(orders)
     .where(eq(orders.id, orderId));
   if (!o) return null;
-  const [item] = await tx.select({ name: orderItems.name }).from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
+  const [item] = await tx.select({ name: orderItems.name }).from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(...itemOrder).limit(1);
   const own = packageId ? (await packedNames(tx, [orderId]))(orderId, packageId)?.join("、") : null;
   const title = own || item?.name || o.notes?.split(/[；;\n]/)[0]?.trim() || o.orderNo || o.platform || "未命名运单";
   return { title: String(title).slice(0, 120), platform: o.platform };
@@ -596,6 +597,8 @@ async function insertPayload(tx: Exec, payload: Payload) {
       await tx.insert(table).values(rows as never).onConflictDoNothing();
     } else {
       await tx.insert(table).values(values as never).onConflictDoNothing();
+      // 以前的版本删的，没存 seq，照存的先后接着排
+      if (key === "orderItems") await keepItemSeqAhead(tx);
     }
   }
 }
