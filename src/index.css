@@ -5597,21 +5597,29 @@ h3 {
   color: var(--warning);
 }
 
-/* 计算器：显示屏 + 4×5 键盘（v1.7.3） */
+/* 计算器（v3.12.0，照用户给的手机计算器做）：黑底、圆键、橙色运算符，四套配色下都一样 */
 .fx-calc-layout {
   display: grid;
-  grid-template-columns: minmax(280px, 340px) 1fr;
+  grid-template-columns: minmax(300px, 360px) 1fr;
   gap: 20px;
   align-items: start;
 }
 
 .fx-calc {
+  --pad-bg: #0b0b0d;
+  --pad-key: #333336;
+  --pad-fn: #636366;
+  --pad-op: #dd7900;
+  --pad-dim: #a1a1a8;
   display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface-2);
+  gap: 14px;
+  width: 100%;
+  max-width: 400px;
+  padding: 14px;
+  border: 1px solid #2c2c30;
+  border-radius: 28px;
+  background: var(--pad-bg);
+  color: #fff;
 }
 
 .fx-side {
@@ -5621,149 +5629,239 @@ h3 {
   min-width: 0;
 }
 
-.fx-display {
-  display: grid;
-  gap: 2px;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.06);
+.fx-calc svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.fx-display-top {
+.fx-calc button {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fx-pad-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+  min-height: 44px;
 }
 
-.fx-cur-select {
-  max-width: 70%;
-  padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.8125rem;
-  cursor: pointer;
+.fx-pad-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #232326;
 }
 
-.fx-back {
-  min-width: 40px;
-  min-height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 1.125rem;
-  cursor: pointer;
+.fx-pad-round svg {
+  width: 24px;
+  height: 24px;
 }
 
-.fx-back:hover {
-  background: var(--surface-2);
-  color: var(--ink);
-}
-
-.fx-display-expr {
-  width: 100%;
+.fx-pad-hint {
+  flex: 1;
   min-width: 0;
-  padding: 4px 0 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 1.25rem;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+  margin: 0;
+  color: #d6d6db;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  text-align: center;
 }
 
-.fx-display-expr:focus {
-  outline: none;
-}
-
-.fx-display:focus-within {
-  border-color: var(--accent);
-}
-
-.fx-display-expr::placeholder {
-  color: var(--faint);
-}
-
-.fx-display-result {
-  display: block;
-  overflow-x: auto;
-  color: var(--ink);
-  font-size: 2.25rem;
+.fx-calc .fx-pad-hint button {
+  min-height: 40px;
+  padding: 0 8px;
+  background: none;
+  color: #ffb04d;
   font-weight: 650;
-  line-height: 1.15;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.fx-pad-screen {
+  display: grid;
+}
+
+.fx-pad-tape {
+  min-height: 1.4em;
+  overflow: hidden;
+  color: var(--pad-dim);
+  font-size: 1rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.fx-display-result[data-empty] {
-  color: var(--faint);
+.fx-pad-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 8px;
+  height: 68px;
+}
+
+.fx-pad-row > input,
+.fx-pad-row > output {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  outline: none;
+  background: none;
+  color: #fff;
+  font-family: inherit;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-pad-row > input::placeholder {
+  color: #fff;
+}
+
+.fx-pad-row[data-out] > output {
+  color: var(--pad-dim);
+}
+
+/* 币种：看着是字，点了是下拉框 */
+.fx-pad-cur {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  align-content: center;
+  justify-content: start;
+  gap: 0 6px;
+  height: 52px;
+  padding: 0 6px;
+  border-radius: 12px;
+  color: var(--pad-dim);
+}
+
+.fx-pad-code {
+  font-size: 1.125rem;
+}
+
+.fx-pad-cur svg {
+  width: 12px;
+  height: 20px;
+}
+
+.fx-pad-cur small {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-pad-cur select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fx-pad-cur:hover {
+  background: #232326;
+}
+
+.fx-pad-mid {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.fx-pad-mid::after {
+  height: 1px;
+  background: #3a3a3e;
+  content: "";
+}
+
+.fx-pad-mid button {
+  display: grid;
+  place-items: center;
+  height: 40px;
+  border-radius: 12px;
+  background: none;
+  color: #ff9f2e;
+}
+
+.fx-pad-mid svg {
+  width: 28px;
+  height: 24px;
+  stroke-width: 2;
 }
 
 .fx-keypad {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  gap: 10px;
 }
 
-.fx-key {
-  min-height: 52px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 1.25rem;
+.fx-calc .fx-key {
+  display: grid;
+  place-items: center;
+  min-height: 56px;
+  aspect-ratio: 1 / 0.92;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--pad-key);
+  color: #fff;
+  font-size: 1.85rem;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  box-shadow: 0 1px 0 var(--line);
-  transition: background 0.1s, transform 0.05s;
+  line-height: 1;
+  transition: filter 0.12s;
+}
+
+.fx-calc .fx-key[data-kind="fn"] {
+  background: var(--pad-fn);
+  font-size: 1.6rem;
+}
+
+.fx-calc .fx-key[data-kind="op"] {
+  background: var(--pad-op);
+  font-size: 2.1rem;
+}
+
+.fx-key svg {
+  width: 32px;
+  height: 24px;
+}
+
+.fx-key-sign {
+  font-size: 1.35rem;
+  letter-spacing: -0.04em;
 }
 
 .fx-key:hover {
-  border-color: var(--line-strong);
+  filter: brightness(1.15);
 }
 
 .fx-key:active,
 .fx-key[data-lit] {
-  transform: translateY(1px);
-  box-shadow: none;
-  filter: brightness(0.92);
+  filter: brightness(1.45);
 }
 
-html[data-theme="ink"] .fx-key[data-lit],
-html[data-theme="slate"] .fx-key[data-lit] {
-  filter: brightness(1.25);
-}
-
-.fx-key[data-kind="fn"] {
-  background: var(--neutral-bg);
-  color: var(--muted);
-}
-
-.fx-key[data-kind="op"] {
-  background: var(--accent-bg);
-  color: var(--accent-tone);
-  font-weight: 650;
-}
-
-.fx-key[data-kind="eq"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--surface);
-  font-weight: 700;
-}
-
-.fx-key:focus-visible,
-.fx-back:focus-visible {
-  outline: 2px solid var(--accent);
+.fx-calc button:focus-visible,
+.fx-pad-cur:focus-within:has(select:focus-visible) {
+  outline: 2px solid #fff;
   outline-offset: 2px;
 }
 
@@ -5824,6 +5922,7 @@ html[data-theme="slate"] .fx-key[data-lit] {
 
 /* 计算历史 (v1.9.0) */
 .fx-history {
+  scroll-margin-top: 90px;
   display: grid;
   gap: 8px;
 }
@@ -5970,6 +6069,10 @@ html[data-theme="slate"] .fx-key[data-lit] {
 @media (max-width: 720px) {
   .fx-calc-layout {
     grid-template-columns: 1fr;
+  }
+
+  .fx-calc {
+    justify-self: center;
   }
 }
 

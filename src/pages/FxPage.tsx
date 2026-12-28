@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ConfirmedOrderInput } from "../components/AddOrderPanel.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
+import { FxCalculator, type FxHint } from "../components/FxCalculator.tsx";
 import { FxOrderPicker } from "../components/FxOrderPicker.tsx";
 import { setServerOrderFxRate, type ApiOrder } from "../lib/ordersApi.ts";
 import { buildOrderPickIndex, trimAmount, type OrderPickEntry } from "../lib/orderPick.ts";
@@ -8,10 +9,13 @@ import { fetchFxRates, refreshFxRates, type FxRatesView } from "../lib/fxApi.ts"
 import {
   ADJUSTMENT_CHIPS,
   CURRENCIES,
-  cleanPastedAmount,
-  detectCurrency,
   evaluateAmount,
+  formatPlain,
+  insertPasted,
+  placeOf,
+  readPrice,
   splitCurrencyInput,
+  toggleSign,
   DEFAULT_TARGETS,
   computeFx,
   currencyInfo,
@@ -32,6 +36,7 @@ import {
 } from "../lib/fxHistory.ts";
 import { formatMoney, mul, roundTo } from "../fx/core/money/index.ts";
 import { dialogOpen } from "../lib/dialogOpen.ts";
+import { goToCard } from "../lib/goToCard.ts";
 
 const PREFS_KEY = "fx.calc.v1";
 const QUICK_CODES = ["USD", "EUR", "GBP", "JPY"] as const;
@@ -44,17 +49,22 @@ const DEMO_CNY_RATES: Record<(typeof QUICK_CODES)[number], string> = {
   JPY: "0.0475",
 };
 
-type Prefs = { from: string; targets: string[]; feePercent: string };
+type Prefs = { from: string; /** 计算器下面那一行换算成哪种（v3.12.0） */ to: string; targets: string[]; feePercent: string };
+
+/** 没选过的：外币换人民币，人民币换日元 */
+const usualTo = (from: string) => (from === "CNY" ? "JPY" : "CNY");
 
 function loadPrefs(): Prefs {
-  const fallback: Prefs = { from: "USD", targets: DEFAULT_TARGETS, feePercent: "" };
+  const fallback: Prefs = { from: "USD", to: "CNY", targets: DEFAULT_TARGETS, feePercent: "" };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "null") as Partial<Prefs> | null;
     if (!raw) return fallback;
     const known = new Set(CURRENCIES.map((c) => c.code));
     const targets = Array.isArray(raw.targets) ? raw.targets.filter((c) => known.has(c)) : [];
+    const from = typeof raw.from === "string" && known.has(raw.from) ? raw.from : fallback.from;
     return {
-      from: typeof raw.from === "string" && known.has(raw.from) ? raw.from : fallback.from,
+      from,
+      to: typeof raw.to === "string" && known.has(raw.to) && raw.to !== from ? raw.to : usualTo(from),
       targets: targets.length ? targets : fallback.targets,
       feePercent: typeof raw.feePercent === "string" ? raw.feePercent : "",
     };
@@ -68,32 +78,6 @@ const SOURCE_LABEL: Record<FxRatesView["source"], string> = {
   cache: "上次保存的汇率",
   builtin: "内置示例汇率",
 };
-
-type CalcKey = { label: string; kind: "num" | "op" | "fn" | "eq"; aria?: string };
-
-/** 计算器键盘：4 列 × 5 行，和手机计算器同一个排法。 */
-const KEYS: CalcKey[] = [
-  { label: "C", kind: "fn", aria: "清空" },
-  { label: "(", kind: "fn", aria: "左括号" },
-  { label: ")", kind: "fn", aria: "右括号" },
-  { label: "÷", kind: "op", aria: "除" },
-  { label: "7", kind: "num" },
-  { label: "8", kind: "num" },
-  { label: "9", kind: "num" },
-  { label: "×", kind: "op", aria: "乘" },
-  { label: "4", kind: "num" },
-  { label: "5", kind: "num" },
-  { label: "6", kind: "num" },
-  { label: "−", kind: "op", aria: "减" },
-  { label: "1", kind: "num" },
-  { label: "2", kind: "num" },
-  { label: "3", kind: "num" },
-  { label: "+", kind: "op", aria: "加" },
-  { label: "%", kind: "fn", aria: "百分号" },
-  { label: "0", kind: "num" },
-  { label: ".", kind: "num", aria: "小数点" },
-  { label: "=", kind: "eq", aria: "等于" },
-];
 
 /** 鼠标用户点键后把焦点放回显示屏，可以接着打字；触屏不聚焦，免得弹出系统键盘。 */
 function finePointer(): boolean {
@@ -154,7 +138,11 @@ export function FxPage({
   const [lit, setLit] = useState<string | null>(null);
   const pressRef = useRef<(key: string) => void>(() => {});
   /** v2.12.0：「JP¥5,205」这种带币种的金额，认出来后的提示。 */
-  const [detectHint, setDetectHint] = useState("");
+  const [detectHint, setDetectHint] = useState<FxHint | null>(null);
+  /** v3.12.0 刚按过「=」的那道算式：留在数字上面，再敲数字就是新的一笔。空的是还在算。 */
+  const [done, setDone] = useState("");
+  /** 刚对调过：没改数字又对调回来，放回原来的，不因为四舍五入差几分 */
+  const swapped = useRef<{ shown: string; expr: string; from: string; to: string } | null>(null);
   const pasteRef = useRef<(raw: string, at?: [number, number]) => boolean>(() => false);
   const [history, setHistory] = useState<FxHistoryEntry[]>(() => parseHistory(localStorage.getItem(HISTORY_KEY)));
   // 关联订单（v2.3.0）：只存 id，订单刷新后从新列表里取，锁定状态随之更新。
@@ -206,10 +194,17 @@ export function FxPage({
   const result = useMemo(
     () =>
       snapshot
-        ? computeFx({ expr, from: prefs.from, targets: prefs.targets, adjustments, snapshot, feePercent: prefs.feePercent })
+        ? computeFx({ expr, from: prefs.from, targets: prefs.targets, adjustments, snapshot, feePercent: prefs.feePercent, allowNegative: true })
         : null,
     [snapshot, expr, prefs, adjustments],
   );
+  const minus = result?.ok === true && Number(result.final) < 0;
+  /** 计算器下面那一行 */
+  const out = useMemo(() => {
+    if (!snapshot || !result?.ok) return null;
+    const r = computeFx({ expr: result.final, from: prefs.from, targets: [prefs.to], adjustments: [], snapshot, allowNegative: true });
+    return r.ok ? (r.rows[0]?.value ?? null) : null;
+  }, [snapshot, result, prefs.from, prefs.to]);
 
   const quickCny = useMemo(() => {
     const raw = expr.trim();
@@ -241,17 +236,28 @@ export function FxPage({
   const feeOk = feeRate(prefs.feePercent) !== null;
   const rule = REGION_RULES[region];
   const refund =
-    result?.ok && rule && rule.refundMode !== "none" && rule.currency === prefs.from
+    result?.ok && !minus && rule && rule.refundMode !== "none" && rule.currency === prefs.from
       ? computeRefund(result.final, rule)
       : null;
+
+  /** 换原币种：和下面那一行撞上了，下面的换成原来的。toCny：贴的是外币价格，多半是想看合多少人民币 */
+  function setFrom(code: string, toCny = false) {
+    setPrefs((p) => (code === p.from ? p : { ...p, from: code, to: p.to === code || (toCny && p.from === "CNY") ? p.from : p.to }));
+    setAdjustments([]);
+  }
+
+  function setTo(code: string) {
+    setPrefs((p) => (code === p.from ? { ...p, from: p.to, to: code } : { ...p, to: code }));
+    if (code === prefs.from) setAdjustments([]);
+  }
 
   function pickOrder(e: OrderPickEntry | null) {
     setLockMsg(null);
     setLinkedId(e?.order.id ?? null);
     if (!e) return;
-    setPrefs((p) => ({ ...p, from: e.currency }));
+    setFrom(e.currency, true);
     setExpr(trimAmount(e.order.amount));
-    setAdjustments([]);
+    setDone("");
   }
 
   /** 把当前采用的汇率锁到关联订单上（null 清除）；账单这单改用它。 */
@@ -298,70 +304,113 @@ export function FxPage({
         cny,
       }),
     );
-    setExpr(roundTo(result.entered, 6));
+    const value = roundTo(result.entered, 6).replace(/^-/, "−");
+    setExpr(value);
+    setDone(value === expr.trim() ? " " : expr.trim());
+  }
+
+  /** 上下对调：下面那个数变成要换算的 */
+  function swap() {
+    const back = swapped.current;
+    if (back && back.shown === expr && back.from === prefs.to && back.to === prefs.from) setExpr(back.expr);
+    else if (out != null) {
+      const shown = roundTo(out, currencyInfo(prefs.to).decimals).replace(/^-/, "−");
+      swapped.current = { shown, expr: adjustments.length && result?.ok ? roundTo(result.final, 6) : expr, from: prefs.from, to: prefs.to };
+      setExpr(shown);
+    }
+    setPrefs((p) => ({ ...p, from: p.to, to: p.from }));
+    setAdjustments([]);
+    setDetectHint(null);
+    setDone(" ");
   }
 
   /** 点历史里的一条：算式、币种、折扣都回到计算器。 */
   function restore(e: FxHistoryEntry) {
-    if (view?.rates[e.from]) setPrefs((p) => ({ ...p, from: e.from }));
+    if (view?.rates[e.from]) setFrom(e.from);
     setExpr(e.expr);
+    setDone("");
     setAdjustments(e.adjustments);
     if (finePointer()) inputRef.current?.focus();
   }
 
-  /** 金额里写了币种：能换算的就切过去；「¥」分不清人民币和日元，不切换只提示。 */
-  function adoptCurrency(code: string | null, bareYen: boolean) {
-    if (!code) {
-      setDetectHint(
-        bareYen && prefs.from !== "JPY" && prefs.from !== "CNY"
-          ? "「¥」人民币和日元都在用，币种没改；要换请在左上角选，或写成 JP¥ / CN¥。"
-          : "",
-      );
+  const usable = (code: string) => Boolean(view?.rates[code]);
+  const nameOf = (code: string) => `${currencyInfo(code).name}（${code === "EUR" ? "德国、法国等" : placeOf(code)}）`;
+
+  /** 金额里写了币种：有汇率的就切过去，写明认出来的是哪国的钱；other 是猜的时候另一个可能。 */
+  function adoptCurrency(code: string, other: string | null = null) {
+    if (!usable(code) && !DEMO_CNY_RATES[code as (typeof QUICK_CODES)[number]]) {
+      setDetectHint({ text: `认出是${nameOf(code)}，但现在没有它的汇率，币种没改。` });
       return;
     }
-    if (code === prefs.from) {
-      setDetectHint("");
-      return;
-    }
-    if (!view?.rates[code] && !DEMO_CNY_RATES[code as (typeof QUICK_CODES)[number]]) {
-      setDetectHint(`认出是 ${code}，但现在没有它的汇率，币种没改。`);
-      return;
-    }
-    setPrefs((p) => ({ ...p, from: code }));
-    setAdjustments([]);
-    setDetectHint(`认出是 ${code}（${currencyInfo(code).name}），已切换原币种。`);
+    setFrom(code, true);
+    setDetectHint({ text: other ? `「¥」日元和人民币都用，先按${currencyInfo(code).name}算` : `认出是${nameOf(code)}`, other });
   }
 
   /** 输入框里敲的字：带了「JP¥」「US$」「円」这些就认币种，并把标记去掉。 */
   function typeExpr(value: string) {
+    setDone("");
     const hit = splitCurrencyInput(value);
     if (!hit) {
       setExpr(value);
       return;
     }
-    adoptCurrency(hit.code, hit.code == null);
+    if (hit.code) adoptCurrency(hit.code);
+    else if (prefs.from !== "JPY" && prefs.from !== "CNY") adoptCurrency("JPY", "CNY");
     setExpr(hit.expr);
   }
 
   /** 粘贴：取价格，顺便认币种。at = 输入框里的选区，没有就接在后面。 */
-  function pasteAmount(raw: string, at?: [number, number]): boolean {
-    const text = cleanPastedAmount(raw);
-    if (!text) return false;
-    const code = detectCurrency(raw);
-    adoptCurrency(code, code == null && /[¥￥]/.test(raw));
-    setExpr((x) => (at ? x.slice(0, at[0]) + text + x.slice(at[1]) : x + text));
+  function pasteAmount(raw: string, at: [number, number] = [expr.length, expr.length]): boolean {
+    const hit = readPrice(raw, prefs.from);
+    if (!hit) {
+      if (raw.trim()) setDetectHint({ text: "粘贴的内容里没有金额" });
+      return false;
+    }
+    const next = insertPasted(expr, hit.expr, at, Boolean(done));
+    if (!hit.code) setDetectHint({ text: `没写是哪种货币，按${currencyInfo(prefs.from).name}算` });
+    // 接在算式里的（「100 + 粘贴的」）：前面的数是现在这种货币的，不能跟着换
+    else if (next !== hit.expr && hit.code !== prefs.from) setDetectHint({ text: `粘贴的是${currencyInfo(hit.code).name}，前面的是${currencyInfo(prefs.from).name}，币种没改` });
+    else adoptCurrency(hit.code, hit.other);
+    setExpr(next);
+    setDone("");
     return true;
+  }
+
+  async function readClipboard() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!pasteAmount(text) && !text.trim()) setDetectHint({ text: "剪贴板是空的" });
+    } catch {
+      setDetectHint({ text: "浏览器没让读剪贴板，直接按 Ctrl+V 就行" });
+    }
+    if (finePointer()) inputRef.current?.focus();
   }
 
   function press(key: string) {
     if (key === "C") {
       setExpr("");
       setAdjustments([]);
-      setDetectHint("");
-    } else if (key === "⌫") setExpr((e) => e.slice(0, -1));
-    else if (key === "=") equals();
-    else setExpr((e) => e + key);
+      setDetectHint(null);
+      setDone("");
+    } else if (key === "=") equals();
+    else {
+      // 刚算完，再敲数字是新的一笔；敲运算符接着算
+      const fresh = Boolean(done) && /[\d.(]/.test(key);
+      setDone("");
+      if (key === "⌫") setExpr((e) => e.slice(0, -1));
+      else if (key === "±") setExpr(toggleSign);
+      else setExpr((e) => (fresh ? key : e + key));
+    }
     if (finePointer()) inputRef.current?.focus();
+  }
+
+  /** 光标在格子里时敲的键：回车、等号、Esc，和刚算完以后的数字；别的让格子自己收 */
+  function typedKey(key: string): boolean {
+    if (key === "Enter" || key === "=") equals();
+    else if (key === "Escape") press("C");
+    else if (done && /^[\d.(]$/.test(key)) press(key);
+    else return false;
+    return true;
   }
 
   useEffect(() => {
@@ -425,8 +474,8 @@ export function FxPage({
   }
 
   function pickQuick(code: string) {
-    setPrefs((p) => ({ ...p, from: code }));
-    setAdjustments([]);
+    setFrom(code);
+    setDetectHint(null);
   }
 
   if (!apiOnline) {
@@ -523,11 +572,7 @@ export function FxPage({
               <select
                 value={prefs.from}
                 aria-label="原币种"
-                onChange={(e) => {
-                  setPrefs((p) => ({ ...p, from: e.target.value }));
-                  setAdjustments([]);
-                  setDetectHint("");
-                }}
+                onChange={(e) => pickQuick(e.target.value)}
               >
                 {CURRENCIES.filter((c) => view.rates[c.code] || DEMO_CNY_RATES[c.code as (typeof QUICK_CODES)[number]]).map(
                   (c) => (
@@ -543,6 +588,11 @@ export function FxPage({
                 value={expr}
                 placeholder="0.00"
                 onChange={(e) => typeExpr(e.target.value)}
+                onPaste={(e) => {
+                  const el = e.currentTarget;
+                  e.preventDefault();
+                  pasteAmount(e.clipboardData.getData("text"), [el.selectionStart ?? expr.length, el.selectionEnd ?? expr.length]);
+                }}
                 aria-label="原币金额"
               />
             </span>
@@ -670,76 +720,27 @@ export function FxPage({
 
       <div className="settings-card fx-card">
         <div className="fx-calc-layout">
-          <div className="fx-calc">
-            <div className="fx-display">
-              <div className="fx-display-top">
-                <select
-                  className="fx-cur-select"
-                  aria-label="原币种"
-                  value={prefs.from}
-                  onChange={(e) => {
-                    setPrefs((p) => ({ ...p, from: e.target.value }));
-                    setAdjustments([]);
-                    setDetectHint("");
-                  }}
-                >
-                  {CURRENCIES.filter((c) => view.rates[c.code]).map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.flag} {c.code} {c.name}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" className="fx-back" aria-label="退格" title="退格" onClick={() => press("⌫")}>
-                  ⌫
-                </button>
-              </div>
-              <input
-                ref={inputRef}
-                className="fx-display-expr"
-                inputMode="decimal"
-                autoComplete="off"
-                spellCheck={false}
-                value={expr}
-                placeholder="0"
-                aria-label="金额或算式，比如 1980×3+500"
-                onChange={(e) => typeExpr(e.target.value)}
-                onPaste={(e) => {
-                  const el = e.currentTarget;
-                  e.preventDefault();
-                  pasteAmount(e.clipboardData.getData("text"), [el.selectionStart ?? expr.length, el.selectionEnd ?? expr.length]);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === "=") {
-                    e.preventDefault();
-                    equals();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    press("C");
-                  }
-                }}
-                aria-describedby="fx-expr-msg"
-              />
-              <output className="fx-display-result" data-empty={result?.ok ? undefined : "1"}>
-                {result?.ok ? finalText : `${fromInfo.symbol}0`}
-              </output>
-            </div>
-
-            <div className="fx-keypad" aria-label="计算键盘">
-              {KEYS.map((k) => (
-                <button
-                  key={k.label}
-                  type="button"
-                  className="fx-key"
-                  data-kind={k.kind}
-                  data-lit={lit === k.label ? "1" : undefined}
-                  aria-label={k.aria}
-                  onClick={() => press(k.label)}
-                >
-                  {k.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <FxCalculator
+            inputRef={inputRef}
+            expr={expr}
+            tape={done.trim() || (result?.ok && /[^\d.,−-]|\d[−-]/.test(expr) ? `= ${formatPlain(prefs.from, result.entered)}` : "")}
+            out={out == null ? "" : formatPlain(prefs.to, out)}
+            from={prefs.from}
+            to={prefs.to}
+            usable={usable}
+            hint={detectHint}
+            lit={lit}
+            onType={typeExpr}
+            onPaste={pasteAmount}
+            onPress={press}
+            onEnter={typedKey}
+            onPickFrom={pickQuick}
+            onPickTo={setTo}
+            onSwap={swap}
+            onOther={(code) => adoptCurrency(code)}
+            onHistory={() => goToCard("fx-history-heading")}
+            onReadClipboard={typeof navigator.clipboard?.readText === "function" ? () => void readClipboard() : undefined}
+          />
 
           <div className="fx-side">
             <div className="fx-chips" aria-label="折扣与税">
@@ -755,20 +756,13 @@ export function FxPage({
               ) : null}
             </div>
 
-            {detectHint ? (
-              <p className="field-hint fx-detect-hint" role="status">
-                {detectHint}
-              </p>
-            ) : null}
             <p id="fx-expr-msg" className="field-hint" aria-live="polite">
               {result && !result.ok
                 ? result.reason === "empty"
-                  ? "点按键或直接敲电脑键盘输入金额（回车 = 等于，Esc = 清空，也能输入或粘贴「JP¥5,205」「US$19.99」这种带币种的价格，会自动切换币种），各币种价格马上显示出来。"
-                  : result.reason === "negative"
-                    ? "金额不能是负数。"
-                    : result.reason === "no_rate"
-                      ? "这种币没有汇率。"
-                      : "算式看不懂，检查一下符号和括号。"
+                  ? "点按键或直接敲电脑键盘输入金额（回车 = 等于，Esc = 清空，也能粘贴「￥1,980」「19,99 €」「$19.99」这样的价格，自动认出是哪国的钱），各币种价格马上显示出来。"
+                  : result.reason === "no_rate"
+                    ? "这种币没有汇率。"
+                    : "算式看不懂，检查一下符号和括号。"
                 : result?.ok
                   ? `${formatIn(prefs.from, result.entered)}${result.steps.length ? ` → ${result.steps.join(" → ")} → ${finalText}` : ""}`
                   : ""}
@@ -784,8 +778,7 @@ export function FxPage({
                         {info.flag} {r.code} <small>{info.name}</small>
                       </span>
                       <span className="fx-val">
-                        {info.symbol}
-                        {r.text}
+                        {formatIn(r.code, r.value)}
                       </span>
                     </li>
                   );
@@ -805,7 +798,7 @@ export function FxPage({
           </p>
         ) : null}
 
-        {result?.ok ? (
+        {result?.ok && !minus ? (
           <div className="provider-actions">
             <button type="button" className="btn-primary btn-sm" onClick={() => setAdding((v) => !v)}>
               {adding ? "收起" : "记成订单"}
@@ -819,7 +812,7 @@ export function FxPage({
           </div>
         </div>
 
-        {adding && result?.ok ? (
+        {adding && result?.ok && !minus ? (
           <RecordOrderForm
             amount={roundTo(result.final, fromInfo.decimals)}
             currency={prefs.from}
