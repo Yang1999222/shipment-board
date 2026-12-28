@@ -32,7 +32,7 @@ import {
   unlinkPackageFromOrder,
   type OrderListView,
 } from "../services/orders.ts";
-import { readParcels, saveParcels, stayedOf } from "../services/orders/parcels.ts";
+import { readParcels, saveParcels } from "../services/orders/parcels.ts";
 import { refreshPackageTrackAfterLink } from "../services/trackRefresh.ts";
 import { ensureStock } from "../services/stock/reconcile.ts";
 import { isUuid } from "../services/trash.ts";
@@ -283,7 +283,7 @@ export const ordersRoutes: Route[] = [
       const now = await readParcels(db, match[1]!);
       // 新单号马上各查一次，不等它
       for (const id of r.tracked) void refreshPackageTrackAfterLink(db, id, { actor: currentActor() });
-      send(res, 200, { ok: true, view: now.ok ? now.view : r.view, added: r.added, tracked: r.tracked, stayed: r.asked ? await stayedOf(db, match[1]!, r.asked) : [], order: await getOrder(db, match[1]) });
+      send(res, 200, { ok: true, view: now.ok ? now.view : r.view, added: r.added, tracked: r.tracked, order: await getOrder(db, match[1]) });
     },
   },
   {

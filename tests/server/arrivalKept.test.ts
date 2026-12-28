@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { stayedText, type ParcelsIn, type ParcelsView, type StayedShare } from "../../shared/domain/parcels.ts";
+import { stayedText, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
@@ -13,6 +13,8 @@ import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { dropOtherArrival } from "../../server/services/lastTrack.ts";
 import { setPackageTracking } from "../../server/services/packageLegs.ts";
 import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
+import { trySave } from "../../src/lib/parcelsApi.ts";
+import { bodyOf, formOf, moveAll, type ParcelsForm } from "../../src/lib/parcelsForm.ts";
 import { call } from "./googleFake.ts";
 
 // 存完会在后台查一次物流：换成查不到的
@@ -65,10 +67,11 @@ const complete = async (box: string, day: number) => {
 };
 const track = (box: string, day: number, summary: string) => appendPackageEvent(db, box, { occurredAt: at(day).toISOString(), summary, eventType: "track_poll" });
 const view = async (o: Order) => (await ok("GET", `/api/orders/${o.id}/parcels`)).view as ParcelsView;
+const bodyIn = (o: Order, boxes: [item: number, quantity: number][][]) => ({ parcels: o.boxes.map((id, i) => ({ id, items: (boxes[i] ?? []).map(([l, quantity]) => ({ itemId: o.items[l]!, quantity })) })) });
 /** 「包裹和商品」里改成这样再存：每个包裹里第几样几件；没列到的就是还没定 */
 async function put(o: Order, boxes: [item: number, quantity: number][][], more: Partial<ParcelsIn> = {}) {
   const v = await view(o);
-  return ok("PUT", `/api/orders/${o.id}/parcels`, { expectedVersion: v.rowVersion, parcels: o.boxes.map((id, i) => ({ id, items: (boxes[i] ?? []).map(([l, quantity]) => ({ itemId: o.items[l]!, quantity })) })), ...more });
+  return ok("PUT", `/api/orders/${o.id}/parcels`, { expectedVersion: v.rowVersion, ...bodyIn(o, boxes), ...more });
 }
 /** 每件：哪样、在第几个包裹（0 = 没选）、哪天到手 */
 const units = async (o: Order) => {
@@ -281,7 +284,12 @@ describe("没选包裹的件，跟着整单算到手，后来发现没到齐", (
 });
 
 describe("改成没选包裹、却留在原处的，存完说一声", () => {
-  const said = (r: unknown) => stayedText((r as { view: ParcelsView }).view, (r as { stayed: StayedShare[] }).stayed);
+  /** 打开、存、再看：卡片上写什么 */
+  const said = async (o: Order, shares: [number, number][][], more: Partial<ParcelsIn> = {}) => {
+    const opened = await view(o);
+    const r = (await put(o, shares, more)) as { view: ParcelsView };
+    return stayedText(opened, bodyIn(o, shares), r.view);
+  };
   const channel = async () => (await db.select().from(salesChannels))[0]!.id;
   const ids = async (o: Order, item: number) => (await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items[item]!)).orderBy(asc(stockUnits.seq))).map((u) => u.id);
 
@@ -293,14 +301,16 @@ describe("改成没选包裹、却留在原处的，存完说一声", () => {
     await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: [a], price: "300" });
     await ok("POST", "/api/sales", { channelId: await channel(), unitIds: [b], price: "300" });
     await ok("POST", "/api/stock/check", { unitIds: c, state: "done" });
-    const r = await put(o, [[], []]);
-    expect(said(r).sort()).toEqual([
+    const want = [
       "「DEMO A」有 1 件已经上架，还留在包裹 1。要挪走就直接选另一个包裹。",
       "「DEMO B」有 1 件已经卖出，还留在包裹 1。要挪走就直接选另一个包裹。",
       "「DEMO C」有 2 件验过货了，还留在包裹 1。要挪走就直接选另一个包裹。",
-    ]);
+    ];
+    expect((await said(o, [[], []])).sort()).toEqual(want);
+    // 再改一次还是挪不走，照样说
+    expect((await said(o, [[], []])).sort()).toEqual(want);
     // 说的和卡片上列的一样
-    expect((r as { view: ParcelsView }).view.parcels.map((p) => p.items.map((s) => s.quantity).sort())).toEqual([[1, 1, 2], []]);
+    expect((await view(o)).parcels.map((p) => p.items.map((s) => s.quantity).sort())).toEqual([[1, 1, 2], []]);
   });
 
   it("照提示直接选另一个包裹：挪得过去，也不再说", async () => {
@@ -308,16 +318,42 @@ describe("改成没选包裹、却留在原处的，存完说一声", () => {
     await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: await ids(o, 0), price: "300" });
     await ok("POST", "/api/sales", { channelId: await channel(), unitIds: await ids(o, 1), price: "300" });
     await ok("POST", "/api/stock/check", { unitIds: await ids(o, 2), state: "done" });
-    const r = await put(o, [[], [[0, 1], [1, 1], [2, 1]]]);
-    expect(said(r)).toEqual([]);
+    expect(await said(o, [[], [[0, 1], [1, 1], [2, 1]]])).toEqual([]);
     expect(await units(o)).toEqual(["A 包裹2 没到手", "B 包裹2 没到手", "C 包裹2 没到手"]);
   });
 
   it("只改价格、只拿出没动过的：不说", async () => {
     const o = await order([2], ["delivered", "in_transit"], [[0, 0, 2]]);
     await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: [(await ids(o, 0))[0]!], price: "300" });
-    expect(said(await put(o, [[[0, 2]], []], { prices: [{ itemId: o.items[0]!, unitPrice: "90" }] }))).toEqual([]);
-    expect(said(await put(o, [[[0, 1]], []]))).toEqual([]);
+    expect(await said(o, [[[0, 2]], []], { prices: [{ itemId: o.items[0]!, unitPrice: "90" }] })).toEqual([]);
+    expect(await said(o, [[[0, 1]], []])).toEqual([]);
     expect((await units(o)).sort()).toEqual([`A 包裹0 没到手`, `A 包裹1 ${today()}`]);
+  });
+
+  it("页面上存：写得出来；回应断了，再点一次保存也写得出来", async () => {
+    const o = await order([1], ["delivered", "in_transit"], [[0, 0, 1]]);
+    await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: await ids(o, 0), price: "300" });
+    let lost = true;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      const x = await call(db, init.method ?? "GET", url, init.body ? JSON.parse(String(init.body)) : undefined);
+      if (lost && init.method === "PUT") throw new TypeError("Failed to fetch");
+      return new Response(x.text, { status: x.status });
+    });
+    const save = (v: ParcelsView, f: ParcelsForm) => {
+      const b = bodyOf(v, f);
+      if (!b.ok) throw new Error(b.message);
+      return trySave(v, f, b.body);
+    };
+    try {
+      const opened = await view(o);
+      const first = await save(opened, moveAll(opened, formOf(opened), o.items[0]!, ""));
+      if ("done" in first) throw new Error("回应断了，不该算存好");
+      expect(first.text).toContain("再点");
+      lost = false;
+      const again = await save(first.view, first.form);
+      expect("done" in again && again.done.stayed).toEqual(["「DEMO A」有 1 件已经上架，还留在包裹 1。要挪走就直接选另一个包裹。"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

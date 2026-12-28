@@ -1,5 +1,5 @@
 /** 一单几个包裹（v3.11.0）：读和存。 */
-import type { ParcelsIn, ParcelsView, StayedShare } from "../../shared/domain/parcels.ts";
+import { stayedText, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
 import type { ApiOrder } from "./ordersApi.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { rebase, type ParcelsForm } from "./parcelsForm.ts";
@@ -26,7 +26,7 @@ async function call<T>(orderId: string, body?: ParcelsIn): Promise<T> {
 }
 
 export const fetchParcels = (orderId: string) => call<{ view: ParcelsView }>(orderId).then((r) => r.view);
-export type ParcelsSaved = { view: ParcelsView; added: string[]; tracked: string[]; /** 拿出来了、却还留在原来包裹里的 */ stayed?: StayedShare[]; order: ApiOrder | null };
+export type ParcelsSaved = { view: ParcelsView; added: string[]; tracked: string[]; /** 改成没选包裹、却还留在原来包裹里的：写在卡片上的话 */ stayed?: string[]; order: ApiOrder | null };
 export const saveParcels = (orderId: string, body: ParcelsIn) => call<ParcelsSaved>(orderId, body);
 
 export type SaveTry =
@@ -37,7 +37,8 @@ export type SaveTry =
 /** 存一次。没成时重新读一遍：其实存进去了的算成了；没有的，没动过的换成新的，填的都留着。 */
 export async function trySave(view: ParcelsView, form: ParcelsForm, body: ParcelsIn): Promise<SaveTry> {
   try {
-    return { done: await saveParcels(view.orderId, body) };
+    const done = await saveParcels(view.orderId, body);
+    return { done: { ...done, stayed: stayedText(view, body, done.view) } };
   } catch (e) {
     const why = (e as Error).message;
     const fresh = e instanceof ParcelsRefused ? null : await fetchParcels(view.orderId).catch(() => null);

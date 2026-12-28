@@ -4,7 +4,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { looseShares, MAX_PARCELS, overShares, priceText, stayedText, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { looseShares, MAX_PARCELS, overShares, priceText, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { nameKey } from "../../shared/domain/stock.ts";
 import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
@@ -73,7 +73,7 @@ export function OrderParcelsCard({
   function saved(r: ParcelsSaved) {
     qc.setQueryData(parcelsKey(orderId), r.view);
     setEdit(null);
-    setStayed({ orderId, lines: stayedText(r.view, r.stayed ?? []) });
+    setStayed({ orderId, lines: r.stayed ?? [] });
     onNotify?.(r.added.length ? `已存好，加了 ${r.added.length} 个包裹` : "已存好");
     void qc.invalidateQueries({ queryKey: TRADE_KEY });
     void qc.invalidateQueries({ queryKey: ["order-allocations", orderId] });
