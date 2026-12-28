@@ -8,6 +8,7 @@
  * - 一行商品买几件就是几件；邮件重复识别出的同名行不重复算（shared/domain/stock.ts 的 foldRepeats）。
  * - 数量改少、订单取消：没动过的件去掉；已经上架、卖出、出库或卖过的留着，标 surplus 等人处理。
  * - 件数减少时，上架着、卖着的先留，坐在分好的包裹里的其次（到手的不能替没到的去掉），再留单独记过费用的。非去掉不可的，费用转到同一样商品留下的件上；一件都不剩就留着这一件，标 surplus。
+ *   货退回商家的那件（写了出库原因的）先去掉：退了一件再把件数改少，留下的是手上那件，退的钱转给它。
  * - 没写进分配的货在哪个包裹，和「包裹和商品」卡片用同一条规则（shared/domain/parcels.ts 的 looseParcel）。
  *   分过包裹的单，没分到的货不知道在哪，算在途；已经到手、上架、卖出的件原地不动。
  * - 位置、包裹、成本是投影，只在这里写。sale_state 不在这里改。件先占回自己原来的包裹，动过的先占，单独记过费用的其次。
@@ -19,11 +20,11 @@
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, lte, min } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lte, min } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
 import { looseParcel, staysPut } from "../../../shared/domain/parcels.ts";
-import { movedNote } from "../../../shared/domain/refund.ts";
+import { movedNote, SENT_BACK } from "../../../shared/domain/refund.ts";
 import { foldRepeats, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
@@ -142,6 +143,14 @@ function seatApart(items: readonly Row[], folded: ReadonlyMap<string, Row>, unit
   return out;
 }
 
+/** 件比件数多的时候，哪几件是退回商家了的。卖过的不算：销售记录还指着它。 */
+async function sentBack(db: AppDb, have: readonly Unit[], want: number, sold: ReadonlySet<string>): Promise<Set<string>> {
+  const out = have.length > want ? have.filter((u) => u.saleState === "written_off" && !u.surplus && !sold.has(u.id)).map((u) => u.id) : [];
+  if (!out.length) return new Set();
+  const last = new Map((await db.select({ id: stockMoves.stockUnitId, reason: stockMoves.reason }).from(stockMoves).where(and(inArray(stockMoves.stockUnitId, out), eq(stockMoves.to, "written_off"))).orderBy(asc(stockMoves.at))).map((m) => [m.id, m.reason]));
+  return new Set(out.filter((id) => last.get(id) === `出库：${SENT_BACK}`));
+}
+
 /** 整体核对一遍；写过库返回 true。 */
 export async function reconcileStock(db: AppDb, now = new Date()): Promise<boolean> {
   reconcileStats.runs++;
@@ -238,11 +247,12 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       // 分配表说每个包裹里有几件。同名的几行，分配记在哪行都算
       const boxes = [it.id, ...(folded.get(it.id)?.repeats ?? [])].flatMap((id) => allocOf.get(id) ?? []).filter((a) => stageOf.has(a.packageId) && stageOf.get(a.packageId) !== "cancelled").flatMap((a) => Array.from({ length: a.quantity }, () => a.packageId));
       // 先留现在上架着、卖着、出了库的，再留卖过又取消的，再留坐在分好的包裹里的（到手的不能替没到的去掉），再留单独记过费用的，再留序号小的；多出来又动过的标 surplus。都动过的只按序号，免得记一笔费用就换了哪件算多出来的
-      const rank = (u: Unit) => (u.saleState !== "unlisted" ? 5 : touched(u) ? 4 : (u.packageId && boxes.includes(u.packageId) ? 2 : 0) + (feesOn.has(u.id) ? 1 : 0));
+      const gone = want ? await sentBack(db, have, want, soldBefore) : new Set<string>();
+      const rank = (u: Unit) => (gone.has(u.id) ? -1 : u.saleState !== "unlisted" ? 5 : touched(u) ? 4 : (u.packageId && boxes.includes(u.packageId) ? 2 : 0) + (feesOn.has(u.id) ? 1 : 0));
       const keep = [...have].sort((a, b) => rank(b) - rank(a) || a.seq - b.seq);
       const kept = keep.slice(0, want);
       for (const u of keep.slice(want)) {
-        if (touched(u)) live.push(spare(u));
+        if (touched(u) && !gone.has(u.id)) live.push(spare(u));
         else if (feesOn.has(u.id)) leaving.push(u);
         else remove.push(u.id);
       }

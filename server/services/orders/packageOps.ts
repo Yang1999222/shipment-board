@@ -93,7 +93,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
   }
 
   // 信里只写了哪家在送、没写单号的：说的就是这家（或者还不知道哪家）的那个包裹。每来一封都新建，会多出一串空的
-  if (auto && !pkgInput.trackingNo) {
+  if (auto && newCarrier && !pkgInput.trackingNo) {
     const same = linked.filter((row) => carrierKey(row.pkg.carrier) === carrierKey(newCarrier));
     const said = same.find((row) => row.pkg.stage !== "delivered") ?? same[0] ?? linked.find((row) => !row.pkg.carrier?.trim() && !row.pkg.trackingNo?.trim());
     if (said) return said.pkg;

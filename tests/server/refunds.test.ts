@@ -153,6 +153,33 @@ describe("一笔退款，后来单子变了", () => {
     expect(await sum(o)).toBe(51);
   });
 
+  it("买 2 退 1，再把件数改成 1：留下手上那件，退的钱算在它上面；自己用掉的那种照旧留着", async () => {
+    const o = await make();
+    const [a, b] = await units(o);
+    await refund(o, { amount: "50", unitIds: [b.id], back: true });
+    await quantity(o, 1);
+    expect((await units(o)).map((u) => [u.id, u.saleState, u.surplus, Number(u.cost.total)])).toEqual([[a.id, "unlisted", false, 50]]);
+    expect(await list(o)).toMatchObject([{ amount: "50", units: [{ id: a.id, sentBack: false }] }]);
+
+    // 退的是前一件也一样；两件都退了，留一件
+    const p = await make();
+    const [c, d] = await units(p);
+    await refund(p, { amount: "50", unitIds: [c.id], back: true });
+    await quantity(p, 1);
+    expect((await units(p)).map((u) => [u.id, u.saleState])).toEqual([[d.id, "unlisted"]]);
+    const q = await make();
+    await refund(q, { amount: "100", back: true });
+    await quantity(q, 1);
+    expect((await units(q)).map((u) => [u.saleState, u.surplus, Number(u.cost.total)])).toEqual([["written_off", false, 0]]);
+
+    // 别的原因出库的：和以前一样先留
+    const s = await make();
+    const [e] = await units(s);
+    await call(db, "POST", "/api/stock/write-off", { unitIds: [e.id], reason: "自用" });
+    await quantity(s, 1);
+    expect((await units(s)).map((u) => [u.id, u.saleState])).toEqual([[e.id, "written_off"]]);
+  });
+
   it("账单里说的笔数：一笔退三件是一笔", async () => {
     const year = new Date().getFullYear();
     const before = (await yearFees(db, year)).refunds?.count ?? 0;
