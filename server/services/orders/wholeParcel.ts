@@ -12,13 +12,14 @@ import { listsAll, parcelMarks } from "../../../shared/domain/mailItems.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
+import { receivedBy } from "../mailIngest/mailRefs.ts";
 import { tellsParcel } from "./mailParcels.ts";
 import { countedByHand } from "./touched.ts";
 
 /** `pieces`：这一单没取消的一共几件 */
 export async function allInOne(db: AppDb, orderId: string, pieces: number): Promise<boolean> {
   const rows = (await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender }).from(sourceRecords)
-    .where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(asc(sourceRecords.receivedAt))).filter(tellsParcel);
+    .where(and(receivedBy(db, orderId), isNotNull(sourceRecords.rawText))).orderBy(asc(sourceRecords.receivedAt))).filter(tellsParcel);
   const mails = await storedMails(db, rows.map((r) => r.id));
   const told = rows.flatMap((r) => {
     const m = mails.get(r.id);

@@ -9,7 +9,7 @@ import { replaceOrderAllocations } from "../../server/services/allocations.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { settleReviews } from "../../server/services/mailIngest/reviewSweep.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
-import { createOrder, linkPackage } from "../../server/services/orders.ts";
+import { completePackage, createOrder, linkPackage } from "../../server/services/orders.ts";
 import { MAIL_PARCELS } from "../../server/services/orders/mailParcels.ts";
 import { resolveReviewItem } from "../../server/services/reviewItems.ts";
 
@@ -110,6 +110,17 @@ describe("点了「关联」", () => {
     await sent(FORWARDED, LAMP, T2);
     await answer("link_existing", id);
     expect([await packed(), await written()]).toEqual([mine, 0]);
+  });
+  it("人关联的信说还有一个包裹、里面是什么又认不出：先到的签收了，不当成整单都到了", async () => {
+    const at = Date.now() - 24 * 3_600_000;
+    const id = await manual([T1]);
+    await mail(AUTO, "已发货：“DEMO”", [CUP], T1, NO, { box: "DEMOa1", at });
+    await mail(FORWARDED, "已发货：“DEMO”", ["DEMO 单里没有的一样"], undefined, NO, { box: "DEMOb2", at });
+    await answer("link_existing", id);
+    const [box, ...more] = await db.select().from(packages);
+    expect(more).toEqual([]);
+    expect(await completePackage(db, box!.id)).toMatchObject({ ok: true });
+    expect((await db.select().from(orders).where(eq(orders.id, id)))[0]!.status).toBe("部分签收");
   });
   it("关联的是退货信：里面的商品和单号不拿来分", async () => {
     const id = await manual([T1, T2]);

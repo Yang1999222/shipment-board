@@ -25,7 +25,7 @@ import { auditLogs, consolidationPackages, costEntries, events, orderItemAllocat
 import { detectForwarder } from "../forwarding.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
-import { settledTo } from "../mailIngest/mailRefs.ts";
+import { receivedBy } from "../mailIngest/mailRefs.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
@@ -173,7 +173,7 @@ type Letter = { id: string; mark: string; no: string; at: number; /** 是「发�
 /** 这一单收到过的发货、派送、签收信，说的是哪个包裹、装了什么。 */
 async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[], split: Awaited<ReturnType<typeof splitOrders>>): Promise<Letter[]> {
   const rows = (await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, text: sourceRecords.rawText, at: sourceRecords.receivedAt, source: sourceRecords.source, packageId: sql<string | null>`${sourceRecords.processResult}->>'packageId'` }).from(sourceRecords)
-    .where(and(or(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, settledTo(db, orderId)), isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
+    .where(and(receivedBy(db, orderId), isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
     .filter(tellsParcel);
   if (!rows.length) return [];
   const mails = await storedMails(db, rows.map((m) => m.id));
