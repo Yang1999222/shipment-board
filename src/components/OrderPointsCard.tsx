@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from "react";
+import { AmountCurrencyInput } from "./AmountCurrencyInput.tsx";
 import { patchServerOrderFields, type ApiOrder } from "../lib/ordersApi.ts";
 import {
   isPointsPlatform,
   pointsStatusLabel,
   pointsView,
   pointValue,
+  readPaid,
+  startCurrency,
   POINTS_STATUS_OPTIONS,
   saveOrderPoints,
   type PointsStatus,
@@ -38,6 +41,7 @@ export function OrderPointsCard({
     onEditingChange?.(on);
   };
   const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState("");
   const [used, setUsed] = useState("");
   const [earned, setEarned] = useState("");
   const [status, setStatus] = useState<PointsStatus | "">("");
@@ -47,6 +51,7 @@ export function OrderPointsCard({
 
   function open() {
     setAmount(order.amount != null && order.amount !== "" ? String(Number(order.amount)) : "");
+    setCurrency(startCurrency(order));
     setUsed(order.pointsUsed != null ? String(order.pointsUsed) : "");
     setEarned(order.pointsEarned != null ? String(order.pointsEarned) : "");
     setStatus(order.pointsStatus || "");
@@ -59,17 +64,15 @@ export function OrderPointsCard({
     e.preventDefault();
     if (saving) return;
     setError("");
-    const a = plain(amount);
-    if (a && !(Number.isFinite(Number(a)) && Number(a) >= 0)) {
-      setError("实付金额要是不小于 0 的数字");
+    const paid = readPaid(order, amount, currency);
+    if ("error" in paid) {
+      setError(paid.error);
       return;
     }
     setSaving(true);
     try {
-      const before = order.amount != null && order.amount !== "" ? Number(order.amount) : null;
-      const after = a ? Number(a) : null;
-      if (before !== after) {
-        const r = await patchServerOrderFields(order.id, { amount: a || null, currency: order.currency || null });
+      if (paid.changed) {
+        const r = await patchServerOrderFields(order.id, paid.changed);
         if (!r.ok) {
           setError(r.message || "实付金额没保存上");
           return;
@@ -150,16 +153,18 @@ export function OrderPointsCard({
 
       {editing ? (
         <form className="opts-form" onSubmit={(e) => void save(e)} aria-label="编辑金额与积分">
-          <label className="opts-field">
-            <span>
-              实付金额（{cur || "订单币种"}，已扣积分）
-              <em>实付金额已包含积分抵扣</em>
-            </span>
-            <span className="opts-input">
-              {cur ? <b>{cur}</b> : null}
-              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
-            </span>
-          </label>
+          <AmountCurrencyInput
+            id="opts-paid"
+            label="实付金额"
+            amount={amount}
+            currency={currency}
+            hint={showPoints ? "填扣掉积分以后实际付的" : undefined}
+            onChange={(next) => {
+              setAmount(next.amount);
+              setCurrency(next.currency);
+            }}
+            autoFocus
+          />
           <div className="opts-two">
             <label className="opts-field">
               <span>使用积分（选填）</span>
@@ -191,7 +196,7 @@ export function OrderPointsCard({
             <label className="opts-field">
               <span>抵扣前应付</span>
               <span className="opts-input">
-                {cur ? <b>{cur}</b> : null}
+                {currency ? <b>{currency}</b> : null}
                 <input inputMode="decimal" value={pre} onChange={(e) => setPre(e.target.value)} />
               </span>
             </label>

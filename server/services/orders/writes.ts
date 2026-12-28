@@ -1,6 +1,7 @@
 /** orders · writes (split from server/services/orders.ts). */
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
+import { insertFreight } from "../costs.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import { lockFields, mergeFieldsWithLocks, unlockFields } from "../../../src/domain/fields.ts";
 import type { FieldLocks } from "../../../src/domain/fields.ts";
@@ -106,7 +107,7 @@ function readableDate(v: unknown): Date | undefined {
 }
 
 /** 几个包裹各建一条，商品按包裹分好；哪件在哪个包裹写进 order_item_allocations。返回第一个包裹。 */
-async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean) {
+async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean, orderedAt?: Date) {
   const { ensurePackageLeg } = await import("../packageLegs.ts");
   const boxes: (typeof packages.$inferSelect)[] = [];
   const at = Date.now();
@@ -120,6 +121,7 @@ async function insertParcels(tx: AppDb, orderId: string, parcels: readonly Check
       .returning();
     await tx.insert(orderPackages).values({ orderId, packageId: pkg!.id, linkSource: "manual", createdAt });
     await ensurePackageLeg(tx, pkg!.id);
+    if (p.fee) await insertFreight(tx, pkg!.id, p.fee, orderedAt);
     boxes.push(pkg!);
   }
   const lines = newOrderLines(parcels);
@@ -198,9 +200,10 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
     }
 
     let pkg = null;
-    if (input.package?.trackingNo || input.package?.carrier) {
-      const trackingNo = input.package.trackingNo;
-      const carrier = (await savedCarrier(dbTx, input.package.carrier, trackingNo)) || undefined;
+    // 填了运费、还没单号的，也先有个包裹，钱才有地方记
+    if (input.package?.trackingNo || input.package?.carrier || only?.fee) {
+      const trackingNo = input.package?.trackingNo;
+      const carrier = (await savedCarrier(dbTx, input.package?.carrier, trackingNo)) || undefined;
       const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
       const [createdPkg] = await dbTx
         .insert(packages)
@@ -208,7 +211,7 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
           carrier,
           trackingNo,
           carrierTrackingKey: carrierTrackingKey ?? undefined,
-          stage: dead ? "cancelled" : input.package.stage || "pending_ship",
+          stage: dead ? "cancelled" : input.package?.stage || "pending_ship",
         })
         .returning();
       pkg = createdPkg;
@@ -219,8 +222,9 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
       });
       const { ensurePackageLeg } = await import("../packageLegs.ts");
       await ensurePackageLeg(dbTx, createdPkg!.id);
+      if (only?.fee) await insertFreight(dbTx, createdPkg!.id, only.fee, order!.orderedAt ?? undefined);
     }
-    if (input.parcels?.length) pkg = await insertParcels(dbTx, order!.id, input.parcels, statusToStage(input.status) ?? "pending_ship", dead);
+    if (input.parcels?.length) pkg = await insertParcels(dbTx, order!.id, input.parcels, statusToStage(input.status) ?? "pending_ship", dead, order!.orderedAt ?? undefined);
 
     await dbTx.insert(auditLogs).values({
       actor: input.actor || currentActor(),

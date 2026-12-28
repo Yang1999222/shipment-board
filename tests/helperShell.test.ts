@@ -70,7 +70,7 @@ describe("帮手不下载老板的页面", () => {
   it("帮手能打开的几页里，没有「包裹和商品」、删除框、查整单包裹的：那几个接口帮手进不去，露出来点了就报错", () => {
     const files = names("src/helper/HelperShell.tsx", true);
     expect(files).toEqual(expect.arrayContaining(["src/pages/StockPage.tsx", "src/pages/SalesPage.tsx", "src/components/stock/StockDrawer.tsx", "src/components/stock/TodoPanel.tsx"]));
-    expect(files.filter((f) => /OrderParcelsCard|DeleteShipmentsDialog|FulfillmentAsk|PackageCostsCard|DetailStitchBody|parcelsApi|trashApi/.test(f))).toEqual([]);
+    expect(files.filter((f) => /OrderParcelsCard|DeleteShipmentsDialog|FulfillmentAsk|PackageCostsCard|RefundBox|StockDelete\.|DetailStitchBody|parcelsApi|trashApi/.test(f))).toEqual([]);
   });
 
   it("入口文件不直接带上 App 和外壳，两个都是用到才下载", () => {

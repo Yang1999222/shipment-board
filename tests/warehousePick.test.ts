@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forwarderForPick, originLabel, warehouseChoices } from "../src/lib/warehousePick.ts";
+import { chipOf, forwarderForPick, originLabel, reusedPlace, warehouseChips, warehouseChoices, withDefault, type Place } from "../src/lib/warehousePick.ts";
 import type { PackageForwarding } from "../src/lib/forwardingApi.ts";
 import type { Warehouse } from "../src/lib/warehousesApi.ts";
 
@@ -87,5 +87,50 @@ describe("originLabel", () => {
     expect(originLabel(fwd({ warehouse: "Somewhere Demo" }), LIST, "Leg Origin")).toEqual({ name: "Somewhere Demo", code: null, matched: null });
     expect(originLabel(fwd(), LIST, "Leg Origin").name).toBe("Leg Origin");
     expect(originLabel(fwd(), undefined, null).name).toBe("还没记仓库");
+  });
+});
+
+describe("添加包裹：直接选转运仓库", () => {
+  const chips = warehouseChips(LIST);
+  const at = (p: Partial<Place>): Place => ({ forwarder: null, warehouse: "", byHand: false, ...p });
+
+  it("在用的仓一个一格，没登记仓的转运商留着名字，停用的不列", () => {
+    expect(chips.map((c) => [c.name, c.forwarder, c.code])).toEqual([
+      ["Demo 美国仓", "myus", "WH-DE-US01"],
+      ["Demo 日本仓", "jchere", "WH-JC-JP01"],
+      ["Demo 自用中转仓", "other", "WH-NB-C01"],
+      ["Buy&Ship", "buyandship", ""],
+      ["其他", "other", ""],
+    ]);
+    expect(chips[0]!.from).toBe("MyUS");
+    expect(warehouseChips([wh({ id: "x", code: "W", name: "MyUS 仓", forwarder: "myus" })])[0]!.from).toBe("");
+  });
+
+  it("一个仓都没登记、还没读到：和以前一样按转运商选", () => {
+    for (const list of [undefined, []]) expect(warehouseChips(list).map((c) => c.name)).toEqual(["MyUS", "Buy&Ship", "JChere", "其他"]);
+  });
+
+  it("只知道转运商：先选上它登记的第一个仓；自己写过、清空过的不替人填", () => {
+    expect(withDefault(at({ forwarder: "myus" }), chips).warehouse).toBe("WH-DE-US01");
+    expect(withDefault(at({ forwarder: "buyandship" }), chips).warehouse).toBe("");
+    expect(withDefault(at({ forwarder: "other" }), chips).warehouse).toBe("");
+    expect(withDefault(at({ forwarder: "myus", byHand: true }), chips).warehouse).toBe("");
+    expect(withDefault(at({}), chips).warehouse).toBe("");
+  });
+
+  it("现在是哪一格：按编号、按名字都认得；没登记过的名字算那家转运商，没有单独一格就是其他", () => {
+    const name = (p: Partial<Place>) => chipOf(chips, at(p))?.name ?? null;
+    expect(name({ forwarder: "myus", warehouse: "wh-de-us01" })).toBe("Demo 美国仓");
+    expect(name({ forwarder: "myus", warehouse: "Demo 美国仓" })).toBe("Demo 美国仓");
+    expect(name({ forwarder: "buyandship", warehouse: "英国仓" })).toBe("Buy&Ship");
+    expect(name({ forwarder: "myus", warehouse: "别的仓", byHand: true })).toBe("其他");
+    expect(name({ forwarder: "unknown" })).toBeNull();
+    expect(name({})).toBeNull();
+  });
+
+  it("复用以前的商品：登记过的选那一格；没登记过的照原来写的，转运商一起带上", () => {
+    expect(reusedPlace(chips, { forwarder: "myus", warehouse: "WH-JC-JP01" }, at({ forwarder: "myus" }))).toEqual({ forwarder: "jchere", warehouse: "WH-JC-JP01", byHand: false });
+    expect(reusedPlace(chips, { forwarder: "buyandship", warehouse: "日本仓" }, at({}))).toEqual({ forwarder: "buyandship", warehouse: "日本仓", byHand: true });
+    expect(reusedPlace(chips, { forwarder: null, warehouse: "日本仓" }, at({ forwarder: "unknown" })).forwarder).toBe("other");
   });
 });

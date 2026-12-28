@@ -3,7 +3,7 @@
  * 每笔费用只记在这里（consolidations.fee 只读旧值，不再写）。
  */
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { COST_KIND_LABEL, costSign, isCostKind, parseCostAmount, type CostKind, type CostScope, type CostView } from "../../shared/domain/costs.ts";
+import { costLabel, costSign, isCostKind, parseCostAmount, type CostKind, type CostScope, type CostView } from "../../shared/domain/costs.ts";
 import { add } from "../../src/fx/core/money/index.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, consolidationPackages, consolidations, costEntries, packages, stockUnits } from "../db/schema.ts";
@@ -64,10 +64,18 @@ export async function insertCost(db: AppDb, scopeType: CostScope, scopeId: strin
     action: "cost.add",
     objectType: scopeType,
     objectId: scopeId,
-    summary: `记${COST_KIND_LABEL[c.kind]} ${c.amount} ${c.currency}`,
+    summary: `记${costLabel(c.kind, scopeType)} ${c.amount} ${c.currency}`,
     diff: { costId: row!.id, kind: c.kind, amount: c.amount, currency: c.currency },
   });
   return row!;
+}
+
+/** 新增订单时一起填的运费：记成这个包裹的转运费，付款日就是下单那天。`db` 是建单的事务。 */
+export async function insertFreight(db: AppDb, packageId: string, fee: { amount: string; currency: string }, orderedAt?: Date): Promise<void> {
+  const day = orderedAt ? shanghaiDay(orderedAt) : "";
+  const c = readCostInput({ kind: "forwarding_fee", ...fee, paidDay: day < shanghaiDay(new Date()) ? day : "", note: "新增订单时填的运费" });
+  if (!c.ok) throw new Error(c.message);
+  await insertCost(db, "package", packageId, c.value);
 }
 
 const ownerTable = (scope: unknown) => (scope === "consolidation" ? consolidations : scope === "package" ? packages : scope === "unit" ? stockUnits : null);
@@ -95,7 +103,7 @@ export async function removeCost(db: AppDb, id: string): Promise<{ ok: true } | 
       action: "cost.remove",
       objectType: row.scopeType,
       objectId: row.scopeId,
-      summary: `删除${COST_KIND_LABEL[row.kind as CostKind] ?? "费用"} ${Number(row.amount)} ${row.currency}`,
+      summary: `删除${costLabel(row.kind, row.scopeType)} ${Number(row.amount)} ${row.currency}`,
       diff: { ...row, paidAt: row.paidAt.toISOString(), createdAt: row.createdAt.toISOString() },
     });
     return true;
@@ -131,7 +139,7 @@ export async function restoreCost(db: AppDb, id: string): Promise<{ ok: true; co
       action: "cost.restore",
       objectType: old.scopeType,
       objectId: old.scopeId,
-      summary: `放回${COST_KIND_LABEL[old.kind as CostKind] ?? "费用"} ${Number(old.amount)} ${old.currency}`,
+      summary: `放回${costLabel(old.kind, old.scopeType)} ${Number(old.amount)} ${old.currency}`,
       diff: { costId: id },
     });
     return { row: row! };
@@ -159,21 +167,27 @@ export async function packageCosts(db: AppDb, packageId: string): Promise<CostVi
   return rows.map((r) => costView(r, fx));
 }
 
-export type FeeTotals = { cny: string; count: number; uncounted: number };
+type FeeSum = { cny: string; count: number; uncounted: number };
+export type FeeTotals = FeeSum & { /** 商家退款另算，有才写 */ refunds?: FeeSum };
 
-/** 账单页另列的一行：某一年付的转运费、税费（按付款日，北京时间）。 */
+/** 账单页另列的一行：某一年付的转运费、税费（按付款日，北京时间）。商家退款不是运费，单独一项。 */
 export async function yearFees(db: AppDb, year: number): Promise<FeeTotals> {
   const rows = await db
     .select()
     .from(costEntries)
     .where(sql`extract(year from ${costEntries.paidAt} at time zone 'Asia/Shanghai') = ${year}`);
   const fx = await loadFxIndex(db);
-  let cny = "0";
-  let uncounted = 0;
-  for (const r of rows) {
-    const v = costView(r, fx).cny;
-    if (v == null) uncounted += 1;
-    else cny = add(cny, costSign(r.kind) < 0 ? `-${v}` : v);
-  }
-  return { cny, count: rows.length, uncounted };
+  const sum = (list: CostRow[], sign: (r: CostRow) => number): FeeSum => {
+    let cny = "0";
+    let uncounted = 0;
+    for (const r of list) {
+      const v = costView(r, fx).cny;
+      if (v == null) uncounted += 1;
+      else cny = add(cny, sign(r) < 0 ? `-${v}` : v);
+    }
+    return { cny, count: list.length, uncounted };
+  };
+  const isRefund = (r: CostRow) => r.scopeType === "unit" && r.kind === "deposit_refund";
+  const refunds = rows.filter(isRefund);
+  return { ...sum(rows.filter((r) => !isRefund(r)), (r) => costSign(r.kind)), ...(refunds.length ? { refunds: sum(refunds, () => 1) } : {}) };
 }

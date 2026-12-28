@@ -8,7 +8,7 @@ export type StockStatus = StockPlace | "listed" | "sold" | "written_off";
 export const PLACE_LABEL: Record<StockPlace, string> = { transit: "在途", warehouse: "在仓", inhand: "在手" };
 export const STOCK_STATUS_LABEL: Record<StockStatus, string> = { ...PLACE_LABEL, listed: "已上架", sold: "已卖出", written_off: "已出库" };
 
-export const WRITE_OFF_REASONS = ["丢件", "自用", "报废", "送人", "旧货整理", "其他"] as const;
+export const WRITE_OFF_REASONS = ["丢件", "自用", "报废", "送人", "退回商家", "旧货整理", "其他"] as const;
 
 /** 页面上显示的那一个状态：已卖出、已出库优先，其次已上架，再次是位置。 */
 export function stockStatus(place: StockPlace, sale: SaleState): StockStatus {

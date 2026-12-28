@@ -15028,10 +15028,64 @@ button.od-thumb {
   color: var(--on-accent);
 }
 
+.ap-chip small {
+  margin-left: 6px;
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
 .ap-name-row {
   display: flex;
   align-items: flex-end;
   gap: 12px;
+}
+
+/* v3.13.0 几样商品：图排成一条，名称和数量跟在后面，放不下就换行 */
+.ap-goods {
+  display: grid;
+  gap: 10px;
+}
+
+.ap-goods-add {
+  justify-self: start;
+}
+
+.ap-good {
+  flex-wrap: wrap;
+}
+
+.ap-good[data-many] {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ap-good[data-aimed] {
+  border-color: var(--accent);
+}
+
+.ap-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ap-good-fields {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ap-good-fields .ap-name-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.ap-good-qty {
+  flex: none;
+  width: 76px;
 }
 
 .ap-photo {
@@ -15054,6 +15108,19 @@ button.od-thumb {
 
 .ap-photo span {
   font-size: 1.1rem;
+}
+
+.ap-photo-set .ap-photo-main {
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: auto;
+  padding: 2px 0;
+  border-radius: 0;
+  font: inherit;
+  font-size: 0.65rem;
 }
 
 .ap-photo:hover:not(:disabled) {
@@ -27483,6 +27550,77 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   margin-left: auto;
 }
 
+/* v3.13.0 运单详情 · 退款 */
+.refund-box:not(:empty) {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.refund-box .cost-row {
+  margin: 0;
+}
+
+.refund-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.refund-form fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.refund-form legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.refund-form .wh-seg {
+  justify-self: start;
+}
+
+.refund-form p {
+  margin: 0;
+}
+
+.refund-form > .amount-field,
+.refund-wide,
+.refund-full {
+  grid-column: 1 / -1;
+}
+
+.refund-full {
+  justify-self: start;
+}
+
+.refund-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.refund-pick input {
+  flex: none;
+  margin-top: 3px;
+}
+
 .box-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -27628,7 +27766,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 @media (max-width: 520px) {
   .cpv-next-fields,
-  .cost-form {
+  .cost-form,
+  .refund-form {
     grid-template-columns: 1fr;
   }
 }
@@ -28250,11 +28389,22 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   cursor: pointer;
 }
 
+.trade-ops .summary-action[data-tone="danger"],
+.trade-card-del {
+  color: var(--danger);
+}
+
 .trade-ops .summary-action:hover {
   text-decoration: underline;
 }
 
 /* 手机上的卡片 */
+.trade-card-btns {
+  display: grid;
+  flex: none;
+  gap: 4px;
+}
+
 .trade-cards,
 .home-todos,
 .home-work,

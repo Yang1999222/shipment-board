@@ -19,6 +19,7 @@ import { parseAmountText, parseLooseDay, parseOrderedAt } from "../domain/orderI
 import { MAX_PARCELS } from "../../shared/domain/parcels.ts";
 import { EMPTY_PARCEL, itemsOf, itemTyped, parcelsTotal, parcelTyped, readParcels, sameNumberAt, totalNote, withItems, type ItemDraft, type ParcelDraft } from "../lib/newParcelForm.ts";
 import { AmountCurrencyInput } from "./AmountCurrencyInput.tsx";
+import { FreightInput } from "./FreightInput.tsx";
 import { NewItemRows } from "./NewItemRows.tsx";
 import { NewParcelBlock } from "./NewParcelBlock.tsx";
 import type { Shipment } from "../types.ts";
@@ -50,14 +51,16 @@ type ManualValues = {
   manualQty: string;
   manualDate: string;
   manualPrice: string;
+  manualFee: string;
+  manualFeeCurrency: string;
   moreItems: ItemDraft[];
   parcels: ParcelDraft[];
 };
 
 /** 第 1 个包裹就是表单原来那几格 */
-const firstParcel = (v: ManualValues): ParcelDraft => ({ trackingNo: v.trackingNo, carrier: v.carrier, itemNote: v.itemNote, qty: v.manualQty, price: v.manualPrice, more: v.moreItems });
-/** 有别的包裹、别的物品、填了每件多少钱的，一个包裹一个包裹、一样一样地存；不然是空的，照老写法。 */
-const parcelList = (v: ManualValues): ParcelDraft[] => (v.parcels.length || v.moreItems.length || v.manualPrice.trim() ? [firstParcel(v), ...v.parcels] : []);
+const firstParcel = (v: ManualValues): ParcelDraft => ({ trackingNo: v.trackingNo, carrier: v.carrier, itemNote: v.itemNote, qty: v.manualQty, price: v.manualPrice, more: v.moreItems, fee: v.manualFee, feeCurrency: v.manualFeeCurrency });
+/** 有别的包裹、别的物品、填了每件多少钱或运费的，一个包裹一个包裹、一样一样地存；不然是空的，照老写法。 */
+const parcelList = (v: ManualValues): ParcelDraft[] => (v.parcels.length || v.moreItems.length || v.manualPrice.trim() || v.manualFee.trim() ? [firstParcel(v), ...v.parcels] : []);
 
 /** 上传失败的图片重试时挂到哪一单。 */
 type UploadTarget = { orderId: string; orderItemId: string | null; packageId: string | null };
@@ -117,6 +120,8 @@ export function AddOrderPanel({
   const [manualDate, setManualDate] = useState(restored.manualDate ?? todayDay());
   // v3.11.0 一单几个包裹、几样物品：第 1 个用上面那几格，这里是第 2 个起的
   const [manualPrice, setManualPrice] = useState(restored.manualPrice);
+  const [manualFee, setManualFee] = useState(restored.manualFee);
+  const [manualFeeCurrency, setManualFeeCurrency] = useState(restored.manualFeeCurrency);
   const [moreItems, setMoreItems] = useState<ItemDraft[]>(restored.moreItems);
   const [parcels, setParcels] = useState<ParcelDraft[]>(restored.parcels);
   /** 「每件多少钱」那一格：加过一样就一直在，删回只剩一样也不把填的数藏起来 */
@@ -131,7 +136,7 @@ export function AddOrderPanel({
     document.getElementById(`${parcelId}-${parcels.length}`)?.focus();
   }, [parcelId, parcels.length]);
 
-  const manual: ManualValues = { trackingNo, itemNote, carrier, platform, orderNo, remark, manualAmount, manualCurrency, manualQty, manualDate, manualPrice, moreItems, parcels };
+  const manual: ManualValues = { trackingNo, itemNote, carrier, platform, orderNo, remark, manualAmount, manualCurrency, manualQty, manualDate, manualPrice, manualFee, manualFeeCurrency, moreItems, parcels };
   const allParcels = [firstParcel(manual), ...parcels];
   const draft: AddOrderDraft = {
     mode,
@@ -151,6 +156,8 @@ export function AddOrderPanel({
     manualQty,
     manualDate,
     manualPrice,
+    manualFee,
+    manualFeeCurrency,
     moreItems,
     parcels,
   };
@@ -172,6 +179,8 @@ export function AddOrderPanel({
     setManualQty("1");
     setManualDate(todayDay());
     setManualPrice("");
+    setManualFee("");
+    setManualFeeCurrency("");
     setMoreItems([]);
     setPriced(false);
     setParcels([]);
@@ -199,6 +208,8 @@ export function AddOrderPanel({
     if (patch.itemNote !== undefined) setItemNote(patch.itemNote);
     if (patch.qty !== undefined) setManualQty(patch.qty);
     if (patch.price !== undefined) setManualPrice(patch.price);
+    if (patch.fee !== undefined) setManualFee(patch.fee);
+    if (patch.feeCurrency !== undefined) setManualFeeCurrency(patch.feeCurrency);
     if (patch.more === undefined) return;
     setMoreItems(patch.more);
     if (patch.more.length) setPriced(true);
@@ -420,6 +431,7 @@ export function AddOrderPanel({
           parcels: many?.parcels.map((p) => ({
             trackingNo: p.trackingNo ?? "",
             carrier: p.carrier || undefined,
+            fee: p.fee,
             items: p.items.map((it) => ({ name: it.name, quantity: it.quantity, unitPrice: it.unitPrice ?? undefined })),
           })),
         });
@@ -567,6 +579,8 @@ export function AddOrderPanel({
       manualQty,
       manualDate,
       manualPrice,
+      manualFee,
+      manualFeeCurrency,
       moreItems,
       parcels,
     };
@@ -936,6 +950,7 @@ export function AddOrderPanel({
                 />
               </label>
               {amountField}
+              <FreightInput id="manual-fee" fee={manualFee} feeCurrency={manualFeeCurrency} currency={manualCurrency} onChange={(patch) => changeParcel(0, patch)} />
               {dateField}
               <NewItemRows
                 items={itemsOf(allParcels[0]!)}

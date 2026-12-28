@@ -8,8 +8,8 @@ import { formatMoney } from "./ticketTitle.ts";
 export type ItemDraft = { itemNote: string; qty: string; price: string };
 export const EMPTY_ITEM: ItemDraft = { itemNote: "", qty: "1", price: "" };
 /** 一个包裹的格子：第一样物品直接写在上面，第二样起在 more 里 */
-export type ParcelDraft = ItemDraft & { trackingNo: string; carrier: string; more: ItemDraft[] };
-export const EMPTY_PARCEL: ParcelDraft = { trackingNo: "", carrier: "", ...EMPTY_ITEM, more: [] };
+export type ParcelDraft = ItemDraft & { trackingNo: string; carrier: string; more: ItemDraft[]; /** 另外付的运费；币种空着跟整单走 */ fee: string; feeCurrency: string };
+export const EMPTY_PARCEL: ParcelDraft = { trackingNo: "", carrier: "", ...EMPTY_ITEM, more: [], fee: "", feeCurrency: "" };
 /** 一个包裹里最多写几样 */
 export const MAX_NEW_ITEMS = 50;
 
@@ -19,7 +19,7 @@ export const withItems = ([first = EMPTY_ITEM, ...more]: readonly ItemDraft[]): 
 
 /** 填过字没有（件数默认的 1 不算）。 */
 export const itemTyped = (it: ItemDraft) => Boolean(it.itemNote.trim() || it.price.trim()) || !["", "1"].includes(it.qty.trim());
-export const parcelTyped = (p: ParcelDraft) => Boolean(p.trackingNo.trim() || p.carrier.trim()) || itemsOf(p).some(itemTyped);
+export const parcelTyped = (p: ParcelDraft) => Boolean(p.trackingNo.trim() || p.carrier.trim() || p.fee.trim()) || itemsOf(p).some(itemTyped);
 
 const countOf = (qty: string) => (qty.trim() ? Number(qty) : 1);
 const allItems = (list: readonly ParcelDraft[]) => list.flatMap(itemsOf);
@@ -27,7 +27,7 @@ const allItems = (list: readonly ParcelDraft[]) => list.flatMap(itemsOf);
 /** 格子里的字 → 核对过的几个包裹；哪个不对写明是第几个。 */
 export function readParcels(list: readonly ParcelDraft[], currency?: string | null): NewParcelsCheck {
   return checkNewParcels(
-    list.map((p): NewParcel => ({ trackingNo: p.trackingNo, carrier: p.carrier, items: itemsOf(p).map((it) => ({ name: it.itemNote, quantity: countOf(it.qty), unitPrice: it.price })) })),
+    list.map((p): NewParcel => ({ trackingNo: p.trackingNo, carrier: p.carrier, ...(p.fee.trim() ? { fee: { amount: p.fee, currency: p.feeCurrency || undefined } } : {}), items: itemsOf(p).map((it) => ({ name: it.itemNote, quantity: countOf(it.qty), unitPrice: it.price })) })),
     currency,
   );
 }

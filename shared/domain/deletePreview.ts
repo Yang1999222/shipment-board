@@ -5,6 +5,8 @@ export type DeleteFee = { kind: string; currency: string; /** 两位小数的字
 export type DeletePreview = {
   /** 会整单删掉的有几单（选中的就是它最后的包裹）：只有这种才问「账单要不要一起删」 */
   orders: number;
+  /** 这几单里一共有几件货，会一起从库存里去掉（取消了的不算） */
+  pieces: number;
   /** 订单还在、只删其中包裹的：这些包裹上记着的钱，同一种同一币种加在一起；删了就不在账单和成本里 */
   fees: DeleteFee[];
 };

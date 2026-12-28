@@ -10,6 +10,10 @@ export const COST_KIND_LABEL: Record<CostKind, string> = {
   other: "其他费用",
 };
 
+/** 同一种「退回来的钱」：记在一件货上的是商家退款，记在包裹、箱子上的是押金退回。 */
+export const costLabel = (kind: string, scope: string): string =>
+  kind === "deposit_refund" && scope === "unit" ? "退款" : isCostKind(kind) ? COST_KIND_LABEL[kind] : "其他费用";
+
 /** 押金退回是减成本，其他都是加。 */
 export function costSign(kind: string): 1 | -1 {
   return kind === "deposit_refund" ? -1 : 1;

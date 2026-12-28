@@ -5,6 +5,7 @@ import type { StockQuery } from "../../../shared/contracts/stock.ts";
 import { fetchStock, stockKey } from "../../lib/stockApi.ts";
 import type { Notify } from "../Toast.tsx";
 import { Cost, paidText, StatusChip } from "./parts.tsx";
+import { RefundBox } from "./RefundBox.tsx";
 import { useTrade } from "./useTrade.tsx";
 
 export function DetailStockCard({ orderId, onNotify, onOrdersChanged }: { orderId: string; onNotify?: Notify; onOrdersChanged?: () => void | Promise<void> }) {
@@ -39,6 +40,7 @@ export function DetailStockCard({ orderId, onNotify, onOrdersChanged }: { orderI
           {free.some((u) => u.cost?.total == null) ? <button type="button" className="btn-ghost btn-sm" onClick={() => trade.open({ kind: "cost", units: free })}>补填金额</button> : null}
         </div>
       ) : null}
+      <RefundBox orderId={orderId} units={units} trade={trade} />
       {/* 挂在 .app-main 里，不挂 body：挂 body 会盖住侧栏 */}
       {trade.panel ? createPortal(trade.panel, document.querySelector(".app-main") ?? document.body) : null}
     </section>
