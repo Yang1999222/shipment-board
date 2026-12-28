@@ -140,13 +140,14 @@ const SPELLED = ["Amazon Logistics", "DHL", "Deutsche Post", "Hermes", "DPD", "G
 
 /** 信里说的包裹：只有这几种信里的单号是发给买家的那个包裹（退货信里的是寄回去的） */
 const WITH_PARCEL: ReadonlySet<GermanKind | null> = new Set<GermanKind | null>(["shipped", "out", "delivered", "pickup", "missed", "eta", "other", null]);
+export const tellsGermanParcel = (subject: string): boolean => WITH_PARCEL.has(germanKind(subject));
 
 /**
  * 快递单号和承运商。承运商照信里写的名字认：14 位数字的号 Hermes、DPD、GLS 都在用，光看号码分不出。
  * 写了两家的不猜；没写的，只有 UPS、DHL 专用的那几种号认得出。没有单号就不给承运商，免得多挂一个空包裹。
  */
 export function germanParcel(subject: string, text: string): { trackingNo?: string; carrier?: string } {
-  if (!WITH_PARCEL.has(germanKind(subject))) return {};
+  if (!tellsGermanParcel(subject)) return {};
   const labelled = [...text.matchAll(LABELLED)].map((m) => m[1]!).find((no) => digits(no) >= 6 && !ORDER_NO.test(no));
   const trackingNo = (labelled ?? SURE.exec(text)?.[1])?.replace(/-+$/, "");
   if (!trackingNo) return {};

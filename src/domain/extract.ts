@@ -12,7 +12,7 @@ import {
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
 import { mailBody } from "../../shared/domain/mailBody.ts";
-import { GERMAN_STATUS, germanItem, germanKind, germanParcel, isGermanText } from "../../shared/domain/mailGerman.ts";
+import { GERMAN_STATUS, germanItem, germanKind, germanParcel, isGermanText, tellsGermanParcel } from "../../shared/domain/mailGerman.ts";
 import { cancelSubject, findQuantity, isCancelMail, isOrderConfirmation, isReturnMail, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
 import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
 import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
@@ -192,8 +192,12 @@ function isAmazonMail(input: MailParts): boolean {
   return looksAmazon(all) && shipping.test(input.full);
 }
 
-const germanBox = (subject: string, full: string) => {
-  const { trackingNo, carrier } = germanParcel(subject, full);
+type Box = { trackingNo?: string; carrier?: string };
+/** 德文的写法读不到单号，再用别的语言的写法读：标题是德文、正文不是的信。没有单号就不给承运商，免得多挂一个空包裹。 */
+const germanBox = (subject: string, full: string, other: Box): Box => {
+  const own = germanParcel(subject, full);
+  const plain = other.trackingNo && (other.trackingNo.match(/\d/g) ?? []).length >= 6 && !/^\d{3}-\d{7}-\d{7}$/.test(other.trackingNo);
+  const { trackingNo, carrier } = own.trackingNo || !plain || !tellsGermanParcel(subject) ? own : other;
   return { trackingNo: trackingNo && normalizeTrackingNo(trackingNo), carrier };
 };
 
@@ -254,7 +258,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
     platform: site?.platform,
     siteSource: site?.source,
     orderNo: orderNo || undefined,
-    ...(german ? germanBox(input.subject, full) : { trackingNo: trackingNo ? normalizeTrackingNo(trackingNo) : undefined, carrier }),
+    ...(german ? germanBox(input.subject, full, { trackingNo, carrier }) : { trackingNo: trackingNo ? normalizeTrackingNo(trackingNo) : undefined, carrier }),
     itemName:
       quotedItem(input.subject, input.body) ||
       cleanCandidate(input.subject.match(/Ordered:\s*[「"']?([^」"'\n]{2,240})/i)?.[1]) ||
@@ -263,7 +267,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
     items: items.length ? items : undefined,
     amount: money?.amount,
     currency,
-    statusHint: kind ? GERMAN_STATUS[kind] : statusHint,
+    statusHint: kind && kind !== "other" ? GERMAN_STATUS[kind] : statusHint,
     merchant: site ? (`amazon_${site.site}` as const) : "amazon_unknown",
   };
 }

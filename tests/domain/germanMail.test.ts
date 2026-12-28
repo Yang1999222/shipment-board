@@ -39,6 +39,13 @@ describe("一单从下单到签收", () => {
   ])("%s", (subject, lead, kind, status) => {
     expect(read(subject, NEW({ lead, lines: [[CUP, 1, "24,90 €"]] }))).toMatchObject({ kind, status, orderNo: ORDER_A });
   });
+  it("标题是德文、正文不是的：单号照正文那种语言读；「2 Artikel」、订单号不当单号", () => {
+    const track = (body: string, subject = "Zustellung morgen") => { const g = read(subject, `Bestellung ${ORDER_A}\n${body}`); return [g.trackingNo, g.carrier]; };
+    expect(track("运单号: JD9600000001\n承运商：京东")).toEqual(["JD9600000001", "京东"]);
+    expect(track("Tracking number 1Z9600000000000001")).toEqual(["1Z9600000000000001", "UPS"]);
+    expect(track("运单号: JD9600000001", "Ihre Rückerstattung")).toEqual([undefined, undefined]);
+    for (const none of ["Tracking 2 Artikel via DHL", `Tracking ${ORDER_A}`, "Die Trackinginformationen finden Sie in Ihrem Konto."]) expect(track(none), none).toEqual([undefined, undefined]);
+  });
   it("取消信、退款信不带单号和金额", () => {
     for (const subject of ["Ihre Bestellung wurde storniert", "Ihre Rückerstattung", "Wir haben Ihre Rücksendung erhalten"]) {
       const got = read(subject, NEW({ lead: "Guten Tag", parcel: "Versand durch DHL\nSendungsnummer: 00340000000000000017", total: "Gesamtbetrag der Erstattung: 24,90 €" }));
