@@ -5,6 +5,7 @@
  * - 只有一个包裹的不写，库存本来就当全在里面。
  * - 人分过的不动：操作记录里有分配、有改包裹的；或者现在的分配不是照信写的（导表、恢复备份带来的）。
  * - 还并着别的单的不动：恢复的时候，照信写的那几行会留在别人的包裹里。旧做法合箱另建了出库包裹的也不动，货在哪要看出库那个。
+ * - 核实队列里人关联、新建到这一单的信也算收到过；点了忽略的不算。
  * - 合箱、转运后面几段的单号不是商家发的货，只认第一段的单号；转运商的信不看。
  */
 import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
@@ -13,7 +14,7 @@ import { isParcelMail, parcelShares, type BoxMail, type MailShare } from "../../
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, saleLines, sourceRecords, stockUnits } from "../../db/schema.ts";
+import { auditLogs, consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, reviewItems, saleLines, sourceRecords, stockUnits } from "../../db/schema.ts";
 import { detectForwarder } from "../forwarding.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
 import { withBoxes } from "./boxes.ts";
@@ -105,10 +106,14 @@ async function parcels(db: AppDb, orderId: string): Promise<Box[] | null> {
   return [...seen.values()];
 }
 
+/** 核实队列里归到这一单的信 */
+const settledTo = (db: AppDb, orderId: string) =>
+  inArray(sourceRecords.id, db.select({ id: reviewItems.sourceRecordId }).from(reviewItems).where(and(eq(reviewItems.status, "resolved"), sql`${reviewItems.resolution}->'sideEffect'->>'orderId' = ${orderId}`)));
+
 /** 这一单收到过的发货、派送、签收信，说的是哪个包裹、装了什么。 */
 async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[]): Promise<BoxMail[]> {
   const rows = (await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, text: sourceRecords.rawText }).from(sourceRecords)
-    .where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
+    .where(and(or(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, settledTo(db, orderId)), isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
     .filter(tellsParcel);
   if (!rows.length) return [];
   const [mails, split] = await Promise.all([storedMails(db, rows.map((m) => m.id)), splitOrders(db, [orderId])]);

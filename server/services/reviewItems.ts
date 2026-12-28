@@ -33,6 +33,7 @@ import {
   trackingText,
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
+import { packFromMails } from "./orders/mailParcels.ts";
 import { cancelledText, choiceIds, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
 import { createTask } from "./tasks.ts";
 import { isUuid } from "./trash.ts";
@@ -676,6 +677,8 @@ export async function resolveReviewItem(
     actor,
     resolvedBy,
   });
+  // 归到单上了，就和自动收进来的信一样：信里写了包裹里是哪几样的，照着分好。自己分过的单不动
+  if (input.action !== "ignore" && !cancelling && typeof sideEffect?.orderId === "string") await packFromMails(db, sideEffect.orderId);
   return { ok: true as const, item: updated, sideEffect, said, ...(merged ? { merged: true as const } : {}) };
 }
 

@@ -9,6 +9,7 @@ import { normalizeReviewProposed, reviewSaysCancelled } from "../../../src/lib/r
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, reviewItems, sourceRecords } from "../../db/schema.ts";
 import { trackingOwners, trackingText } from "../orders.ts";
+import { packFromMails } from "../orders/mailParcels.ts";
 import { closeReviewItem } from "../reviewItems.ts";
 import { NO_KEYS } from "./deadEnd.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
@@ -48,6 +49,7 @@ export async function settleReviews(db: AppDb): Promise<number> {
         action: "auto_link", targetOrderId: known[0]!.orderId, note: "单号已经在看板里，自动并进去", sideEffect: { orderId: known[0]!.orderId, packageId: known[0]!.packageId }, actor: "mail_job", resolvedBy: "mail_job",
       });
       await tx.update(sourceRecords).set({ processResult: sql`coalesce(${sourceRecords.processResult}, '{}'::jsonb) || ${JSON.stringify({ arrivalOrderId: known[0]!.orderId })}::jsonb` }).where(eq(sourceRecords.id, r.sourceId!));
+      await packFromMails(tx, known[0]!.orderId);
       return true;
     });
     if (ok) done++;
