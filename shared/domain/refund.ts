@@ -5,6 +5,16 @@ import { splitFee } from "./costing.ts";
 /** 出库原因：货退给商家了 */
 export const SENT_BACK = "退回商家";
 
+/** 件数改少、那件去掉了：它的费用转到同一样的别的件上，备注后面加这句 */
+export const movedNote = (seq: number) => `原来记在第 ${seq} 件上，那件随件数改少去掉了`;
+const MOVED = /(?:^|；)原来记在第 \d+ 件上，那件随件数改少去掉了/g;
+/** 退款自己的备注，不带后来加的那句 */
+export const refundNote = (note: string | null) => note?.replace(MOVED, "") || null;
+
+/** 一笔退款分在几件上，存成几条：这几样都一样的就是同一笔。 */
+export const refundKey = (r: { createdAt: Date; paidAt: Date; currency: string; note: string | null }) =>
+  `${r.createdAt.toISOString()}|${r.currency}|${r.paidAt.toISOString()}|${refundNote(r.note) ?? ""}`;
+
 export type RefundView = {
   /** 这一笔分在每件上的记录；删除时一起删 */
   ids: string[];

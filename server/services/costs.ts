@@ -3,6 +3,7 @@
  * 每笔费用只记在这里（consolidations.fee 只读旧值，不再写）。
  */
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { refundKey } from "../../shared/domain/refund.ts";
 import { costLabel, costSign, isCostKind, parseCostAmount, type CostKind, type CostScope, type CostView } from "../../shared/domain/costs.ts";
 import { add } from "../../src/fx/core/money/index.ts";
 import type { AppDb } from "../db/client.ts";
@@ -170,6 +171,9 @@ export async function packageCosts(db: AppDb, packageId: string): Promise<CostVi
 type FeeSum = { cny: string; count: number; uncounted: number };
 export type FeeTotals = FeeSum & { /** 商家退款另算，有才写 */ refunds?: FeeSum };
 
+/** 商家退款：记在件上的 deposit_refund（记在箱子上的是仓库退押金） */
+export const isRefund = (r: CostRow) => r.scopeType === "unit" && r.kind === "deposit_refund";
+
 /** 账单页另列的一行：某一年付的转运费、税费（按付款日，北京时间）。商家退款不是运费，单独一项。 */
 export async function yearFees(db: AppDb, year: number): Promise<FeeTotals> {
   const rows = await db
@@ -187,7 +191,8 @@ export async function yearFees(db: AppDb, year: number): Promise<FeeTotals> {
     }
     return { cny, count: list.length, uncounted };
   };
-  const isRefund = (r: CostRow) => r.scopeType === "unit" && r.kind === "deposit_refund";
+  // 一笔退款分在几件上存成几条，说笔数时算一笔
+  const once = (list: CostRow[]) => new Set(list.map(refundKey)).size;
   const refunds = rows.filter(isRefund);
-  return { ...sum(rows.filter((r) => !isRefund(r)), (r) => costSign(r.kind)), ...(refunds.length ? { refunds: sum(refunds, () => 1) } : {}) };
+  return { ...sum(rows.filter((r) => !isRefund(r)), (r) => costSign(r.kind)), ...(refunds.length ? { refunds: { cny: sum(refunds, () => 1).cny, count: once(refunds), uncounted: once(refunds.filter((r) => costView(r, fx).cny == null)) } } : {}) };
 }
