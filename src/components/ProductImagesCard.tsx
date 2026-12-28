@@ -147,7 +147,7 @@ export function ProductImagesCard({ shipment }: { shipment: Shipment }) {
           orderNo={order?.orderNo}
           items={items}
           packages={packageId ? pkgs.filter((p) => p.id === packageId).concat(pkgs.filter((p) => p.id !== packageId)) : pkgs}
-          initial={{ kind: kindToAdd(adding.source ? (picked ?? "product") : tab, adding.got?.files ?? [], Boolean(packageId)), packageId, orderItemId: shipment.packed?.itemIds[0] }}
+          initial={{ kind: kindToAdd(expanded && !adding.source ? tab : (picked ?? "product"), adding.got?.files ?? [], Boolean(packageId)), packageId, orderItemId: shipment.packed?.itemIds[0] }}
           initialFiles={adding.got?.files}
           initialUrls={adding.got?.urls}
           initialSource={adding.source}
