@@ -386,7 +386,12 @@ async function page(w: World): Promise<string> {
   }
   const elsewhere = r.chance(0.4) ? r.pick(["分配", "删包裹", "恢复", "签收", "来信"]) : null;
   const other = elsewhere && (await ACTIONS[elsewhere]![1](w));
-  if (other) said.push(`这时别处：${other}`);
+  if (other) {
+    said.push(`这时别处：${other}`);
+    // 存之前就到手了的，存完照样在手
+    await ensureStock(db);
+    for (const u of await db.select({ id: stockUnits.id, place: stockUnits.place }).from(stockUnits)) if (u.place === "inhand") w.inhand.add(u.id);
+  }
   const lost = r.chance(0.25);
   if (lost) said.push("回应断了");
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {

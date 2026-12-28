@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { stayedText, type ParcelsIn, type ParcelsView, type StayedShare } from "../../shared/domain/parcels.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -235,6 +235,48 @@ describe("没动过的不变", () => {
     await put(o, [[[0, 3]], [[1, 1]]]);
     expect((await units(o)).filter((u) => u.startsWith("A"))).toEqual([`A 包裹1 ${D5}`, `A 包裹1 ${D5}`, `A 包裹1 ${D5}`]);
     expect(await db.$count(events)).toBe(1);
+  });
+});
+
+describe("没选包裹的件，跟着整单算到手，后来发现没到齐", () => {
+  /** 两件，只有一件选了包裹；第二个包裹还在路上 */
+  const half = () => order([2], ["delivered", "in_transit"], [[0, 0, 1]]);
+  const inHand = async (o: Order) => (await units(o)).filter((u) => !u.endsWith("没到手")).length;
+  const undo = (o: Order) => ok("POST", `/api/packages/${o.boxes[1]}/complete/undo`, {});
+
+  it("标完成点错了、又撤销：退回在途，不留下到手日期", async () => {
+    const o = await half();
+    const was = await units(o);
+    await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
+    expect(await inHand(o)).toBe(2);
+    await undo(o);
+    expect(await units(o)).toEqual(was);
+  });
+  it("删掉还在路上的包裹、又恢复：退回在途", async () => {
+    const o = await order([2], ["delivered", "delivered", "in_transit"], [[0, 0, 1]]);
+    const was = await units(o);
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: o.id, packageId: o.boxes[2] }] });
+    expect(await inHand(o)).toBe(2);
+    const [t] = (await ok("GET", "/api/trash")).items as { id: string }[];
+    await ok("POST", "/api/trash/restore", { ids: [t!.id] });
+    expect(await units(o)).toEqual(was);
+  });
+  it("这期间上架了的，撤销以后还在手", async () => {
+    const o = await half();
+    await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
+    await units(o);
+    await db.update(stockUnits).set({ saleState: "listed" }).where(and(eq(stockUnits.orderItemId, o.items[0]!), isNull(stockUnits.packageId)));
+    await undo(o);
+    expect(await inHand(o)).toBe(2);
+  });
+  it("到齐以后又加了一个在路上的包裹：到手的不退", async () => {
+    const o = await half();
+    await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
+    const was = await units(o);
+    const [p] = await db.insert(packages).values({ carrier: "佐川急便", trackingNo: "DEMO-LATER-1", stage: "in_transit" }).returning();
+    await db.insert(orderPackages).values({ orderId: o.id, packageId: p!.id });
+    await refreshOrderStatus(db, o.id);
+    expect(await units(o)).toEqual(was);
   });
 });
 
