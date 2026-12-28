@@ -14,6 +14,9 @@ export function nextStep(u: StockUnitView): "list" | "sell" | "ship" | null {
 }
 const STEP_LABEL = { list: "上架", sell: "卖出", ship: "记发货" } as const;
 
+/** 卖出、出库了的记录要留着，多出来的件跟着件数走，都不能从这里删。 */
+const canDelete = (u: StockUnitView) => !u.surplus && u.saleState !== "sold" && u.saleState !== "written_off";
+
 const priceOf = (u: StockUnitView) => (u.sale ? (u.sale.units === 1 ? { text: yuan(u.sale.price), note: "成交" } : { text: yuan(u.sale.price), note: `${u.sale.units} 件一起卖` }) : u.listPrice ? { text: yuan(u.listPrice), note: "挂牌" } : null);
 
 export type StockTableProps = {
@@ -21,6 +24,8 @@ export type StockTableProps = {
   caption: string;
   onOpen: (u: StockUnitView) => void;
   onStep: (step: "list" | "sell" | "ship", u: StockUnitView) => void;
+  /** 删掉这一件所在的单；帮手没有 */
+  onDelete?: (u: StockUnitView) => void;
   selected?: ReadonlySet<string>;
   onToggle?: (id: string) => void;
   onToggleAll?: () => void;
@@ -33,7 +38,7 @@ export function StockTable(props: StockTableProps) {
   return narrow ? <Cards {...props} now={now} /> : <Table {...props} now={now} />;
 }
 
-function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll, now }: StockTableProps & { now: number }) {
+function Table({ units, caption, onOpen, onStep, onDelete, selected, onToggle, onToggleAll, now }: StockTableProps & { now: number }) {
   const money = units.some((u) => u.cost !== undefined);
   const all = units.length > 0 && units.every((u) => selected?.has(u.id));
   const rowClick = (e: MouseEvent, u: StockUnitView) => {
@@ -86,6 +91,7 @@ function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll
                 <td className="trade-ops">
                   {step ? <button type="button" className="summary-action" onClick={() => onStep(step, u)}>{STEP_LABEL[step]}</button> : null}
                   {step === "list" ? <button type="button" className="summary-action" onClick={() => onStep("sell", u)}>卖出</button> : null}
+                  {onDelete && canDelete(u) ? <button type="button" className="summary-action" data-tone="danger" aria-label={`删除 ${u.name}`} onClick={() => onDelete(u)}>删除</button> : null}
                 </td>
               </tr>
             );
@@ -99,7 +105,7 @@ function Table({ units, caption, onOpen, onStep, selected, onToggle, onToggleAll
 /** 分类 › 品牌（分类只写最细的一级，完整的在详情里） */
 const kindOf = (u: StockUnitView) => categoryBrandPath(u.category && { name: u.category.name, parentName: null }, u.brand);
 
-function Cards({ units, caption, onOpen, onStep, selected, onToggle, now }: StockTableProps & { now: number }) {
+function Cards({ units, caption, onOpen, onStep, onDelete, selected, onToggle, now }: StockTableProps & { now: number }) {
   return (
     <ul className="trade-cards" aria-label={caption}>
       {units.map((u) => {
@@ -123,6 +129,7 @@ function Cards({ units, caption, onOpen, onStep, selected, onToggle, now }: Stoc
               </span>
             </button>
             {step ? <button type="button" className="btn-secondary btn-sm" onClick={() => onStep(step, u)}>{STEP_LABEL[step]}</button> : null}
+            {onDelete && canDelete(u) ? <button type="button" className="btn-ghost btn-sm trade-card-del" aria-label={`删除 ${u.name}`} onClick={() => onDelete(u)}>删除</button> : null}
           </li>
         );
       })}

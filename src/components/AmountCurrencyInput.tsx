@@ -13,6 +13,7 @@ export function AmountCurrencyInput({
   currency,
   onChange,
   tag,
+  hint,
 }: {
   id: string;
   label?: string;
@@ -21,6 +22,8 @@ export function AmountCurrencyInput({
   onChange: (next: { amount: string; currency: string }) => void;
   /** e.g. the 待确认 / 空 tag of a pasted candidate. */
   tag?: ReactNode;
+  /** 没有别的话要说时写的一句 */
+  hint?: string;
 }) {
   const code = currency.trim().toUpperCase();
   const known = AMOUNT_CURRENCIES.some((c) => c.code === code);
@@ -68,6 +71,8 @@ export function AmountCurrencyInput({
         <span className="field-hint">按 {parsed.amount}{code ? ` ${code}` : ""} 保存</span>
       ) : amount.trim() && !code ? (
         <span className="field-hint">还没选币种</span>
+      ) : hint ? (
+        <span className="field-hint">{hint}</span>
       ) : null}
     </div>
   );

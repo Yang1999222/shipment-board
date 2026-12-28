@@ -27,6 +27,9 @@ export type AddOrderDraft = {
   manualDate: string;
   /** v3.11.0 第 1 样物品每件多少钱（加过别的物品、别的包裹才有这一格）；第 1 个包裹里第 2 样起的物品；第 2 个起的包裹 */
   manualPrice: string;
+  /** v3.13.0 第 1 个包裹另外付的运费 */
+  manualFee: string;
+  manualFeeCurrency: string;
   moreItems: ItemDraft[];
   parcels: ParcelDraft[];
 };
@@ -57,6 +60,8 @@ export function emptyDraft(mode: AddOrderDraft["mode"]): AddOrderDraft {
     manualQty: "1",
     manualDate: todayDay(),
     manualPrice: "",
+    manualFee: "",
+    manualFeeCurrency: "",
     moreItems: [],
     parcels: [],
   };
@@ -70,7 +75,7 @@ export function draftHasContent(d: AddOrderDraft | null | undefined): boolean {
     d.candidates.length > 0 ||
     d.parcels.some(parcelTyped) ||
     d.moreItems.some(itemTyped) ||
-    [d.trackingNo, d.itemNote, d.carrier, d.platform, d.orderNo, d.remark, d.manualAmount, d.manualPrice].some((v) => Boolean(v.trim()))
+    [d.trackingNo, d.itemNote, d.carrier, d.platform, d.orderNo, d.remark, d.manualAmount, d.manualPrice, d.manualFee].some((v) => Boolean(v.trim()))
   );
 }
 
@@ -114,8 +119,10 @@ export function loadDraft(key: string): AddOrderDraft | null {
       manualQty: str(d.manualQty, base.manualQty),
       manualDate: str(d.manualDate, base.manualDate),
       manualPrice: str(d.manualPrice, ""),
+      manualFee: str(d.manualFee, ""),
+      manualFeeCurrency: str(d.manualFeeCurrency, ""),
       moreItems: more(d.moreItems),
-      parcels: objects<ParcelDraft>(d.parcels, MAX_PARCELS - 1).map((p) => ({ trackingNo: str(p.trackingNo, ""), carrier: str(p.carrier, ""), ...item(p), more: more(p.more) })),
+      parcels: objects<ParcelDraft>(d.parcels, MAX_PARCELS - 1).map((p) => ({ trackingNo: str(p.trackingNo, ""), carrier: str(p.carrier, ""), ...item(p), more: more(p.more), fee: str(p.fee, ""), feeCurrency: str(p.feeCurrency, "") })),
     };
     return draftHasContent(draft) ? draft : null;
   } catch {

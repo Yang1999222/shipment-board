@@ -1,4 +1,5 @@
 /** 新增订单时一次填几个包裹、几样物品（v3.11.0）：存之前的核对，和要建哪几行商品。页面和服务端用同一份。 */
+import { normalizeCurrency } from "../../src/fx/currencyCode.ts";
 import { isText, MAX_PARCELS, priceText, trackingText, twoCurrencies, wroteCurrency } from "./parcels.ts";
 import { nameKey } from "./stock.ts";
 
@@ -6,8 +7,9 @@ const MAX_COUNT = 9999;
 const MAX_NAME = 500;
 
 export type NewParcelLine = { name: string; quantity: number; unitPrice: string | null };
-/** 核对过的一个包裹；trackingNo 空 = 还没有单号 */
-export type CheckedParcel = { trackingNo: string | null; carrier: string; items: NewParcelLine[] };
+export type ParcelFee = { amount: string; currency: string };
+/** 核对过的一个包裹；trackingNo 空 = 还没有单号；fee = 另外付的运费 */
+export type CheckedParcel = { trackingNo: string | null; carrier: string; items: NewParcelLine[]; fee?: ParcelFee };
 export type NewParcelsCheck =
   /** currency：价格里自己写了币种的（「$12」），没写是 null */
   | { ok: true; parcels: CheckedParcel[]; currency: string | null }
@@ -15,6 +17,22 @@ export type NewParcelsCheck =
 
 const bad = (message: string): NewParcelsCheck => ({ ok: false, message });
 const short = (name: string) => (name.length > 24 ? `${name.slice(0, 24)}…` : name);
+
+/** 运费：没填、填 0 的是 null；币种空着的先空着，等整单的币种定了再补。 */
+function readFee(raw: unknown): ParcelFee | null | { error: string } {
+  if (raw == null) return null;
+  const f = raw as { amount?: unknown; currency?: unknown };
+  if (typeof raw !== "object" || !isText(f.amount) || !isText(f.currency)) return { error: "看不懂" };
+  const text = String(f.amount ?? "").trim();
+  if (/^0*(?:\.0*)?$/.test(text)) return null;
+  const amount = priceText(text);
+  if (!amount) return { error: "看不出是多少，请只写一个大于 0 的数字" };
+  const wrote = wroteCurrency(text);
+  const picked = f.currency ? normalizeCurrency(String(f.currency)) : null;
+  if (f.currency && !picked) return { error: `币种「${String(f.currency).slice(0, 12)}」看不懂` };
+  if (wrote && picked && wrote !== picked) return { error: `写的是 ${wrote}，选的是 ${picked}` };
+  return { amount, currency: picked ?? wrote ?? "" };
+}
 
 /** `currency`：整单选的币种。价格里写着另一种的不收，不然数字会按错的币种算。 */
 export function checkNewParcels(input: unknown, currency?: string | null): NewParcelsCheck {
@@ -58,7 +76,14 @@ export function checkNewParcels(input: unknown, currency?: string | null): NewPa
       }
     }
     if (!items.length) return bad(`${nth}还没写物品名称`);
-    parcels.push({ trackingNo, carrier: typeof p.carrier === "string" ? p.carrier.trim().slice(0, 80) : "", items });
+    const fee = readFee(p.fee);
+    if (fee && "error" in fee) return bad(`${nth}的运费${fee.error}`);
+    parcels.push({ trackingNo, carrier: typeof p.carrier === "string" ? p.carrier.trim().slice(0, 80) : "", items, ...(fee ? { fee } : {}) });
+  }
+  for (const [i, p] of parcels.entries()) {
+    if (!p.fee || p.fee.currency) continue;
+    if (!said) return bad(`${parcels.length > 1 ? `第 ${i + 1} 个包裹` : "这一单"}的运费还没选币种`);
+    p.fee.currency = said;
   }
   return { ok: true, parcels, currency: fromPrice };
 }

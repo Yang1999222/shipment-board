@@ -70,6 +70,14 @@ export async function insertCost(db: AppDb, scopeType: CostScope, scopeId: strin
   return row!;
 }
 
+/** 新增订单时一起填的运费：记成这个包裹的转运费，付款日就是下单那天。`db` 是建单的事务。 */
+export async function insertFreight(db: AppDb, packageId: string, fee: { amount: string; currency: string }, orderedAt?: Date): Promise<void> {
+  const day = orderedAt ? shanghaiDay(orderedAt) : "";
+  const c = readCostInput({ kind: "forwarding_fee", ...fee, paidDay: day < shanghaiDay(new Date()) ? day : "", note: "新增订单时填的运费" });
+  if (!c.ok) throw new Error(c.message);
+  await insertCost(db, "package", packageId, c.value);
+}
+
 const ownerTable = (scope: unknown) => (scope === "consolidation" ? consolidations : scope === "package" ? packages : scope === "unit" ? stockUnits : null);
 const ownerGone = (scope: unknown): CostError => ({ ok: false, status: 404, message: scope === "consolidation" ? "这一箱不存在了" : scope === "unit" ? "这件货不存在了" : "包裹不存在" });
 

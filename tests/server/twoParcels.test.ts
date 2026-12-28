@@ -285,9 +285,9 @@ describe("删掉一个包裹，里面的货", () => {
       const r = await call(db, "POST", "/api/shipments/delete/preview", { items: ids.map((packageId) => ({ orderId: o.id, packageId })) });
       return r.json.preview;
     };
-    expect(await see(o.p2)).toEqual({ orders: 0, fees: [{ kind: "import_tax", currency: "CNY", amount: "60.00" }] });
-    expect(await see(o.p1)).toEqual({ orders: 0, fees: [] });
-    expect(await see(o.p1, o.p2)).toEqual({ orders: 1, fees: [] });
+    expect(await see(o.p2)).toEqual({ orders: 0, pieces: 0, fees: [{ kind: "import_tax", currency: "CNY", amount: "60.00" }] });
+    expect(await see(o.p1)).toEqual({ orders: 0, pieces: 0, fees: [] });
+    expect(await see(o.p1, o.p2)).toMatchObject({ orders: 1, fees: [] });
     expect((await call(db, "POST", "/api/shipments/delete/preview", { items: [] })).status).toBe(400);
   });
 

@@ -63,6 +63,40 @@ describe("POST /api/forwarding/add-package", () => {
     expect(order.items.map((i: any) => i.name)).toEqual(["Acme 笔"]);
   });
 
+  it("几样商品：按填的先后各建一行，返回的编号一一对应，图挂到自己那一样", async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]).toString("base64");
+    const image = (orderId: string, orderItemId: string, isMain: boolean) =>
+      call(db, "POST", "/api/images", { orderId, orderItemId, isMain, kind: "product", fileName: "demo.png", data: png });
+    const old = await add({ trackingNo: "DEMO-G-1", productName: "Acme 旧键盘" });
+    const reuse = await image(old.json.orderId, old.json.orderItemId, true);
+    expect(reuse.json.image.id).toBeTruthy();
+    const names = ["Acme 水壶", "Acme 键盘", "Acme 挂钩"];
+    const r = await add({ trackingNo: "DEMO-G-2", items: names.map((name, i) => ({ name, quantity: i + 1, ...(i === 1 ? { reuseImageId: reuse.json.image.id } : {}) })), savePreset: true });
+    expect(r.status).toBe(201);
+    expect(r.json.orderItemIds).toHaveLength(3);
+    expect(r.json).toMatchObject({ orderItemId: r.json.orderItemIds[0], presetSaved: true });
+    const order = (await call(db, "GET", `/api/orders/${r.json.orderId}`)).json.order;
+    const byId = new Map(order.items.map((i: any) => [i.id, `${i.name} × ${i.quantity}`]));
+    expect(r.json.orderItemIds.map((id: string) => byId.get(id))).toEqual(["Acme 水壶 × 1", "Acme 键盘 × 2", "Acme 挂钩 × 3"]);
+    // 第 1 样两张：先传的是主图
+    for (const main of [true, false]) expect((await image(r.json.orderId, r.json.orderItemIds[0], main)).status).toBe(200);
+    const images = (await call(db, "GET", `/api/images?orderId=${r.json.orderId}`)).json.images;
+    const count = (n: number) => images.filter((im: any) => im.orderItemId === r.json.orderItemIds[n]).map((im: any) => im.isMain);
+    expect([count(0), count(1), count(2)]).toEqual([[true, false], [true], []]);
+    const presets = (await call(db, "GET", "/api/product-presets")).json.presets.map((p: any) => p.name);
+    expect(presets.slice(0, 3)).toEqual(names);
+  });
+
+  it("几样里有写不清的：一样都不存，说是第几样", async () => {
+    const bad = async (items: unknown) => (await add({ trackingNo: "DEMO-G-3", items })).json;
+    expect(await bad([{ name: "Acme 笔" }, { name: " " }])).toMatchObject({ field: "items", message: "第 2 样还没写名称" });
+    expect(await bad([{ name: "Acme 笔", quantity: 1.5 }])).toMatchObject({ field: "items" });
+    expect(await bad([{ name: "Acme 笔", quantity: 0 }])).toMatchObject({ field: "items" });
+    expect(await bad("Acme 笔")).toMatchObject({ field: "items" });
+    expect(await bad(Array.from({ length: 21 }, (_, i) => ({ name: `Acme ${i}` })))).toMatchObject({ field: "items" });
+    expect((await add({ trackingNo: "DEMO-G-3" })).status).toBe(201);
+  });
+
   it("坏输入", async () => {
     expect((await add({ trackingNo: "" })).json).toMatchObject({ code: "invalid_field", field: "trackingNo" });
     expect((await add({ trackingNo: "a b<script>" })).status).toBe(400);

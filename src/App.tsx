@@ -498,7 +498,7 @@ export default function App() {
             <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} />
             </>
           ))}
-          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} onOpenUncategorized={openUncategorized} />)}
+          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} onOpenUncategorized={openUncategorized} shipments={shipments} onDelete={actions.deleteShipments} />)}
           {page("sales", () => <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
 
           {page("aiAssistant", () => (

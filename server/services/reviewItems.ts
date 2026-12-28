@@ -35,6 +35,7 @@ import {
 import type { TrackingOwner } from "./orders.ts";
 import { packFromMails } from "./orders/mailParcels.ts";
 import { cancelledText, choiceIds, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
+import { insertFreight, packageCosts } from "./costs.ts";
 import { createTask } from "./tasks.ts";
 import { isUuid } from "./trash.ts";
 
@@ -48,8 +49,26 @@ function asProposedRecord(value: unknown): Record<string, unknown> {
 /** 新增订单时一次填了几个包裹、撞上同一个订单号进来的；别的来路是空的。 */
 function parcelsOf(proposed: Record<string, unknown>) {
   const r = proposed.parcels ? checkNewParcels(proposed.parcels) : null;
-  return r?.ok && r.parcels.length > 1 ? r.parcels : undefined;
+  return r?.ok && (r.parcels.length > 1 || r.parcels[0]!.fee) ? r.parcels : undefined;
 }
+
+/** 并进已有的单时，填的运费跟着单号走：那个包裹已经记过转运费的不再加；没单号的没处记，说一声。 */
+async function carryFees(db: AppDb, proposed: Record<string, unknown>, at: Map<string, string>): Promise<string> {
+  const left: string[] = [];
+  for (const p of parcelsOf(proposed) ?? []) {
+    if (!p.fee) continue;
+    const packageId = at.get(p.trackingNo ?? "");
+    const had = packageId ? (await packageCosts(db, packageId)).some((c) => c.kind === "forwarding_fee") : true;
+    if (packageId && !had) await insertFreight(db, packageId, p.fee, orderedAtOf(proposed));
+    else left.push(`${Number(p.fee.amount)} ${p.fee.currency}`);
+  }
+  return left.length ? `。填的运费 ${left.join("、")} 没有记，要记就打开这一单在「税费和转运费」里加` : "";
+}
+
+const orderedAtOf = (proposed: Record<string, unknown>): Date | undefined => {
+  const d = new Date(String(proposed.orderedAt ?? ""));
+  return Number.isFinite(d.getTime()) ? d : undefined;
+};
 
 /** Seed a first timeline node so 运单详情 is not empty after link. */
 async function seedLinkedPackageFromReview(
@@ -581,12 +600,16 @@ export async function resolveReviewItem(
       }
       said = pkg.trackingNo ? `${pkg.trackingNo} 已记到 ${name}` : `已并进 ${name}`;
       // 一次填了几个包裹的：有单号的都挂上，不能只剩第一个
+      const at = new Map<string, string>();
+      if (pkg.trackingNo && linked?.id) at.set(trackingText(pkg.trackingNo), linked.id);
       const more = (parcelsOf(proposed) ?? []).filter((p) => p.trackingNo && p.trackingNo !== pkg.trackingNo);
       for (const p of more) {
         const next = await linkPackage(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, stage: "in_transit", linkSource: "review", fillEmpty: true });
         if (next?.id) await seedLinkedPackageFromReview(db, next.id, { ...proposed, package: p });
+        if (next?.id) at.set(p.trackingNo!, next.id);
       }
       if (more.length) said = `${[pkg.trackingNo, ...more.map((p) => p.trackingNo)].join("、")} 已记到 ${name}。哪件在哪个包裹，打开这一单再分一下`;
+      said += await carryFees(db, proposed, at);
       sideEffect = {
         // packageId matches confirm_create so the UI can open 运单详情.
         packageId: linked?.id,
@@ -596,6 +619,7 @@ export async function resolveReviewItem(
       };
     } else {
       said = merged ? `${name} 已经在看板里，并进去了，没有新建` : `这封信归到 ${name}，信里没有快递单号，单子没有改动`;
+      said += await carryFees(db, proposed, new Map());
       sideEffect = { orderId: targetOrderId, orderNo: resolved.orderNo, note: said };
     }
   } else if (input.action === "confirm_create" || input.action === "split") {

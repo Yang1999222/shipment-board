@@ -15028,10 +15028,64 @@ button.od-thumb {
   color: var(--on-accent);
 }
 
+.ap-chip small {
+  margin-left: 6px;
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
 .ap-name-row {
   display: flex;
   align-items: flex-end;
   gap: 12px;
+}
+
+/* v3.13.0 几样商品：图排成一条，名称和数量跟在后面，放不下就换行 */
+.ap-goods {
+  display: grid;
+  gap: 10px;
+}
+
+.ap-goods-add {
+  justify-self: start;
+}
+
+.ap-good {
+  flex-wrap: wrap;
+}
+
+.ap-good[data-many] {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ap-good[data-aimed] {
+  border-color: var(--accent);
+}
+
+.ap-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ap-good-fields {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ap-good-fields .ap-name-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.ap-good-qty {
+  flex: none;
+  width: 76px;
 }
 
 .ap-photo {
@@ -15054,6 +15108,19 @@ button.od-thumb {
 
 .ap-photo span {
   font-size: 1.1rem;
+}
+
+.ap-photo-set .ap-photo-main {
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: auto;
+  padding: 2px 0;
+  border-radius: 0;
+  font: inherit;
+  font-size: 0.65rem;
 }
 
 .ap-photo:hover:not(:disabled) {
@@ -28248,6 +28315,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   font-size: 0.8125rem;
   font-weight: 700;
   cursor: pointer;
+}
+
+.trade-ops .summary-action[data-tone="danger"],
+.trade-card-del {
+  color: var(--danger);
 }
 
 .trade-ops .summary-action:hover {
