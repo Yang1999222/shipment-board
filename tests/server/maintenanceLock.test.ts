@@ -97,7 +97,9 @@ describe("v3.11.0 关机时留下的旧锁，编号给了别的程序", () => {
         return acquireDataDirLock(join(base, name), { mode: "runtime", owner: "api" }).pid;
       };
       expect(open("别的程序", lockOf(other.pid!, 480))).toBe(process.pid);
-      expect(open("后来才开的 node", lockOf(board.pid!, 480))).toBe(process.pid);
+      // Linux 的启动时间会跟着对时变，不拿来判断：照样拦住
+      if (process.platform === "linux") expect(() => open("node", lockOf(board.pid!, 480))).toThrow(DataDirLockError);
+      else expect(open("后来才开的 node", lockOf(board.pid!, 480))).toBe(process.pid);
       expect(() => open("看板", lockOf(board.pid!, 5))).toThrow(DataDirLockError);
       expect(readDataDirLock(join(base, "看板"))?.pid).toBe(board.pid);
     } finally {

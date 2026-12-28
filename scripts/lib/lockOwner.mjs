@@ -37,9 +37,8 @@ function lookUp(pid) {
     }
     if (process.platform === "linux") {
       const name = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim() || readFileSync(`/proc/${pid}/comm`, "utf8").trim();
-      const boot = Number(/^btime (\d+)/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
-      const ticks = Number(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "").split(" ")[19]);
-      return name ? { name, startedAt: (boot + ticks / 100) * 1000 } : null;
+      // 这里的启动时间是拿现在的钟倒推的：睡醒后一对时就跟着变，正开着的看板会被当成后来才启动的。所以只看名字
+      return name ? { name, startedAt: NaN } : null;
     }
     const line = run("ps", ["-p", String(pid), "-o", "lstart=,args="]);
     return line ? { name: line.slice(24).trim(), startedAt: Date.parse(line.slice(0, 24)) } : null;
