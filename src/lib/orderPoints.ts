@@ -2,6 +2,8 @@
  * 订单详情 · 金额与积分（v2.17.0，Stitch「订单详情 · 日本亚马逊积分」）。
  * orders.amount 一直是实付（已扣积分）；积分 1 pt = 1 日元，只在日元订单里折算抵扣金额。
  */
+import { AMAZON_SITES, siteFromPlatform } from "../../shared/domain/amazonSite.ts";
+import { parseAmountText } from "../domain/orderInput.ts";
 import { boardSend } from "./boardFetch.ts";
 import type { ApiOrder } from "./ordersApi.ts";
 import { money } from "./orderDrawer.ts";
@@ -40,6 +42,28 @@ export type PointsView = {
   /** 有没有记过任何积分信息 */
   hasPoints: boolean;
 };
+
+/** 打开表单时先选好的币种：订单登记过的；没登记就看是哪个亚马逊站；都看不出就空着让人选（v3.13.0） */
+export function startCurrency(order: Pick<ApiOrder, "currency" | "platform">): string {
+  const site = siteFromPlatform(order.platform || "");
+  return (order.currency || "").toUpperCase() || (site ? AMAZON_SITES[site].currency : "");
+}
+
+/** 填的实付：看不出是多少、有数字没选币种的不存。changed 为 null = 金额和币种都没动，不用存。 */
+export function readPaid(
+  order: Pick<ApiOrder, "amount" | "currency">,
+  text: string,
+  currency: string,
+): { changed: { amount: string | null; currency: string | null } | null } | { error: string } {
+  const typed = text.trim() ? parseAmountText(text) : null;
+  if (text.trim() && !typed) return { error: "实付金额看不出是多少，请只写一个数字" };
+  if (typed && !currency) return { error: "请选择实付金额的币种" };
+  const had = order.amount != null && order.amount !== "" ? Number(order.amount) : null;
+  const now = typed ? Number(typed.amount) : null;
+  // 没有金额时，光是替人先选好的币种不算改动
+  if (had === now && (now == null || (order.currency || "").toUpperCase() === currency)) return { changed: null };
+  return { changed: { amount: typed?.amount ?? null, currency: currency || null } };
+}
 
 type Line = { quantity: number; unitPrice?: string | null; cancelled?: boolean };
 

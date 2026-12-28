@@ -27550,6 +27550,77 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   margin-left: auto;
 }
 
+/* v3.13.0 运单详情 · 退款 */
+.refund-box:not(:empty) {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.refund-box .cost-row {
+  margin: 0;
+}
+
+.refund-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.refund-form fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.refund-form legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.refund-form .wh-seg {
+  justify-self: start;
+}
+
+.refund-form p {
+  margin: 0;
+}
+
+.refund-form > .amount-field,
+.refund-wide,
+.refund-full {
+  grid-column: 1 / -1;
+}
+
+.refund-full {
+  justify-self: start;
+}
+
+.refund-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.refund-pick input {
+  flex: none;
+  margin-top: 3px;
+}
+
 .box-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -27695,7 +27766,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 @media (max-width: 520px) {
   .cpv-next-fields,
-  .cost-form {
+  .cost-form,
+  .refund-form {
     grid-template-columns: 1fr;
   }
 }

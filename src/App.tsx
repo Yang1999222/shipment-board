@@ -65,6 +65,7 @@ const TrackWatchBoard = pageView(
 );
 const LedgerPage = pageView(() => import("./pages/LedgerPage.tsx"), (m) => m.LedgerPage);
 const StockPage = pageView(() => import("./pages/StockPage.tsx"), (m) => m.StockPage);
+const StockDelete = pageView(() => import("./components/StockDelete.tsx"), (m) => m.StockDelete);
 const SalesPage = pageView(() => import("./pages/SalesPage.tsx"), (m) => m.SalesPage);
 const RecentUpdates = pageView(
   () => import("./components/RecentUpdates.tsx"),
@@ -498,7 +499,7 @@ export default function App() {
             <PinnedAnalyses onOpen={() => nav.selectBoardView("aiAnalysis")} />
             </>
           ))}
-          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} onOpenUncategorized={openUncategorized} shipments={shipments} onDelete={actions.deleteShipments} />)}
+          {page("stock", () => <StockPage.View apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} onOpenUncategorized={openUncategorized} canDelete={(id) => shipments.some((s) => s.serverOrderId === id)} renderDelete={(p) => <StockDelete.View key={p.unit.id} {...p} shipments={shipments} onDelete={actions.deleteShipments} notify={actions.notify} />} />)}
           {page("sales", () => <SalesPage.View importButton={<SalesImportButton />} apiOnline={apiOnline} notify={actions.notify} onOrdersChanged={refreshOrders} onOpenShipment={openOrder} />)}
 
           {page("aiAssistant", () => (

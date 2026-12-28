@@ -45,7 +45,7 @@ export function PackageCostsCard({ packageId, orderId, onNotify }: { packageId: 
         <h3 id="detail-costs-h">税费和转运费</h3>
       </header>
       {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
-      {q.data && !q.data.length && !adding ? <p className="field-hint">到货被税、付了转运费，在这里记一笔，会分到这个包裹里每件货的成本上。预收的税后来退了，选「押金退回」。</p> : null}
+      {q.data && !q.data.length && !adding ? <p className="field-hint">到货被税、付了转运费，在这里记一笔，会分到这个包裹里每件货的成本上。预收的税后来退了，选「押金退回」；商家退的货款记在上面「退款」里。</p> : null}
       {to === "loose" && (q.data?.length || adding) ? <p className="field-hint">还没选这个包裹里是哪几件，先按这一单没选包裹的几件一起分。在「包裹和商品」里选好，会自动重新分。</p> : null}
       {to === "none" && (q.data?.length || adding) ? <p className="field-hint">这个包裹里还没有货，这笔钱记着，但没算进哪一件的成本。在「包裹和商品」里选好里面是哪几件，就会算进去。</p> : null}
       {(q.data || []).map((c) => (

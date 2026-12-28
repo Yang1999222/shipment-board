@@ -1,37 +1,34 @@
 import { BrandPicker } from "../components/BrandPicker.tsx";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useState, type ReactNode } from "react";
 import type { StockQuery, StockUnitView } from "../../shared/contracts/stock.ts";
 import { STOCK_STATUS_LABEL, TODO_LABEL, type StockStatus } from "../../shared/domain/stock.ts";
 import { CategoryStarter } from "../components/CategoryStarter.tsx";
 import { CapitalBar } from "../components/stock/CapitalBar.tsx";
 import { MailCheckNotice } from "../components/stock/MailCheck.tsx";
 import { yuan } from "../components/stock/parts.tsx";
-import { DeleteShipmentsDialog } from "../components/DeleteShipmentsDialog.tsx";
 import { StockTable } from "../components/stock/StockTable.tsx";
 import { useTrade } from "../components/stock/useTrade.tsx";
 import { PaginationBar } from "../components/PaginationBar.tsx";
 import { CHANNELS_KEY, checkUnits, fetchChannels, fetchStock, receivePackages, stockKey, takeStockPreset, unlistUnits } from "../lib/stockApi.ts";
 import type { Notify } from "../components/Toast.tsx";
-import { stageChipFor } from "../lib/forwardingApi.ts";
-import type { OrderActions } from "../app/useOrderActions.ts";
-import type { Shipment } from "../types.ts";
+import type { StockDeleteProps } from "../components/StockDelete.tsx";
 
 const TABS: (StockStatus | "instock" | "all")[] = ["instock", "transit", "warehouse", "inhand", "listed", "sold", "written_off", "all"];
 const TAB_LABEL = { ...STOCK_STATUS_LABEL, instock: "在库", all: "全部" };
 const SIZE = 50;
 
 /** 库存总表（R2.1–R2.4、R3.3）：每件货一行，勾选后批量上架、卖出、到手。 */
-export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, onOpenUncategorized, shipments, onDelete, full = true }: {
+export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, onOpenUncategorized, canDelete, renderDelete, full = true }: {
   apiOnline: boolean;
   notify: Notify;
   onOrdersChanged?: () => void;
   onOpenShipment?: (orderId: string, packageId?: string) => void;
   /** 打开清单并筛出未分类的 */
   onOpenUncategorized?: () => void;
-  /** 删除（v3.13.0）：点一件货的「删除」，删的是它那一单，进「最近删除」 */
-  shipments?: Shipment[];
-  onDelete?: OrderActions["deleteShipments"];
+  /** 每行的「删除」（v3.13.0）：清单里有这一单才能删；确认框由外面给（StockDelete.tsx），帮手那边不给 */
+  canDelete?: (orderId: string) => boolean;
+  renderDelete?: (p: StockDeleteProps) => ReactNode;
   /** 帮手 = false：没有出库、补成本 */
   full?: boolean;
 }) {
@@ -47,22 +44,9 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
     if (await trade.act(run, done)) setPicked(new Map());
     setWorking("");
   };
-  /** 正要删哪一件的单；rows 是这一单在清单里的几行 */
-  const [del, setDel] = useState<{ unit: StockUnitView; rows: Shipment[] } | null>(null);
-  const askDelete = (unit: StockUnitView) => {
-    const rows = (shipments ?? []).filter((s) => s.serverOrderId === unit.orderId);
-    if (rows.length) setDel({ unit, rows });
-    else notify("没找到这一单，刷新一下再删", "error");
-  };
-  const runDelete = async (withBill: boolean) => {
-    if (!del || !onDelete) return;
-    setWorking("delete");
-    const ok = await onDelete(del.rows, { withBill, stageLabel: (x) => stageChipFor(x, Date.now()).text.split(" · ")[0]! });
-    setWorking("");
-    if (!ok) return;
-    setPicked((old) => new Map([...old].filter(([, u]) => u.orderId !== del.unit.orderId)));
-    setDel(null);
-  };
+  /** 正要删哪一件的单 */
+  const [del, setDel] = useState<StockUnitView | null>(null);
+  const askDelete = (unit: StockUnitView) => (canDelete?.(unit.orderId) ? setDel(unit) : notify("没找到这一单，刷新一下再删", "error"));
   const ask: StockQuery = { ...query, q, size: SIZE };
   const list = useQuery({ queryKey: stockKey(ask), queryFn: () => fetchStock(ask), placeholderData: keepPreviousData, enabled: apiOnline });
   const channels = useQuery({ queryKey: CHANNELS_KEY, queryFn: fetchChannels, staleTime: 60_000, enabled: apiOnline });
@@ -159,25 +143,26 @@ export function StockPage({ apiOnline, notify, onOrdersChanged, onOpenShipment, 
             onToggleAll={() => toggle(units)}
             onOpen={(u) => trade.open({ kind: "unit", id: u.id })}
             onStep={(step, u) => (step === "ship" ? trade.openSale(u.sale!.id, "ship") : trade.open({ kind: step, units: [u] }))}
-            onDelete={full && onDelete ? askDelete : undefined}
+            onDelete={full && renderDelete ? askDelete : undefined}
           />
           <PaginationBar page={d!.page} totalPages={Math.max(1, Math.ceil(d!.total / d!.size))} totalItems={d!.total} pageSize={d!.size} label="库存总表" unit="件货" onChange={(page) => setQuery((old) => ({ ...old, page }))} />
         </>
       ) : null}
       {trade.panel}
-      {del ? (
-        <DeleteShipmentsDialog
-          key={del.unit.id}
-          shipments={del.rows}
-          busy={working === "delete"}
-          onCancel={() => setDel(null)}
-          onConfirm={({ withBill }) => void runDelete(withBill)}
-          onOnlyOne={() => {
-            setDel(null);
-            trade.open({ kind: "writeoff", units: [del.unit] });
-          }}
-        />
-      ) : null}
+      {del && renderDelete
+        ? renderDelete({
+            unit: del,
+            onClose: () => setDel(null),
+            onDone: () => {
+              setPicked((old) => new Map([...old].filter(([, u]) => u.orderId !== del.orderId)));
+              setDel(null);
+            },
+            onOnlyOne: () => {
+              setDel(null);
+              trade.open({ kind: "writeoff", units: [del] });
+            },
+          })
+        : null}
     </section>
   );
 }

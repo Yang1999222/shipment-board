@@ -2,6 +2,7 @@
 import type {
   BatchSellBody, BatchSellFail, BoardToday, ListUnitsBody, ListUnitsResult, MailFix, MailFixLook, OrderCosts, PatchSaleBody, ReturnBody, SalesChannelView, SalesPage, SalesSummary, SaleView, SellBody, StockPage, StockQuery, StockUnitDetail, StockUnitView, UnpricedOrders,
 } from "../../shared/contracts/stock.ts";
+import type { RefundView } from "../../shared/domain/refund.ts";
 import { boardFetch } from "./boardFetch.ts";
 import { markFreshPage } from "./freshPage.ts";
 
@@ -48,6 +49,11 @@ export async function fetchUnits(ids: readonly string[]): Promise<StockUnitView[
   if (units.length < ids.length) throw new Error("有件已经不在库存里了，刷新后再点。");
   return units;
 }
+/** 商家退款（v3.13.0）：这一单记过的，和记一笔 */
+export const refundsKey = (orderId: string) => [...TRADE_KEY, "refunds", orderId] as const;
+export const fetchRefunds = (orderId: string) => call<{ refunds: RefundView[] }>(`/api/stock/refunds/${enc(orderId)}`).then((r) => r.refunds);
+export const addRefund = (orderId: string, body: { amount: string; currency: string; paidDay: string; note: string; unitIds: string[]; back: boolean }) =>
+  call<{ ids: string[]; /** 一起出库的几件 */ out: string[] }>(`/api/stock/refunds/${enc(orderId)}`, "POST", body);
 export const ORDER_COSTS_KEY = [...TRADE_KEY, "order-costs"] as const;
 export const fetchOrderCosts = () => call<{ orders: OrderCosts }>("/api/stock/order-costs").then((r) => r.orders);
 export const MAIL_CHECK_KEY = [...TRADE_KEY, "mail-check"] as const;

@@ -10,7 +10,7 @@ import type {
 } from "../../../shared/contracts/stock.ts";
 import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
-import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
+import { costLabel } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, nameLabels, platformKey, realCarrier } from "../../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
@@ -518,7 +518,7 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
   for (const c of costs) {
     const v = amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate);
     const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? "整个包裹" : "这一件";
-    lines.push({ label: COST_KIND_LABEL[c.kind as CostKind] ?? "其他费用", detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${c.note ? ` · ${c.note}` : ""}`, cny: null });
+    lines.push({ label: costLabel(c.kind, c.scopeType), detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${c.note ? ` · ${c.note}` : ""}`, cny: null });
   }
   if (costs.length) lines.push({ label: "分摊到这一件", detail: unit.cost?.feesByCount ? "同箱有件没登记价格，按件数平分" : "按商品价比例分", cny: unit.cost?.fees ?? null });
   return {
