@@ -15,6 +15,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BackupPasswordError, ENC_SUFFIX, encryptBackup, readBackupFile } from "./backupCrypto.mjs";
+import { ownerAlive } from "./lockOwner.mjs";
 
 /**
  * renameSync, retried for a few seconds on Windows: antivirus and the search
@@ -39,10 +40,7 @@ const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
 export function lockHolder(pgliteDir) {
   try {
     const lock = JSON.parse(readFileSync(`${pgliteDir.replace(/[\\/]+$/, "")}.lock.json`, "utf8"));
-    const pid = Number(lock.pid);
-    if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) return null;
-    process.kill(pid, 0);
-    return pid;
+    return Number(lock.pid) !== process.pid && ownerAlive(lock) ? Number(lock.pid) : null;
   } catch {
     return null;
   }

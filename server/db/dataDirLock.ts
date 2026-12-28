@@ -17,6 +17,7 @@ import {
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
+import { ownerAlive } from "../../scripts/lib/lockOwner.mjs";
 
 export type DataDirLockMode = "runtime" | "maintenance";
 
@@ -41,16 +42,6 @@ export class DataDirLockError extends Error {
 export function lockPathForDataDir(dataDir: string): string {
   // Sibling file: data/pglite → data/pglite.lock.json
   return `${dataDir.replace(/[\\/]+$/, "")}.lock.json`;
-}
-
-function pidAlive(pid: number): boolean {
-  if (!Number.isFinite(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function readDataDirLock(dataDir: string): DataDirLockInfo | null {
@@ -118,7 +109,7 @@ const readText = (path: string): string | null => {
 /** 主人已经不在了；内容读不出来的可能正写到一半，放了一会儿还这样才算坏的。 */
 function isStale(path: string, text: string): boolean {
   try {
-    return !pidAlive(Number(JSON.parse(text).pid));
+    return !ownerAlive(JSON.parse(text));
   } catch {
     try {
       return Math.abs(Date.now() - statSync(path).mtimeMs) > 1_000;
@@ -168,7 +159,7 @@ export function acquireDataDirLock(
   for (let tries = 0; ; tries++) {
     if (createLock(path, info)) return info;
     const current = readDataDirLock(dataDir);
-    if (current && pidAlive(current.pid)) {
+    if (current && ownerAlive(current)) {
       if (current.pid === process.pid && current.mode === input.mode) return current;
       if (input.force) {
         writeLockAtomic(path, info);
@@ -202,7 +193,7 @@ export function releaseDataDirLock(
   if (
     !opts?.force &&
     current.pid !== process.pid &&
-    pidAlive(current.pid)
+    ownerAlive(current)
   ) {
     throw new DataDirLockError(
       `无法释放锁：由其他进程持有（pid ${current.pid} · ${current.owner}）`,

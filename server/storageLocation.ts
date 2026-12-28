@@ -42,6 +42,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownerAlive } from "../scripts/lib/lockOwner.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -163,11 +164,8 @@ function folderHasFiles(path: string) {
 
 function lockHeldByOther(pglite: string) {
   try {
-    const lock = JSON.parse(readFileSync(`${pglite.replace(/[\\/]+$/, "")}.lock.json`, "utf8")) as { pid?: number };
-    const pid = Number(lock.pid);
-    if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) return false;
-    process.kill(pid, 0);
-    return true;
+    const lock = JSON.parse(readFileSync(`${pglite.replace(/[\\/]+$/, "")}.lock.json`, "utf8")) as { pid?: number; acquiredAt?: string };
+    return Number(lock.pid) !== process.pid && ownerAlive(lock);
   } catch {
     return false;
   }
