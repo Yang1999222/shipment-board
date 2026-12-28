@@ -34,6 +34,20 @@ const enc = encodeURIComponent;
 export const HOME_STOCK: StockQuery = { status: "instock", page: 1, size: 20 };
 export const fetchStock = (q: StockQuery) => call<StockPage>(`/api/stock${query(q)}`);
 export const fetchUnit = (id: string) => call<StockUnitDetail>(`/api/stock/units/${enc(id)}`);
+/** 同一单里的几件，照给的先后。有一件不在了就报错，不悄悄少一件 */
+export async function fetchUnits(ids: readonly string[]): Promise<StockUnitView[]> {
+  const first = (await fetchUnit(ids[0]!)).unit;
+  if (ids.length === 1) return [first];
+  const all = new Map([[first.id, first]]);
+  for (let page = 1, pages = 1; page <= pages; page++) {
+    const r = await fetchStock({ order: first.orderId, status: "all", page, size: 200 });
+    pages = Math.ceil(r.total / r.size);
+    for (const u of r.units) all.set(u.id, u);
+  }
+  const units = ids.flatMap((id) => all.get(id) ?? []);
+  if (units.length < ids.length) throw new Error("有件已经不在库存里了，刷新后再点。");
+  return units;
+}
 export const ORDER_COSTS_KEY = [...TRADE_KEY, "order-costs"] as const;
 export const fetchOrderCosts = () => call<{ orders: OrderCosts }>("/api/stock/order-costs").then((r) => r.orders);
 export const MAIL_CHECK_KEY = [...TRADE_KEY, "mail-check"] as const;

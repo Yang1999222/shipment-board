@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { SaleView, StockUnitView } from "../../../shared/contracts/stock.ts";
-import { fetchSale, fetchUnit, TRADE_KEY } from "../../lib/stockApi.ts";
+import type { SaleView, StockUnitView, TodoPiece } from "../../../shared/contracts/stock.ts";
+import { fetchSale, fetchUnits, TRADE_KEY } from "../../lib/stockApi.ts";
 import { ListDrawer } from "./ListDrawer.tsx";
 import { SaleDrawer } from "./SaleDrawer.tsx";
 import { SellDrawer } from "./SellDrawer.tsx";
@@ -17,7 +17,8 @@ import { ForwarderFeeDrawer } from "../tidy/ForwarderFeeDrawer.tsx";
 import { NamesDrawer } from "../tidy/NamesDrawer.tsx";
 
 export type TradePanel =
-  | { kind: "unit"; id: string }
+  /** pieces：并在一行里的几件，抽屉里能换着看 */
+  | { kind: "unit"; id: string; pieces?: TodoPiece[] }
   | { kind: "sell" | "list" | "writeoff" | "cost"; units: StockUnitView[] }
   | { kind: "ship"; sales: SaleView[] }
   | { kind: "mail" | "dups" | "prices" | "names" | "fees" }
@@ -29,7 +30,7 @@ export type TradeActions = {
   open: (p: TradePanel) => void;
   /** 只知道编号时先读一下再打开 */
   openSale: (saleId: string, then?: "sale" | "ship") => void;
-  openUnit: (unitId: string, then: "sell" | "list") => void;
+  openUnit: (unitId: string | readonly string[], then: "sell" | "list") => void;
   /** 做一件事：成功刷新并提示，失败把原因提示出来。给了 undo，提示条里有「撤销」 */
   act: <T>(run: () => Promise<T>, done: string, undo?: (result: T) => { run: () => Promise<unknown>; done: string } | null) => Promise<boolean>;
   changed: (message?: string) => void;
@@ -63,7 +64,7 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
   const actions: TradeActions = {
     open: setPanel,
     openSale: (saleId, then = "sale") => void fetchSale(saleId).then((sale) => setPanel(then === "ship" ? { kind: "ship", sales: [sale] } : { kind: "sale", sale }), failed),
-    openUnit: (unitId, then) => void fetchUnit(unitId).then((d) => setPanel({ kind: then, units: [d.unit] }), failed),
+    openUnit: (unitId, then) => void fetchUnits(typeof unitId === "string" ? [unitId] : unitId).then((units) => setPanel({ kind: then, units }), failed),
     act: async (run, done, undo) => {
       try {
         const result = await run();
@@ -81,7 +82,7 @@ export function useTrade({ notify, onOrdersChanged, onOpenShipment, onSelectionD
     onOpenShipment,
   };
   let node: ReactNode = null;
-  if (panel?.kind === "unit") node = <StockDrawer key={panel.id} id={panel.id} trade={actions} onClose={close} />;
+  if (panel?.kind === "unit") node = <StockDrawer key={panel.id} id={panel.id} pieces={panel.pieces} trade={actions} onClose={close} />;
   else if (panel?.kind === "sell") node = <SellDrawer units={panel.units} onClose={close} onDone={(s) => finish(`已记卖出 ${s.units.length} 件`)} />;
   else if (panel?.kind === "list")
     node = <ListDrawer units={panel.units} onClose={close} onDone={() => { onSelectionDone?.(); changed(); }} onEdited={(n) => finish(`已改好 ${n} 件的挂牌价和渠道`)} />;
