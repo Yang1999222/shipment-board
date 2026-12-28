@@ -1,5 +1,4 @@
 /** orders · writes (split from server/services/orders.ts). */
-import { randomUUID } from "node:crypto";
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
@@ -24,6 +23,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { withBoxes } from "./boxes.ts";
 import { dropMailDay } from "./fillDays.ts";
+import { idsAfter, idsInOrder } from "./itemIds.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
@@ -104,9 +104,6 @@ function readableDate(v: unknown): Date | undefined {
   const iso = parseOrderedAt(String(v));
   return iso ? new Date(iso) : undefined;
 }
-
-/** 一次存几样商品时的编号，从小到大：各处都按编号列商品，这样顺序和填的一样（v3.11.0）。 */
-const idsInOrder = (n: number) => Array.from({ length: n }, () => randomUUID()).sort();
 
 /** 几个包裹各建一条，商品按包裹分好；哪件在哪个包裹写进 order_item_allocations。返回第一个包裹。 */
 async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean) {
@@ -372,6 +369,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     const hits = countLines(foldRepeats(await withBoxes(db, currentItems)), lines, unmatched === "same");
     // 整单取消以后才补上的商品，也是取消的
     const allOff = existing.status === CANCELLED && !back && (await cancelState(db, orderId)).whole;
+    let last = currentItems.map((i) => i.id).sort().at(-1);
     for (const it of lines) {
       const said = hits.get(it);
       if (said) {
@@ -389,7 +387,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       if (said === null || unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
-      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice), cancelled: allOff });
+      [last] = idsAfter(last, 1);
+      await db.insert(orderItems).values({ id: last, orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice), cancelled: allOff });
     }
   }
 

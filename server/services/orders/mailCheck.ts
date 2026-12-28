@@ -11,7 +11,7 @@
  * - 没有确认信、分几箱发的：金额是从信里来的、只记了其中几箱的合计，列出加起来的数。
  * - 点过「不用改」的单不再列。同一个订单号分开留着几张单的也不列：信里写的是整单，不知道哪件是哪张的。
  */
-import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { MailFix, MailFixLine, MailFixLook } from "../../../shared/contracts/stock.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { countFix, countLines } from "../../../shared/domain/mailCounts.ts";
@@ -30,6 +30,7 @@ import { MAIL_KEEP as KEEP, mailAmounts, storedMails, type StoredMail } from "..
 import { isTrustedSender } from "../mailIngest/senders.ts";
 import { orderRows } from "../stock/rows.ts";
 import { withBoxes } from "./boxes.ts";
+import { idsAfter } from "./itemIds.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { packFromMails } from "./mailParcels.ts";
 import { alone, amountOwners, mergedInto } from "./mergedInto.ts";
@@ -209,7 +210,10 @@ export async function applyMailFixes(db: AppDb, rawIds: unknown, now = new Date(
           // 同名的几行只有一行有标价，才是同一样
           await tx.update(orderItems).set({ unitPrice: sql`coalesce(${orderItems.unitPrice}, ${l.unitPrice}::numeric)` }).where(inArray(orderItems.id, l.priceRows ?? [l.itemId]));
         }
-        else await tx.insert(orderItems).values({ orderId: f.orderId, name: l.name, quantity: l.to, unitPrice: l.unitPrice });
+        else {
+          const [last] = await tx.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, f.orderId)).orderBy(desc(orderItems.id)).limit(1);
+          await tx.insert(orderItems).values({ id: idsAfter(last?.id, 1)[0], orderId: f.orderId, name: l.name, quantity: l.to, unitPrice: l.unitPrice });
+        }
       }
       await tx.update(orders).set({ ...(f.amount ? { amount: f.amount.amount, currency: f.amount.currency } : {}), rowVersion: o.v + 1, updatedAt: now }).where(eq(orders.id, f.orderId));
       await tx.insert(auditLogs).values({ actor, action: "order.mail_fix", objectType: "order", objectId: f.orderId, summary: "按邮件改了件数或金额", diff: { lines: f.lines, amount: f.amount, ...(f.amount ? { money: { was: { amount: f.amount.from, currency: o.currency }, now: { amount: f.amount.amount, currency: f.amount.currency } } satisfies MoneyMove } : {}) } });
