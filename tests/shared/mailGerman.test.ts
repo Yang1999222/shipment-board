@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { germanItem, germanKind, germanParcel, type GermanKind } from "../../shared/domain/mailGerman.ts";
 import { cancelSubject, isCancelMail, isOrderConfirmation, isPlacedNow, isReturnMail } from "../../shared/domain/mailItems.ts";
-import { isParcelMail } from "../../shared/domain/mailParcels.ts";
+import { isDeliveredMail, isParcelMail } from "../../shared/domain/mailParcels.ts";
+import { extractMail } from "../../src/domain/extract.ts";
 
 const NO = "302-9600001-1000001";
 const SUBJECTS: Record<Exclude<GermanKind, "cancel">, string[]> = {
@@ -89,5 +90,51 @@ describe("快递单号和承运商", () => {
   });
   it("确认信、退货信、取消信里的单号不是发给买家的包裹", () => {
     for (const subject of ["Bestellt: „DEMO“", "Ihre Rücksendung ist eingegangen", "Storniert: „DEMO“", "Ihre Bestellung wird in Kürze versandt"]) expect(germanParcel(subject, "Sendungsnummer: 00340000000000000017"), subject).toEqual({});
+  });
+});
+
+/** 认错了会自动取消整单、当成到手的几种说法：没做成的、以后才做的、只做了一部分的、说的是别的东西的 */
+describe("没做成的，不当成做完了", () => {
+  /** 只有标题说得清的信，状态会改成什么 */
+  const status = (subject: string, more = "") => extractMail({ subject, from: "versandbestaetigung@amazon.de", bodyText: `Bestellnummer: ${NO}\n${more}` }).statusHint;
+
+  it.each([
+    "Ihre Stornierung wurde abgelehnt", "Stornierung abgelehnt: „DEMO Becher“", "Stornierung Ihrer Bestellung fehlgeschlagen", "Stornierung Ihrer Bestellung von DEMO Becher fehlgeschlagen", "Stornierung angefragt", "Stornierung beantragt", "Stornierung in Bearbeitung",
+    "Vermeiden Sie die Stornierung Ihrer Bestellung", "Zahlung erforderlich, sonst Stornierung Ihrer Bestellung", "Letzte Erinnerung vor der Stornierung Ihrer Bestellung", "Ihrer Bestellung droht die Stornierung", "Handlung erforderlich: Stornierung Ihrer Bestellung am 5. Januar", "Bestätigen Sie die Stornierung Ihrer Bestellung", "Ihre Stornierung wurde zurückgezogen", "Änderung unserer Stornierungsbedingungen",
+    "Ihre Zahlung wurde storniert", "Ihre Erstattung wurde storniert", "Storniert: Ihre Rücksendung",
+  ])("没取消：%s", (s) => expect([isCancelMail(s), status(s)]).toEqual([false, undefined]));
+
+  it.each([
+    "Ihre Bestellung wurde storniert", `Stornierung Ihrer Bestellung ${NO}`, "Stornierung Ihrer Amazon.de-Bestellung", "Stornierung Ihrer Bestellung vom 2. Januar", "Stornierungsbestätigung für Ihre Bestellung", "Bestätigung Ihrer Stornierung", "Ihre Stornierung war erfolgreich", "Ihre Stornierung wurde bestätigt", "Bestellung storniert", "Ihre Bestellung wurde vor dem Versand storniert", "Zahlung fehlgeschlagen: Ihre Bestellung wurde storniert", "Ihre Bestellung wurde storniert – keine Aktion erforderlich", "Ihre Bestellung wurde storniert – Erstattung veranlasst",
+  ])("真取消了：%s", (s) => expect([isCancelMail(s), status(s)]).toEqual([true, "已取消"]));
+
+  it.each([
+    "Teilstornierung Ihrer Bestellung", "Ein Teil Ihrer Bestellung wurde storniert", "Teile Ihrer Bestellung wurden storniert", "Ihre Bestellung wurde teilweise storniert", "Ein Produkt Ihrer Bestellung wurde storniert", "Eine Position Ihrer Bestellung wurde storniert", "Storniert: 1 Artikel aus Ihrer Bestellung", "Storniert: 2 Artikel", "Storniert: ein Artikel Ihrer Bestellung",
+  ])("只取消了一部分、没说哪样，不当整单取消；正文列了的，就是那样：%s", (s) => {
+    expect([isCancelMail(s), cancelSubject(s), status(s)]).toEqual([true, { partly: true }, undefined]);
+    expect(status(s, "* DEMO Becher\nMenge: 1\n")).toBe("已取消");
+  });
+
+  it.each([
+    "Ihr Paket ist noch nicht angekommen", "Ihr Paket ist nicht angekommen", "Ihre Sendung ist noch nicht eingetroffen", "Ihre Amazon.de Bestellung von „DEMO Becher“ ist noch nicht angekommen", "Ihr Paket wurde nicht erfolgreich zugestellt", "Keine Zustellung möglich: Ihr Paket",
+    "Ihr Paket ist unterwegs – morgen geliefert", "Ihr Paket ist unterwegs und soll bis 5. Januar geliefert sein", "Ihr Paket ist in Deutschland angekommen", "Ihr Paket ist im Zielland eingetroffen", "Ihr Paket ist beim Zoll eingetroffen", "Ihr Artikel ist bei uns eingetroffen",
+  ])("没送到：%s", (s) => {
+    expect(isDeliveredMail(s)).toBe(false);
+    expect(status(s)).not.toBe("已签收");
+  });
+
+  it.each(["Ihr Paket ist in der Packstation eingetroffen", "Ihr Paket wurde in einer Filiale hinterlegt", "Ihr Paket wurde im Paketshop abgegeben", "Ihr Paket ist an der Abholstation angekommen", "Ihr Paket wurde an den Amazon Locker geliefert"])("到了取件点，还要去取：%s", (s) => expect([germanKind(s), status(s)]).toEqual(["pickup", "待取件"]));
+
+  it.each(["Ihr Paket ist angekommen", "Ihr Paket ist heute bei Ihnen angekommen", "Ihr Paket wurde heute Morgen zugestellt", "Ihr Paket wurde heute erfolgreich zugestellt", "Ihr Paket wurde an der Haustür abgelegt", "Ein Teil Ihrer Bestellung wurde zugestellt"])("真到了：%s", (s) => expect([isDeliveredMail(s), status(s)]).toEqual([true, "已签收"]));
+
+  it.each(["Zugestellt: Ihre Rücksendung", `Geliefert: Ihre Rücksendung zu Bestellung ${NO}`, "Versandt: Ihre Rücksendung", "Ihre Rücksendung ist bei uns eingetroffen", "Ihr zurückgesendeter Artikel ist eingetroffen", "Versandt: Ihre Ersatzlieferung"])("退货、换货的：%s", (s) => {
+    expect([germanKind(s), isReturnMail(s), isParcelMail(s), status(s)]).toEqual(["returned", true, false, undefined]);
+    expect(germanParcel(s, "Sendungsnummer: 00340000000000000017")).toEqual({});
+  });
+
+  it.each(["Ihre Bestellung ist noch nicht unterwegs", "Ihr Paket ist noch nicht auf dem Weg", "Ihre Bestellung wurde leider noch nicht an DHL übergeben", "Ihre Bestellung ist bald unterwegs", "Keine Artikel Ihrer Bestellung wurden bisher versandt"])("还没发：%s", (s) => expect([germanKind(s), isParcelMail(s), status(s)]).toEqual(["waiting", false, undefined]));
+
+  it("冒号后面写着「您的……」的，还是照前面那个词认", () => {
+    expect([germanKind(`Versandt: Ihre Amazon.de-Bestellung ${NO}`), germanKind("Zugestellt: Ihr Paket"), germanKind("Bestellt: Dein DEMO Becher")]).toEqual(["shipped", "delivered", "ordered"]);
   });
 });

@@ -106,6 +106,16 @@ describe("拿不准就空着", () => {
   });
 });
 
+describe("德文：没送成、不送的那天不是到货日", () => {
+  it.each([
+    "Die Zustellung am 9. Dezember war leider nicht möglich.", "Zustellung am 9. Dezember fehlgeschlagen.", "Die Lieferung am 15. Dezember ist gescheitert.", "Ihr Paket wird nicht am 15. Dezember zugestellt.", "Die Zustellung am 15. Dezember wurde storniert.",
+    "Die Zustellung am 15. Dezember verzögert sich.", "Keine Zustellung am 15. Dezember.", "Keine Lieferung zwischen dem 15. Dezember und dem 17. Dezember", "Ihre Rücksendung wird am 15. Dezember geliefert.",
+  ])("%s", (body) => expect(read(body, "de")).toBeNull());
+  it.each([
+    "Zustellung am 9. Dezember nicht möglich. Neuer Zustellversuch: 15. Dezember", "Zustellung am 15. Dezember. Nicht zu Hause? Wählen Sie einen Ablageort.", "Zustellung: Dienstag, 15. Dezember\nNicht zufrieden? Rückgabe bis 31. Januar", "Ihr Paket wird voraussichtlich am 15. Dezember zugestellt.",
+  ])("%s", (body) => expect(read(body, "de")).toBe("2026-12-15"));
+});
+
 it("extractMail 带出到货日", () => {
   const got = extractMail({
     subject: "已发货：DEMO 保温杯",

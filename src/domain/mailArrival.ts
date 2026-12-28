@@ -176,11 +176,17 @@ const AFTER_WILL = /^\s*(?:之?前)?\s*(?:送达|送到|到达|抵达|到货|配
 /** 德文「wird … am X zugestellt」：动词在日期后面，两头都要对上 */
 const WILL_DE = /(?:wird|werden|soll|sollte)(?:\s+\S{1,40}){0,4}\s*$/i;
 const AFTER_WILL_DE = /^(?![^.!?\n]{0,30}\bnicht\b)[^.!?\n]{0,30}?(?:zugestellt|geliefert|ankommen|eintreffen)/i;
+/** 「nicht am X」「Zustellung am X war nicht möglich」：那天没送、不送；退货的日子也不是到货日 */
+const NOT_THEN_DE = /(?:(?<!\p{L})(?:nicht|keine?[nmrs]?)(?!\p{L})[^.,!?;\n]{0,40}|(?:rücksend|retoure|rückgabe)[^.!?\n]{0,50})$/iu;
+const FAILED_DE = /^[^.!?;\n]{0,30}?(?:(?<!\p{L})nicht(?!\p{L})|fehlgeschlagen|gescheitert|entfällt|storniert|abgesagt|verzögert|verspätet)/iu;
 const NOT_NEW_DE = /(?:ursprünglich\w*|bisher\w*|versuchte zustellung|\b(?:an)?statt\b)[^.,;!\n]{0,30}\n?\s*$/i;
 /** 说的是以前的安排，或者已经发生的事 */
 const NOT_NEW = /(?:(?:原定|原计划|原本|原来|原先|此前|当初|変更前|ursprünglich\w*|bisher\w*|original(?:ly)?|previous(?:ly)?)[^。.，,;；!！\n]{0,24}|(?:已经?|曾)(?:于|在)?\s*)$/i;
 /** 预计的是别的事 */
 const OTHER_EVENT = /^\s*(?:之?前)?\s*(?:发货|出货|出库|发出|扣款|退款|开始|に?発送|に?出荷|versendet|verschickt|versandt|abgeschickt|to ship)/i;
+
+/** 「am 15. Dezember. Nicht zu Hause?」：日期把句号一起认走了，后面是新的一句 */
+const newSentence = (text: string, end: number): boolean => text[end - 1] === "." && /^\s\p{Lu}/u.test(text.slice(end, end + 2));
 
 export type ArrivalInput = { subject?: string | null; body?: string | null; receivedAt?: Date | string | null; site?: AmazonSite; /** 手动粘贴的：receivedAt 是粘贴那天，「明天」「周四」不推 */ pasted?: boolean };
 
@@ -192,7 +198,7 @@ export function readArrivalDay(input: ArrivalInput): string | undefined {
   for (const f of findDates(text, localDay(input.receivedAt, input.site), input.pasted)) {
     const left = text.slice(Math.max(0, f.at - 60), f.at);
     const right = text.slice(f.end, f.end + 40);
-    if (OTHER_EVENT.test(right) || NOT_NEW.test(left) || NOT_NEW_DE.test(left)) continue;
+    if (OTHER_EVENT.test(right) || NOT_NEW.test(left) || NOT_NEW_DE.test(left) || NOT_THEN_DE.test(left) || (!newSentence(text, f.end) && FAILED_DE.test(right))) continue;
     if (!BEFORE.some((re) => re.test(left)) && !AFTER.some((re) => re.test(right)) && !(WILL.test(left) && AFTER_WILL.test(right)) && !(WILL_DE.test(left) && AFTER_WILL_DE.test(right))) continue;
     days.add(f.day);
   }

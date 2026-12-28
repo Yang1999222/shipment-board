@@ -1,5 +1,5 @@
 /** 从购物邮件正文里读每件商品的名字、数量、标价（亚马逊各站的格式：「* 商品名 / 数量: 1 / 1,980 JPY」）。 */
-import { germanItem, germanKind } from "./mailGerman.ts";
+import { germanCancelled, germanItem, germanKind, isGermanPart } from "./mailGerman.ts";
 import { findTotalAmount, readMoneyLine } from "./money.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
@@ -195,15 +195,16 @@ const PART = /部分|一部|partial|teilweise|商品|\bitems?\b|artikel/i;
  */
 export function isCancelMail(subject: string | null | undefined): boolean {
   const frame = subjectFrame(calmSubject(subject)).replace(CANCELLED_NAME, "$1");
-  return CANCEL.test(frame) && !NOT_CANCELLED.test(frame);
+  return CANCEL.test(frame) && !NOT_CANCELLED.test(frame) && (!germanKind(subject) || germanCancelled(subject));
 }
 
 /** 取消信的标题：写了哪样商品；partly = 说的是一部分，不是（或不止是）写出来的那样。 */
 export function cancelSubject(subject: string | null | undefined): { name?: string; partly: boolean } {
   const s = calmSubject(subject);
-  const quoted = (germanKind(s) && germanItem(s)) || /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
-  const name = (quoted ?? CANCELLED_NAME.exec(s)?.[2])?.trim();
-  return { ...(name ? { name } : {}), partly: MORE.test(s) || (!name && PART.test(s)) };
+  const german = germanKind(s) !== null;
+  const quoted = (german && germanItem(s)) || /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
+  const name = (quoted ?? (german ? undefined : CANCELLED_NAME.exec(s)?.[2]))?.trim();
+  return { ...(name ? { name } : {}), partly: MORE.test(s) || (!name && (german ? isGermanPart(s) : PART.test(s))) };
 }
 
 const LABELLED = new RegExp(`(?<![A-Za-z])${QTY_WORD}\\s*(?:[:：]\\s*)?(\\d{1,3})(?![\\d.,]*\\d)`, "i");
