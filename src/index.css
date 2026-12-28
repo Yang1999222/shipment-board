@@ -28327,6 +28327,12 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 /* 手机上的卡片 */
+.trade-card-btns {
+  display: grid;
+  flex: none;
+  gap: 4px;
+}
+
 .trade-cards,
 .home-todos,
 .home-work,

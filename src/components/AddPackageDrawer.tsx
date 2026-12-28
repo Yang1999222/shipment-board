@@ -308,7 +308,8 @@ export function AddPackageDrawer({
         }
       }
       const note = failed.length ? `；${failed.length} 张商品图没传上去：${failed.join("、")}，可以到运单详情里再加` : "";
-      if (r.presetSaved) void qc.invalidateQueries({ queryKey: PRODUCT_REUSE_KEY });
+      // 「复制上一单」和历史商品也多了这几样，不只是常用商品
+      void qc.invalidateQueries({ queryKey: PRODUCT_REUSE_KEY });
       onAdded(
         r.filled
           ? `${normalized} 已填进订单 ${order ? orderLabel(order) : ""} 等单号的那个包裹，开始追踪。`

@@ -128,8 +128,10 @@ function Cards({ units, caption, onOpen, onStep, onDelete, selected, onToggle, n
                 </span>
               </span>
             </button>
-            {step ? <button type="button" className="btn-secondary btn-sm" onClick={() => onStep(step, u)}>{STEP_LABEL[step]}</button> : null}
-            {onDelete && canDelete(u) ? <button type="button" className="btn-ghost btn-sm trade-card-del" aria-label={`删除 ${u.name}`} onClick={() => onDelete(u)}>删除</button> : null}
+            <span className="trade-card-btns">
+              {step ? <button type="button" className="btn-secondary btn-sm" onClick={() => onStep(step, u)}>{STEP_LABEL[step]}</button> : null}
+              {onDelete && canDelete(u) ? <button type="button" className="btn-ghost btn-sm trade-card-del" aria-label={`删除 ${u.name}`} onClick={() => onDelete(u)}>删除</button> : null}
+            </span>
           </li>
         );
       })}
