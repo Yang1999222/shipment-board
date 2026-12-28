@@ -87,6 +87,23 @@ describe("POST /api/forwarding/add-package", () => {
     expect(presets.slice(0, 3)).toEqual(names);
   });
 
+  it("同一样写了两遍：合成一行、件数加起来，库存一件不少；返回的编号照旧一一对应，同一张图只放一张", async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 2)]).toString("base64");
+    const old = await add({ trackingNo: "DEMO-G-4", productName: "Acme 旧杯子" });
+    const reuseImageId = (await call(db, "POST", "/api/images", { orderId: old.json.orderId, orderItemId: old.json.orderItemId, isMain: true, kind: "product", fileName: "demo.png", data: png })).json.image.id;
+    const r = await add({ trackingNo: "DEMO-G-5", items: [{ name: "Acme 杯子", quantity: 1, reuseImageId }, { name: "Acme 挂钩", quantity: 1 }, { name: " acme  杯子", quantity: 2, reuseImageId }] });
+    expect(r.status).toBe(201);
+    const order = (await call(db, "GET", `/api/orders/${r.json.orderId}`)).json.order;
+    expect(order.items.map((i: any) => [i.name, i.quantity])).toEqual(expect.arrayContaining([["Acme 杯子", 3], ["Acme 挂钩", 1]]));
+    expect(order.items).toHaveLength(2);
+    const [a, b, c] = r.json.orderItemIds;
+    expect([a === c, a === b]).toEqual([true, false]);
+    expect(order.items.find((i: any) => i.id === b).name).toBe("Acme 挂钩");
+    const units = (await call(db, "GET", `/api/stock?status=all&order=${r.json.orderId}`)).json.units;
+    expect(units.map((u: any) => u.name).sort()).toEqual(["Acme 挂钩", "Acme 杯子", "Acme 杯子", "Acme 杯子"].sort());
+    expect((await call(db, "GET", `/api/images?orderId=${r.json.orderId}`)).json.images).toHaveLength(1);
+  });
+
   it("几样里有写不清的：一样都不存，说是第几样", async () => {
     const bad = async (items: unknown) => (await add({ trackingNo: "DEMO-G-3", items })).json;
     expect(await bad([{ name: "Acme 笔" }, { name: " " }])).toMatchObject({ field: "items", message: "第 2 样还没写名称" });
