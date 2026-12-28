@@ -1,5 +1,5 @@
 /**
- * 汇率计算器的纯逻辑：算式 → 折扣 / 税 → 各币种金额，外加刷卡手续费。
+ * 汇率计算器的纯逻辑：算式 → 折扣 / 税 → 各币种金额，外加刷卡手续费。粘贴的价格怎么认在 priceText.ts。
  * 全部基于从随身汇率复制来的核心层（src/fx/core，big.js 十进制字符串）。
  */
 import currencyData from "../fx/assets/currencies.json";
@@ -8,6 +8,9 @@ import { convert, type RateSnapshot } from "../fx/core/fx/index.ts";
 import { formatMoney, isValidDecimal, mul, add, roundTo } from "../fx/core/money/index.ts";
 import { applyChain, describeAdjustment, type Adjustment } from "../fx/core/pricing/index.ts";
 import { percentToRate } from "../fx/core/markup/index.ts";
+import { decimalCommas } from "./priceText.ts";
+
+export { cleanPastedAmount, detectCurrency, readPrice, splitCurrencyInput, type PastedPrice } from "./priceText.ts";
 
 export type CurrencyInfo = {
   code: string;
@@ -38,16 +41,16 @@ export const ADJUSTMENT_CHIPS: { label: string; adj: Adjustment }[] = [
   { label: "退10%税", adj: { kind: "taxRefund", rate: "0.10", region: "JP" } },
 ];
 
-/** Accept the keypad's × ÷ − (U+2212) and full-width characters. */
+/** Accept the keypad's × ÷ − (U+2212) and full-width characters. 「1,980」的逗号是千分位；「19,99」的是小数点（德国、法国的写法）。 */
 export function normalizeExpression(raw: string): string {
-  return raw
+  return decimalCommas(raw.replace(/，/g, ","))
     .replace(/[×xX＊]/g, "*")
     .replace(/[÷／]/g, "/")
     .replace(/[＋]/g, "+")
     .replace(/[－—−]/g, "-")
     .replace(/[（]/g, "(")
     .replace(/[）]/g, ")")
-    .replace(/[，,]/g, "")
+    .replace(/,/g, "")
     .replace(/[。]/g, ".")
     .replace(/[％]/g, "%");
 }
@@ -64,6 +67,43 @@ export function evaluateAmount(raw: string): string | null {
   if (!ev.ok || !ev.value || !isValidDecimal(ev.value) || Number(ev.value) < 0) return null;
   return ev.value;
 }
+
+/** 刚按过「=」、或者前面已经是一个数时，粘贴进来的是新的一笔，不能接在后面拼成一个大数。selected：选中了一段要换掉。 */
+export function insertPasted(expr: string, pasted: string, at: [number, number], fresh = false): string {
+  const [from, to] = at;
+  const before = expr.slice(0, from);
+  const after = expr.slice(to);
+  if (fresh || (from === to && (/[\d.)%]\s*$/.test(before) || /^\s*[\d.(]/.test(after)))) return pasted;
+  return before + pasted + after;
+}
+
+/** 「+/−」：把最后那个数变成负的，再按变回来。加减后面的直接换符号，乘除后面的加括号。 */
+export function toggleSign(expr: string): string {
+  const e = expr.trimEnd();
+  if (!e) return "−";
+  if (e === "−" || e === "-") return "";
+  const wrapped = /^(.*)\([−-](\d*\.?\d+%?)\)$/.exec(e);
+  if (wrapped) return wrapped[1]! + wrapped[2]!;
+  const m = /(?:\d[\d,]*\.?\d*|\.\d+)%?$/.exec(e);
+  if (!m) return expr;
+  const before = e.slice(0, m.index);
+  if (!before) return `−${m[0]}`;
+  const last = before.at(-1)!;
+  const head = before.slice(0, -1);
+  if (last === "+") return `${head}−${m[0]}`;
+  // 前面这个减号是负号（在开头、括号或乘除后面），去掉就行；不然是减，换成加
+  if (last === "−" || last === "-") return !head || /[(×÷*/]$/.test(head) ? head + m[0] : `${head}+${m[0]}`;
+  if (/[×÷*/]/.test(last)) return `${before}(−${m[0]})`;
+  return last === "(" ? `${before}−${m[0]}` : expr;
+}
+
+/** 这种货币在哪儿用：粘贴认出来以后写给人看。 */
+const PLACES: Record<string, string> = {
+  CNY: "中国", USD: "美国", JPY: "日本", EUR: "欧元区", HKD: "中国香港", GBP: "英国", KRW: "韩国", THB: "泰国", SGD: "新加坡", AUD: "澳大利亚",
+  CAD: "加拿大", TWD: "中国台湾", MOP: "中国澳门", CHF: "瑞士", MYR: "马来西亚", NZD: "新西兰", VND: "越南", IDR: "印度尼西亚", PHP: "菲律宾", AED: "阿联酋",
+  RUB: "俄罗斯", TRY: "土耳其", SEK: "瑞典", NOK: "挪威", DKK: "丹麦", INR: "印度", MXN: "墨西哥", BRL: "巴西", ZAR: "南非", SAR: "沙特",
+};
+export const placeOf = (code: string): string => PLACES[code] ?? "";
 
 /** 数字小键盘按物理键认：NumLock 关着时 key 是 End / ArrowDown 之类，照样当数字。 */
 const NUMPAD: Record<string, string> = {
@@ -115,113 +155,6 @@ export function keyToCalcKey(key: string, code = "", shift = false): string | nu
   return null;
 }
 
-/**
- * 货币标记 → 币种（v2.12.0）。按顺序认，长的在前：「JP¥」先于「¥」、「HK$」先于「$」。
- * 单独的「¥ / ￥」人民币和日元都用，认不出是哪个，只去掉不切换（code 为 null）。
- */
-const CURRENCY_TOKENS: { re: RegExp; code: string | null }[] = [
-  { re: /JP\s?[¥￥]|J[¥￥]|円|日元|日币/i, code: "JPY" },
-  { re: /CN\s?[¥￥]|RMB|人民币|元/i, code: "CNY" },
-  { re: /US\s?\$|美元/i, code: "USD" },
-  { re: /HK\s?\$|港币|港元/i, code: "HKD" },
-  { re: /NT\s?\$|台币/i, code: "TWD" },
-  { re: /MOP\s?\$/i, code: "MOP" },
-  { re: /NZ\s?\$/i, code: "NZD" },
-  { re: /AU?\s?\$|澳元/i, code: "AUD" },
-  { re: /CA?\s?\$|加元/i, code: "CAD" },
-  { re: /S\s?\$|新加坡元/i, code: "SGD" },
-  { re: /R\$/, code: "BRL" },
-  { re: /MX\s?\$|Mex\$/i, code: "MXN" },
-  { re: /€|欧元/, code: "EUR" },
-  { re: /£|英镑/, code: "GBP" },
-  { re: /₩|韩元/, code: "KRW" },
-  { re: /฿|泰铢/, code: "THB" },
-  { re: /₫/, code: "VND" },
-  { re: /₱/, code: "PHP" },
-  { re: /₽/, code: "RUB" },
-  { re: /₺/, code: "TRY" },
-  { re: /₹/, code: "INR" },
-  { re: /\$/, code: "USD" },
-  { re: /[¥￥]/, code: null },
-];
-const CODE_WORD = new RegExp(`(?<![A-Za-z])(${CURRENCIES.map((c) => c.code).join("|")})(?![A-Za-z])`, "i");
-
-/** 货币符号和代码：粘贴时去掉，也用来认「哪个数字是价格」。 */
-const CURRENCY_MARK = new RegExp(
-  [
-    ...CURRENCY_TOKENS.map((t) => t.re.source),
-    `(?<![A-Za-z])(?:${CURRENCIES.map((c) => c.code).join("|")}|RMB)(?![A-Za-z])`,
-  ].join("|"),
-  "gi",
-);
-
-/**
- * 金额里写的币种：「JP¥5,205」→ JPY、「US$12」→ USD、「5,205円」→ JPY、「EUR 9.90」→ EUR。
- * 先认三位代码，再认符号。只有「¥ 1,980」这种认不出是人民币还是日元：返回 null。
- */
-export function detectCurrency(text: string): string | null {
-  const t = text.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0));
-  const word = CODE_WORD.exec(t);
-  if (word) return word[1]!.toUpperCase();
-  for (const { re, code } of CURRENCY_TOKENS) if (re.test(t)) return code;
-  return null;
-}
-
-/** 输入框里敲的内容带了货币标记：认出币种、把标记去掉（「JP¥5,205」→ JPY + 「5,205」）。没有标记 → null。 */
-export function splitCurrencyInput(raw: string): { code: string | null; expr: string } | null {
-  CURRENCY_MARK.lastIndex = 0;
-  if (!CURRENCY_MARK.test(raw)) return null;
-  const code = detectCurrency(raw);
-  const expr = raw.replace(CURRENCY_MARK, "").replace(/\s+/g, "");
-  return { code, expr };
-}
-const MARK_END = new RegExp(`(?:${CURRENCY_MARK.source})$`, "i");
-/** 写在数字后面的只有文字和代码（「3,480円」「59.97 USD」）；¥ $ € 这些是写在前面的。 */
-const MARK_START = new RegExp(
-  `^(?:円|元|日元|日币|人民币|美元|港币|港元|台币|澳元|加元|新加坡元|欧元|英镑|韩元|泰铢|(?:${CURRENCIES.map((c) => c.code).join("|")}|RMB)(?![A-Za-z]))`,
-  "i",
-);
-const DATE = /\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?/;
-/** 欧式 1.234,56 · 带千分位 1,234,567.89 · 普通 1980 / 19.99 */
-const NUMBER = /\d{1,3}(?:\.\d{3})+,\d{1,2}(?!\d)|\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?/g;
-
-function plainNumber(raw: string): string {
-  if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(raw)) return raw.replace(/\./g, "").replace(",", ".");
-  return raw.replace(/,/g, "");
-}
-
-/**
- * 粘贴进来的价格 → 计算器能用的算式。
- * - 本身就是金额或算式（「¥1,980」「１９８０×３」「¥1,980 x 2」）：去掉货币符号和千分位，原样留下。
- * - 夹着文字（「数量 2 ¥1,980」「税込 ¥12,980（税抜 ¥11,800）」「2026-12-08 ¥1,980」）：
- *   只取一个价格：先找带货币符号的，没有就取第一个数字；日期不算。
- *   不再把几个数字拼成一串（以前会得到 21980 这种错数）。
- * 认不出数字时返回空串。
- */
-export function cleanPastedAmount(text: string): string {
-  const t = text
-    .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
-    .replace(/[，]/g, ",")
-    .replace(/[．]/g, ".")
-    .trim();
-
-  const bare = t.replace(CURRENCY_MARK, "").replace(/\s+/g, "");
-  if (!DATE.test(t) && /\d/.test(bare) && /^[0-9.,+\-*/×÷−()%（）＋－％xX]+$/.test(bare)) {
-    const expr = bare.replace(NUMBER, plainNumber).replace(/(?<=[\d)])[xX](?=[\d(])/g, "×");
-    if (!/[xX,]/.test(expr)) return expr;
-  }
-  const masked = t.replace(new RegExp(DATE.source, "g"), (d) => " ".repeat(d.length));
-  const found = [...masked.matchAll(NUMBER)];
-  if (!found.length) return "";
-  const marked = found.find((m) => {
-    const i = m.index ?? 0;
-    const before = masked.slice(Math.max(0, i - 6), i).trimEnd();
-    const after = masked.slice(i + m[0].length, i + m[0].length + 5).trimStart();
-    return MARK_END.test(before) || MARK_START.test(after);
-  });
-  return plainNumber((marked ?? found[0])[0]);
-}
-
 export type FxRow = { code: string; value: string; text: string };
 
 export type FxResult =
@@ -252,12 +185,14 @@ export function computeFx(input: {
   adjustments: Adjustment[];
   snapshot: RateSnapshot;
   feePercent?: string;
+  /** 计算器按了「+/−」：负数也照样换算；记成订单的地方不开 */
+  allowNegative?: boolean;
 }): FxResult {
   const raw = normalizeExpression(input.expr).trim();
-  if (!raw) return { ok: false, reason: "empty" };
+  if (!raw || raw === "-") return { ok: false, reason: "empty" };
   const ev = evaluate(raw);
   if (!ev.ok || !ev.value || !isValidDecimal(ev.value)) return { ok: false, reason: "invalid" };
-  if (Number(ev.value) < 0) return { ok: false, reason: "negative" };
+  if (Number(ev.value) < 0 && !input.allowNegative) return { ok: false, reason: "negative" };
   if (!input.snapshot.rates[input.from]) return { ok: false, reason: "no_rate" };
   const chain = applyChain(ev.value, input.adjustments);
   const rows: FxRow[] = [];
@@ -296,5 +231,10 @@ function formatAmount(info: CurrencyInfo, value: string): string {
 /** Display of an amount in its own currency: "¥1,234" / "$12.50" / "NT$990". */
 export function formatIn(code: string, value: string): string {
   const info = currencyInfo(code);
-  return `${info.symbol}${formatAmount(info, value)}`;
+  return value.startsWith("-") ? `−${formatIn(code, value.slice(1))}` : `${info.symbol}${formatAmount(info, value)}`;
+}
+
+/** 只有数字，不带符号：计算器大字那两行，币种写在旁边。 */
+export function formatPlain(code: string, value: string): string {
+  return formatAmount(currencyInfo(code), value).replace(/^-/, "−");
 }
