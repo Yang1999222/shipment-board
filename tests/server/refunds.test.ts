@@ -127,3 +127,108 @@ describe("记退款", () => {
     expect((await runAs(helper, () => call(db, "POST", `/api/stock/refunds/${o.id}`, {}))).status).toBe(403);
   });
 });
+
+describe("一笔退款，后来单子变了", () => {
+  const undo = (o: any, body: Record<string, unknown>) => call(db, "POST", `/api/stock/refunds/${o.id}/remove`, body);
+  const putBack = (o: any, ids: string[]) => call(db, "POST", `/api/stock/refunds/${o.id}/restore`, { ids });
+  const quantity = (o: any, n: number) => client.query("update order_items set quantity = $1 where order_id = $2", [n, o.id]);
+  const three = () => make({ amount: "90", items: [{ name: "DEMO 杯", quantity: 3 }] });
+  const sum = async (o: any) => (await costs(o)).reduce((a, c) => a + Number(c), 0);
+
+  it("件数改少，钱转到留下的件上：还是一笔，备注不变，同一件不写两遍；改回来也是；能整笔删、整笔放回", async () => {
+    const o = await three();
+    const r = await refund(o, { amount: "30", note: "DEMO 破了" });
+    await refund(o, { amount: "9" });
+    for (const [n, left] of [[2, 2], [1, 1], [3, 1]] as const) {
+      await quantity(o, n);
+      expect(await sum(o)).toBe(51);
+      const all = await list(o);
+      expect(all.map((x) => [x.amount, x.note, x.units.length, x.ids.length])).toEqual([["30", "DEMO 破了", left, 3], ["9", null, left, 3]]);
+    }
+    expect((await undo(o, { ids: r.json.ids })).status).toBe(200);
+    expect((await list(o)).map((x) => x.amount)).toEqual(["9"]);
+    expect(await sum(o)).toBe(81);
+    expect((await putBack(o, r.json.ids)).status).toBe(200);
+    expect((await list(o)).map((x) => [x.amount, x.note])).toEqual([["30", "DEMO 破了"], ["9", null]]);
+    expect(await sum(o)).toBe(51);
+  });
+
+  it("账单里说的笔数：一笔退三件是一笔", async () => {
+    const year = new Date().getFullYear();
+    const before = (await yearFees(db, year)).refunds?.count ?? 0;
+    const o = await three();
+    await refund(o, { amount: "30" });
+    await quantity(o, 2);
+    await costs(o);
+    expect((await yearFees(db, year)).refunds!.count).toBe(before + 1);
+  });
+
+  it("上架着的退回去，撤销以后还是上架，日期、挂牌价都没变；本来没上架的回到没上架", async () => {
+    const o = await make({ items: [{ name: "DEMO 表", quantity: 2 }] });
+    const [a, b] = await units(o);
+    await call(db, "POST", "/api/stock/list", { unitIds: [a.id], price: "200" });
+    await client.query("update stock_units set listed_at = now() - interval '12 days' where id = $1", [a.id]);
+    await client.query("update stock_moves set at = now() - interval '12 days' where stock_unit_id = $1 and to_state = 'listed'", [a.id]);
+    const look = async () => new Map((await units(o)).map((u) => [u.id, [u.saleState, u.listedDays, u.listPrice, u.sku, u.cost.total]]));
+    const was = await look();
+    expect(was.get(a.id)!.slice(0, 3)).toEqual(["listed", 12, "200.00"]);
+    const r = await refund(o, { amount: "100", back: true });
+    expect((await look()).get(a.id)![0]).toBe("written_off");
+    expect((await undo(o, { ids: r.json.ids, out: r.json.out })).status).toBe(200);
+    expect(await look()).toEqual(was);
+    expect(was.get(b.id)![0]).toBe("unlisted");
+    // 自己点「撤销出库」的照旧回到未上架
+    await refund(o, { amount: "10", unitIds: [a.id], back: true });
+    await call(db, "POST", "/api/stock/restore", { unitIds: [a.id] });
+    expect((await look()).get(a.id)![0]).toBe("unlisted");
+  });
+
+  it("撤销、放回都是要么全做、要么一步不留", async () => {
+    const o = await three();
+    const r = await refund(o, { amount: "30", back: true });
+    const other = (await units(await make())).map((u) => u.id);
+    const bad = await undo(o, { ids: r.json.ids, out: [...r.json.out, other[0]] });
+    expect([bad.status, bad.json.message]).toEqual([404, expect.stringContaining("不在这一单里")]);
+    expect((await list(o)).map((x) => [x.amount, x.ids.length])).toEqual([["30", 3]]);
+    expect((await units(o)).every((u) => u.saleState === "written_off")).toBe(true);
+    // 别的单的退款，从这一单删不掉
+    expect((await undo(await make(), { ids: r.json.ids })).status).toBe(404);
+    expect((await undo(o, { ids: r.json.ids, out: r.json.out })).status).toBe(200);
+    expect((await undo(o, { ids: r.json.ids })).json).toMatchObject({ ok: false, message: "这笔退款已经删掉了" });
+    // 有一件随件数改少去掉了：放不回去，也不会只放回两件的钱
+    const p = await three();
+    const q = await refund(p, { amount: "30" });
+    await undo(p, { ids: q.json.ids });
+    await quantity(p, 2);
+    await costs(p);
+    expect((await putBack(p, q.json.ids)).status).toBe(404);
+    expect(await list(p)).toEqual([]);
+    // 帮手进不去
+    const helper = { kind: "member", id: "00000000-0000-4000-8000-00000000d001", name: "DEMO 帮手", role: "helper" } as unknown as Identity;
+    for (const run of [() => undo(o, { ids: r.json.ids }), () => putBack(o, r.json.ids)]) expect((await runAs(helper, run)).status).toBe(403);
+  });
+
+  it("一件退得比它的成本还多：成本是负的，按成本排时不排到没填的后面", async () => {
+    const o = await make({ items: [{ name: "DEMO 杯", quantity: 1 }, { name: "DEMO 灯", quantity: 1 }] });
+    const [u] = await units(o);
+    const empty = (await units(await make({ amount: undefined, currency: undefined })))[0];
+    await refund(o, { amount: "100", unitIds: [u.id] });
+    const sorted = (await call(db, "GET", "/api/stock?status=all&size=200&sort=cost")).json.units.map((x: any) => x.id);
+    expect((await units(o)).find((x) => x.id === u.id).cost.total).toBe("-50.00");
+    expect(sorted.indexOf(u.id)).toBeGreaterThan(-1);
+    expect(sorted.indexOf(u.id)).toBeLessThan(sorted.indexOf(empty.id));
+  });
+
+  it("卖出以后再退款：这笔的利润、首页的本月利润加上退的钱，占用资金不动", async () => {
+    const o = await make({ items: [{ name: "DEMO 灯", quantity: 1 }] });
+    const [u] = await units(o);
+    const channelId = (await call(db, "GET", "/api/sales-channels")).json.channels[0].id;
+    const sale = (await call(db, "POST", "/api/sales", { unitIds: [u.id], channelId, price: "150" })).json.sale;
+    expect(sale.profit).toBe("50.00");
+    const today = async () => { const t = (await call(db, "GET", "/api/board/today")).json; return [Number(t.profitMonth.expected), Number(t.capital.total)]; };
+    const [profit, capital] = await today();
+    expect((await refund(o, { amount: "40" })).status).toBe(200);
+    expect((await call(db, "GET", `/api/sales/${sale.id}`)).json.sale.profit).toBe("90.00");
+    expect(await today()).toEqual([profit! + 40, capital]);
+  });
+});

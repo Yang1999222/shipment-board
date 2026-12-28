@@ -32,8 +32,10 @@ export function splitCents(total: number, weights: readonly number[]): number[] 
   if (!n) return [];
   const sign = total < 0 ? -1 : 1;
   const abs = Math.abs(total);
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const w = sum > 0 ? weights : weights.map(() => 1);
+  // 退款比那一件的成本还多时，成本是负的：按 0 分
+  const pos = weights.map((x) => Math.max(0, x));
+  const sum = pos.reduce((a, b) => a + b, 0);
+  const w = sum > 0 ? pos : pos.map(() => 1);
   const all = sum > 0 ? sum : n;
   const exact = w.map((x) => (abs * x) / all);
   const out = exact.map(Math.floor);

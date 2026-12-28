@@ -4,16 +4,12 @@ import { useState } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import { refundProblem, type RefundView } from "../../../shared/domain/refund.ts";
 import { parseAmountText } from "../../domain/orderInput.ts";
-import { removeCost, restoreCost } from "../../lib/boxesApi.ts";
 import { costText, todayBeijing } from "../../lib/costText.ts";
 import { fullRefund, refundable, refundCurrency } from "../../lib/refundForm.ts";
-import { addRefund, fetchRefunds, refundsKey, restoreUnits } from "../../lib/stockApi.ts";
+import { addRefund, fetchRefunds, refundsKey, removeRefund, restoreRefund } from "../../lib/stockApi.ts";
 import { AmountCurrencyInput } from "../AmountCurrencyInput.tsx";
 import type { TradeActions } from "./useTrade.tsx";
 
-const each = async (ids: readonly string[], run: (id: string) => Promise<unknown>) => {
-  for (const id of ids) await run(id);
-};
 const pieceName = (u: { name: string; seq: number; of: number }) => `${u.name}${u.of > 1 ? ` 第 ${u.seq} / ${u.of} 件` : ""}`;
 
 export function RefundBox({ orderId, units: all, trade }: { orderId: string; units: StockUnitView[]; trade: Pick<TradeActions, "act"> }) {
@@ -26,7 +22,7 @@ export function RefundBox({ orderId, units: all, trade }: { orderId: string; uni
   async function drop(r: RefundView) {
     setDropping(true);
     const back = r.units.filter((u) => u.sentBack).length;
-    await trade.act(() => each(r.ids, removeCost), `已删除这笔退款${back ? `。退回去的 ${back} 件还是「已出库」，货其实还在的，点开那一件选「撤销出库」` : ""}`, () => ({ run: () => each(r.ids, restoreCost), done: "已放回这笔退款" }));
+    await trade.act(() => removeRefund(orderId, r.ids), `已删除这笔退款${back ? `。退回去的 ${back} 件还是「已出库」，货其实还在的，点开那一件选「撤销出库」` : ""}`, () => ({ run: () => restoreRefund(orderId, r.ids), done: "已放回这笔退款" }));
     setDropping(false);
   }
 
@@ -71,7 +67,7 @@ function RefundForm({ orderId, units, refunds, trade, onClose }: { orderId: stri
     const ok = await trade.act(
       () => addRefund(orderId, { amount: typed, currency, paidDay: day, note: note.trim(), unitIds: picked, back: back! }).catch((e: Error) => { why = e.message; throw e; }),
       back ? "已记下退款，退回去的货从库存去掉了" : "已记下退款，成本跟着减了",
-      (r) => ({ run: async () => { await each(r.ids, removeCost); if (r.out.length) await restoreUnits(r.out); }, done: "已撤销这笔退款" }),
+      (r) => ({ run: () => removeRefund(orderId, r.ids, r.out), done: "已撤销这笔退款" }),
     );
     if (ok) return onClose();
     setError(why);

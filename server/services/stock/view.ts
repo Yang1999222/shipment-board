@@ -276,6 +276,9 @@ export function orderCostsOf(data: StockData): OrderCosts {
   return out;
 }
 
+/** 没填成本的排最后；退款退得多的件成本会是负的，不能拿 -1 当「没填」 */
+const NO_COST = -Number.MAX_SAFE_INTEGER;
+
 export function queryStock(data: StockData, q: StockQuery): StockPage {
   const words = fold(q.q ?? "").split(/\s+/).filter(Boolean);
   const now = Date.now();
@@ -303,7 +306,7 @@ export function queryStock(data: StockData, q: StockQuery): StockPage {
   const status = q.status ?? (q.todo ? "all" : "instock");
   const list = base.filter((u) => status === "all" || (status === "instock" ? holdsMoney(u) || u.surplus : u.status === (status as StockStatus)));
   if (q.sort === "old") list.reverse();
-  else if (q.sort === "cost") list.sort((a, b) => (toCents(b.cost?.total) ?? -1) - (toCents(a.cost?.total) ?? -1));
+  else if (q.sort === "cost") list.sort((a, b) => (toCents(b.cost?.total) ?? NO_COST) - (toCents(a.cost?.total) ?? NO_COST));
   else if (q.sort === "listed") list.sort((a, b) => (b.listedDays ?? -1) - (a.listedDays ?? -1));
   const size = Math.min(200, Math.max(1, Math.floor(q.size ?? 50) || 50));
   const page = Math.min(Math.max(1, Math.ceil(list.length / size)), Math.max(1, Math.floor(q.page ?? 1) || 1));

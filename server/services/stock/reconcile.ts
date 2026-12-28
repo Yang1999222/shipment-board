@@ -23,6 +23,7 @@ import { and, eq, inArray, isNotNull, lte, min } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
 import { looseParcel, staysPut } from "../../../shared/domain/parcels.ts";
+import { movedNote } from "../../../shared/domain/refund.ts";
 import { foldRepeats, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
@@ -379,7 +380,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     for (const c of costRows) {
       const to = feeTo.get(c.id);
       if (!to) continue;
-      const note = `原来记在第 ${to.from.seq} 件上，那件随件数改少去掉了`;
+      const note = movedNote(to.from.seq);
       await tx.update(costEntries).set({ scopeId: to.unitId, note: c.note ? `${c.note}；${note}` : note }).where(eq(costEntries.id, c.id));
       await tx.insert(auditLogs).values({
         actor: "system", action: "cost.move", objectType: "unit", objectId: to.unitId,
