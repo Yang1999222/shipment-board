@@ -72,8 +72,9 @@ export type MoneyReading = {
 };
 const NONE: MoneyReading = { paid: null, loose: false, maybe: [] };
 
+/** 「EUR -5,00」写成「-EUR 5,00」；「24,90 EUR - 2 Artikel」的 EUR 是前面那个数的，横线不是减号 */
 const clean = (text: string) =>
-  text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").replace(/(EUR|€) ?([-−]) ?(?=\d)/g, "$2$1 ");
+  text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").replace(/(?<!\d {0,3})(EUR|€) ?([-−]) ?(?=\d)/g, "$2$1 ");
 
 function marksOf(text: string): Mark[] {
   const out: Mark[] = [];

@@ -183,7 +183,7 @@ export const isReturnMail = (subject: string | null | undefined): boolean => RET
 
 const CANCEL = /取消|キャンセル|cancell?ed|cancell?ation|storniert|Stornierung/i;
 /** 在申请、办不成、以后才取消的；退货、换货、配送、订阅被取消的，单子还在。 */
-const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|\bnot cancel|request|will be|may be|konnte|nicht|anfrage|antrag|gewünscht|\bwird\b|\bwerden\b|\bkann\b|können|zustellung|abholung|lieferung|mitglied|\babo|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
+const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|\bnot cancel|request|will be|may be|konnte|nicht|anfrage|antrag|gewünscht|\bwird\b|\bwerden\b|\bkann\b|können|zustellung|abholung|lieferung|mitglied|\babo(?:s|nnements?)?\b|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
 /** 「已取消：商品名」 */
 const CANCELLED_NAME = /(已取消|キャンセル済み|cancell?ed|storniert)\s*[:：]\s*(.*)$/i;
 const MORE = /(?:另外|其他|ほか|他)\s*\d+\s*[件点個]|\d+\s+(?:more|other|weitere)/i;

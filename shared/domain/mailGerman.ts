@@ -30,7 +30,7 @@ export type GermanKind =
 
 const WORDS = /bestell|versand|versend|verschick|zugestellt|zustell|geliefert|lieferung|lieferdatum|liefertermin|sendung|storniert|stornierung|erstatt|rückgabe|rücksend|retoure|abhol|ankunft|paket|(?<!\p{L})(?:ihre?|deine?)[nrms]?(?!\p{L})/iu;
 /** 别的语言的信，商品名里可能带着德文字 */
-const FOREIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]|(?<!\p{L})(?:your|orders?|ordered|shipped|shipment|dispatched|delivered|delivery|package|parcel|refund|has|was|the)(?!\p{L})/iu;
+const FOREIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]|(?<!\p{L})(?:your|orders?|ordered|shipped|shipment|dispatched|delivered|delivery|package|parcel|refund|arriving|arrived|cancell?ed|has|was|the)(?!\p{L})/iu;
 const REPLIES = /^(?:\s*(?:re|aw|wg|fwd?|fw)\s*:){1,5}\s*/i;
 
 /** 「Versandt: …」这种：开头就写明了，后面是商品名 */
