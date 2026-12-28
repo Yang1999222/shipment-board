@@ -1,10 +1,9 @@
 import { useId } from "react";
-import { priceText } from "../../shared/domain/parcels.ts";
-import { parseAmountText } from "../domain/orderInput.ts";
-import type { ParcelDraft } from "../lib/newParcelForm.ts";
+import { itemsOf, withItems, type ParcelDraft } from "../lib/newParcelForm.ts";
 import { guessCarrier } from "../lib/tracking.ts";
+import { NewItemRows } from "./NewItemRows.tsx";
 
-/** 新增订单 · 其中一个包裹（v3.11.0）：单号、承运商、装的是什么、几件、每件多少钱。 */
+/** 新增订单 · 其中一个包裹（v3.11.0）：单号、承运商、装的是哪几样、几件、每件多少钱。 */
 export function NewParcelBlock({
   index,
   value,
@@ -13,6 +12,7 @@ export function NewParcelBlock({
   numberId,
   onChange,
   onRemove,
+  onRemoveItem,
 }: {
   /** 第几个，从 0 数 */
   index: number;
@@ -25,12 +25,11 @@ export function NewParcelBlock({
   numberId: string;
   onChange: (patch: Partial<ParcelDraft>) => void;
   onRemove?: () => void;
+  /** 删掉里面的第几样，从 0 数 */
+  onRemoveItem: (n: number) => void;
 }) {
   const titleId = useId();
   const guessed = guessCarrier(value.trackingNo);
-  const badPrice = priceText(value.price) === undefined;
-  const wrote = badPrice ? null : parseAmountText(value.price)?.currency;
-  const otherMoney = Boolean(wrote && currency && wrote !== currency);
   return (
     <div className="add-parcel" role="group" aria-labelledby={titleId}>
       <div className="add-parcel-head">
@@ -54,19 +53,7 @@ export function NewParcelBlock({
         <span>承运商（可选）</span>
         <input value={value.carrier} placeholder={guessed?.name || "DHL / 顺丰 / ECMS…"} autoComplete="off" onChange={(e) => onChange({ carrier: e.target.value })} />
       </label>
-      <label className="field">
-        <span>物品名称</span>
-        <input value={value.itemNote} placeholder="这个包裹里装的是什么" required onChange={(e) => onChange({ itemNote: e.target.value })} />
-      </label>
-      <label className="field">
-        <span>数量</span>
-        <input type="number" inputMode="numeric" min={1} max={9999} step={1} value={value.qty} onChange={(e) => onChange({ qty: e.target.value })} />
-      </label>
-      <label className="field">
-        <span>每件多少钱（{currency ? `${currency}，` : ""}可选）</span>
-        <input value={value.price} inputMode="decimal" autoComplete="off" placeholder="例如 1,299" aria-invalid={badPrice || otherMoney || undefined} onChange={(e) => onChange({ price: e.target.value })} />
-        {badPrice ? <span className="field-hint field-hint-error">看不出是多少，请只写一个大于 0 的数字</span> : otherMoney ? <span className="field-hint field-hint-error">写的是 {wrote}，这一单选的是 {currency}</span> : null}
-      </label>
+      <NewItemRows items={itemsOf(value)} currency={currency} priced idBase={`${numberId}-item`} placeholder="这个包裹里装的是什么" onChange={(items) => onChange(withItems(items))} onRemove={onRemoveItem} />
     </div>
   );
 }

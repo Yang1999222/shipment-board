@@ -60,11 +60,11 @@ const itemsAdded = sql<boolean>`${auditLogs.action} = 'order.parcels' AND ${audi
 export const recounted = sql<boolean>`${auditLogs.action} = 'order.parcels' AND (${auditLogs.diff}->'counts'->0 IS NOT NULL OR ${auditLogs.diff}->'items'->0 IS NOT NULL)`;
 
 /**
- * 这一单有哪几样是人列的：补过商品，或者新增订单时一个包裹一个包裹填的。
+ * 这一单有哪几样是人列的：补过商品，或者新增订单时填了几个包裹、几样物品。
  * 人写的名字常和信里不一样，对不上的不能当成新的一样加进去，不然同一件算两份；由「按邮件核对」列出来。
  */
 export async function listedByHand(db: AppDb, orderId: string): Promise<boolean> {
   const rows = await db.select({ id: auditLogs.id }).from(auditLogs)
-    .where(and(about(orderId), or(itemsAdded, sql`${auditLogs.action} = 'order.create' AND ${auditLogs.diff}->'input'->'parcels'->1 IS NOT NULL`))).limit(1);
+    .where(and(about(orderId), or(itemsAdded, sql`${auditLogs.action} = 'order.create' AND (${auditLogs.diff}->'input'->'parcels'->1 IS NOT NULL OR ${auditLogs.diff}->'input'->'parcels'->0->'items'->1 IS NOT NULL)`))).limit(1);
   return rows.length > 0;
 }

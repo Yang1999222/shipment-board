@@ -93,7 +93,7 @@ export function OrderDrawer({
   const nowMs = useNow();
   const closeRef = useRef<HTMLButtonElement>(null);
   // v2.13.0 图片：一单的商品图 / 入库实拍 / 签收照片。
-  const { images, refresh, makeMain, remove } = useOrderImages(orderId);
+  const { images, refresh, makeMain, setKind, remove } = useOrderImages(orderId);
   const [adding, setAdding] = useState<{ kind: ImageKind; orderItemId?: string | null; packageId?: string | null; title: string } | null>(null);
   const [viewing, setViewing] = useState<{ list: OrderImage[]; id: string } | null>(null);
   const closeAdding = useCallback(() => setAdding(null), []);
@@ -449,6 +449,7 @@ export function OrderDrawer({
           caption={caption}
           onClose={closeViewer}
           onSetMain={makeMain}
+          onSetKind={setKind}
           onDelete={remove}
         />
       ) : null}

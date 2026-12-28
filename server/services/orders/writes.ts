@@ -1,4 +1,5 @@
 /** orders · writes (split from server/services/orders.ts). */
+import { randomUUID } from "node:crypto";
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
@@ -83,7 +84,7 @@ export type CreateOrderInput = {
     trackingNo?: string;
     stage?: PackageStage;
   };
-  /** 两个包裹以上时用它，不用 items 和 package；先过 checkNewParcels */
+  /** 几个包裹、几样物品时用它，不用 items 和 package；先过 checkNewParcels */
   parcels?: CheckedParcel[];
   actor?: string;
 };
@@ -104,6 +105,9 @@ function readableDate(v: unknown): Date | undefined {
   return iso ? new Date(iso) : undefined;
 }
 
+/** 一次存几样商品时的编号，从小到大：各处都按编号列商品，这样顺序和填的一样（v3.11.0）。 */
+const idsInOrder = (n: number) => Array.from({ length: n }, () => randomUUID()).sort();
+
 /** 几个包裹各建一条，商品按包裹分好；哪件在哪个包裹写进 order_item_allocations。返回第一个包裹。 */
 async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean) {
   const { ensurePackageLeg } = await import("../packageLegs.ts");
@@ -122,7 +126,8 @@ async function insertParcels(tx: AppDb, orderId: string, parcels: readonly Check
     boxes.push(pkg!);
   }
   const lines = newOrderLines(parcels);
-  const rows = await tx.insert(orderItems).values(lines.map((l) => ({ orderId, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: dead }))).returning({ id: orderItems.id });
+  const ids = idsInOrder(lines.length);
+  const rows = await tx.insert(orderItems).values(lines.map((l, n) => ({ id: ids[n], orderId, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: dead }))).returning({ id: orderItems.id });
   await tx.insert(orderItemAllocations).values(lines.flatMap((l, n) => l.boxes.map((b) => ({ orderItemId: rows[n]!.id, packageId: boxes[b.parcel]!.id, quantity: b.quantity }))));
   return boxes[0]!;
 }
@@ -180,8 +185,10 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
 
     const dead = input.status === CANCELLED;
     if (input.items?.length) {
+      const ids = idsInOrder(input.items.length);
       await dbTx.insert(orderItems).values(
-        input.items.map((it) => ({
+        input.items.map((it, n) => ({
+          id: ids[n],
           orderId: order!.id,
           name: it.name,
           quantity: it.quantity ?? 1,
@@ -224,7 +231,8 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
       objectType: "order",
       objectId: order!.id,
       summary: `创建订单 ${mergeKey || order!.id}`,
-      diff: { input },
+      // 只有一个包裹的也留着页面交来的 parcels：几样东西是人列的（listedByHand）
+      diff: { input: { ...input, parcels: given.parcels } },
     });
 
     if (dead) await bornCancelled(dbTx, order!.id, input.actor || currentActor());

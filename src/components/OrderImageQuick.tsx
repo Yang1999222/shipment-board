@@ -11,7 +11,7 @@ export type ImageTarget = { mode: "view" | "add"; orderId: string; name: string;
 /** 在列表里直接看一单的图、给它加图（v3.3.0），不用先打开详情；大图和添加窗口与运单详情同一套。 */
 export function OrderImageQuick({ target, onClose, onError }: { target: ImageTarget; onClose: () => void; onError: (text: string) => void }) {
   const { orderId, name, packageId, mode, itemIds } = target;
-  const { images: all, loading, error, refresh, makeMain, remove } = useOrderImages(orderId);
+  const { images: all, loading, error, refresh, makeMain, setKind, remove } = useOrderImages(orderId);
   const images = useMemo(() => (itemIds ? all.filter((i) => !i.orderItemId || itemIds.includes(i.orderItemId) || i.id === target.imageId) : all), [all, itemIds, target.imageId]);
   const detail = useQuery({
     queryKey: ["order-detail", orderId],
@@ -40,6 +40,7 @@ export function OrderImageQuick({ target, onClose, onError }: { target: ImageTar
         caption={(img) => (img.kind === "product" ? name : `${name} · ${kindLabel(img.kind)}`)}
         onClose={onClose}
         onSetMain={makeMain}
+        onSetKind={setKind}
         onDelete={remove}
       />
     );

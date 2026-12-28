@@ -117,6 +117,17 @@ export async function setMainImage(id: string) {
   await jsonOrThrow(await boardFetch(`/api/images/${encodeURIComponent(id)}/main`, { method: "POST" }), "设为主图失败");
 }
 
+/** 看大图时能改成的类别（v3.11.0）；入库实拍、签收照片是某个包裹的，不能改。 */
+export const switchKinds = (img: { kind: ImageKind; mimeType: string }): { id: ImageKind; label: string }[] =>
+  img.kind === "inbound" || img.kind === "delivery" ? [] : [...ORDER_IMAGE_KINDS, INVOICE_KIND].filter((k) => k.id !== "product" || !isPdf(img));
+
+export async function setImageKind(id: string, kind: ImageKind) {
+  await jsonOrThrow(
+    await boardFetch(`/api/images/${encodeURIComponent(id)}/kind`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) }),
+    "改类别失败",
+  );
+}
+
 export async function deleteImage(id: string) {
   await jsonOrThrow(await boardFetch(`/api/images/${encodeURIComponent(id)}`, { method: "DELETE" }), "删除失败");
 }

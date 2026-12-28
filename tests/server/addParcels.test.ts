@@ -148,6 +148,21 @@ describe("存", () => {
     expect((await saved({ orderNo: no(), parcels: [{ items: [{ name: "DEMO 空" }] }] })).packages).toEqual([]);
   });
 
+  it("一个包裹几样物品：各是一行，价格、件数都在，不记「分过包裹」", async () => {
+    const o = await saved({ orderNo: no(), currency: "JPY", parcels: [{ trackingNo: "DEMOMANY1", items: [{ name: "DEMO 甲", quantity: 2, unitPrice: "150" }, { name: "DEMO 乙", unitPrice: "3300" }] }] });
+    expect(boxes(o).map((b) => b[0])).toEqual(["DEMOMANY1"]);
+    expect((await shape(o)).sort()).toEqual(["DEMO 甲 ×2 150 | ", "DEMO 乙 ×1 3300 | "].sort());
+  });
+
+  it("商品按填的先后列，一个包裹、几个包裹都是", async () => {
+    const names = (from: number, count: number) => Array.from({ length: count }, (_, i) => `DEMO 第${from + i}样`);
+    const listed = async (o: Record<string, any>) => (await call(db, "GET", `/api/orders/${o.id}/parcels`)).json.view.items.map((i: any) => i.name);
+    const one = await saved({ orderNo: no(), parcels: [{ trackingNo: no(), items: names(1, 12).map((name) => ({ name })) }] });
+    expect(await listed(one)).toEqual(names(1, 12));
+    const two = await saved({ orderNo: no(), parcels: [names(1, 8), names(9, 8)].map((list) => ({ trackingNo: no(), items: list.map((name) => ({ name })) })) });
+    expect(await listed(two)).toEqual(names(1, 16));
+  });
+
   it("老写法不变：没有承运商的不替人猜，没带 parcels 的照旧", async () => {
     const o = await saved({ orderNo: no(), items: [{ name: "DEMO 老" }], package: { trackingNo: "SFDEMO7777" } });
     expect(boxes(o)).toEqual([["SFDEMO7777", null, "pending_ship"]]);

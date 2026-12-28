@@ -1,4 +1,4 @@
-/** 新增订单时一次填几个包裹（v3.11.0）：存之前的核对，和要建哪几行商品。页面和服务端用同一份。 */
+/** 新增订单时一次填几个包裹、几样物品（v3.11.0）：存之前的核对，和要建哪几行商品。页面和服务端用同一份。 */
 import { isText, MAX_PARCELS, priceText, trackingText, twoCurrencies, wroteCurrency } from "./parcels.ts";
 import { nameKey } from "./stock.ts";
 
@@ -25,7 +25,7 @@ export function checkNewParcels(input: unknown, currency?: string | null): NewPa
   let said = currency || null;
   let fromPrice: string | null = null;
   for (const [i, p] of (input as Record<string, unknown>[]).entries()) {
-    const nth = `第 ${i + 1} 个包裹`;
+    const nth = input.length > 1 ? `第 ${i + 1} 个包裹` : "这一单";
     if (!p || typeof p !== "object") return bad(`${nth}看不懂`);
     if (!isText(p.trackingNo)) return bad(`${nth}的单号要是文字`);
     if (!isText(p.carrier)) return bad(`${nth}的承运商要是文字`);

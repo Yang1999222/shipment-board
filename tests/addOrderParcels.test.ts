@@ -1,7 +1,7 @@
 /** 新增订单 · 一单几个包裹（v3.11.0）：草稿、表单里的字怎么变成要存的、「商品加起来」那一行。数据是编的。 */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearDraft, draftHasContent, emptyDraft, hasDraft, loadDraft, saveDraft } from "../src/lib/addOrderDraft.ts";
-import { EMPTY_PARCEL, parcelsTotal, readParcels, sameNumberAt, totalNote, type ParcelDraft } from "../src/lib/newParcelForm.ts";
+import { EMPTY_ITEM, EMPTY_PARCEL, itemsOf, itemTotal, parcelsTotal, readParcels, sameNumberAt, totalNote, withItems, type ItemDraft, type ParcelDraft } from "../src/lib/newParcelForm.ts";
 import { confirmedInputToApiBody } from "../src/lib/ordersApi.ts";
 
 class MemStorage {
@@ -21,6 +21,7 @@ afterEach(() => {
 });
 
 const box = (p: Partial<ParcelDraft>): ParcelDraft => ({ ...EMPTY_PARCEL, ...p });
+const thing = (itemNote: string, qty = "1", price = ""): ItemDraft => ({ itemNote, qty, price });
 
 describe("草稿", () => {
   it("第 2 个包裹和价格都留着，清空后没了", () => {
@@ -31,24 +32,36 @@ describe("草稿", () => {
     expect(hasDraft("k")).toBe(false);
   });
 
+  it("每个包裹里的几样物品都留着", () => {
+    const d = { ...emptyDraft("manual"), itemNote: "DEMO 录音笔", moreItems: [thing("DEMO 支架", "2", "150"), EMPTY_ITEM], parcels: [box({ itemNote: "DEMO 麦克风", more: [thing("DEMO 充电线")] })] };
+    saveDraft("k", d);
+    expect(loadDraft("k")).toEqual(d);
+  });
+
   it("只有第 2 个包裹填了字也算有内容；加了一块没填的不算", () => {
     expect(draftHasContent({ ...emptyDraft("manual"), parcels: [EMPTY_PARCEL] })).toBe(false);
     expect(draftHasContent({ ...emptyDraft("manual"), parcels: [EMPTY_PARCEL, box({ itemNote: "DEMO 麦克风" })] })).toBe(true);
     expect(draftHasContent({ ...emptyDraft("manual"), parcels: [box({ qty: "3" })] })).toBe(true);
-    // 删掉第 2 个以后，第 1 个的价格看不见了，不能靠它说「还有没提交的」
-    expect(draftHasContent({ ...emptyDraft("manual"), manualPrice: "5" })).toBe(false);
+    // 删回只剩一样，第 1 样的价格那一格还在
+    expect(draftHasContent({ ...emptyDraft("manual"), manualPrice: "5" })).toBe(true);
+    expect(draftHasContent({ ...emptyDraft("manual"), moreItems: [EMPTY_ITEM] })).toBe(false);
+    expect(draftHasContent({ ...emptyDraft("manual"), moreItems: [EMPTY_ITEM, thing("DEMO 麦克风")] })).toBe(true);
   });
 
   it("旧版存的草稿没有这几项；坏的包裹丢掉或补成默认的", () => {
     const put = (v: object) => g.window!.sessionStorage.setItem("wuliu-add-order-draft-v1:old", JSON.stringify(v));
     put({ mode: "manual", itemNote: "DEMO 耳机" });
-    expect(loadDraft("old")).toMatchObject({ manualPrice: "", parcels: [] });
+    expect(loadDraft("old")).toMatchObject({ manualPrice: "", moreItems: [], parcels: [] });
     put({ mode: "manual", itemNote: "x", parcels: [null, 3, { itemNote: "DEMO 麦克风", qty: 2 }] });
     expect(loadDraft("old")!.parcels).toEqual([box({ itemNote: "DEMO 麦克风" })]);
     put({ mode: "manual", itemNote: "x", parcels: "bad" });
     expect(loadDraft("old")!.parcels).toEqual([]);
     put({ mode: "manual", itemNote: "x", parcels: Array.from({ length: 40 }, () => ({ itemNote: "y" })) });
     expect(loadDraft("old")!.parcels).toHaveLength(19);
+    put({ mode: "manual", itemNote: "x", moreItems: [null, { itemNote: "DEMO 支架", qty: 3 }], parcels: [{ itemNote: "y", more: "bad" }] });
+    expect(loadDraft("old")).toMatchObject({ moreItems: [thing("DEMO 支架")], parcels: [box({ itemNote: "y" })] });
+    put({ mode: "manual", itemNote: "x", moreItems: Array.from({ length: 80 }, () => ({ itemNote: "y" })) });
+    expect(loadDraft("old")!.moreItems).toHaveLength(49);
   });
 });
 
@@ -62,6 +75,39 @@ describe("要存的", () => {
     ]);
     const body = confirmedInputToApiBody({ itemNote: "DEMO 录音笔", trackingNo: "DEMO1", carrier: "UPS", quantity: 1, parcels: [{ trackingNo: "DEMO1", items: [{ name: "DEMO 录音笔" }] }, { items: [{ name: "DEMO 麦克风" }] }] });
     expect([body.items, body.package, body.parcels?.length, body.notes]).toEqual([undefined, undefined, 2, "DEMO 录音笔"]);
+  });
+
+  it("一个包裹几样物品：每样带着自己的件数和价格", () => {
+    const one = box({ trackingNo: "DEMO1", itemNote: "DEMO 录音笔", price: "3,300", more: [thing("DEMO 支架", "2", "150"), thing("DEMO 充电线", "", "")] });
+    const r = readParcels([one], "JPY");
+    if (!r.ok) throw new Error(r.message);
+    expect(r.parcels).toEqual([
+      {
+        trackingNo: "DEMO1",
+        carrier: "",
+        items: [
+          { name: "DEMO 录音笔", quantity: 1, unitPrice: "3300" },
+          { name: "DEMO 支架", quantity: 2, unitPrice: "150" },
+          { name: "DEMO 充电线", quantity: 1, unitPrice: null },
+        ],
+      },
+    ]);
+  });
+
+  it("只有一个包裹时，写错的不说「第 1 个包裹」", () => {
+    const why = (more: ItemDraft[]) => {
+      const r = readParcels([box({ itemNote: "DEMO 录音笔", more })]);
+      return r.ok ? "过了" : r.message;
+    };
+    expect(why([thing("")])).toBe("这一单还没写物品名称");
+    expect(why([thing("DEMO 支架", "0")])).toBe("这一单里「DEMO 支架」的件数不对，请填 1 到 9999 的整数");
+    expect(why([thing("DEMO 支架", "1", "abc")])).toContain("这一单里「DEMO 支架」的价格看不出是多少");
+  });
+
+  it("删掉第一样，第二样顶上来；全删光留一行空的", () => {
+    const p = box({ itemNote: "DEMO 甲", qty: "2", price: "5", more: [thing("DEMO 乙", "3", "7")] });
+    expect(itemsOf({ ...p, ...withItems(itemsOf(p).slice(1)) })).toEqual([thing("DEMO 乙", "3", "7")]);
+    expect(itemsOf({ ...p, ...withItems([]) })).toEqual([EMPTY_ITEM]);
   });
 
   it("一个包裹：还是老写法", () => {
@@ -102,6 +148,19 @@ describe("商品加起来", () => {
     ["币种也没选", "", "", "没填整单实付，会按商品加起来的 5,200.00 存（还没选币种）", false],
   ])("%s", (_, amount, currency, text, warn) => {
     expect(totalNote(list, amount, currency)).toEqual({ text, warn });
+  });
+
+  it("一个包裹几样物品：几样加起来；没填价的写明是第几样", () => {
+    const one = (more: ItemDraft[]) => [box({ itemNote: "DEMO 录音笔", price: "3300", more })];
+    expect(parcelsTotal(one([thing("DEMO 支架", "2", "150")]))).toBe(3600);
+    expect(totalNote(one([thing("DEMO 支架", "2", "150")]), "", "JPY")?.text).toBe("没填整单实付，会按商品加起来的 ¥3,600 存");
+    expect(totalNote(one([thing("DEMO 支架"), thing("DEMO 充电线")]), "5000", "JPY")?.text).toBe("第 2、3 样没填价格，成本先按件数平分整单实付");
+    expect(totalNote([...one([thing("DEMO 支架")]), box({ price: "1" })], "", "JPY")?.text).toBe("有 1 样没填价格，加不出整单多少钱");
+    expect(totalNote(one([thing("DEMO 支架", "1", "abc")]), "5000", "JPY")).toBeNull();
+  });
+
+  it("买了几件的写出这一样一共多少；一件的、看不出的不写", () => {
+    expect([itemTotal(thing("甲", "3", "1,000")), itemTotal(thing("甲", "1", "1000")), itemTotal(thing("甲", "3", "")), itemTotal(thing("甲", "x", "5"))]).toEqual([3000, null, null, null]);
   });
 
   it("有没填价的写明是第几个；都没填、写错的不说话", () => {

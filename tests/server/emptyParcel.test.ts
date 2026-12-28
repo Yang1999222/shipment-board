@@ -336,6 +336,12 @@ describe("人在「包裹和商品」里改过件数、补过商品，又来一�
     expect(await seen()).toEqual([`${T1}｜送人的礼物 ×1`, `${T2}｜床头那个 ×1`]);
   });
 
+  it("新增订单时一个包裹填了几样，名字和信里不一样：信来了不多登记", async () => {
+    await order({ trackingNo: T1, items: [["送人的礼物", 1], ["床头那个", 1]] });
+    await mail(T1, [[CUP, 1, 900], [LAMP, 1, 700]]);
+    expect(await items()).toEqual(["床头那个 ×1", "送人的礼物 ×1"].sort());
+  });
+
   it("只分过包裹、没动商品的：信里又有新的一样，照旧登记", async () => {
     await mail(T1, [[CUP, 1, 900]]);
     await mail(T2, [[LAMP, 1, 700]]);

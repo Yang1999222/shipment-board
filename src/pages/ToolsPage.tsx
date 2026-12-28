@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasDraft } from "../lib/addOrderDraft.ts";
 import { AddOrderPanel } from "../components/AddOrderPanel.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -20,10 +20,13 @@ import {
 } from "../lib/reviewApi.ts";
 import { buildReviewCard } from "../lib/reviewCard.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
+import { goToCard } from "../lib/goToCard.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
 import type { Shipment } from "../types.ts";
 
 type IntakeFocus = "import" | "manual" | null;
+/** 两张填写表单标题的 id */
+const FORM_HEADING = { import: "import-heading", manual: "tools-manual-heading" };
 
 /** 服务端一次全量重刷最多查这么多票（server/services/trackRefresh.ts）。 */
 const RETRACK_LIMIT = 50;
@@ -55,6 +58,21 @@ export function ToolsPage({
 }) {
   // v2.25.1 有没提交的草稿：回到这页时直接打开手动录入
   const [focus, setFocus] = useState<IntakeFocus>(() => (hasDraft("tools-manual-heading") ? "manual" : null));
+  // v3.11.0 点了「新建运单记录」「粘贴邮件文本」直接到要填的地方：表单在待核实列表下面，光打开看不见
+  const [asked, setAsked] = useState(0);
+  const formRef = useRef<HTMLDivElement>(null);
+  const openForm = (which: NonNullable<IntakeFocus>) => {
+    setFocus(which);
+    setAsked((n) => n + 1);
+  };
+  useEffect(() => {
+    if (!asked || !focus) return;
+    goToCard(FORM_HEADING[focus]);
+    // 粘贴邮件的那张，主题是选填的，光标直接放到正文框
+    formRef.current?.querySelector<HTMLElement>(focus === "import" ? "textarea" : "input:not([type=hidden])")?.focus({ preventScroll: true });
+    // 只在点的时候滚一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   // v2.14.0 批量表格导入
   const [tableFile, setTableFile] = useState<File | null>(null);
   const [dropOver, setDropOver] = useState(false);
@@ -148,7 +166,7 @@ export function ToolsPage({
               >
                 下载模板
               </a>
-              <button type="button" className="od-link" onClick={() => setFocus("import")}>
+              <button type="button" className="od-link" onClick={() => openForm("import")}>
                 粘贴邮件文本
               </button>
             </span>
@@ -181,7 +199,7 @@ export function ToolsPage({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              onClick={() => setFocus("manual")}
+              onClick={() => openForm("manual")}
             >
               新建运单记录
             </button>
@@ -254,7 +272,7 @@ export function ToolsPage({
             <p className="empty tools-review-empty">暂无待核实条目。新导入冲突会显示在这里。</p>
           )}
 
-          <div className="tools-intake-panel" data-focus={focus || "none"}>
+          <div className="tools-intake-panel" data-focus={focus || "none"} ref={formRef}>
             {focus === "import" ? (
               <ManualImportPanel apiOnline={apiOnline} onImported={data.refreshAll} />
             ) : null}

@@ -269,10 +269,15 @@ export function useOrderActions({
         const waiting = input.parcels?.filter((p) => !p.trackingNo?.trim()).length ?? 0;
         return {
           ok: true,
-          message: input.parcels ? `订单已保存，一共 ${input.parcels.length} 个包裹${waiting ? `，${waiting} 个还没有单号` : ""}。` : "订单已保存。",
+          message:
+            (input.parcels?.length ?? 1) > 1
+              ? `订单已保存，一共 ${input.parcels!.length} 个包裹${waiting ? `，${waiting} 个还没有单号` : ""}。`
+              : (input.parcels?.[0]?.items.length ?? 1) > 1
+                ? `订单已保存，一共 ${input.parcels![0]!.items.length} 样物品。`
+                : "订单已保存。",
           // v2.32.0 新增订单里的图片传到这一单
           orderId: result.order?.id,
-          orderItemId: result.order?.items?.[0]?.id ?? null,
+          orderItemId: (result.order?.items?.find((i) => i.name === input.itemNote.trim()) ?? result.order?.items?.[0])?.id ?? null,
           packageId: result.order?.packages?.[0]?.id ?? null,
         };
       }

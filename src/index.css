@@ -14304,6 +14304,24 @@ button.od-thumb {
   background: rgba(255, 255, 255, 0.16);
 }
 
+.img-lightbox-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  font-size: 0.82rem;
+}
+
+.img-lightbox-kind select {
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: #1f2937;
+  color: #fff;
+  font: inherit;
+}
+
 .img-lightbox-btn[data-danger] {
   border-color: #ff7a7a;
   background: rgba(220, 60, 60, 0.35);
@@ -30136,9 +30154,59 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   color: var(--warning);
 }
 
+/* 物品一行一样：名称占得最宽；只有一样的单没有价格那一格 */
+.add-items {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.add-item {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  gap: 12px 14px;
+  width: 100%;
+}
+
+.add-item[data-priced] {
+  grid-template-columns: minmax(0, 2fr) minmax(72px, 0.5fr) minmax(0, 1fr) auto;
+}
+
+/* 和同一行的输入框对齐：让开上面那行字 */
+.add-item > button {
+  align-self: start;
+  margin-top: 26px;
+}
+
+.tools-intake-panel > .section {
+  scroll-margin-top: 90px; /* 别滚到顶栏底下 */
+}
+
 @media (max-width: 800px) {
   .add-parcel {
     grid-template-columns: 1fr;
+  }
+
+  .add-item,
+  .add-item[data-priced] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .add-item > .field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .add-item > button {
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin-top: 0;
+  }
+
+  .tools-intake-panel > .section {
+    scroll-margin-top: 110px; /* 手机上顶栏两行 */
   }
 }
 
