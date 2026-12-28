@@ -12,7 +12,9 @@ import {
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
 import { mailBody } from "../../shared/domain/mailBody.ts";
+import { GERMAN_STATUS, germanItem, germanKind, germanParcel, isGermanText, tellsGermanParcel } from "../../shared/domain/mailGerman.ts";
 import { cancelSubject, findQuantity, isCancelMail, isOrderConfirmation, isReturnMail, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
+import { isDeliveredMail } from "../../shared/domain/mailParcels.ts";
 import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
 import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
 
@@ -80,7 +82,7 @@ const PRODUCT_CAPTURE = "{2,240}";
 const NAME_MAX = 1000;
 
 // 结尾的引号、省略号：只从一串的开头试起，长文字也不慢
-const QUOTES_END = /(?<!["“”」』'’])["“”」』'’]+$/;
+const QUOTES_END = /(?<!["“”」』'’«])["“”」』'’«]+$/;
 const ELLIPSIS_END = /(?<![….…])[….…]{2,}$/u;
 const DOTS_END = /(?<!\.)\.{2,}$/u;
 
@@ -88,7 +90,7 @@ function cleanCandidate(raw: string | undefined): string | undefined {
   if (!raw || raw.length > NAME_MAX) return undefined;
   const cleaned = raw
     .trim()
-    .replace(/^["“”「『'‘]+/, "")
+    .replace(/^["“”「『'‘„»]+/, "")
     .replace(QUOTES_END, "")
     .replace(ELLIPSIS_END, "")
     .replace(DOTS_END, "")
@@ -144,6 +146,7 @@ const QUOTED = new RegExp(["“([^”]#)”", "「([^」]#)」", "『([^』]#)�
 
 function quotedItem(subject: string, body: string): string | undefined {
   const fromSubject =
+    (germanKind(subject) && germanItem(subject)) ||
     QUOTED.exec(subject)?.slice(1).find(Boolean) ||
     subject.match(
       new RegExp(`已发货[:：]\\s*[「""'‘]?([^」""'’\\n]${PRODUCT_CAPTURE})`),
@@ -194,6 +197,15 @@ function isAmazonMail(input: MailParts): boolean {
   return looksAmazon(all) && shipping.test(input.full);
 }
 
+type Box = { trackingNo?: string; carrier?: string };
+/** 德文的写法读不到单号，再用别的语言的写法读：标题是德文、正文不是的信。没有单号就不给承运商，免得多挂一个空包裹。 */
+const germanBox = (subject: string, full: string, other: Box): Box => {
+  const own = germanParcel(subject, full);
+  const plain = other.trackingNo && (other.trackingNo.match(/\d/g) ?? []).length >= 6 && !/^\d{3}-\d{7}-\d{7}$/.test(other.trackingNo);
+  const { trackingNo, carrier } = own.trackingNo || !plain || !tellsGermanParcel(subject) ? own : other;
+  return { trackingNo: trackingNo && normalizeTrackingNo(trackingNo), carrier };
+};
+
 function extractAmazon(input: MailParts): PartialExtract | null {
   if (!isAmazonMail(input)) return null;
   const full = input.full;
@@ -232,7 +244,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
           : undefined);
 
   let statusHint: string | undefined;
-  if (/已签收|配達完了|\bDelivered\b/i.test(full)) statusHint = "已签收";
+  if (isDeliveredMail(input.subject) || /已签收|配達完了|\bDelivered\b/i.test(full)) statusHint = "已签收";
   else if (/已发货|発送|出荷|\bShipped\b|\bdispatched\b|Ordered:|配送途中|运输中/i.test(full)) statusHint = "运输中";
   else if (/已订购|ご注文の確認|订单确认|order confirmation|Your Amazon\.[a-z.]+ order/i.test(full)) statusHint = "待发货";
   else if (/已取消|cancell?ed/i.test(full)) statusHint = "已取消";
@@ -242,6 +254,8 @@ function extractAmazon(input: MailParts): PartialExtract | null {
 
   // 一封邮件里有几个订单时，分不清哪件是哪单的
   const oneOrder = new Set(full.match(/\b\d{3}-\d{7}-\d{7}\b/g) ?? []).size <= 1;
+  const german = isGermanText(input.subject, input.body);
+  const kind = german ? germanKind(input.subject) : null;
   const items = oneOrder ? readMailLines(input.body).flatMap((l) => (cleanCandidate(l.name) ? [{ ...l, name: cleanCandidate(l.name)! }] : [])) : [];
 
   return {
@@ -249,8 +263,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
     platform: site?.platform,
     siteSource: site?.source,
     orderNo: orderNo || undefined,
-    trackingNo: trackingNo ? normalizeTrackingNo(trackingNo) : undefined,
-    carrier,
+    ...(german ? germanBox(input.subject, full, { trackingNo, carrier }) : { trackingNo: trackingNo ? normalizeTrackingNo(trackingNo) : undefined, carrier }),
     itemName:
       quotedItem(input.subject, input.body) ||
       cleanCandidate(input.subject.match(/Ordered:\s*[「"']?([^」"'\n]{2,240})/i)?.[1]) ||
@@ -259,7 +272,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
     items: items.length ? items : undefined,
     amount: money?.amount,
     currency,
-    statusHint,
+    statusHint: kind && kind !== "other" ? GERMAN_STATUS[kind] : statusHint,
     merchant: site ? (`amazon_${site.site}` as const) : "amazon_unknown",
   };
 }
@@ -398,14 +411,16 @@ export function extractMail(input: MailExtractInput, linesOnly = false): MailExt
   }
 
   const isAmazon = merchant.merchant?.startsWith("amazon");
+  // 粘贴识别认不得德文：会把「Trackinginformationen」当成单号、照号码把 DHL 猜成别家，它读的单号、快递和状态都不要
+  const own = isAmazon && isGermanText(parts.subject, parts.body);
   if (merchant.merchant === "amazon_unknown") warnings.push("亚马逊站点判断不了，请手动选");
   const merged: MailExtract = {
     // 亚马逊的站点只认四站识别的结果
     platform: isAmazon ? merchant.platform : prefer(merchant.platform, heuristic.platform),
     siteSource: merchant.siteSource,
     orderNo: prefer(merchant.orderNo, heuristic.orderNo),
-    trackingNo: prefer(merchant.trackingNo, heuristic.trackingNo),
-    carrier: prefer(merchant.carrier, heuristic.carrier),
+    trackingNo: prefer(merchant.trackingNo, own ? undefined : heuristic.trackingNo),
+    carrier: prefer(merchant.carrier, own ? undefined : heuristic.carrier),
     itemName: preferFullerProductName(
       preferFullerProductName(merchant.itemName, heuristic.itemName),
       bodyBullet,
@@ -415,7 +430,7 @@ export function extractMail(input: MailExtractInput, linesOnly = false): MailExt
     // 转运商信里的钱是运费，不是货款
     amount: isAmazon ? merchant.amount : undefined,
     currency: prefer(merchant.currency, heuristic.currency),
-    statusHint: prefer(merchant.statusHint, heuristic.statusHint),
+    statusHint: prefer(merchant.statusHint, own ? undefined : heuristic.statusHint),
     orderedAt: prefer(merchant.orderedAt, heuristic.orderedAt),
     eta,
     engine:

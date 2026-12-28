@@ -42,13 +42,13 @@ const MONEY = `(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))`;
  */
 const LABELS = [
   ["refund", "(?:Total |Estimated ){0,3}refund(?:ed)?(?: (?:sub)?total| amount)?|(?:Voraussichtliche |Geschätzte )?(?:Gesamt|Rück)?erstattung(?:sbetrag|ssumme)?|返金(?:合計|総額|予定額|金額|額)?|(?:预计)?退款(?:总额|金额|合计|总计)?"],
-  ["subtotal", "(?:Grand |Order |Items? |Item\\(s\\) )?Sub-?total|Items? total|Zwischensumme|(?:商品)?小[計计]|商品(?:合[計计]|总价|总额|金额)"],
+  ["subtotal", "(?:Grand |Order |Items? |Item\\(s\\) )?Sub-?total|Items? total|Zwischensumme|Summe der Artikel|(?:商品)?小[計计]|商品(?:合[計计]|总价|总额|金额)"],
   ["deposit", "Import fees? deposit|(?:Anzahlung|Vorauszahlung)(?: für| der)? (?:Import|Einfuhr)gebühren|(?:Import|Einfuhr)gebühren(?:[- ]?(?:Vorauszahlung|Anzahlung|vorauszahlung|anzahlung))?|輸入税等前払金|进口(?:费用?|税费)(?:押金|预付款?)?"],
   ["gift", "Gift cards?(?: amount| balance)?|(?:Amazon )?Geschenkgutscheine?|(?:Amazon)?ギフト(?:券|カード)(?:の利用|利用額)?|礼品卡(?:金额|余额|抵扣)?"],
   ["estimate", "(?:Total estimated|Estimated total)(?: (?:amount|cost|price|payment|charge|total))?|Voraussichtlicher? Gesamt(?:betrag|summe)|预计(?:总额|总价|合计|总计)"],
   ["grand", "Grand total|Gesamtsumme(?: der Bestellung)?|Endbetrag(?: inkl\\. (?:USt|MwSt)\\.?)?|ご?請求(?:金)?額|お?支払い?(?:合計|総額|金額)|实付(?:款|金额|总额)|应付(?:总额|金额)|(?:支付|付款)金额"],
   ["order", "Order total|Total for this order|Gesamtbetrag(?: der Bestellung)?|ご?注文合計|订单(?:总计|总额|总价|合计|金额)"],
-  ["total", "Total|Summe|(?<!节省|节省的|运费|送料|优惠|ポイント|积分|税金|预计)(?:合計|合计|総額|总额|总计|总价)|(?<!优惠|申报|保险|运费|税费|押金|退货|单品)金额"],
+  ["total", "Total|Summe|Gesamt(?:preis)?|(?<!节省|节省的|运费|送料|优惠|ポイント|积分|税金|预计)(?:合計|合计|総額|总额|总计|总价)|(?<!优惠|申报|保险|运费|税费|押金|退货|单品)金额"],
 ] as const;
 type Kind = (typeof LABELS)[number][0];
 /** 名目后面的空格一次吃完，不回头重试（(?![ \t])），长文字也不慢 */
@@ -58,7 +58,7 @@ const NEXT_MONEY = new RegExp(`^[ \\t]*\\n\\s*${MONEY}[ \\t]*(?:\\n|$)`, "i");
 const NOT_PAID = /refund|pre-?authori[sz]|erstattung|gutschrift|返金|返品|仮売上|退款|退货|预授权/i;
 const PART = /(?:sub|before|items?|shipping|postage|savings|tax|vat|points)[ \t]*$/i;
 /** 标题说这封是退款、退货、取消的，里面的钱都不是付款。 */
-const NOT_PAID_MAIL = /\brefund|\breturns?\b|\bcancell?(?:ed|ation)|erstattung|gutschrift|rücksendung|retoure|storn|返金|返品|キャンセル|退款|退货|取消/i;
+const NOT_PAID_MAIL = /\brefund|\breturns?\b|\bcancell?(?:ed|ation)|erstattung|gutschrift|rücksend|rückgabe|retoure|storn|返金|返品|キャンセル|退款|退货|取消/i;
 
 type Mark = ParsedMoney & { kind: Kind; at: number; /** 只写了 ¥ 或 $，看不出是哪国的 */ loose: boolean };
 /** 可能是实付、但说不准的金额，给人看着选。 */
@@ -73,7 +73,7 @@ export type MoneyReading = {
 const NONE: MoneyReading = { paid: null, loose: false, maybe: [] };
 
 const clean = (text: string) =>
-  text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ");
+  text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/https?:\/\/\S+/gi, " ").replace(/[^\S\n]/g, " ").replace(/(EUR|€) ?([-−]) ?(?=\d)/g, "$2$1 ");
 
 function marksOf(text: string): Mark[] {
   const out: Mark[] = [];

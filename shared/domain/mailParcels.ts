@@ -8,7 +8,8 @@
  * - 东西都分完了，却还有一个写着单号的包裹是空的：前后矛盾，一样都不分。
  */
 import { countLines } from "./mailCounts.ts";
-import { orderLinesFromMails, sameItem, type MailLine } from "./mailItems.ts";
+import { germanKind } from "./mailGerman.ts";
+import { isReturnMail, orderLinesFromMails, sameItem, type MailLine } from "./mailItems.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
 import { nameKey, type Folded, type RepeatRow } from "./stock.ts";
@@ -19,13 +20,34 @@ const NOT_SENT = /未|尚|待发货|即将|无法|失败|延误|延迟|延遲|�
 
 /** 发货、派送、签收信。只看标题，商品名里的字不算。退货、取消、下单确认另有人认（mailItems.ts）。 */
 export function isParcelMail(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  if (german) return german === "shipped" || german === "out" || german === "delivered" || german === "pickup";
   const frame = subjectFrame(calmSubject(subject));
   return SENT.test(frame) && !NOT_SENT.test(frame);
 }
 
-const JUST_SENT = /已发货|已發貨|已寄出|発送|出荷|\bshipped\b|\bdispatched\b|versandt|verschickt|versendet/i;
-/** 刚发出时的那封。派送、签收信来得晚，看不出是哪天发的。 */
-export const isShippedMail = (subject: string | null | undefined): boolean => isParcelMail(subject) && JUST_SENT.test(subjectFrame(calmSubject(subject)));
+const DELIVERED = /已送[达達]|已[签簽]收|配達済み|配達完了|お届け済み/;
+/** 到了取件点、便利店，还要人去取 */
+const TO_COLLECT = /取件|取[货貨]|自提|驿站|代收|便利店|受け?取|コンビニ|営業所|ロッカー/;
+/** 整段粘贴进来、挤成一行的：进度条和订单页也在「标题」里，说的不是送到了 */
+const PASTED = /已[发發][货貨]|派件|派送|[将將]于|预计|発送済み|配達中|注文日|下单日期/;
+/**
+ * 说「送到了」的信。只看标题里商品名以外的字：中文信的正文总有一条「已发货、正在派件、已送达」的进度条。退货送到了的不算。
+ * 送到转运仓的信也是这样写，所以只当成最新动态；到没到手看轨迹，不看它。
+ */
+export function isDeliveredMail(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  if (german) return german === "delivered";
+  const frame = subjectFrame(calmSubject(subject));
+  return DELIVERED.test(frame) && !NOT_SENT.test(frame) && !TO_COLLECT.test(frame) && !PASTED.test(frame) && !isReturnMail(subject);
+}
+
+const JUST_SENT = /已发货|已發貨|已寄出|発送|出荷|\bshipped\b|\bdispatched\b|versandt|verschickt|versendet|abgeschickt|versandbestätigung|übergeben/i;
+/** 刚发出时的那封。派送、签收信来得晚，看不出是哪天发的；德文的先看是哪种信：「versandt … und kommt heute an」是派送那天的。 */
+export function isShippedMail(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  return (german ? german === "shipped" : isParcelMail(subject)) && JUST_SENT.test(subjectFrame(calmSubject(subject)));
+}
 
 /** no：商家发货的那个单号，统一写法；空的 = 还没有单号 */
 export type MailBox = { id: string; no: string };

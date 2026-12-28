@@ -40,8 +40,7 @@ const SITES: Record<"日" | "日文" | "德" | "英" | "美", Site> = {
   美: { sender: "shipment-tracking@amazon.com", order: "Order #", qty: "Quantity", money: (v) => `$${v}.00`, track: "Tracking", subject: { 确认: "Ordered: “DEMO”", 发货: "Shipped: “DEMO”", 派送: "Out for delivery: “DEMO”", 签收: "Delivered: “DEMO”" } },
 };
 
-/** 德文信：看板现在认不出它是订单信（src/domain/classify.ts 没有德文），进来就忽略了。这里当成已经认出来了，只看分包裹对不对。 */
-const GERMAN: Site = { sender: "versandbestaetigung@amazon.de", order: "Bestellnummer", qty: "Menge", money: (v) => `${v},00 €`, track: "Tracking", subject: { 确认: "Bestellt: „DEMO“", 发货: "Versandt: „DEMO“", 派送: "In Zustellung: „DEMO“", 签收: "Zugestellt: „DEMO“" } };
+const GERMAN: Site = { sender: "versandbestaetigung@amazon.de", order: "Bestellnummer", qty: "Menge", money: (v) => `${v},00 €`, track: "Sendungsnummer", subject: { 确认: "Bestellt: „DEMO“", 发货: "Versandt: „DEMO“", 派送: "In Zustellung: „DEMO“", 签收: "Zugestellt: „DEMO“" } };
 
 async function mail(kind: Kind, lines: Line[], o: { track?: string; no?: string; site?: Site; sender?: string; subject?: string; more?: string } = {}) {
   const s = o.site ?? SITES.日;
@@ -52,7 +51,6 @@ async function mail(kind: Kind, lines: Line[], o: { track?: string; no?: string;
   };
   const r = await upsertSourceRecord(db, input);
   if (!r.inserted) throw new Error("没存进去");
-  if (s === GERMAN) await db.update(sourceRecords).set({ classification: "shipment", rawText: input.rawText }).where(eq(sourceRecords.id, r.record.id));
   await run(r.record.id);
   return r.record.id;
 }
