@@ -8,6 +8,7 @@
  *   几样、几件是人定的（countedByHand），照人的，都在里面。
  * - 人分过的不动：操作记录里有分配、有改包裹的；或者现在的分配不是照信写的（导表、恢复备份带来的）。
  * - 还并着别的单的不动：恢复的时候，照信写的那几行会留在别人的包裹里。旧做法合箱另建了出库包裹的也不动，货在哪要看出库那个。
+ * - 核实队列里人关联、新建到这一单的信也算收到过；点了忽略的不算。
  * - 合箱、转运后面几段的单号不是商家发的货，只认第一段的单号；转运商的信不看。
  *
  * 一封信说的是看板里哪个包裹，记在它自己的 process_result.packageId：下次照旧，也知道人删掉过哪个。
@@ -24,6 +25,7 @@ import { auditLogs, consolidationPackages, costEntries, events, orderItemAllocat
 import { detectForwarder } from "../forwarding.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
+import { settledTo } from "../mailIngest/mailRefs.ts";
 import { withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
@@ -171,7 +173,7 @@ type Letter = { id: string; mark: string; no: string; at: number; /** 是「发�
 /** 这一单收到过的发货、派送、签收信，说的是哪个包裹、装了什么。 */
 async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[], split: Awaited<ReturnType<typeof splitOrders>>): Promise<Letter[]> {
   const rows = (await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, sender: sourceRecords.sender, text: sourceRecords.rawText, at: sourceRecords.receivedAt, source: sourceRecords.source, packageId: sql<string | null>`${sourceRecords.processResult}->>'packageId'` }).from(sourceRecords)
-    .where(and(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
+    .where(and(or(sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`, settledTo(db, orderId)), isNotNull(sourceRecords.rawText))).orderBy(sourceRecords.receivedAt, sourceRecords.id))
     .filter(tellsParcel);
   if (!rows.length) return [];
   const mails = await storedMails(db, rows.map((m) => m.id));
@@ -267,7 +269,7 @@ async function addBare(db: AppDb, orderId: string): Promise<string> {
 /** 记下每封信说的是看板里哪个包裹；返回这次才认出来的那几个包裹。 */
 async function remember(db: AppDb, letters: readonly Letter[], boxOf: ReadonlyMap<string, string>): Promise<Set<string>> {
   const fresh = letters.filter((l) => boxOf.has(l.mark) && boxOf.get(l.mark) !== l.packageId);
-  for (const [packageId, list] of groupMap(fresh, (l) => boxOf.get(l.mark)!)) await db.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || jsonb_build_object('packageId', ${packageId}::text)` }).where(inArray(sourceRecords.id, list.map((l) => l.id)));
+  for (const [packageId, list] of groupMap(fresh, (l) => boxOf.get(l.mark)!)) await db.update(sourceRecords).set({ processResult: sql`coalesce(${sourceRecords.processResult}, '{}'::jsonb) || jsonb_build_object('packageId', ${packageId}::text)` }).where(inArray(sourceRecords.id, list.map((l) => l.id)));
   return new Set(fresh.map((l) => boxOf.get(l.mark)!));
 }
 
