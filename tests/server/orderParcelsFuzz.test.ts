@@ -564,6 +564,26 @@ const ACTIONS: Record<string, [weight: number, run: (w: World) => Promise<string
     alike("恢复包裹，件数变了", await bought(w.id), was);
     return `恢复 ${ids.length} 个包裹`;
   }],
+  // 点错了马上撤销，等于没点过
+  标完成又撤销: [2, async (w) => {
+    const boxes = await boxesOf(w.id);
+    const n = boxes.findIndex((b) => b.stage !== "delivered" && b.stage !== "cancelled");
+    if (n < 0) return null;
+    const before = await picture();
+    await done("POST", `/api/packages/${boxes[n]!.id}/complete`, {});
+    await check(w);
+    await done("POST", `/api/packages/${boxes[n]!.id}/complete/undo`, {});
+    alike("标完成又撤销，和原来不一样", await picture(), before);
+    return `第 ${n + 1} 个包裹标完成又撤销`;
+  }],
+  确认到齐又撤销: [1, async (w) => {
+    const before = await picture();
+    await done("POST", `/api/orders/${w.id}/confirm-fulfillment`, {});
+    await check(w);
+    await done("POST", `/api/orders/${w.id}/confirm-fulfillment/undo`, {});
+    alike("确认到齐又撤销，和原来不一样", await picture(), before);
+    return "确认到齐又撤销";
+  }],
   解绑: [1, async (w) => {
     const boxes = await boxesOf(w.id);
     if (!boxes.length) return null;

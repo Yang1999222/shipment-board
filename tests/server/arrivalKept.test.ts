@@ -264,13 +264,36 @@ describe("没选包裹的件，跟着整单算到手，后来发现没到齐", (
     await ok("POST", "/api/trash/restore", { ids: [t!.id] });
     expect(await units(o)).toEqual(was);
   });
-  it("这期间上架了的，撤销以后还在手", async () => {
+  const list = async (o: Order) => {
+    const [u] = await db.select({ id: stockUnits.id }).from(stockUnits).where(and(eq(stockUnits.orderItemId, o.items[0]!), isNull(stockUnits.packageId)));
+    const [channel] = await db.select({ id: salesChannels.id }).from(salesChannels);
+    await ok("POST", "/api/stock/list", { channelIds: [channel!.id], unitIds: [u!.id], price: "300" });
+  };
+  it("记的那一笔内容空了（旧账本恢复来的）：不退，对账也不报错", async () => {
+    const o = await half();
+    await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
+    expect(await inHand(o)).toBe(2);
+    await db.update(auditLogs).set({ diff: null }).where(eq(auditLogs.action, "stock.whole_order"));
+    await undo(o);
+    expect(await inHand(o)).toBe(2);
+  });
+  it("算到手以后上架了的，撤销以后还在手", async () => {
     const o = await half();
     await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
     await units(o);
-    await db.update(stockUnits).set({ saleState: "listed" }).where(and(eq(stockUnits.orderItemId, o.items[0]!), isNull(stockUnits.packageId)));
+    await list(o);
     await undo(o);
     expect(await inHand(o)).toBe(2);
+  });
+  it("还没到就上架了的：撤销以后和原来一样，在途", async () => {
+    const o = await half();
+    await list(o);
+    const was = await units(o);
+    expect(await inHand(o)).toBe(1);
+    await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
+    expect(await inHand(o)).toBe(2);
+    await undo(o);
+    expect(await units(o)).toEqual(was);
   });
   it("到齐以后又加了一个在路上的包裹：到手的不退", async () => {
     const o = await half();
@@ -281,6 +304,32 @@ describe("没选包裹的件，跟着整单算到手，后来发现没到齐", (
     await refreshOrderStatus(db, o.id);
     expect(await units(o)).toEqual(was);
   });
+  it("到齐以后合并了一张还在路上的单：到手的不退", async () => {
+    const o = await half();
+    await ok("POST", `/api/packages/${o.boxes[1]}/complete`, {});
+    const was = await units(o);
+    const other = await order([1], ["in_transit"], []);
+    const [{ orderNo }] = await db.select({ orderNo: orders.orderNo }).from(orders).where(eq(orders.id, o.id)) as [{ orderNo: string }];
+    await db.update(orders).set({ orderNo: `订单编号 ${orderNo}`, mergeKey: `Amazon.co.jp｜订单编号 ${orderNo}` }).where(eq(orders.id, other.id));
+    await ok("POST", "/api/orders/merge", { keepId: o.id, dropIds: [other.id] });
+    expect((await units(o)).filter((u) => !u.endsWith("没到手"))).toEqual(was);
+  });
+  it("点了「确认履约已齐」、又撤销：退回在途", async () => {
+    const o = await order([2], ["delivered"], [[0, 0, 1]]);
+    const was = await units(o);
+    expect(await inHand(o)).toBe(1);
+    await ok("POST", `/api/orders/${o.id}/confirm-fulfillment`, {});
+    expect(await inHand(o)).toBe(2);
+    await ok("POST", `/api/orders/${o.id}/confirm-fulfillment/undo`, {});
+    expect(await units(o)).toEqual(was);
+  });
+});
+
+it("新加的包裹排在原来的后面，电脑的钟往回拨过也一样；一次加几个的按填的顺序", async () => {
+  const o = await order([1], ["delivered", "in_transit"], [[0, 0, 1]]);
+  await db.update(orderPackages).set({ createdAt: new Date(Date.now() + 60_000) }).where(eq(orderPackages.packageId, o.boxes[1]!));
+  const r = (await put(o, [[[0, 1]], []], { parcels: [...bodyIn(o, [[[0, 1]], []]).parcels, { trackingNo: "JDNEW1", items: [] }, { trackingNo: "JDNEW2", items: [] }] })) as { view: ParcelsView };
+  expect(r.view.parcels.map((p) => p.trackingNo?.replace(/^JDARR\d+X/, "原来第 "))).toEqual(["原来第 1", "原来第 2", "JDNEW1", "JDNEW2"]);
 });
 
 describe("改成没选包裹、却留在原处的，存完说一声", () => {

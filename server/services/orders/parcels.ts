@@ -224,8 +224,8 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     if (!pkg) {
       const made = await linkPackage(db, orderId, { trackingNo: p.trackingNo || undefined, carrier: p.carrier || undefined, stage: p.trackingNo ? "in_transit" : "pending_ship", linkSource: "manual" });
       if (!made) throw new Stop(`第 ${i + 1} 个包裹没建出来，再试一次`);
-      // 一次加几个的，建立时间一样，先后就乱了：按填的顺序错开
-      await db.update(orderPackages).set({ createdAt: sql`now() + ${added.length} * interval '1 millisecond'` }).where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, made.id)));
+      // 排在这一单原来的包裹后面，一次加几个的按填的顺序。不能只写「现在」：电脑的钟往回拨过，新的会插到前面，「包裹 2」就换了一个
+      await db.update(orderPackages).set({ createdAt: sql`greatest(now(), (SELECT max(o.created_at) + interval '1 millisecond' FROM order_packages o WHERE o.order_id = ${orderId} AND o.package_id <> ${made.id}))` }).where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, made.id)));
       added.push(made.id);
       if (p.trackingNo) tracked.push(made.id);
       shares.set(made.id, p.items);

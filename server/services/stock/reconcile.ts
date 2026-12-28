@@ -14,7 +14,7 @@
  * - 分不尽的几分钱按固定的先后给：单子建的时间、有没有标价、行编号、第几件。连着对两遍，第二遍什么都不改。
  *   时间只看到毫秒：最近删除里存的就到毫秒，看得更细，一次导入的几单里恢复回来的那张会排到前面。
  * - 到手日期跟着包裹走（arrivals.ts）：没换包裹的不变，换了的照新包裹哪天到的，挪回来的用原来的。
- * - 没选包裹的件跟着整单算到手的，那时的包裹后来又没签收了（撤销标完成、恢复删掉的包裹），退回在途。
+ * - 没选包裹的件跟着整单算到手，后来发现那时没到齐（撤销标完成、撤销确认到齐、恢复删掉的包裹），退回在途（arrivals.ts 的 sweptBack）。
  * - 卖出的件成本变了，写一条 stock_moves，利润读的时候现算，跟着变。
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
@@ -46,8 +46,9 @@ export const STOCK_TABLES = [
 /**
  * 还看操作记录里挪走时记下的到手日期（arrivals.ts），可是操作记录变了不用重对：
  * 那一条总是和件一起写的，件变了就会重对；别的操作记录写得很勤，都算上就白对了。
+ * 回收站、件的流水也一样：删包裹、恢复包裹，包裹那张表总跟着变；上架、卖出、验货，件那张表总跟着变。
  */
-const READS = [...STOCK_TABLES, "audit_logs"] as const;
+const READS = [...STOCK_TABLES, "audit_logs", "deleted_shipments", "stock_moves"] as const;
 
 const done = new WeakMap<object, { epoch: number; day: string; /** 到这时有卖出该转已实现了 */ due: number }>();
 const locks = new WeakMap<object, Promise<void>>();
@@ -183,11 +184,11 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
   /** 件去掉了，它单独记的费用转到哪一件（按费用编号找） */
   const feeTo = new Map<string, { unitId: string; from: Unit; seq: number; name: string }>();
 
-  // 没选包裹、算到手了、没动过的件：它的单又没到齐了，看看要不要退回在途
+  // 没选包裹、算到手了的件，它的单又没到齐了：看看要不要退回在途
   const orderOf = new Map(itemRows.map((it) => [it.id, it.orderId]));
-  const loose = unitRows.filter((u) => !u.packageId && u.receivedAt && u.place === "inhand" && u.saleState === "unlisted" && !u.surplus && !soldBefore.has(u.id));
+  const loose = unitRows.filter((u) => !u.packageId && u.receivedAt && u.place === "inhand" && !u.surplus);
   const looseOrders = new Set(loose.map((u) => orderOf.get(u.orderItemId)));
-  const open = new Map(orderRows.filter((o) => looseOrders.has(o.id) && !SIGNED.test(o.status)).map((o) => [o.id, (pkgsOf.get(o.id) ?? []).map((l) => l.packageId).filter((id) => !["delivered", "cancelled"].includes(stageOf.get(id) ?? ""))] as const).filter(([, ids]) => ids.length));
+  const open = new Map(orderRows.filter((o) => looseOrders.has(o.id) && !SIGNED.test(o.status)).map((o) => [o.id, (pkgsOf.get(o.id) ?? []).map((l) => l.packageId).filter((id) => !["delivered", "cancelled"].includes(stageOf.get(id) ?? ""))] as const));
   const back = await sweptBack(db, open, loose.filter((u) => open.has(orderOf.get(u.orderItemId)!)));
   /** 分过包裹的单 */
   const splits = new Set<string>();
