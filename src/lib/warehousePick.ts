@@ -5,7 +5,7 @@
  * 每个仓写在仓几票；关联的转运商和本单不同的标出来；停用的仓库列在最后、不能选。
  * 只改本单记录的仓库（package_forwarding.warehouse），不影响承运商轨迹。
  */
-import type { ForwarderId, PackageForwarding } from "./forwardingApi.ts";
+import { FORWARDER_TABS, type ForwarderId, type PackageForwarding } from "./forwardingApi.ts";
 import { forwarderLabel, warehouseFor, type Warehouse } from "./warehousesApi.ts";
 
 export type WarehouseChoice = {
@@ -65,4 +65,55 @@ export function originLabel(
   if (matched) return { name: matched.name, code: matched.code, matched };
   const text = fwd.warehouse?.trim() || legOrigin?.trim() || "";
   return { name: text || "还没记仓库", code: null, matched: null };
+}
+
+/** 「添加包裹」里选转运仓库的一格：code 是登记过的仓，空着就只是一家转运商。 */
+export type WarehouseChip = {
+  key: string;
+  forwarder: ForwarderId;
+  code: string;
+  name: string;
+  /** 小字：哪家的；仓库名里已经有了就不写 */
+  from: string;
+  /** 转运商自己的仓（不是自定义仓） */
+  own: boolean;
+};
+
+const forwarderOf = (w: Pick<Warehouse, "forwarder">): ForwarderId => FORWARDER_TABS.find((f) => f.id === w.forwarder)?.id ?? "other";
+
+/** 登记过、在用的仓一个一格；一个仓都没登记的转运商留着它的名字，免得选不到。 */
+export function warehouseChips(list: readonly Warehouse[] | undefined): WarehouseChip[] {
+  const own = (list ?? []).filter((w) => w.active).map((w): WarehouseChip => {
+    const from = w.forwarder ? forwarderLabel(w.forwarder) : "";
+    return { key: `w:${w.id}`, forwarder: forwarderOf(w), code: w.code, name: w.name, from: norm(w.name).includes(norm(from)) ? "" : from, own: Boolean(w.forwarder) };
+  });
+  const has = new Set((list ?? []).filter((w) => w.active && w.forwarder).map(forwarderOf));
+  const rest = FORWARDER_TABS.filter((f) => f.id !== "other" && !has.has(f.id)).map((f): WarehouseChip => ({ key: f.id, forwarder: f.id, code: "", name: f.name, from: "", own: false }));
+  return [...own, ...rest, { key: "other", forwarder: "other", code: "", name: "其他", from: "", own: false }];
+}
+
+/** 「添加包裹」里记的去向；byHand = 仓库名是自己写的，空着也不替人填。 */
+export type Place = { forwarder: ForwarderId | "unknown" | null; warehouse: string; byHand: boolean };
+
+/** 只知道转运商时，先选上这家登记的第一个仓。 */
+export function withDefault(place: Place, chips: readonly WarehouseChip[]): Place {
+  if (place.byHand || place.warehouse.trim()) return place;
+  return { ...place, warehouse: chips.find((c) => c.own && c.forwarder === place.forwarder)?.code ?? "" };
+}
+
+/** 现在选着哪一格；写的是没登记过的仓库名，就是那家转运商那一格，它没有单独一格就算「其他」。 */
+export function chipOf(chips: readonly WarehouseChip[], place: Pick<Place, "forwarder" | "warehouse">): WarehouseChip | null {
+  const text = norm(place.warehouse);
+  const own = text && chips.find((c) => c.code && (norm(c.code) === text || norm(c.name) === text));
+  if (own) return own;
+  if (!place.forwarder || place.forwarder === "unknown") return null;
+  return chips.find((c) => !c.code && c.forwarder === place.forwarder) ?? chips.find((c) => c.key === "other") ?? null;
+}
+
+/** 复用以前的商品时带来的仓库：登记过的就选那一格；没登记过的照原来写的，转运商一起带上。 */
+export function reusedPlace(chips: readonly WarehouseChip[], p: { forwarder: string | null; warehouse: string }, now: Place): Place {
+  const own = chipOf(chips, { forwarder: null, warehouse: p.warehouse });
+  if (own) return { forwarder: own.forwarder, warehouse: own.code, byHand: false };
+  const known = FORWARDER_TABS.find((f) => f.id === p.forwarder)?.id;
+  return { forwarder: known ?? (now.forwarder && now.forwarder !== "unknown" ? now.forwarder : "other"), warehouse: p.warehouse, byHand: true };
 }

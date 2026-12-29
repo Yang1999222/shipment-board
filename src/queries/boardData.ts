@@ -118,7 +118,8 @@ export function boardDataActions(qc: QueryClient) {
     refreshReview,
     /** Tasks, review queue and orders together (after sync / import). */
     refreshAll: () =>
-      Promise.all([refreshTasks(), refreshReview(), refreshOrders()]).then(
+      // 删单、恢复以后库存也跟着变
+      Promise.all([refreshTasks(), refreshReview(), refreshOrders(), qc.invalidateQueries({ queryKey: TRADE_KEY })]).then(
         () => undefined,
       ),
     /**

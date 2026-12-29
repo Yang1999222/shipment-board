@@ -10,7 +10,7 @@ import type {
 } from "../../../shared/contracts/stock.ts";
 import { unsoldDaysFor } from "../../../shared/domain/brand.ts";
 import { centsText, saleProfit, splitCents, toCents, type SaleStatus } from "../../../shared/domain/costing.ts";
-import { COST_KIND_LABEL, type CostKind } from "../../../shared/domain/costs.ts";
+import { costLabel } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, nameLabels, platformKey, realCarrier } from "../../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
@@ -276,6 +276,9 @@ export function orderCostsOf(data: StockData): OrderCosts {
   return out;
 }
 
+/** 没填成本的排最后；退款退得多的件成本会是负的，不能拿 -1 当「没填」 */
+const NO_COST = -Number.MAX_SAFE_INTEGER;
+
 export function queryStock(data: StockData, q: StockQuery): StockPage {
   const words = fold(q.q ?? "").split(/\s+/).filter(Boolean);
   const now = Date.now();
@@ -303,7 +306,7 @@ export function queryStock(data: StockData, q: StockQuery): StockPage {
   const status = q.status ?? (q.todo ? "all" : "instock");
   const list = base.filter((u) => status === "all" || (status === "instock" ? holdsMoney(u) || u.surplus : u.status === (status as StockStatus)));
   if (q.sort === "old") list.reverse();
-  else if (q.sort === "cost") list.sort((a, b) => (toCents(b.cost?.total) ?? -1) - (toCents(a.cost?.total) ?? -1));
+  else if (q.sort === "cost") list.sort((a, b) => (toCents(b.cost?.total) ?? NO_COST) - (toCents(a.cost?.total) ?? NO_COST));
   else if (q.sort === "listed") list.sort((a, b) => (b.listedDays ?? -1) - (a.listedDays ?? -1));
   const size = Math.min(200, Math.max(1, Math.floor(q.size ?? 50) || 50));
   const page = Math.min(Math.max(1, Math.ceil(list.length / size)), Math.max(1, Math.floor(q.page ?? 1) || 1));
@@ -518,7 +521,7 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
   for (const c of costs) {
     const v = amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate);
     const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? "整个包裹" : "这一件";
-    lines.push({ label: COST_KIND_LABEL[c.kind as CostKind] ?? "其他费用", detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${c.note ? ` · ${c.note}` : ""}`, cny: null });
+    lines.push({ label: costLabel(c.kind, c.scopeType), detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${c.note ? ` · ${c.note}` : ""}`, cny: null });
   }
   if (costs.length) lines.push({ label: "分摊到这一件", detail: unit.cost?.feesByCount ? "同箱有件没登记价格，按件数平分" : "按商品价比例分", cny: unit.cost?.fees ?? null });
   return {

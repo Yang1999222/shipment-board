@@ -1,6 +1,6 @@
 /** 哪些信是在说「这个包裹里装了什么」，照信怎么分。标题、商品、单号全是编的。 */
 import { describe, expect, it } from "vitest";
-import { isDeliveredMail, isParcelMail, parcelShares } from "../../shared/domain/mailParcels.ts";
+import { isDeliveredMail, isParcelMail, isShippedMail, parcelShares } from "../../shared/domain/mailParcels.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
 
 describe("发货、派送、签收信", () => {
@@ -72,4 +72,12 @@ describe("随便怎么组合", () => {
     // 不能是因为什么都没分才全对
     expect(shared).toBeGreaterThan(500);
   });
+});
+
+describe("刚发出时的那封", () => {
+  it.each(["已发货：“DEMO”", "発送済み：「DEMO」", "Shipped: “DEMO”", "Dispatched: ‘DEMO’", "Versandt: „DEMO“", "Ihre Amazon.de-Bestellung wurde versandt", "Ihr Paket wurde verschickt", "Versandbestätigung zu Ihrer Bestellung", "Ihr Paket wurde an DHL übergeben"])("是：%s", (s) => expect(isShippedMail(s)).toBe(true));
+  it.each([
+    "In Zustellung: „DEMO“", "Zugestellt: „DEMO“", "Zugestellt: „DEMO versandt“", "Ihr versandtes Paket wurde zugestellt", "Ihre Bestellung wurde noch nicht versandt", "Bestellt: „DEMO“",
+    "配送途中：“DEMO”", "已送达：“DEMO”", "Out for delivery: “DEMO”", "Delivered: “DEMO shipped”",
+  ])("不是：%s", (s) => expect(isShippedMail(s)).toBe(false));
 });

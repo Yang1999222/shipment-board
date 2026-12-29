@@ -21,17 +21,17 @@ describe("删除框里的费用", () => {
     expect(sumFees([{ kind: "deposit_refund", currency: "CNY", amount: "30" }])).toEqual([{ kind: "deposit_refund", currency: "CNY", amount: "-30.00" }]);
   });
   it("没记过就不说；记过的写明多少、会从账单和成本里拿掉", () => {
-    expect(deleteNote({ orders: 0, fees: [] }, 1)).toBe("");
+    expect(deleteNote({ orders: 0, pieces: 0, fees: [] }, 1)).toBe("");
     const fees = sumFees([{ kind: "import_tax", currency: "CNY", amount: "60" }, { kind: "forwarding_fee", currency: "JPY", amount: "1200" }]);
-    expect(deleteNote({ orders: 0, fees }, 1)).toBe("这个包裹记着进口税 60 CNY、转运费 1,200 JPY。订单还在，删掉后这笔钱不在账单和成本里，恢复运单时一起回来。");
-    expect(deleteNote({ orders: 1, fees }, 3)).toMatch(/^其中有的包裹记着/);
+    expect(deleteNote({ orders: 0, pieces: 0, fees }, 1)).toBe("这个包裹记着进口税 60 CNY、转运费 1,200 JPY。订单还在，删掉后这笔钱不在账单和成本里，恢复运单时一起回来。");
+    expect(deleteNote({ orders: 1, pieces: 0, fees }, 3)).toMatch(/^其中有的包裹记着/);
   });
 });
 
 describe("删除框等费用查回来", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
-  const info = { orders: 0, fees: [] };
+  const info = { orders: 0, pieces: 0, fees: [] };
   const later = (ms: number, bad = false) => new Promise<typeof info>((ok, no) => setTimeout(() => (bad ? no(new Error("断网")) : ok(info)), ms));
   const seen = async (asked: Promise<typeof info>, closeAt?: number) => {
     const got: PreviewState[] = [];

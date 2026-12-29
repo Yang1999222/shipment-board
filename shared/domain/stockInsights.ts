@@ -219,7 +219,7 @@ export type PriceAdvice = {
   marketIds: string[];
 };
 
-const yuan = (c: number) => `¥${centsText(c)}`;
+const yuan = (c: number) => `${c < 0 ? "−" : ""}¥${centsText(Math.abs(c))}`;
 /** 建议价取整：一百元以上到元，以下到角。 */
 const step = (c: number) => (c >= 10_000 ? 100 : 10);
 const roundPrice = (c: number) => Math.max(10, Math.round(c / step(c)) * step(c));

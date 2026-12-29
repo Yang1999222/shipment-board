@@ -16,6 +16,10 @@ describe("金额", () => {
     expect(splitCents(100, [1, 1, 1])).toEqual([34, 33, 33]);
     expect(splitCents(-100, [1, 1, 1])).toEqual([-34, -33, -33]);
     expect(splitCents(5, [0, 0])).toEqual([3, 2]);
+    // 退款比那一件的成本还多：成本是负的，按 0 分，不会分出负的收入
+    expect(splitCents(300, [-30, 50])).toEqual([0, 300]);
+    expect(splitCents(300, [-50, 50, 100])).toEqual([0, 100, 200]);
+    expect(splitCents(300, [-50, -10])).toEqual([150, 150]);
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     for (let i = 0; i < 500; i++) {

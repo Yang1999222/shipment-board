@@ -30,7 +30,9 @@ export type GermanKind =
 
 const WORDS = /bestell|versand|versend|verschick|zugestellt|zustell|geliefert|lieferung|lieferdatum|liefertermin|sendung|storniert|stornierung|erstatt|rückgabe|rücksend|retoure|abhol|ankunft|paket|(?<!\p{L})(?:ihre?|deine?)[nrms]?(?!\p{L})/iu;
 /** 别的语言的信，商品名里可能带着德文字 */
-const FOREIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]|(?<!\p{L})(?:your|orders?|ordered|shipped|shipment|dispatched|delivered|delivery|package|parcel|refund|has|was|the)(?!\p{L})/iu;
+const FOREIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]|(?<!\p{L})(?:your|orders?|ordered|shipped|shipment|dispatched|delivered|delivery|package|parcel|refund|arriving|arrived|cancell?ed|has|was|the)(?!\p{L})/iu;
+const ORDER_NO = /(?<![\dA-Z-])(?:\d{3}|D\d{2})-\d{7}-\d{7}(?![\d-])/;
+const ORDER_NOS = new RegExp(ORDER_NO, "g");
 const REPLIES = /^(?:\s*(?:re|aw|wg|fwd?|fw)\s*:){1,5}\s*/i;
 
 /** 「Versandt: …」这种：开头就写明了，后面是商品名 */
@@ -49,16 +51,24 @@ const LABEL = LABELS.map(([kind, words]) => [kind, new RegExp(`^\\s*(?:${words})
 
 const BOX = "(?:bestellung(?:en)?|pakete?|sendung(?:en)?|lieferung(?:en)?|artikel|produkte?)";
 const SENT = "(?:versandt|versendet|verschickt|abgeschickt)";
+const HANDED = "(?:zugestellt|geliefert|ausgeliefert|hinterlegt|abgelegt|abgestellt|abgegeben|nachbarn übergeben)";
+/** 否定：后面说的事没有发生 */
+const NOT = "(?<!\\p{L})(?:nicht|keine?[nmrs]?|nie)(?!\\p{L})";
+/** 要人自己去取的地方 */
+const PICKUP = "(?:packstation|paketshop|abholstation|abholpunkt|abholort|abholfach|filiale|locker)";
+/** 「ist angekommen」中间只能隔着这些字；隔着地名的（in Deutschland、beim Zoll）不是到手 */
+const HERE = "(?:(?:heute|gestern|gerade|soeben|eben|jetzt|nun|bereits|schon|sicher|gut|wohlbehalten|pünktlich|erfolgreich|bei (?:ihnen|dir)|an (?:ihrer|deiner) \\p{L}+)\\s){0,3}";
 /** 排前面的先认：带「nicht」的在前，免得把没做成的当成做了 */
 const SENTENCES: [GermanKind, RegExp][] = [
   ["noise", /bewert|rezension|feedback|umfrage|zufrieden|gefällt|gefallen|wie war|rechnung|newsletter|\?\s*$/i],
   ["returned", /rücksend|rückgabe|retoure|erstatt|gutschrift|umtausch|austausch|ersatz|zurückge(?:sendet|schickt|sandt)|zurück an (?:den |unseren )?absender/i],
   ["cancel", /stornier/i],
   ["missed", /zustellversuch|versuchte zustellung|(?:zustellung|lieferung).{0,40}(?:nicht möglich|fehlgeschlagen|gescheitert|nicht erfolgreich)|nicht (?:zugestellt|geliefert|ausgeliefert|übergeben|zustellen|ausliefern|liefern)|versucht.{0,60}zuzustellen|nicht zustellbar|unzustellbar|verpasst|nicht angetroffen/i],
-  ["pickup", /abholbereit|zur abholung|wartet auf (?:die |ihre |deine )?abholung|abgeholt werden|abholcode|an (?:ihren|deinen|den) abholort/i],
-  ["waiting", new RegExp(`nicht ${SENT}|(?:wird|werden)\\s.{0,60}${SENT}|${SENT} (?:wird|werden)|versand.{0,20}vorbereit|vorbereit.{0,20}versand`, "i")],
-  ["shipped", new RegExp(`${BOX}.{0,60}(?:zentrum|depot|zustellbasis|versanddienstleister|transportdienstleister|zusteller|dhl|hermes|dpd|gls|ups|deutsche post) (?:eingetroffen|angekommen|übergeben|erreicht)`, "i")],
-  ["delivered", new RegExp(`${BOX}.{0,60}\\s(?:wurden?|ist|sind)\\s(?!.*(?:wird|werden)).{0,60}(?:zugestellt|geliefert|ausgeliefert|angekommen|eingetroffen|hinterlegt|abgelegt|abgestellt|abgegeben|nachbarn übergeben)|erfolgreich zugestellt|zustellung erfolgreich`, "i")],
+  ["missed", new RegExp(`${NOT}.{0,60}(?:${HANDED}|angekommen|eingetroffen|zustellung)`, "iu")],
+  ["pickup", new RegExp(`abholbereit|zur abholung|wartet auf (?:die |ihre |deine )?abholung|abgeholt werden|abholcode|an (?:ihren|deinen|den) abholort|${PICKUP}.{0,40}(?:${HANDED}|angekommen|eingetroffen|bereit)`, "i")],
+  ["waiting", new RegExp(`(?:wird|werden)\\s.{0,60}${SENT}|${SENT} (?:wird|werden)|versand.{0,20}vorbereit|vorbereit.{0,20}versand|(?:${NOT}|(?<!\\p{L})(?:bald|demnächst|in kürze|fast)).{0,40}(?:${SENT}|unterwegs|auf dem weg|übergeben)`, "iu")],
+  ["shipped", new RegExp(`${BOX}.{0,60}(?:zentrum|depot|zustellbasis|land|zoll|flughafen|versanddienstleister|transportdienstleister|zusteller|dhl|hermes|dpd|gls|ups|deutsche post) (?:eingetroffen|angekommen|übergeben|erreicht)`, "i")],
+  ["delivered", new RegExp(`${BOX}.{0,60}\\s(?:wurden?|ist|sind)\\s(?:(?!.*(?:wird|werden|soll|unterwegs|auf dem weg|(?<!heute )morgen(?!\\p{L})|voraussichtlich)).{0,60}${HANDED}|${HERE}(?:angekommen|eingetroffen))|erfolgreich zugestellt|zustellung erfolgreich`, "iu")],
   ["eta", /verspät|verzöger/i],
   ["out", new RegExp(`in zustellung|${BOX}.{0,60}\\s(?:kommt|trifft|wird)\\s.{0,40}(?<!\\p{L})heute|(?:zustellung|lieferung|ankunft)(?: voraussichtlich)? heute`, "iu")],
   ["shipped", new RegExp(`${BOX}.{0,60}\\s(?:wurden?|ist|sind)\\s.{0,60}(?:${SENT}|unterwegs|auf dem weg)|${BOX} (?:unterwegs|auf dem weg)|versandbestätigung`, "i")],
@@ -69,16 +79,51 @@ const SENTENCES: [GermanKind, RegExp][] = [
 ];
 
 const frameOf = (subject: string | null | undefined) => subjectFrame(calmSubject(subject).replace(REPLIES, "")).normalize("NFC").replace(/\s+/g, " ").trim();
+const sentenceKind = (frame: string) => SENTENCES.find(([, re]) => re.test(frame))?.[0] ?? "other";
+
+/** 「Zugestellt: Ihre Rücksendung」：冒号后面是一句话，不是商品名。说的是退货、没送成这几种，照那句话认 */
+const LABEL_THEN = new RegExp(`^\\s*(?:${LABELS.map(([, words]) => words).join("|")})\\s*:\\s*((?:ihre?|deine?)[nrms]?\\s.*)$`, "iu");
+const STRONGER: ReadonlySet<GermanKind> = new Set<GermanKind>(["returned", "missed", "pickup", "waiting"]);
 
 /** 标题说的是哪一种德文信；不是德文的是 null。只看商品名以外的字。 */
 export function germanKind(subject: string | null | undefined): GermanKind | null {
   const frame = frameOf(subject);
   if (FOREIGN.test(frame)) return null;
   const label = LABEL.find(([, re]) => re.test(frame))?.[0];
-  return label ?? (WORDS.test(frame) ? (SENTENCES.find(([, re]) => re.test(frame))?.[0] ?? "other") : null);
+  if (!label) return WORDS.test(frame) ? sentenceKind(frame) : null;
+  const then = LABEL_THEN.exec(calmSubject(subject).replace(REPLIES, ""))?.[1];
+  const said = then && sentenceKind(frameOf(then));
+  return said && STRONGER.has(said) ? said : label;
 }
 
-const ORDER_NO = /(?<![\dA-Z-])(?:\d{3}|D\d{2})-\d{7}-\d{7}(?![\d-])/;
+/**
+ * 「Stornierung」一个词说不清成没成（申请、被拒、快要取消、怎么取消都这么写）：标题里只有下面这些词才算取消了，
+ * 有不认得的一律不算，免得把还在的单收掉。
+ * 「storniert」是已经取消了，但要看取消的是不是订单：付款、退款、退货被取消的，单子还在。
+ */
+const CANCELLATION = /^(?:teil|bestell|auftrags)?stornierung(?:sbestätigung)?$/;
+const PLAIN = new Set((
+  "ihre ihrer ihres ihren deine deiner deines deinen die der des dem den das ein eine einer eines einem einen einzelner wir haben hiermit von vom aus in für zu zur zum bei und n nr nummer " +
+  "bestellung bestellungen bestellnummer auftrag auftrags artikel artikeln artikels produkt produkte produkten produkts produktes position positionen teil teile teilen teils amazon de marketplace " +
+  "bestätigung hinweis erfolgreiche erfolgreich bestätigt abgeschlossen durchgeführt vorgenommen erledigt ist war wurde " +
+  "januar februar märz april mai juni juli august september oktober november dezember"
+).split(" "));
+const onlyCancels = (frame: string): boolean => {
+  const words = frame.replace(ORDER_NOS, "").toLowerCase().replace(/(?<!\p{L})wir bestätigen(?!\p{L})/gu, "").match(/\p{L}+/gu) ?? [];
+  return words.some((w) => CANCELLATION.test(w)) && words.every((w) => CANCELLATION.test(w) || PLAIN.has(w));
+};
+/** 「Leider mussten wir Ihre Bestellung stornieren」：已经取消了 */
+export const HAD_TO_CANCEL = /^(?=.*bestellung)(?!.*(?<!\p{L})(?:nicht|keine?)(?!\p{L})).*(?<!\p{L})mussten?(?!\p{L}).{0,80}(?:storniert werden|stornieren)(?!\p{L})/iu;
+const NOT_THE_ORDER = /(?:zahlung|erstattung|gutschrift|gutschein|termin|reservierung)\p{L}*(?:\s[\p{L}\d]+){0,4}\sstorniert|(?<!\p{L})(?:sonst|andernfalls|falls|wenn|bevor|bald|demnächst)(?!\p{L}).{0,60}storniert/iu;
+/** 德文的取消信，是不是真的取消了订单（或者其中的商品） */
+export function germanCancelled(subject: string | null | undefined): boolean {
+  const frame = frameOf(subject);
+  if (germanKind(subject) === "returned" && LABEL.some(([, re]) => re.test(frame))) return false;
+  return /storniert/i.test(frame) ? !NOT_THE_ORDER.test(frame) : HAD_TO_CANCEL.test(frame) || onlyCancels(frame);
+}
+/** 说的是订单的一部分，没说是哪样 */
+export const isGermanPart = (subject: string): boolean => /(?<!\p{L})(?:teil(?:en?|s)?|einzelner?|einige)(?!\p{L})|teilstorn|teilweise|artikel|produkt|position/iu.test(subject);
+
 const FROM_AMAZON = /[@.]amazon\.[a-z]/i;
 const THANKS = /dank .{0,20}(?:ihre|deine) .{0,20}bestellung|bestellbestätigung|bestellung (?:erhalten|aufgegeben|eingegangen)/i;
 const SURVEY = /bewert|rezension|feedback|zufrieden/i;
@@ -113,7 +158,7 @@ export function germanItem(subject: string): string | undefined {
   const quoted = QUOTED_NAME.exec(subject);
   if (quoted) return quoted[1] ?? quoted[2] ?? quoted[3];
   const name = AFTER_LABEL.exec(subject.replace(REPLIES, ""))?.[1]?.replace(AND_MORE, "");
-  return name && !/^(?:ihre?|deine?)[nrms]?\s|^\d+\s+artikel|\d{3}-\d{7}-\d{7}/i.test(name) ? name : undefined;
+  return name && !/^(?:ihre?|deine?)[nrms]?\s|^(?:\d+|eine?[nrs]?|einige|mehrere)\s+(?:artikel|produkte?|teile?|position(?:en)?)(?!\p{L})|\d{3}-\d{7}-\d{7}/iu.test(name) ? name : undefined;
 }
 
 /** 是不是德文的订单信；标题是别的语言的不算，正文里的德文可能是商品名 */

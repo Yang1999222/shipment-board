@@ -158,17 +158,16 @@ export type AddPackageBody = {
   trackingNo: string;
   forwarder: ForwarderId | null;
   warehouse?: string;
-  productName?: string;
+  /** 几样商品；reuseImageId = 复用历史商品的图 */
+  items?: { name: string; quantity: number; reuseImageId?: string }[];
   platform?: string;
   orderId?: string;
-  /** v2.28.0 复用历史商品的图 */
-  reuseImageId?: string;
   /** v2.28.0 存为常用商品 */
   savePreset?: boolean;
 };
 
 export type AddPackageReply =
-  | { ok: true; orderId: string; packageId: string; orderItemId: string | null; linked: boolean; /** 填进了那一单原来等单号的包裹 */ filled?: boolean; imageId?: string | null; presetSaved?: boolean }
+  | { ok: true; orderId: string; packageId: string; orderItemId: string | null; /** 和 items 一一对应 */ orderItemIds: string[]; linked: boolean; /** 填进了那一单原来等单号的包裹 */ filled?: boolean; imageId?: string | null; presetSaved?: boolean }
   | { ok: false; code: string; message: string; field?: string; packageId?: string; orderId?: string | null };
 
 export async function addPackage(body: AddPackageBody): Promise<AddPackageReply> {

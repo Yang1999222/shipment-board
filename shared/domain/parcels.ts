@@ -40,9 +40,11 @@ export type ParcelsIn = {
   parcels: ParcelIn[];
 };
 /** POST /api/orders 的 parcels：新增订单时一次填几个包裹，每个包裹自己的商品 */
-export type NewParcel = { trackingNo?: string; carrier?: string; items: { name: string; quantity?: number; unitPrice?: string }[] };
+export type NewParcel = { trackingNo?: string; carrier?: string; /** 另外付的运费，存成这个包裹的转运费；币种空着跟整单走 */ fee?: { amount: string; currency?: string }; items: { name: string; quantity?: number; unitPrice?: string }[] };
 
 export const MAX_PARCELS = 20;
+/** 「添加包裹」一次最多填几样商品 */
+export const MAX_PACKAGE_GOODS = 20;
 const MAX_ITEMS = 50;
 const MAX_COUNT = 9999;
 

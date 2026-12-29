@@ -13,6 +13,8 @@ export function AmountCurrencyInput({
   currency,
   onChange,
   tag,
+  hint,
+  autoFocus,
 }: {
   id: string;
   label?: string;
@@ -21,6 +23,9 @@ export function AmountCurrencyInput({
   onChange: (next: { amount: string; currency: string }) => void;
   /** e.g. the 待确认 / 空 tag of a pasted candidate. */
   tag?: ReactNode;
+  /** 没有别的话要说时写的一句 */
+  hint?: string;
+  autoFocus?: boolean;
 }) {
   const code = currency.trim().toUpperCase();
   const known = AMOUNT_CURRENCIES.some((c) => c.code === code);
@@ -57,6 +62,7 @@ export function AmountCurrencyInput({
           value={amount}
           inputMode="decimal"
           autoComplete="off"
+          autoFocus={autoFocus}
           placeholder="例如 1,299 或 $12.50"
           aria-invalid={bad || undefined}
           onChange={(e) => typeAmount(e.target.value)}
@@ -68,6 +74,8 @@ export function AmountCurrencyInput({
         <span className="field-hint">按 {parsed.amount}{code ? ` ${code}` : ""} 保存</span>
       ) : amount.trim() && !code ? (
         <span className="field-hint">还没选币种</span>
+      ) : hint ? (
+        <span className="field-hint">{hint}</span>
       ) : null}
     </div>
   );
