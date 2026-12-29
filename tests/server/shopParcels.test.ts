@@ -8,11 +8,11 @@ import { asc, eq, sql } from "drizzle-orm";
 import type { BoardToday } from "../../shared/contracts/stock.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packages, sourceRecords, stockUnits } from "../../server/db/schema.ts";
+import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, sourceRecords, stockUnits } from "../../server/db/schema.ts";
 import { mailAmounts } from "../../server/services/mailIngest/amounts.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
-import { confirmOrderFulfillment, correctPackageStage, createOrder, unlinkPackageFromOrder } from "../../server/services/orders.ts";
+import { appendPackageEvent, completePackage, confirmOrderFulfillment, correctPackageStage, createOrder, unlinkPackageFromOrder } from "../../server/services/orders.ts";
 import { MAIL_PARCELS, mailedBoxes, packFromMails } from "../../server/services/orders/mailParcels.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
 import { setPackageTracking } from "../../server/services/packageLegs.ts";
@@ -471,5 +471,207 @@ describe("照信分：信里的包裹比看板里的多，又说不准哪个是�
     expect(await hint()).toBeNull();
     await db.update(orders).set({ fulfillmentConfirmedAt: null, status: "已取消" }).where(eq(orders.id, id));
     expect(await hint()).toBeNull();
+  });
+});
+
+/** 一单分两个包裹发，都建好了在等单号 */
+async function twoWaiting() {
+  await mail("确认", "", [[CUP, 1], [LAMP, 1]], { ago: 5 });
+  const ids = [await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4 }), await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 3 })];
+  expect(await seen()).toEqual(BOTH);
+  return ids;
+}
+/** 每件：在第几个包裹、到手没有 */
+const inHand = async () => {
+  await ensureStock(db);
+  const list = await boxes();
+  const rows = await db.select({ name: orderItems.name, box: stockUnits.packageId, at: stockUnits.receivedAt }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId));
+  return rows.map((r) => `${r.name} ${r.box ? `包裹${list.findIndex((b) => b.id === r.box) + 1}` : "没选包裹"} ${r.at?.toISOString().slice(0, 10) ?? "没到手"}`).sort();
+};
+const written = (no: string) => ({ more: `运单号: ${no}\n` });
+
+describe("同一封信再识别一遍", () => {
+  const post = (path: string, body: object) => call(db, "POST", path, body);
+  const deleteSecond = async () => expect((await post("/api/shipments/delete", { items: [{ orderId: (await order()).id, packageId: (await boxes())[1]!.id }] })).json).toMatchObject({ ok: true });
+
+  it("人删掉的包裹不建回来；从「最近删除」恢复了，也还是那两个", async () => {
+    const [, second] = await twoWaiting();
+    await deleteSecond();
+    await run(second!);
+    expect(await seen()).toEqual([BOTH[0]]);
+    const [gone] = (await call(db, "GET", "/api/trash")).json.items as { id: string }[];
+    expect((await post("/api/trash/restore", { ids: [gone!.id] })).json).toMatchObject({ ok: true, failed: [] });
+    await run(second!);
+    expect(await seen()).toEqual(BOTH);
+  });
+
+  it("再识别的时候出过一次错，重试成功：也不建回来", async () => {
+    const [, second] = await twoWaiting();
+    await deleteSecond();
+    await client.exec("ALTER TABLE orders ADD CONSTRAINT demo_fail CHECK (false) NOT VALID");
+    await db.update(sourceRecords).set({ processStatus: "pending" }).where(eq(sourceRecords.id, second!));
+    expect(await processSourceRecord(db, second!)).toMatchObject({ ok: false });
+    await client.exec("ALTER TABLE orders DROP CONSTRAINT demo_fail");
+    expect(await processSourceRecord(db, second!)).toMatchObject({ ok: true });
+    expect(await seen()).toEqual([BOTH[0]]);
+  });
+});
+
+describe("信里写了快递公司，没写单号", () => {
+  const by = { more: "Carrier: UPS\n" };
+  it("一封封来：还是一个编号一个包裹，不另外添没单号的", async () => {
+    await mail("确认", "", [[CUP, 1], [LAMP, 1]], { ago: 5 });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4, ...by });
+    await mail("派送", "DEMOa1", [[CUP, 1]], { ago: 3, ...by });
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 3, ...by });
+    await mail("签收", "DEMOb2", [], { ago: 2, ...by });
+    expect(await seen()).toEqual(BOTH);
+    // 头一封建的那个，记着是哪家送的
+    expect((await boxes())[0]!.carrier).toBe("UPS");
+  });
+  it("人删掉了的，再识别一遍也不建回来", async () => {
+    await mail("确认", "", [[CUP, 1]], { ago: 5 });
+    const id = await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4, ...by });
+    await unlinkPackageFromOrder(db, (await order()).id, (await boxes())[0]!.id);
+    await run(id);
+    await mail("派送", "DEMOa1", [[CUP, 1]], { ago: 3, ...by });
+    expect(await boxes()).toEqual([]);
+  });
+  it("单子就是发货信建的：那一个包裹记着是哪家送的，后来的信不多建", async () => {
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4, ...by });
+    await mail("派送", "DEMOa1", [[CUP, 1]], { ago: 3, ...by });
+    expect((await boxes()).map((b) => [b.carrier, b.trackingNo])).toEqual([["UPS", null]]);
+  });
+});
+
+describe("信里写着亚马逊的包裹编号，又写着快递单号", () => {
+  it.each<[string, Line[]]>([["列了商品", [[LAMP, 1]]], ["没列商品", []]])("两个都在等单号，信里%s：填进编号对的那个，另一个不动", async (_, lines) => {
+    await twoWaiting();
+    await mail("派送", "DEMOb2", lines, written(T2));
+    expect(await seen()).toEqual([BOTH[0], `${T2}｜in_transit｜${LAMP} ×1`]);
+  });
+
+  it("两个装的一模一样，也照编号填", async () => {
+    await mail("确认", "", [[CUP, 2]], { ago: 5 });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4 });
+    await mail("发货", "DEMOb2", [[CUP, 1]], { ago: 3 });
+    await mail("派送", "DEMOb2", [[CUP, 1]], { ago: 2, ...written(T2) });
+    expect(await seen()).toEqual([`待填｜in_transit｜${CUP} ×1`, `${T2}｜in_transit｜${CUP} ×1`]);
+  });
+
+  it("等着的都是别的包裹：不往里填，照旧另建；到手的、分好的都不动", async () => {
+    await twoWaiting();
+    await completePackage(db, (await boxes())[0]!.id);
+    const was = await inHand();
+    await mail("发货", "DEMOc3", [], written("JD9600000003"));
+    expect(await seen()).toEqual([`待填｜delivered｜${CUP} ×1`, BOTH[1], "JD9600000003｜in_transit"]);
+    expect(await inHand()).toEqual(was);
+  });
+
+  it("信里没有编号，也看不出是哪个：不填、不多建，记一笔", async () => {
+    await twoWaiting();
+    await mail("派送", "", [], written(T2));
+    expect(await seen()).toEqual(BOTH);
+    const said = await db.select({ summary: auditLogs.summary }).from(auditLogs).where(eq(auditLogs.action, "order.mail_update"));
+    expect(said.map((l) => l.summary)).toContain(`信里写着单号 ${T2}，没有填：说不准是哪个包裹的`);
+    // 里面的东西看得出来的，照旧填
+    await mail("派送", "", [[LAMP, 1]], written(T2));
+    expect(await seen()).toEqual([BOTH[0], `${T2}｜in_transit｜${LAMP} ×1`]);
+  });
+
+  it("那个包裹人删掉了、填着别的单号：不建回来，也不填进别的", async () => {
+    await twoWaiting();
+    await setPackageTracking(db, (await boxes())[1]!.id, { trackingNo: "JD9600000003", actor: "user" });
+    await mail("派送", "DEMOb2", [[LAMP, 1]], written(T2));
+    expect(await seen()).toEqual([BOTH[0], `JD9600000003｜in_transit｜${LAMP} ×1`]);
+    await unlinkPackageFromOrder(db, (await order()).id, (await boxes())[1]!.id);
+    for (const lines of [[], [[LAMP, 1]]] satisfies Line[][]) await mail("派送", "DEMOb2", lines, written(T2));
+    expect(await seen()).toEqual([BOTH[0]]);
+  });
+
+  it("单号早就在单上了的老包裹（还没有段的记录）：照旧往前走，不说「没有填」", async () => {
+    await twoWaiting();
+    await setPackageTracking(db, (await boxes())[1]!.id, { trackingNo: T2, actor: "user" });
+    await db.delete(packageLegs);
+    await db.update(packages).set({ stage: "pending_ship" }).where(eq(packages.trackingNo, T2));
+    await mail("派送", "DEMOb2", [[LAMP, 1]], written(T2));
+    expect(await seen()).toEqual([BOTH[0], `${T2}｜in_transit｜${LAMP} ×1`]);
+    expect(await db.select().from(auditLogs).where(sql`${auditLogs.summary} LIKE '%没有填%'`)).toEqual([]);
+  });
+
+  it("没填单号就标了完成的，又来它的签收信：不多建，到手的不退回去", async () => {
+    await twoWaiting();
+    for (const b of await boxes()) await completePackage(db, b.id);
+    const was = await inHand();
+    await mail("签收", "DEMOb2", [[LAMP, 1]], written(T2));
+    expect(await boxes()).toHaveLength(2);
+    expect(await inHand()).toEqual(was);
+    expect((await order()).status).toBe("已签收");
+  });
+});
+
+describe("人先记的单，早就动过", () => {
+  const ago = (days: number) => new Date(Date.now() - days * DAY);
+  /** 改过、标过的，当作这么多天以前 */
+  const longAgo = (days: number) => db.update(events).set({ occurredAt: sql`${events.occurredAt} - ${days} * interval '1 day'`, receivedAt: sql`${events.receivedAt} - ${days} * interval '1 day'` });
+
+  it("还没单号的包裹，人几天前就改成了「运输中」：发货信来了，说的就是它", async () => {
+    await byHand([[CUP, 1], [LAMP, 1]]);
+    await call(db, "POST", `/api/orders/${(await order()).id}/packages`, { stage: "pending_ship" });
+    await arriveAt("in_transit");
+    await longAgo(3);
+    await mail("发货", "DEMOa1", [[CUP, 1], [LAMP, 1]], { ago: 0 });
+    expect(await seen()).toEqual(["待填｜in_transit"]);
+  });
+
+  it("单号填错过，错单号查到过更早的轨迹：改对以后，先发的那封信说的就是它", async () => {
+    await byHand([[CUP, 1], [LAMP, 1]], "JD9600000099");
+    const [box] = await boxes();
+    await appendPackageEvent(db, box!.id, { occurredAt: ago(9).toISOString(), summary: "DEMO 已揽收", eventType: "track_poll" });
+    await db.update(events).set({ receivedAt: ago(1) });
+    await setPackageTracking(db, box!.id, { trackingNo: T1, actor: "user" });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 2 });
+    expect(await seen()).toEqual([`${T1}｜in_transit｜${CUP} ×1`]);
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 1 });
+    expect(await seen()).toEqual([`${T1}｜in_transit｜${CUP} ×1`, BOTH[1]]);
+  });
+
+  it("几天前就标了完成的，今天又来发货信：不是它，是另一个；标完成又撤销的，就是它", async () => {
+    await byHand([[CUP, 1], [LAMP, 1]], T1);
+    await completePackage(db, (await boxes())[0]!.id);
+    await longAgo(4);
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 0 });
+    expect((await boxes()).map((b) => [b.trackingNo, b.stage])).toEqual([[T1, "delivered"], [null, "in_transit"]]);
+
+    await client.exec("TRUNCATE orders, packages, source_records, audit_logs, events, stock_units CASCADE");
+    await byHand([[CUP, 1], [LAMP, 1]], T1);
+    for (const undo of ["", "/undo"]) await call(db, "POST", `/api/packages/${(await boxes())[0]!.id}/complete${undo}`, {});
+    await longAgo(4);
+    await mail("发货", "DEMOa1", [[CUP, 1], [LAMP, 1]], { ago: 0 });
+    expect(await seen()).toEqual([`${T1}｜in_transit`]);
+  });
+  const arriveAt = async (toStage: "in_transit") => correctPackageStage(db, (await boxes())[0]!.id, { toStage, reason: "DEMO", actor: "user" });
+});
+
+describe("照信分好以后，已经到手的件不退回去", () => {
+  it("人又加了一个信里没提过的包裹：分好的都不动", async () => {
+    await twoWaiting();
+    for (const [n, no] of [T1, T2].entries()) await setPackageTracking(db, (await boxes())[n]!.id, { trackingNo: no, actor: "user" });
+    await completePackage(db, (await boxes())[0]!.id);
+    const was = await inHand();
+    expect((await call(db, "POST", `/api/orders/${(await order()).id}/packages`, { trackingNo: "JD9600000003" })).status).toBe(201);
+    expect(await seen()).toEqual([`${T1}｜delivered｜${CUP} ×1`, `${T2}｜in_transit｜${LAMP} ×1`, "JD9600000003｜in_transit"]);
+    expect(await inHand()).toEqual(was);
+  });
+
+  it("后来的信说得对不上了、照信分过的全撤掉：到手的还在原来的包裹里，没到的才算没选", async () => {
+    await mail("确认", "", [[CUP, 2]], { ago: 5 });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4 });
+    await mail("发货", "DEMOb2", [[CUP, 1]], { ago: 3 });
+    await completePackage(db, (await boxes())[0]!.id);
+    const [got] = await inHand();
+    await mail("签收", "DEMOa1", [[CUP, 2]]);
+    expect(await seen()).toEqual(["待填｜delivered", "待填｜in_transit"]);
+    expect(await inHand()).toEqual([`${CUP} 没选包裹 没到手`, got].sort());
   });
 });

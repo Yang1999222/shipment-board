@@ -144,6 +144,26 @@ export async function arrivalEvents(db: AppDb, packageIds: readonly string[]): P
 }
 
 /**
+ * 这几个包裹最晚什么时候就已经发出了：商家发的那一段、现在这个单号最早的一条轨迹；人标了「已签收」的，看标的那天。`from` 以前的不看。
+ * 错单号的轨迹、人改成「运输中」之类的不算：人改得早，不等于发得早。
+ */
+export async function sentBefore(db: AppDb, packageIds: readonly string[], from: Date): Promise<Map<string, number>> {
+  if (!packageIds.length) return new Map();
+  const [tracks, marks] = await Promise.all([
+    rowsOf(db, sql`SELECT e.object_id AS id, min(e.occurred_at) AS at FROM events e LEFT JOIN package_legs leg ON leg.package_id = e.object_id AND leg.seq = 1
+      WHERE e.object_type = 'package' AND e.object_id IN (${sql.join([...new Set(packageIds)].map((id) => sql`${id}::uuid`), sql`, `)}) AND e.occurred_at >= ${from} AND ${TRACK} AND (leg.id IS NULL OR ${OWN})
+      GROUP BY e.object_id`),
+    arrivalEvents(db, packageIds),
+  ]);
+  const out = new Map(tracks.map((r) => [String(r.id), new Date(r.at!).getTime()]));
+  for (const [id, { hand }] of marks) {
+    const last = hand.at(-1);
+    if (last?.done && last.at >= from.getTime()) out.set(id, Math.min(out.get(id) ?? Infinity, last.at));
+  }
+  return out;
+}
+
+/**
  * 现在这个单号查到已签收：件上的到手时间要是照别的单号记的（填错的单号写过「已签收」），清掉，
  * 对账时（stock/reconcile.ts）照这个单号重新取。对账只在件变成到手时取一次时间，中间没退回过在途的不会自己改。
  * 多出来的件对账不补到手时间，清了就一直空着，不动它。
