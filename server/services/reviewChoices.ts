@@ -1,16 +1,18 @@
 /** 核实队列：这封信可能是看板里的哪几张单。列给人挑，不替人选。 */
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, or, sql } from "drizzle-orm";
+import { buildMergeKey } from "../../src/domain/mergeKey.ts";
 import { normalizeReviewProposed, reviewSaysCancelled } from "../../src/lib/reviewProposed.ts";
-import { orderNoKey } from "../../shared/domain/orderNo.ts";
+import { groupMap } from "../../shared/domain/groupMap.ts";
+import { orderNoKey, wholeOrderNo } from "../../shared/domain/orderNo.ts";
 import { shownNote } from "../../shared/domain/orderNote.ts";
-import { RETURN_NO_ORDER } from "../../shared/domain/returnMail.ts";
 import { findSameOrders } from "../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
 import { orderItems, orders } from "../db/schema.ts";
 import { orderDay } from "./fxRates.ts";
-import { listMatchCandidates, trackingOwners, trackingText } from "./orders.ts";
+import { trackingOwners, trackingText, type TrackingOwner } from "./orders.ts";
 import { withBoxes } from "./orders/boxes.ts";
+import { maybeSameNo } from "./orders/roughMatch.ts";
 import { splitPieces } from "./orders/splitOrders.ts";
 import { isUuid } from "./trash.ts";
 
@@ -27,26 +29,49 @@ export type ReviewChoice = {
 };
 type Item = { reason: string; candidates: unknown; proposed: unknown };
 
-const ASK_WHICH = new Set(["same_order_unclear", "split_parts_only", RETURN_NO_ORDER]);
-
 /**
- * 入队时记下的那几张，去掉已经不在的；取消信和「认不出是哪张」的，再把同一个订单号、「号-2」都找一遍：
- * 入队以后才拆开记的、发件人不在白名单只记了一张的，也要列出来。
+ * 每一条可能是哪几张：入队时记下的（已经不在的去掉），加上看板里现在同一个订单号的、拆开记的「号-2」。
+ * 都是现查的：信先到、单子后来才有的，不能还写看板里没有。一次问完一队，信多了也不多问。
+ * owners：全部快递单号在哪几张单上，已经查过的传进来。
  */
-export async function choiceIds(db: AppDb, item: Item): Promise<string[]> {
-  const stored = (Array.isArray(item.candidates) ? (item.candidates as { id?: unknown }[]) : []).map((c) => c?.id).filter(isUuid);
-  const alive = stored.length ? new Set((await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, stored))).map((o) => o.id)) : new Set<string>();
-  const ids = new Set(stored.filter((id) => alive.has(id)));
-  const { platform, orderNo, trackingNo } = normalizeReviewProposed(item.proposed);
-  const cancelling = reviewSaysCancelled(item.proposed);
-  // 取消信没写订单号的，按快递单号找
-  if (cancelling && !orderNo && trackingNo) for (const o of (await trackingOwners(db, trackingNo)).get(trackingText(trackingNo)) ?? []) ids.add(o.orderId);
-  if (orderNo && (ASK_WHICH.has(item.reason) || cancelling)) {
-    const ref = { platform, orderNo };
-    const near = await listMatchCandidates(db, ref);
-    for (const o of [...findSameOrders(ref, near), ...splitPieces(ref, near)]) ids.add(o.id);
-  }
-  return [...ids];
+export async function choicesOf<T extends Item>(db: AppDb, items: readonly T[], owners?: ReadonlyMap<string, TrackingOwner[]>): Promise<Map<T, string[]>> {
+  const asked = items.map((item) => {
+    const { platform, orderNo, trackingNo } = normalizeReviewProposed(item.proposed);
+    const stored = (Array.isArray(item.candidates) ? (item.candidates as { id?: unknown }[]) : []).map((c) => c?.id).filter(isUuid);
+    // 取消信没写订单号的，按快递单号找
+    return { item, stored, ref: orderNo ? { platform, orderNo } : null, byTracking: !orderNo && reviewSaysCancelled(item.proposed) ? trackingNo : "" };
+  });
+  const stored = [...new Set(asked.flatMap((a) => a.stored))];
+  const alive = new Set(stored.length ? (await db.select({ id: orders.id }).from(orders).where(inArray(orders.id, stored))).map((o) => o.id) : []);
+  const near = await sameNumberNear(db, asked.flatMap((a) => a.ref ?? []));
+  const tracked = asked.flatMap((a) => a.byTracking || []);
+  const boxes = owners ?? (tracked.length ? await trackingOwners(db, tracked.length > 1 ? undefined : tracked[0]) : new Map<string, TrackingOwner[]>());
+  return new Map(asked.map(({ item, stored, ref, byTracking }) => {
+    const ids = new Set(stored.filter((id) => alive.has(id)));
+    for (const o of (byTracking && boxes.get(trackingText(byTracking))) || []) ids.add(o.orderId);
+    if (ref) {
+      const [heads, key] = [near(ref), buildMergeKey(ref)];
+      // 单号太短、认不出同号的，店和号都一样的还是要认，点确认时也是这样认的
+      for (const o of [...findSameOrders(ref, heads), ...splitPieces(ref, heads), ...heads.filter((h) => h.mergeKey === key)]) ids.add(o.id);
+    }
+    return [item, [...ids]];
+  }));
+}
+
+export const choiceIds = async (db: AppDb, item: Item): Promise<string[]> => (await choicesOf(db, [item])).get(item)!;
+
+/** 可能是这些订单号的单。只有一个号就到数据库里找，几个号就把单号都拿出来分好，不一个一个去问 */
+async function sameNumberNear(db: AppDb, refs: readonly { platform: string; orderNo: string }[]) {
+  const one = refs.length === 1 ? refs[0]! : null;
+  const key = one && buildMergeKey(one);
+  const heads = refs.length
+    ? await db
+        .select({ id: orders.id, mergeKey: orders.mergeKey, orderNo: orders.orderNo, platform: orders.platform, accountKey: orders.accountKey })
+        .from(orders)
+        .where(one ? (or(key ? eq(orders.mergeKey, key) : undefined, maybeSameNo(orders.orderNo, one.orderNo)) ?? sql`false`) : undefined)
+    : [];
+  const shelf = groupMap(heads.flatMap((o) => [orderNoKey(o.orderNo), orderNoKey(wholeOrderNo(o.orderNo)), o.mergeKey].flatMap((k) => (k ? [{ k, o }] : []))), (x) => x.k);
+  return (ref: { platform: string; orderNo: string }) => [...new Set([orderNoKey(ref.orderNo), buildMergeKey(ref)].flatMap((k) => (k ? (shelf.get(k) ?? []) : [])).map((x) => x.o))];
 }
 
 export async function describeChoices(db: AppDb, ids: readonly string[]): Promise<Map<string, ReviewChoice>> {

@@ -56,6 +56,21 @@ describe("是哪一单", () => {
     for (const reason of ["missing_keys", "same_order_unclear", "untrusted_sender"]) expect(reviewAsk(item(reason, "运输中", [])).returned, reason).toBe(false);
     expect(reviewAsk(item("return_no_order", "", two, { sameTracking: true }))).toMatchObject({ returned: false, picking: false, choices: [] });
   });
+  it("正好有一张同号的：点确认就是并进去，不用选站点", () => {
+    for (const reason of ["untrusted_sender", "unknown_site", "manual", "extract_fail"]) expect(reviewAsk(item(reason, "运输中", [two[0]!])), reason).toMatchObject({ picking: false, merging: true, split: false });
+    // 记下的那张不是这个号，点确认会不会并进去说不准；没有的、要挑的也不是
+    for (const i of [item("needs_action", "运输中", [choice("250-9600099-1000099")]), item("untrusted_sender", "运输中", []), item("untrusted_sender", "运输中", two), item("untrusted_sender", "已取消", [two[0]!]), item("return_no_order", "", [two[0]!])]) {
+      expect(reviewAsk(i).merging).toBe(false);
+    }
+  });
+  it("只有拆开记的「号-2」：不管什么原因排的队，都要人点是哪一单，不当成会并进去", () => {
+    for (const reason of ["untrusted_sender", "unknown_site", "manual"]) {
+      expect(reviewAsk(item(reason, "运输中", [two[1]!])), reason).toMatchObject({ picking: true, split: true, merging: false });
+      expect(buttons(item(reason, "运输中", [two[1]!]))).toEqual(["是这一单"]);
+    }
+    // 整号那张也在，就是两张里挑
+    expect(reviewAsk(item("untrusted_sender", "运输中", two))).toMatchObject({ picking: true, split: false });
+  });
   it("没有几张要挑的，照旧", () => {
     expect(reviewAsk(item("missing_keys", "运输中", []))).toMatchObject({ picking: false });
     expect(reviewAsk(item("untrusted_sender", "运输中", [two[0]!]))).toMatchObject({ picking: false });

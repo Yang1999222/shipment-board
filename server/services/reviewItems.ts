@@ -41,7 +41,7 @@ import type { TrackingOwner } from "./orders.ts";
 import { emptyParcelFor, parcelOnceNumbered, waitingParcels } from "./orders/emptyParcel.ts";
 import { numberFromMail, packFromMails, tellsParcel } from "./orders/mailParcels.ts";
 import { savedCarrier } from "./savedNames.ts";
-import { cancelledText, choiceIds, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
+import { cancelledText, choicesOf, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
 import { insertFreight, packageCosts } from "./costs.ts";
 import { createTask } from "./tasks.ts";
 import { isUuid } from "./trash.ts";
@@ -309,8 +309,7 @@ async function withHints<T extends { status: string; reason: string; candidates:
   const partIds = (r: T) => (r.reason === "split_parts_only" && Array.isArray(r.candidates) ? (r.candidates as { id?: unknown }[]).map((c) => String(c?.id ?? "")).filter(isUuid) : []);
   const wanted = [...new Set(open.flatMap(partIds))];
   const partNo = new Map(wanted.length ? (await db.select({ id: orders.id, no: orders.orderNo }).from(orders).where(inArray(orders.id, wanted))).map((o) => [o.id, o.no ?? ""]) : []);
-  const mayBe = new Map<T, string[]>();
-  for (const r of open) mayBe.set(r, await choiceIds(db, r));
+  const mayBe = await choicesOf(db, open, owners);
   const choice = await describeChoices(db, [...new Set([...mayBe.values()].flat())]);
   const asks = await needsOfSources(db, ids);
   return rows.map((r) => {

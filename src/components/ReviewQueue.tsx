@@ -193,6 +193,8 @@ export function ReviewQueue({
   const same = Boolean(active?.item.sameTracking && known.length);
   const ask = active ? reviewAsk(active.item) : null;
   const picking = Boolean(ask?.picking);
+  /** 单子已经在看板里，点确认是并进去：不用选站点 */
+  const merging = same || Boolean(ask?.merging);
   const mentioned = known.length > 0 && !same && !picking;
   /** 一般看过收起就行，新建放在后面 */
   const passing = mentioned || Boolean(ask?.returned && !picking);
@@ -303,6 +305,26 @@ export function ReviewQueue({
       setCleaning(false);
     }
   }
+
+  /** 主按钮不会新建的，选站点放到「关联与拆分」里：只有真要另建一单才用得上 */
+  const siteAside = merging || (picking && !ask?.split);
+  const sitePicker = active && needsSite && !ask?.cancelling ? (
+    <div className="review-site-pick" role="group" aria-label="亚马逊站点">
+      <span className="field-hint">这封邮件认不出是哪个亚马逊站，建单前请选：</span>
+      {AMAZON_SITE_LIST.map((site) => (
+        <button
+          key={site.site}
+          type="button"
+          className={pickedSite === site.platform ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+          aria-pressed={pickedSite === site.platform}
+          disabled={busyId === active.item.id}
+          onClick={() => setSitePick((prev) => ({ ...prev, [active.item.id]: site.platform }))}
+        >
+          {site.label}
+        </button>
+      ))}
+    </div>
+  ) : null;
 
   return (
     <section className="section review-section review-stitch" aria-labelledby="review-heading">
@@ -642,23 +664,7 @@ export function ReviewQueue({
 
                 {ask && picking ? <ReviewChoices ask={ask} busy={busyId === active.item.id} onPick={(orderId) => void run(active.item.id, "link_existing", orderId)} onOpenOrder={onOpenOrder} /> : null}
 
-                {needsSite && !ask?.cancelling ? (
-                  <div className="review-site-pick" role="group" aria-label="亚马逊站点">
-                    <span className="field-hint">这封邮件认不出是哪个亚马逊站，建单前请选：</span>
-                    {AMAZON_SITE_LIST.map((site) => (
-                      <button
-                        key={site.site}
-                        type="button"
-                        className={pickedSite === site.platform ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
-                        aria-pressed={pickedSite === site.platform}
-                        disabled={busyId === active.item.id}
-                        onClick={() => setSitePick((prev) => ({ ...prev, [active.item.id]: site.platform }))}
-                      >
-                        {site.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+                {siteAside ? null : sitePicker}
 
                 <div className="review-detail-actions review-detail-actions-stitch">
                   <button
@@ -673,10 +679,10 @@ export function ReviewQueue({
                     <button
                       type="button"
                       className={ask?.split || passing ? "btn-secondary" : "btn-primary"}
-                      disabled={busyId === active.item.id || (createBlocked && !same)}
+                      disabled={busyId === active.item.id || (createBlocked && !merging)}
                       onClick={() => (ask?.split ? createAgain(active.item.id, "confirm_create") : void run(active.item.id, "confirm_create"))}
                     >
-                      {same ? "并进这一单 ✓" : ask?.split || passing ? "还是新建一单" : "确认采用该值 ✓"}
+                      {merging ? "并进这一单 ✓" : ask?.split || passing ? "还是新建一单" : "确认采用该值 ✓"}
                     </button>
                   )}
                   <details key={active.item.id} className="review-detail-more">
@@ -696,6 +702,7 @@ export function ReviewQueue({
                           }
                         />
                       </label>
+                      {siteAside ? sitePicker : null}
                       <div className="provider-actions">
                         <button
                           type="button"
@@ -725,7 +732,7 @@ export function ReviewQueue({
                     ? "暂不采用、新建或关联以后，首页也不再提醒这一封。"
                     : picking || (ask?.returned && !mentioned)
                     ? ask!.hint
-                    : same
+                    : same || (merging && !mentioned)
                     ? "并进去不会再建一单；真要另建一单，点「关联与拆分 → 拆分新建」。"
                     : mentioned
                       ? "这封信说的是看板里已有的包裹，一般看过收起就行。"
