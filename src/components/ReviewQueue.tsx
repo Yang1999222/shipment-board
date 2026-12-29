@@ -83,6 +83,11 @@ export function ReviewQueue({
   useEffect(() => {
     if (adopted) adoptedRef.current?.scrollIntoView({ block: "nearest" });
   }, [adopted]);
+  // 没办成的原因在按钮下面：按钮在屏幕最底下时也要看得到
+  const problemRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (problem) problemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [problem]);
 
   const reasonCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -594,7 +599,7 @@ export function ReviewQueue({
                     </p>
                     <p className="field-hint">
                       {ask?.choices.length
-                        ? ask.split ? "拆开记的，没有整单那张" : picking ? "是哪一单，在下面点" : `可能是 ${ask.choices.map((c) => c.name).join("、")}`
+                        ? ask.split ? "拆开记的，没有整单那张" : picking ? "是哪一单，在下面点" : <KnownOrders known={ask.choices.map((c) => ({ orderId: c.orderId, packageId: "", name: c.name }))} lead="可能是 " onOpenOrder={onOpenOrder} />
                         : ask?.cancelling
                           ? "可能还没记，或者订单号写法不一样"
                         : known.length ? <KnownOrders known={known} lead={same ? "在这一单上：" : "信里提到看板里的："} onOpenOrder={onOpenOrder} /> : active.card.missing.length
@@ -715,7 +720,7 @@ export function ReviewQueue({
                     </div>
                   </details>
                 </div>
-                {problem?.id === active.item.id ? <p className="form-msg form-msg-warn" role="alert">{problem.text}</p> : null}
+                {problem?.id === active.item.id ? <p ref={problemRef} className="form-msg form-msg-warn review-problem" role="alert">{problem.text}</p> : null}
                 <p className="field-hint review-adopt-hint">
                   {active.item.needs
                     ? "暂不采用、新建或关联以后，首页也不再提醒这一封。"
