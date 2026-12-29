@@ -1,6 +1,6 @@
 /**
  * 假的收信服务器：本机随机端口，真的 TLS、真的 IMAP 命令，支持几个账号。
- * 只实现看板收信用得到的：登录、选收件箱、按 UID / 日期 / 未读搜索、取信、退出。
+ * 只实现看板收信用得到的：登录、选收件箱、按 UID / 日期 / 未读 / 信头搜索、取信、退出。
  */
 import { createServer, type TLSSocket } from "node:tls";
 import type { AddressInfo } from "node:net";
@@ -117,6 +117,10 @@ export async function startFakeImap(pair = makeTestCert()) {
           } else if (w === "BEFORE") {
             const t = day();
             hit = hit.filter((m) => m.date.getTime() < t);
+          } else if (w === "HEADER") {
+            const [name, value] = [rest[++i]!, rest[++i]!];
+            const line = new RegExp(`^${name}: (.*)$`, "im");
+            hit = hit.filter((m) => line.exec(m.raw)?.[1]?.includes(value));
           } else if (w === "UNSEEN") hit = hit.filter((m) => !m.seen);
           else if (w !== "ALL") return say(`${tag} BAD ${w}`);
         }
