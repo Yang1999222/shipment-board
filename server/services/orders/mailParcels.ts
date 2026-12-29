@@ -17,7 +17,7 @@ import { and, asc, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm"
 import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
 import { senderAddresses } from "../../../shared/domain/mailCompanies.ts";
 import { isOrderConfirmation, isReturnMail, listsAll, orderLinesFromMails, parcelMarks, type MailLine } from "../../../shared/domain/mailItems.ts";
-import { emptyBoxFor, isParcelMail, isShippedMail, parcelShares, type MailShare } from "../../../shared/domain/mailParcels.ts";
+import { isParcelMail, isShippedMail, parcelShares, seatFor, type MailShare } from "../../../shared/domain/mailParcels.ts";
 import { pairParcels, SLACK_MS, type MailedParcel } from "../../../shared/domain/pairParcels.ts";
 import type { MailedBox } from "../../../shared/domain/parcels.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
@@ -271,7 +271,7 @@ export type NumberSeat = { to: "usual" | "new" | "another" } | { to: "leave"; /*
 
 /**
  * 一封信里写着快递单号，这一单又有照亚马逊的包裹编号认出来的包裹：这个单号是哪一个的（v3.13.0）。
- * 以前的信认出来是哪个包裹就填进哪个，别的信说的那几个不往里填；没有编号、头一回见的，看里面的商品（emptyBoxFor），这封没列商品就看同一个编号以前的信。
+ * 以前的信认出来是哪个包裹就填进哪个，别的信说的那几个不往里填；没有编号、头一回见的，照 seatFor 选，这封没列商品就看同一个编号以前的信。
  *
  * - new：是还没登记的另一个包裹，照旧另建，不填进等着的那几个。
  * - leave：单号不记，一样都不动。说不准是哪个；或者那个包裹人删掉了、取消了、已经签收了、填着别的快递：再建一个就多出来了，到手的货也会跟着退回去。
@@ -309,16 +309,14 @@ export async function numberFromMail(db: AppDb, orderId: string, mail: { id: str
     const open = empties.filter((b) => b.fits && (known ? b.id === known : !mark || !owned.has(b.id)));
     // 正文没列商品的，items 只是标题里的名字
     const inside = (read?.items.length ? null : letters.filter((l) => l.mark === mark && l.items.length).at(-1)?.items) ?? items;
-    const could = known ? open : open.filter((b) => emptyBoxFor(own, [b], inside));
-    // 里面都还没分东西、也没有信说过的，填哪个都一样
-    const fill = (known || could.every((b) => !b.has(own) && !owned.has(b.id)) ? could[0]?.id : undefined) ?? emptyBoxFor(own, open, inside);
-    if (fill) {
+    const pick = known ? { id: open[0]?.id, unsure: false } : seatFor(own, open, inside, owned);
+    if (pick.id) {
       const { linkPackage } = await import("./packageOps.ts");
-      await linkPackage(tx, orderId, { carrier, trackingNo, stage: "in_transit", linkSource: "auto", fillEmpty: fill });
+      await linkPackage(tx, orderId, { carrier, trackingNo, stage: "in_transit", linkSource: "auto", fillEmpty: pick.id });
       return { to: "usual" };
     }
     if (known) return { to: "leave", why: "它说的包裹已经签收了，或者填着别的快递" };
-    return could.length ? { to: "leave", why: "说不准是哪个包裹的", unsure: open.length } : { to: "new" };
+    return pick.unsure ? { to: "leave", why: "说不准是哪个包裹的", unsure: open.length } : { to: "new" };
   });
   return "to" in seat ? seat : { to: "usual" };
 }

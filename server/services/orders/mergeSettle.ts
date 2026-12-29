@@ -3,7 +3,7 @@
  *
  * 还合着的别的单，恢复资料是按「它也还在」记的，恢复时会把两张都带来过的包裹、标签一起拿走。这里改成按「已经归了保留的单」来记：
  * - 它碰过的包裹定在保留的单上。本来是别的单自己的，那张恢复后两张单共用这个包裹，物流、费用两边都看得到。
- * - 保留的单原来那个并掉的包裹不再放回来，不然同一个单号会有两个。
+ * - 保留的单原来那个并掉的包裹不再放回来，不然同一个单号会有两个。它上面没算的费用见 mergeFees.ts 的 settleFees。
  * - 来信记录、核实项里它的编号换成保留的单。
  * 先合的那张要靠后合的恢复时（later），后合的不能单独永久删除，见 trash.ts 的 purgeTrash。
  */
@@ -11,6 +11,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { deletedShipments, packages } from "../../db/schema.ts";
 import type { Payload } from "../trash.ts";
+import { settleFees } from "./mergeFees.ts";
 import { trackingText } from "./queries.ts";
 import { stillMerged, swapIds, type MergeUndo, type Moved } from "./unmerge.ts";
 
@@ -30,8 +31,9 @@ const OF_PACKAGE = ["packageLegs", "packageForwarding", "packageInbound"] as con
 
 /** purging：这次一起永久删除的，不用管。 */
 export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, purging: ReadonlySet<string>): Promise<void> {
-  for (const o of await stillMerged(tx, gone)) {
-    if (purging.has(o.id)) continue;
+  const others = (await stillMerged(tx, gone)).filter((o) => !purging.has(o.id));
+  settleFees(gone, payload, others);
+  for (const o of others) {
     const rest = o.payload as Payload;
     const { undo } = o;
     settlePackages(gone, undo, rest);

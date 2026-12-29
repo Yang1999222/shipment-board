@@ -17,7 +17,6 @@ import { needsOfSources } from "./mailIngest/needsRead.ts";
 import {
   auditLogs,
   events,
-  orderItemAllocations,
   orderItems,
   orderPackages,
   orders,
@@ -38,7 +37,7 @@ import {
   trackingText,
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
-import { emptyParcelFor, parcelOnceNumbered, waitingParcels } from "./orders/emptyParcel.ts";
+import { emptySeatFor, parcelOnceNumbered, waitingParcels } from "./orders/emptyParcel.ts";
 import { ANOTHER_BOX, numberFromMail, packFromMails, tellsParcel } from "./orders/mailParcels.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { cancelledText, choicesOf, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
@@ -128,9 +127,9 @@ type Numbered = { carrier?: string; /** 只写了承运商的是空的 */ tracki
  * 人把信归到一单上，信里的单号记到哪个包裹，和自动收进来的信一样认：
  * - 信里有亚马逊的包裹编号，先听编号的（numberFromMail）：填进编号说的那个；那个已经删掉、签收、填着别的快递的，不填也不另建（left：为什么）。
  * - 单号已经在这一单上的，或者是哪个包裹前一段用过的（known），不另建。
- * - 商家的信写了里面是哪几样的，填进装着它们、在等单号的那个；都不是它们的，另建一个。
+ * - 不然照 seatFor 选：都还空着的填先建的，写了里面是哪几样的填装着它们的；都不是的，另建一个。
  * - 没写单号，看得出是又发了一箱的（another），另建一个等填单号。
- * - 几个都在等、里面分好了东西，又看不出是哪个的（ask），请人自己填：填错了，以后的签收就记到别的商品上。
+ * - 几个都可能是、分不出来的（ask），请人自己填：填错了，以后的签收就记到别的商品上。
  */
 async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: string; left?: string; another?: true }> {
   const items = list.map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 }));
@@ -144,16 +143,11 @@ async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by
   if (now.some((p) => trackingText(p.no) === no)) return {};
   const known = await parcelOnceNumbered(db, orderId, no);
   if (known) return { known };
-  const into = await emptyParcelFor(db, orderId, { trackingNo, carrier: by, items });
-  if (into) return { fillEmpty: into };
+  const into = await emptySeatFor(db, orderId, { trackingNo, carrier: by, items });
+  if (into.id) return { fillEmpty: into.id };
   const carrier = carrierKey(await savedCarrier(db, by, trackingNo));
-  const waiting = (await waitingParcels(db, orderId)).filter((p) => !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier).map((p) => p.id);
-  if (waiting.length > 1) {
-    const packed = await db.select({ id: orderItemAllocations.packageId }).from(orderItemAllocations).where(inArray(orderItemAllocations.packageId, waiting)).limit(1);
-    // 里面都还没分东西的，填哪个都一样
-    if (!packed.length) return { fillEmpty: waiting[0]! };
-    return ask(waiting.length);
-  }
+  const waiting = (await waitingParcels(db, orderId)).filter((p) => !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier);
+  if (into.unsure) return ask(waiting.length);
   // 商家的单号不往转运那一段里填
   return waiting.length || mail?.fromShop ? {} : { fillEmpty: true };
 }
