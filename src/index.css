@@ -21449,6 +21449,14 @@ html[data-theme="ink"] .tm-page {
   font-weight: 650;
 }
 
+@media (max-width: 640px) {
+  /* 一格里有几行的：都跟内容对齐，不落到左边标签底下 */
+  .cpv-table td .cpv-bad,
+  .cpv-table td .cpv-deadline {
+    grid-column: 2;
+  }
+}
+
 .cpv-act {
   text-align: right;
   white-space: nowrap;
