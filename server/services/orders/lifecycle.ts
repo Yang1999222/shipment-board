@@ -67,9 +67,15 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
   const packed = new Set(allocRows.map((a) => a.packageId));
   const live = items.filter((it) => !it.cancelled).map((it) => it.id);
   const placed = allocRows.reduce((n, a) => n + (live.includes(a.orderItemId) && stageByPkg.get(a.packageId) !== "cancelled" ? a.quantity : 0), 0);
-  const short = (folded ?? []).reduce((n, it) => n + (it.cancelled ? 0 : it.quantity), 0) > placed;
+  const pieces = (folded ?? []).reduce((n, it) => n + (it.cancelled ? 0 : it.quantity), 0);
+  const short = pieces > placed;
   const bare = short ? forFinal.filter((p) => !packed.has(p.id) && p.stage !== "cancelled") : [];
-  const allocations = allocRows.length ? [...allocRows.map((a) => slot(a.packageId, a.quantity)), ...bare.map((p) => slot(p.id, p.fulfillmentSlots ?? 1))] : undefined;
+  const parted = items.some((it) => isSplit(it.raw, orderId));
+  // 只有一个包裹、没分过、签收了的：看得出整单都在里面，就是都到了
+  const boxes = views.filter((v) => v.stage !== "cancelled");
+  const only = !allocRows.length && !parted && pieces > 1 && boxes.length === 1 && boxes[0]!.stage === "delivered" && !order?.fulfillmentConfirmedAt ? boxes[0]! : null;
+  const whole = only && forFinal.some((p) => p.id === only.id) && (await (await import("./wholeParcel.ts")).allInOne(db, orderId, pieces));
+  const allocations = allocRows.length ? [...allocRows.map((a) => slot(a.packageId, a.quantity)), ...bare.map((p) => slot(p.id, p.fulfillmentSlots ?? 1))] : whole ? [slot(only.id, pieces)] : undefined;
 
   // Empty item rows = legacy "no manifesto" (omit), not quantityUnknown ([]).
   // 没有商品明细的单取消时，和别的单共用的包裹没跟着取消，不算它
@@ -79,7 +85,7 @@ export async function refreshOrderStatus(db: AppDb, orderId: string) {
     items: folded?.map((it) => ({ quantity: it.quantity, cancelled: Boolean(it.cancelled) })),
     shipmentsCompleteConfirmed: Boolean(order?.fulfillmentConfirmedAt),
     allocations,
-    unplaced: !allocations && items.some((it) => isSplit(it.raw, orderId)),
+    unplaced: !allocations && parted,
   });
 
   await db

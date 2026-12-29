@@ -1,8 +1,13 @@
 /** 从购物邮件正文里读每件商品的名字、数量、标价（亚马逊各站的格式：「* 商品名 / 数量: 1 / 1,980 JPY」）。 */
+import { dropAsides, withoutPolicy } from "./mailAsides.ts";
+import { germanCancelled, germanItem, germanKind, HAD_TO_CANCEL, isGermanPart } from "./mailGerman.ts";
 import { findTotalAmount, readMoneyLine } from "./money.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
+import { subjectGist, withoutNames } from "./returnMail.ts";
 import { normalizeTrackingNo } from "./tracking.ts";
+
+export { isReturnMail } from "./returnMail.ts";
 
 export type MailLine = { name: string; quantity: number; unitPrice?: number; currency?: string };
 
@@ -113,8 +118,8 @@ export function matchLines<T extends Row, L extends Pick<MailLine, "name" | "qua
   return out;
 }
 
-/** 一封信里列的商品。confirmed：是下单确认信（列的是整单）；trackingNo：这封信说的包裹；returned：退货、退款、取消、换货的信。 */
-export type MailRead = { confirmed: boolean; returned?: boolean; trackingNo?: string | null; items: MailLine[] };
+/** 一封信里列的商品。confirmed：是下单确认信（列的是整单）；trackingNo：这封信说的包裹；shopParcel：商家自己给这个包裹的编号（shopParcel.ts）；returned：退货、退款、取消、换货的信。 */
+export type MailRead = { confirmed: boolean; returned?: boolean; trackingNo?: string | null; shopParcel?: string | null; items: MailLine[] };
 /** quantity 是能确定的最少件数；exact 是 false 时可能不止这些，只能往上加，不能据此改少。 */
 export type OrderLine = MailLine & { exact: boolean };
 
@@ -122,11 +127,24 @@ const parcelKey = (v: string | null | undefined) => normalizeTrackingNo(String(v
 const longer = (a: string, b: string): string | undefined => (b.length > a.length ? b : a);
 
 /**
+ * 每封信说的是哪个包裹，同一个包裹的给一样的记号；看不出的是空的。
+ * 商家自己的编号最准；只写了快递单号的，看有没有别的信把两个写在一起。
+ */
+export function parcelMarks(reads: readonly Pick<MailRead, "trackingNo" | "shopParcel">[]): string[] {
+  const shopOf = new Map(reads.flatMap((r) => (r.shopParcel && parcelKey(r.trackingNo) ? [[parcelKey(r.trackingNo), r.shopParcel] as const] : [])));
+  return reads.map((r) => {
+    const no = parcelKey(r.trackingNo);
+    const shop = r.shopParcel || shopOf.get(no);
+    return shop ? `shop:${shop}` : no;
+  });
+}
+
+/**
  * 一单的几封信合起来是哪些商品、各几件。自动建单和「按邮件核对」都按这一条。
  *
  * - 有下单确认信：它列的是整单，只看它；重发的几封取最多的。
- * - 只有发货信：不同快递单号的是不同包裹，件数相加；同一个单号发了几封（发出、派送中、签收）取最多的。
- * - 没写快递单号的信，看不出是另一个包裹还是同一个又发了一封：只当「至少这么多」，exact 是 false。
+ * - 只有发货信：不同包裹的件数相加；同一个包裹发了几封（发出、派送中、签收）取最多的。是不是同一个，看商家自己的编号和快递单号（parcelMarks）。
+ * - 两个都没有的信，看不出是另一个包裹还是同一个又发了一封：只当「至少这么多」，exact 是 false。
  *   整单只有这一封信列了这件商品时没有这个问题，照它写的算。
  * - 退货、退款、取消、换货的信也列商品、也带单号，但不是又买的一箱：不看。
  *
@@ -138,10 +156,11 @@ export function orderLinesFromMails(reads: readonly MailRead[], fuller: (a: stri
   const whole = confirmed.length > 0;
   type Seen = { line: MailLine; key: string; parcels: Map<string, number>; loose: number[] };
   const out: Seen[] = [];
-  for (const r of whole ? confirmed : useful) {
+  const marks = whole ? [] : parcelMarks(useful);
+  for (const [n, r] of (whole ? confirmed : useful).entries()) {
     // 一封信里的两行是两种商品，不能认成同一种
     const used = new Set<Seen>();
-    const parcel = whole ? "order" : parcelKey(r.trackingNo);
+    const parcel = whole ? "order" : marks[n]!;
     for (const l of r.items) {
       const key = itemKey(l.name);
       const free = out.filter((x) => !used.has(x));
@@ -162,13 +181,11 @@ export function orderLinesFromMails(reads: readonly MailRead[], fuller: (a: stri
   });
 }
 
-const RETURNED = /退货|退貨|退款|换货|換貨|取消|返品|返金|交換|キャンセル|\breturn(?:s|ed|ing)?\b|refund|replacement|exchange|cancell?ed|rücksend|rückgabe|retoure|erstattung|umtausch|ersatz|storniert/i;
-/** 退货、退款、取消、换货的信。只看标题，商品名里的字不算。 */
-export const isReturnMail = (subject: string | null | undefined): boolean => RETURNED.test(subjectFrame(calmSubject(subject)));
-
 const CANCEL = /取消|キャンセル|cancell?ed|cancell?ation|storniert|Stornierung/i;
 /** 在申请、办不成、以后才取消的；退货、换货、配送、订阅被取消的，单子还在。 */
-const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|\bnot cancel|request|will be|may be|konnte|nicht|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
+const NOT_CANCELLED = /无法|不能|未能|失败|申请|请求|即将|将被|将会|可能|リクエスト|できません|できない|できなかった|cannot|can['’]?t|could not|unable|not be|no longer be|\bnot cancel|request|will be|may be|konnte|nicht|anfrage|antrag|gewünscht|\bwird\b|\bwerden\b|\bkann\b|können|zustellung|abholung|lieferung|mitglied|\babo(?:s|nnements?)?\b|退货|退貨|返品|换货|換貨|交換|\breturn|exchange|replacement|rückgabe|rücksend|retoure|umtausch|配送|派送|取件|集荷|delivery|pick-?up|订阅|会员|定期|subscri|membership|\bprime\b/i;
+/** 写明取消了的。「（キャンセルは発売日前日まで）」「（取消请联系客服）」跟在正常的下单、发货后面，只是顺口一提 */
+const CANCELLED_NOW = /\bcancell?ed\b|cancell?ation (?:confirm|notice|notification|complete|success|of (?:your|the)\b)|^\P{L}*(?:cancell?ation|キャンセル|取消|stornierung)\P{L}*$|キャンセル(?:の?(?:手続き?|処理))?(?:が|を|は)?(?:完了|済|しました|されました|(?:いた|致)しました|と?に?なりました|の?(?:お知らせ|ご?通知|ご連絡))|已(?:被|经|成功|自动)*取消|(?:被|并|成功)取消|取消(?:成功|了|通知|确认|完成)|(?:订单|商品|注文)(?:の)?(?:取消|キャンセル)\s*$|storniert|stornierungsbestätigung|stornierung (?:ihrer|deiner)(?!\p{L})/iu;
 /** 「已取消：商品名」 */
 const CANCELLED_NAME = /(已取消|キャンセル済み|cancell?ed|storniert)\s*[:：]\s*(.*)$/i;
 const MORE = /(?:另外|其他|ほか|他)\s*\d+\s*[件点個]|\d+\s+(?:more|other|weitere)/i;
@@ -179,16 +196,18 @@ const PART = /部分|一部|partial|teilweise|商品|\bitems?\b|artikel/i;
  * 正文里「发货前可以取消」「已取消的订单不扣款」这类话，确认信、发货信也有。
  */
 export function isCancelMail(subject: string | null | undefined): boolean {
-  const frame = subjectFrame(calmSubject(subject)).replace(CANCELLED_NAME, "$1");
+  const frame = dropAsides(withoutPolicy(withoutNames(subjectFrame(calmSubject(subject)).replace(CANCELLED_NAME, "$1"))), (p) => CANCEL.test(p), CANCELLED_NOW).join(" ");
+  if (germanKind(subject)) return (HAD_TO_CANCEL.test(frame) || (CANCEL.test(frame) && !NOT_CANCELLED.test(frame))) && germanCancelled(subject);
   return CANCEL.test(frame) && !NOT_CANCELLED.test(frame);
 }
 
 /** 取消信的标题：写了哪样商品；partly = 说的是一部分，不是（或不止是）写出来的那样。 */
 export function cancelSubject(subject: string | null | undefined): { name?: string; partly: boolean } {
   const s = calmSubject(subject);
-  const quoted = /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
-  const name = (quoted ?? CANCELLED_NAME.exec(s)?.[2])?.trim();
-  return { ...(name ? { name } : {}), partly: MORE.test(s) || (!name && PART.test(s)) };
+  const german = germanKind(s) !== null;
+  const quoted = (german && germanItem(s)) || /[“"「『‘']([^”"」』’'\n]{2,240})/.exec(s)?.[1];
+  const name = (quoted ?? (german ? undefined : CANCELLED_NAME.exec(s)?.[2]))?.trim();
+  return { ...(name ? { name } : {}), partly: MORE.test(s) || (!name && (german ? isGermanPart(s) : PART.test(s))) };
 }
 
 const LABELLED = new RegExp(`(?<![A-Za-z])${QTY_WORD}\\s*(?:[:：]\\s*)?(\\d{1,3})(?![\\d.,]*\\d)`, "i");
@@ -210,10 +229,19 @@ const LATER = /versandt|verschickt|versendet|unterwegs|zugestellt|geliefert|disp
 const NOT_NOW = /\b(?:estimate|update[ds]?|delay(?:ed)?|payment|declined|problem|issue|action required|reminder|replacement|exchange|return|review|feedback|changed?|invoice|receipt|rat(?:e|ing)|how was|did your|question|pick-?up|arriv(?:e[ds]?|ing))\b|verzöger|aktualisier|zahlung|ersatz|umtausch|rücksendung|rückgabe|erinnerung|支払|遅延|遅れ|変更|更新|交換|返品|レビュー|延误|延遲|延迟|付款|支付|换货|換貨|退货|退貨|更新|更改|提醒|评价|rechnung|bewert|abhol|heute|領収書|請求書|受け?取|到着|本日|お届け|发票|發票|收据|评分|取件|自提|收货|今[天日]|到达/i;
 
 /** 下单当时发的那封确认信：收信那天就是下单那天。 */
-export const isPlacedNow = (subject: string | null | undefined): boolean => isOrderConfirmation(subject) && !NOT_NOW.test(subjectFrame(calmSubject(subject)));
+export const isPlacedNow = (subject: string | null | undefined): boolean => isOrderConfirmation(subject) && !NOT_NOW.test(subjectGist(subject));
 
 /** 下单确认邮件列的是整单；发货邮件可能只列这个包裹里的几件。 */
 export function isOrderConfirmation(subject: string | null | undefined): boolean {
+  const german = germanKind(subject);
+  if (german) return german === "ordered";
   const frame = subjectFrame(calmSubject(subject));
   return CONFIRMED.test(frame) && !LATER.test(frame);
+}
+
+const AND_MORE = /(?:另外|其他|ほか|他)\s*(\d{1,3})\s*[件点個]|(\d{1,3})\s+(?:more|other|weitere)/i;
+/** 标题写着「另外 2 件」，正文却没列那么多：这封信没写全，不能照它说里面就这几样。 */
+export function listsAll(subject: string | null | undefined, items: readonly MailLine[]): boolean {
+  const m = AND_MORE.exec(calmSubject(subject));
+  return !m || items.reduce((n, l) => n + l.quantity, 0) > Number(m[1] ?? m[2]);
 }

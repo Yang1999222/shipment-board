@@ -83,6 +83,11 @@ export function ReviewQueue({
   useEffect(() => {
     if (adopted) adoptedRef.current?.scrollIntoView({ block: "nearest" });
   }, [adopted]);
+  // 没办成的原因在按钮下面：按钮在屏幕最底下时也要看得到
+  const problemRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (problem) problemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [problem]);
 
   const reasonCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -189,6 +194,10 @@ export function ReviewQueue({
   const ask = active ? reviewAsk(active.item) : null;
   const picking = Boolean(ask?.picking);
   const mentioned = known.length > 0 && !same && !picking;
+  /** 一般看过收起就行，新建放在后面 */
+  const passing = mentioned || Boolean(ask?.returned && !picking);
+  /** 退货信问的是看板里有没有这一单，先写订单号；运单号标题下面有 */
+  const said = active ? (ask?.returned && active.card.orderNo) || active.card.trackingNo || active.card.orderNo : "";
   const goods = active ? mailGoods(active.item.proposed) : [];
 
   /** 看板里已经有这个订单号的单，再建一单要先说清楚会重复算 */
@@ -582,7 +591,7 @@ export function ReviewQueue({
                     <p className="review-compare-value mono">
                       {ask?.choices.length
                         ? `看板里有 ${ask.choices.length} 张单`
-                        : ask?.cancelling
+                        : ask?.cancelling || (ask?.returned && !known.length)
                         ? "看板里没找到"
                         : same
                         ? "看板里已经有这个单号"
@@ -594,8 +603,8 @@ export function ReviewQueue({
                     </p>
                     <p className="field-hint">
                       {ask?.choices.length
-                        ? ask.split ? "拆开记的，没有整单那张" : picking ? "是哪一单，在下面点" : `可能是 ${ask.choices.map((c) => c.name).join("、")}`
-                        : ask?.cancelling
+                        ? ask.split ? "拆开记的，没有整单那张" : picking ? "是哪一单，在下面点" : <KnownOrders known={ask.choices.map((c) => ({ orderId: c.orderId, packageId: "", name: c.name }))} lead="可能是 " onOpenOrder={onOpenOrder} />
+                        : ask?.cancelling || (ask?.returned && !known.length)
                           ? "可能还没记，或者订单号写法不一样"
                         : known.length ? <KnownOrders known={known} lead={same ? "在这一单上：" : "信里提到看板里的："} onOpenOrder={onOpenOrder} /> : active.card.missing.length
                         ? `待补：${active.card.missing.join("、")}`
@@ -612,14 +621,9 @@ export function ReviewQueue({
                     </span>
                     <div className="review-compare-value-row">
                       <p className="review-compare-value mono">
-                        {active.card.trackingNo ||
-                          active.card.orderNo ||
-                          active.card.product ||
-                          "—"}
+                        {said || active.card.product || "—"}
                       </p>
-                      {active.card.trackingNo || active.card.orderNo ? (
-                        <CopyButton text={active.card.trackingNo || active.card.orderNo} />
-                      ) : null}
+                      {said ? <CopyButton text={said} /> : null}
                     </div>
                     <p className="field-hint">
                       {ask?.cancelling
@@ -659,20 +663,20 @@ export function ReviewQueue({
                 <div className="review-detail-actions review-detail-actions-stitch">
                   <button
                     type="button"
-                    className={ask?.split || mentioned ? "btn-primary" : picking ? "btn-secondary" : "btn-ghost"}
+                    className={ask?.split || passing ? "btn-primary" : picking ? "btn-secondary" : "btn-ghost"}
                     disabled={busyId === active.item.id}
                     onClick={() => void run(active.item.id, "ignore")}
                   >
-                    {picking ? ask!.dismiss : mentioned ? "看过了，收起" : "暂不采用"}
+                    {picking ? ask!.dismiss : passing ? "看过了，收起" : "暂不采用"}
                   </button>
                   {picking && !ask?.split ? null : (
                     <button
                       type="button"
-                      className={ask?.split || mentioned ? "btn-secondary" : "btn-primary"}
+                      className={ask?.split || passing ? "btn-secondary" : "btn-primary"}
                       disabled={busyId === active.item.id || (createBlocked && !same)}
                       onClick={() => (ask?.split ? createAgain(active.item.id, "confirm_create") : void run(active.item.id, "confirm_create"))}
                     >
-                      {same ? "并进这一单 ✓" : ask?.split || mentioned ? "还是新建一单" : "确认采用该值 ✓"}
+                      {same ? "并进这一单 ✓" : ask?.split || passing ? "还是新建一单" : "确认采用该值 ✓"}
                     </button>
                   )}
                   <details key={active.item.id} className="review-detail-more">
@@ -715,11 +719,11 @@ export function ReviewQueue({
                     </div>
                   </details>
                 </div>
-                {problem?.id === active.item.id ? <p className="form-msg form-msg-warn" role="alert">{problem.text}</p> : null}
+                {problem?.id === active.item.id ? <p ref={problemRef} className="form-msg form-msg-warn review-problem" role="alert">{problem.text}</p> : null}
                 <p className="field-hint review-adopt-hint">
                   {active.item.needs
                     ? "暂不采用、新建或关联以后，首页也不再提醒这一封。"
-                    : picking
+                    : picking || (ask?.returned && !mentioned)
                     ? ask!.hint
                     : same
                     ? "并进去不会再建一单；真要另建一单，点「关联与拆分 → 拆分新建」。"

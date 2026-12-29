@@ -12,6 +12,7 @@ const LIST_MAX = 6;
 /**
  * v2.31.0 删除运单确认（Stitch「我的转运 · 删除运单确认」「运单详情 · 删除确认（运输中）」）。
  * Esc / 点遮罩 = 取消；打开时焦点在「取消」上。删除是软删除，30 天内可恢复。
+ * v3.13.0：库存表格里删的，这一单不止一件货时说清楚一共几件，也能只去掉点的那一件（onOnlyOne）。
  * v3.11：打开时先查包裹上记着多少税费、转运费，有才说。只删一单里的几个包裹时，账单跟着订单留着，不问「账单要不要删」。
  */
 export function DeleteShipmentsDialog({
@@ -19,9 +20,12 @@ export function DeleteShipmentsDialog({
   busy,
   onConfirm,
   onCancel,
+  onOnlyOne,
 }: {
   shipments: Shipment[];
   busy?: boolean;
+  /** 只去掉点的那一件，不删整单 */
+  onOnlyOne?: () => void;
   onConfirm: (opts: { withBill: boolean }) => void;
   onCancel: () => void;
 }) {
@@ -100,6 +104,16 @@ export function DeleteShipmentsDialog({
         <p className="del-text">
           删除后将停止物流跟踪，并从日历、运输地图和待办中移除。运单会在「最近删除」保留 <b>30</b> 天，可随时恢复。
         </p>
+        {known && known.pieces > 1 ? (
+          <p className="del-text">
+            {known.orders > 1 ? `这 ${known.orders} 单` : "这一单"}一共 <b>{known.pieces}</b> 件货，会一起从库存里去掉。
+            {onOnlyOne ? (
+              <button type="button" className="od-link" disabled={busy} onClick={onOnlyOne}>
+                只去掉这一件，去「手动出库」
+              </button>
+            ) : null}
+          </p>
+        ) : null}
         {note ? <p className="del-text">{note}</p> : null}
         {info === "slow" ? <p className="del-text" role="status">正在查包裹上记没记过税费、转运费…</p> : null}
         {info === "error" ? <p className="del-text">没查到包裹上记没记过税费、转运费。拿不准就先取消，再打开一次。</p> : null}

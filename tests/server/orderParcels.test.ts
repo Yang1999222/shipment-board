@@ -1,7 +1,7 @@
 /** v3.11.0 一单几个包裹：各记单号、装着哪几件、每件多少钱，一次存完。数据是编造的。 */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { ParcelsIn, ParcelsView } from "../../shared/domain/parcels.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -155,6 +155,8 @@ describe("一单几个包裹", () => {
 
   it("件数以前多记了：改对以后，状态从「部分签收」变成「已签收」", async () => {
     const o = await order([{ name: "DEMO 台灯", quantity: 7, unitPrice: 100 }], 100);
+    // 信建的单：人记的单，一个包裹到了就是都到了
+    await db.update(auditLogs).set({ actor: "mail_job" }).where(and(eq(auditLogs.objectId, o.id), eq(auditLogs.action, "order.create")));
     const id = (await view(o.id)).items[0]!.id;
     await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, o.first));
     await refreshOrderStatus(db, o.id);

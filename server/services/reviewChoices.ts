@@ -2,6 +2,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { normalizeReviewProposed, reviewSaysCancelled } from "../../src/lib/reviewProposed.ts";
 import { orderNoKey } from "../../shared/domain/orderNo.ts";
+import { RETURN_NO_ORDER } from "../../shared/domain/returnMail.ts";
 import { findSameOrders } from "../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
@@ -25,7 +26,7 @@ export type ReviewChoice = {
 };
 type Item = { reason: string; candidates: unknown; proposed: unknown };
 
-const ASK_WHICH = new Set(["same_order_unclear", "split_parts_only"]);
+const ASK_WHICH = new Set(["same_order_unclear", "split_parts_only", RETURN_NO_ORDER]);
 
 /**
  * 入队时记下的那几张，去掉已经不在的；取消信和「认不出是哪张」的，再把同一个订单号、「号-2」都找一遍：

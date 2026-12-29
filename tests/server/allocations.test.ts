@@ -42,11 +42,11 @@ describe("item ↔ package allocations", () => {
         trackingNo: "ALLOCIN001",
         stage: "delivered",
       },
-      actor: "test",
+      actor: "mail_job",
     });
     const orderId = created.order!.id;
     const pkg1 = created.order!.packages![0]!.id;
-    // One delivered package + two items → 部分签收 without allocation/confirm.
+    // Built from a mail: one delivered package + two items → 部分签收 without allocation/confirm.
     expect((await getOrder(db, orderId))?.status).toBe("部分签收");
 
     const itemIds = (await getOrder(db, orderId))!.items!.map((it) => it.id);

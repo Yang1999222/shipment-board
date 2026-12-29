@@ -26,8 +26,9 @@ async function order(o: { by?: string; amount?: string; items: { name: string; q
   await db.insert(orderItems).values(o.items.map((i) => ({ orderId: row!.id, ...i })));
   await db.insert(auditLogs).values({ actor: o.by ?? "mail_job", action: "order.create", objectType: "order", objectId: row!.id, summary: "建单" });
   let n = 0;
+  // 时间错开：同一毫秒存进去的两封，谁先谁后不一定
   for (const [subject, rawText] of o.mails)
-    await db.insert(sourceRecords).values({ source: "qq_mail", externalId: `m${n++}`, receivedAt: new Date(), subject, sender: "auto-confirm@amazon.co.jp", rawText, classification: "order", dedupeKey: `m${n}`, processResult: { action: "order_created", orderId: row!.id } } as never);
+    await db.insert(sourceRecords).values({ source: "qq_mail", externalId: `m${n++}`, receivedAt: new Date(Date.now() - 3_600_000 + n * 1000), subject, sender: "auto-confirm@amazon.co.jp", rawText, classification: "order", dedupeKey: `m${n}`, processResult: { action: "order_created", orderId: row!.id } } as never);
   return row!.id;
 }
 const lines = (id: string) => db.select({ name: orderItems.name, q: orderItems.quantity, p: orderItems.unitPrice }).from(orderItems).where(eq(orderItems.orderId, id)).orderBy(orderItems.quantity);

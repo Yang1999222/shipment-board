@@ -13,6 +13,7 @@ import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { packedGoods, type Packed, type PackedItem } from "../../../shared/domain/packed.ts";
 import type { AppDb } from "../../db/client.ts";
 import { costEntries, orderItemAllocations, orderItems, orderPackages, packages, saleLines, stockUnits } from "../../db/schema.ts";
+import { noteLeaving } from "../stock/arrivals.ts";
 
 /** 行多时整张表一起读，比列几千个编号快 */
 const MANY = 500;
@@ -156,21 +157,21 @@ export async function dropShares(db: Pick<AppDb, "select" | "update" | "delete">
 export type ShareMove = { ids: readonly string[]; from: ReadonlyMap<string, number>; to: ReadonlyMap<string, number> };
 
 /**
- * 人把货从包裹里拿出来、还没说放哪的：不再算坐在那个包裹里，到手时间也不作数。
+ * 人把货从包裹里拿出来、还没说放哪的：不再算坐在那个包裹里，到手时间也不作数，记下来等它放回来时用（stock/arrivals.ts）。
  * 只挪到别的包裹的不用管，对账会跟着分配走。上架、卖出、验过货的原地不动。
  * 件数减掉的也算在里面：对账先去掉没坐在包裹里的。卖过又退回来的、单独记过费用的，对账会留下（stock/reconcile.ts 的 keep），
  * 所以最后才拿它们，不然留下的那件丢了到手时间。
  */
-export async function letGo(db: Pick<AppDb, "select" | "update">, moves: readonly ShareMove[]): Promise<void> {
+export async function letGo(db: Pick<AppDb, "select" | "update" | "insert">, moves: readonly ShareMove[]): Promise<void> {
   const sum = (m: ReadonlyMap<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
   for (const { ids, from, to } of moves) {
     let loose = sum(from) - sum(to);
     for (const [packageId, had] of from) {
       const stay = to.get(packageId) ?? 0;
       if (Math.min(loose, had - stay) <= 0) continue;
-      const { id, saleState, checkedAt } = stockUnits;
+      const { id, saleState, checkedAt, receivedAt } = stockUnits;
       const units = await db
-        .select({ id, saleState, checkedAt })
+        .select({ id, saleState, checkedAt, receivedAt })
         .from(stockUnits)
         .where(and(inArray(stockUnits.orderItemId, [...ids]), eq(stockUnits.packageId, packageId), eq(stockUnits.surplus, false)))
         .orderBy(exists(db.select({ id: saleLines.stockUnitId }).from(saleLines).where(eq(saleLines.stockUnitId, id))), exists(db.select({ id: costEntries.id }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), eq(costEntries.scopeId, id)))), desc(stockUnits.seq));
@@ -180,6 +181,7 @@ export async function letGo(db: Pick<AppDb, "select" | "update">, moves: readonl
       const out = units.filter((u) => u.saleState === "unlisted" && !u.checkedAt).slice(0, Math.min(loose, real));
       // 卖出、上架的没拿动，不占名额：名额留给别的包裹里拿得动的
       loose -= out.length;
+      await noteLeaving(db, out.flatMap((u) => (u.receivedAt ? [{ unitId: u.id, packageId, receivedAt: u.receivedAt }] : [])));
       if (out.length) await db.update(stockUnits).set({ packageId: null, receivedAt: null }).where(inArray(stockUnits.id, out.map((u) => u.id)));
     }
   }

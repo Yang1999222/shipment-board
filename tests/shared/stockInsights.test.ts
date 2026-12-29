@@ -82,6 +82,7 @@ describe("定价", () => {
 
   it("没成本或没参考：给不出，写明为什么", () => {
     expect(priceAdvice({ ...base, costs: [null], history: [{ saleId: "s", price: 1, day: "2026-12-01" }] })).toMatchObject({ low: null, high: null, breakEven: null, missing: ["没填成本，算不出保本价，也给不出建议价"] });
+    expect(priceAdvice({ ...base, costs: [-5000] }).reasons.join()).toContain("成本 −¥50.00");
     const no = priceAdvice(base);
     expect(no).toMatchObject({ low: null, high: null });
     expect(no.breakEven).toBeGreaterThan(11_000);

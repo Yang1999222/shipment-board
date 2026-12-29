@@ -9,6 +9,7 @@ import {
   getOrder,
 } from "../../server/services/orders.ts";
 
+// 信建的单：可能还有没发的，要人确认一次。人记的单，一个包裹到了就是都到了（v3.13.0，shopParcels.test.ts）
 describe("fulfillment coverage confirm (G1 / T08)", () => {
   let db: AppDb;
   let client: PGlite;
@@ -37,6 +38,7 @@ describe("fulfillment coverage confirm (G1 / T08)", () => {
         trackingNo: "FULFILLCOV001",
         stage: "in_transit",
       },
+      actor: "mail_job",
     });
     const pkgId = created.order!.packages![0]!.id;
     const done = await completePackage(db, pkgId, { actor: "test" });
@@ -57,6 +59,7 @@ describe("fulfillment coverage confirm (G1 / T08)", () => {
         trackingNo: "FULFILLCOV002",
         stage: "delivered",
       },
+      actor: "mail_job",
     });
     expect(created.order?.status).toBe("部分签收");
 

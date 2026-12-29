@@ -1,12 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { extractImages, isEditableTarget } from "../lib/clipboardImages.ts";
-import { ACCEPT_ATTR, checkFile, imageUrl, prepareImage, uploadImage } from "../lib/imagesApi.ts";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { extractImages, fileHash, isEditableTarget } from "../lib/clipboardImages.ts";
+import { imageUrl, prepareImage, uploadImage } from "../lib/imagesApi.ts";
+import { addImages, canAddGoods, goodsTyped, newGoods, readGoods, rejectedText, type PackageGoods } from "../lib/packageGoods.ts";
 import {
   PRODUCT_REUSE_KEY,
   fetchProductReuse,
-  markName,
-  matchProducts,
   productMeta,
   removePreset,
   type ReuseProduct,
@@ -15,13 +14,15 @@ import { platformKey } from "../../shared/domain/names.ts";
 import { addPackage, FORWARDER_TABS, PURCHASE_SOURCES, type ForwarderId } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { guessCarrier, normalizeTrackingNo } from "../lib/tracking.ts";
+import { MAX_PACKAGE_GOODS } from "../../shared/domain/parcels.ts";
+import { chipOf, reusedPlace, warehouseChips, withDefault, type Place } from "../lib/warehousePick.ts";
 import { WAREHOUSES_KEY, fetchWarehouses } from "../lib/warehousesApi.ts";
-
-type Pick = ForwarderId | "unknown";
+import { PackageGoodsRow } from "./PackageGoodsRow.tsx";
 
 const MAX_MATCHES = 6;
 
-type ReuseField = "name" | "platform" | "warehouse" | "image";
+/** 复用填进来之前的采购来源、转运仓库，撤销时放回去；没有的就是自己填的 */
+type Reused = { platform?: string; place?: Place };
 
 const forwarderName = (id: string) => (id === "other" ? "其他" : FORWARDER_TABS.find((f) => f.id === id)?.name || id);
 
@@ -35,8 +36,9 @@ function orderLabel(o: ApiOrder): string {
  * 我的转运 · 添加包裹（v2.16.0，Stitch「我的转运 · 添加包裹」）：右侧抽屉，只有物流单号必填。
  * 单号已在追踪时不新建，提示并可直接打开那票包裹。
  * v2.28.0 复用商品信息（Stitch「添加包裹 · 复用商品信息」）：复制上一单、常用商品、
- * 商品名输入时从历史商品里选（↑↓ + Enter）；只填商品图、名称、采购来源、仓库，
+ * 商品名输入时从历史商品里选（↑↓ + Enter）；只填商品图、名称、采购来源、转运仓库，
  * 填进去的字段旁显示「已复用 · 撤销」；底部勾「保存为常用商品」。
+ * v3.13.0 直接点登记过的转运仓库（转运商跟着它走）；商品能加好几样，每样能放几张图。
  */
 export function AddPackageDrawer({
   orders,
@@ -48,9 +50,9 @@ export function AddPackageDrawer({
   onNewWarehouse,
 }: {
   orders: ApiOrder[];
-  /** v2.65.0 仓库下拉末尾「＋ 新建自定义仓库」（会离开抽屉，去转运仓库页新建） */
+  /** v2.65.0「＋ 新建自定义仓库」（会离开抽屉，去转运仓库页新建） */
   onNewWarehouse?: () => void;
-  /** 当前页签的转运商（「全部」时不预选） */
+  /** 当前页签的转运商（「全部」时不预选）；它登记过仓库就先选上第一个 */
   defaultForwarder: ForwarderId | null;
   onClose: () => void;
   /** 加好了：带上新包裹的 pageId，页面去刷新 */
@@ -59,51 +61,33 @@ export function AddPackageDrawer({
   onOpenTools: () => void;
 }) {
   const [trackingNo, setTrackingNo] = useState("");
-  const [forwarder, setForwarder] = useState<Pick | null>(defaultForwarder);
-  const [productName, setProductName] = useState("");
   const [platform, setPlatform] = useState("");
-  const [warehouse, setWarehouse] = useState("");
-  // v2.18.0 转运仓库：仓库框里可以直接选（这家的服务商仓 + 自定义仓，只列启用的）。
+  // v2.18.0 转运仓库：登记过、在用的一个一格，没登记的转运商留着名字
   const whs = useQuery({ queryKey: WAREHOUSES_KEY, queryFn: fetchWarehouses, staleTime: 60_000 });
-  const whOptions = useMemo(
-    () => (whs.data || []).filter((w) => w.active && (!w.forwarder || w.forwarder === forwarder)),
-    [whs.data, forwarder],
-  );
-  // v2.65.0 选了转运商就预选这家的默认仓（第一个启用的服务商仓）。
-  // 只在仓库框空着、或者还是上次自动填的值时改，自己填的、复用来的不动。
-  const autoWh = useRef("");
-  // 只用来显示「已按转运商预选」
-  const [autoShown, setAutoShown] = useState("");
-  // 从别的页面回来时会再跑一次（v3.4.0）：转运商和仓库都没变就不动，免得把用户特意清空的又填上。
-  const filledFor = useRef<typeof whOptions | null>(null);
-  useEffect(() => {
-    if (!whs.data || filledFor.current === whOptions) return;
-    filledFor.current = whOptions;
-    const def = forwarder && forwarder !== "unknown" ? whOptions.find((w) => w.forwarder === forwarder)?.code || "" : "";
-    setWarehouse((cur) => {
-      if (cur.trim() && cur !== autoWh.current) return cur;
-      autoWh.current = def;
-      return def;
-    });
-    setAutoShown(autoWh.current);
-  }, [forwarder, whs.data, whOptions]);
-  const whPicked = whOptions.find((w) => w.code === warehouse.trim());
+  const chips = useMemo(() => warehouseChips(whs.data), [whs.data]);
+  const [picked, setPicked] = useState<Place>({ forwarder: defaultForwarder, warehouse: "", byHand: false });
+  const place = withDefault(picked, chips);
+  const chip = chipOf(chips, place);
+  // 「其他」里还能说是哪家的：只列自己没有单独一格的转运商
+  const others = FORWARDER_TABS.filter((f) => f.id !== "other" && !chips.some((c) => !c.code && c.forwarder === f.id));
   const [orderQuery, setOrderQuery] = useState("");
   const [order, setOrder] = useState<ApiOrder | null>(null);
-  const [image, setImage] = useState<{ file: File; preview: string } | null>(null);
+  const [goods, setGoods] = useState<PackageGoods[]>(() => [newGoods()]);
+  /** 光标最后在哪一样：粘贴的图、点的常用商品放进它 */
+  const [aim, setAim] = useState("");
+  const aimed = goods.find((g) => g.key === aim) ?? goods.at(-1)!;
   const [error, setError] = useState("");
   const [exists, setExists] = useState<{ pageId: string } | null>(null);
   const [saving, setSaving] = useState<string>("");
   const trackRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   // v2.28.0 复用商品信息
   const qc = useQueryClient();
   const reuseQ = useQuery({ queryKey: PRODUCT_REUSE_KEY, queryFn: fetchProductReuse, staleTime: 30_000 });
-  const [reuseImage, setReuseImage] = useState<string | null>(null);
-  const [reused, setReused] = useState<Partial<Record<ReuseField, string | null>>>({});
-  const [suggestOpen, setSuggestOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const [keepPreset, setKeepPreset] = useState(true);
+  const [reused, setReused] = useState<Reused>({});
+  /** 哪一样的历史商品列表开着 */
+  const [suggestFor, setSuggestFor] = useState<string | null>(null);
+  /** null = 没动过：只有一样时默认勾上，几样的要自己勾（会把旧的常用商品挤掉） */
+  const [keepPreset, setKeepPreset] = useState<boolean | null>(null);
   const [managing, setManaging] = useState(false);
 
   // 打开时焦点放在单号；Esc 关闭（保存中不关）。
@@ -121,28 +105,22 @@ export function AddPackageDrawer({
       e.preventDefault();
       e.stopImmediatePropagation();
       // 先收起历史商品列表，再按一次才关抽屉
-      if (suggestOpen) {
-        setSuggestOpen(false);
+      if (suggestFor) {
+        setSuggestFor(null);
         return;
       }
       if (!saving) onClose();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [saving, onClose, suggestOpen]);
-  // 离开这一页时回收预览地址；回来时（v3.4.0 页面留在后台）重新做一份
-  const revoked = useRef("");
+  }, [saving, onClose, suggestFor]);
+  // 加了一样以后光标放到新的那一行
+  const focusLast = useRef(false);
   useEffect(() => {
-    if (!image) return;
-    if (revoked.current === image.preview) {
-      setImage({ file: image.file, preview: URL.createObjectURL(image.file) });
-      return;
-    }
-    return () => {
-      revoked.current = image.preview;
-      URL.revokeObjectURL(image.preview);
-    };
-  }, [image]);
+    if (!focusLast.current) return;
+    focusLast.current = false;
+    document.getElementById(`ap-name-${goods.length - 1}`)?.focus();
+  }, [goods.length]);
 
   const normalized = normalizeTrackingNo(trackingNo);
   const carrier = normalized ? guessCarrier(normalized) : null;
@@ -162,69 +140,71 @@ export function AddPackageDrawer({
   const history = useMemo(() => reuseQ.data?.history ?? [], [reuseQ.data]);
   const presets = reuseQ.data?.presets ?? [];
   const last = history[0] ?? null;
-  const suggest = useMemo(() => matchProducts(history, productName), [history, productName]);
-  const showSuggest = suggestOpen && !order && suggest.items.length > 0;
-  const activeIdx = Math.min(active, Math.max(0, suggest.items.length - 1));
   const platformOptions = platform && !PURCHASE_SOURCES.includes(platform) ? [...PURCHASE_SOURCES, platform] : PURCHASE_SOURCES;
 
+  const patchGoods = (key: string, patch: Partial<PackageGoods>) => {
+    setGoods((prev) => prev.map((g) => (g.key === key ? { ...g, ...patch } : g)));
+    setError("");
+  };
+
   /**
-   * 填入一条历史 / 常用商品，记下原来的值好撤销。这一条没有的字段：如果是上一次复用填的，
+   * 填入一条历史 / 常用商品，记下原来的值好撤销。没说填进哪一样的：光标那一样还空着就填它，
+   * 不然填第一个空着的，都填过了就换掉光标那一样。这一条没有的字段：如果是上一次复用填的，
    * 退回复用前的值（不把上一个商品的图、仓库留给这个商品）；自己填的不动。
    */
-  function applyProduct(p: ReuseProduct) {
-    const orig = <T,>(field: ReuseField, now: T) => (field in reused ? (reused[field] as T) : now);
-    const marks: Partial<Record<ReuseField, string | null>> = { name: orig("name", productName) };
-    setProductName(p.name);
-    const fill = (field: "platform" | "warehouse", value: string | null, now: string, set: (v: string) => void) => {
-      if (value) {
-        marks[field] = orig(field, now);
-        set(value);
-      } else if (field in reused) set(reused[field] || "");
-    };
-    // 历史里存的是 Amazon.co.jp 这种，选项写的是「日本亚马逊」：是同一个就选那一项
-    fill("platform", PURCHASE_SOURCES.find((x) => platformKey(x) === platformKey(p.platform)) ?? p.platform, platform, setPlatform);
-    fill("warehouse", p.warehouse, warehouse, setWarehouse);
-    if (!image) {
+  function applyProduct(p: ReuseProduct, into?: string) {
+    const g = goods.find((x) => x.key === into) ?? (goodsTyped(aimed) ? goods.find((x) => !goodsTyped(x)) : null) ?? aimed;
+    const was: PackageGoods["was"] = { name: "name" in g.was ? g.was.name : g.name };
+    const patch: Partial<PackageGoods> = { name: p.name, was };
+    if (!g.images.length) {
       if (p.imageId) {
-        marks.image = orig("image", reuseImage);
-        setReuseImage(p.imageId);
-      } else if ("image" in reused) setReuseImage(reused.image ?? null);
+        was.image = "image" in g.was ? g.was.image : g.reuseImage;
+        patch.reuseImage = p.imageId;
+      } else if ("image" in g.was) patch.reuseImage = g.was.image ?? null;
     }
+    patchGoods(g.key, patch);
+    setAim(g.key);
+    setSuggestFor(null);
+    // 采购来源、转运仓库整个包裹只有一份：别的样已经填着东西时，只补还空着的
+    const alone = !goods.some((x) => x.key !== g.key && goodsTyped(x));
+    const marks: Reused = alone ? {} : { ...reused };
+    // 历史里存的是 Amazon.co.jp 这种，选项写的是「日本亚马逊」：是同一个就选那一项
+    const from = PURCHASE_SOURCES.find((x) => platformKey(x) === platformKey(p.platform)) ?? p.platform;
+    if (from && (alone || !platform)) {
+      marks.platform = reused.platform ?? platform;
+      setPlatform(from);
+    } else if (alone && reused.platform !== undefined) setPlatform(reused.platform);
+    if (p.warehouse && (alone || !place.forwarder)) {
+      marks.place = reused.place ?? picked;
+      setPicked(reusedPlace(chips, { forwarder: p.forwarder, warehouse: p.warehouse }, place));
+    } else if (alone && reused.place) setPicked(reused.place);
     setReused(marks);
-    setSuggestOpen(false);
-    setError("");
   }
 
-  function undo(field: ReuseField) {
-    const prev = reused[field] ?? null;
-    if (field === "name") setProductName(prev || "");
-    if (field === "platform") setPlatform(prev || "");
-    if (field === "warehouse") setWarehouse(prev || "");
-    if (field === "image") setReuseImage(prev);
-    setReused((r) => {
-      const next = { ...r };
-      delete next[field];
-      return next;
-    });
-  }
+  const dropMark = (field: keyof Reused) => setReused((r) => ({ ...r, [field]: undefined }));
 
-  const dropMark = (field: ReuseField) =>
-    setReused((r) => {
-      if (!(field in r)) return r;
-      const next = { ...r };
-      delete next[field];
-      return next;
-    });
-
-  const reusedTag = (field: ReuseField) =>
-    field in reused ? (
+  const reusedTag = (field: keyof Reused) =>
+    reused[field] !== undefined ? (
       <span className="ap-reused">
         已复用 ·{" "}
-        <button type="button" onClick={() => undo(field)} aria-label={`撤销复用的${{ name: "商品名称", platform: "采购来源", warehouse: "仓库", image: "商品图" }[field]}`}>
+        <button
+          type="button"
+          aria-label={`撤销复用的${field === "place" ? "转运仓库" : "采购来源"}`}
+          onClick={() => {
+            if (field === "place") setPicked(reused.place!);
+            else setPlatform(reused.platform!);
+            dropMark(field);
+          }}
+        >
           撤销
         </button>
       </span>
     ) : null;
+
+  const choose = (next: Place) => {
+    setPicked(next);
+    dropMark("place");
+  };
 
   async function dropPreset(id: string) {
     try {
@@ -235,25 +215,24 @@ export function AddPackageDrawer({
     }
   }
 
-  function pickImage(f: File | undefined) {
-    if (!f) return;
-    const bad = checkFile(f);
-    if (bad) {
-      setError(bad);
-      return;
-    }
-    setError("");
-    setImage({ file: f, preview: URL.createObjectURL(f) });
-    setReuseImage(null);
-    dropMark("image");
+  async function takeFiles(key: string, files: File[]) {
+    if (!files.length) return setError("放进来的不是图片文件");
+    const hashes = await Promise.all(files.map((f) => fileHash(f).catch(() => `${f.name}:${f.size}:${Math.random()}`)));
+    const now = goodsRef.current.find((g) => g.key === key);
+    if (!now) return;
+    const r = addImages(now, files, hashes);
+    patchGoods(key, { images: r.goods.images });
+    setError(rejectedText(r.rejected));
   }
 
-  // v2.48.0 抽屉开着时 Ctrl+V：剪贴板里有图片就当商品图（已有的换掉）；粘贴文字照常进输入框。
-  const pasteRef = useRef<(f: File) => void>(() => undefined);
+  // v2.48.0 抽屉开着时 Ctrl+V：剪贴板里有图片就加给光标所在的那一样；粘贴文字照常进输入框。
+  const goodsRef = useRef(goods);
+  const pasteRef = useRef<(files: File[]) => void>(() => undefined);
   useEffect(() => {
-    pasteRef.current = pickImage;
+    goodsRef.current = goods;
+    pasteRef.current = (files) => void takeFiles(aimed.key, files);
   });
-  const canPaste = !order;
+  const canPaste = !order && !saving;
   useEffect(() => {
     if (!canPaste) return;
     const onPaste = (e: ClipboardEvent) => {
@@ -266,31 +245,14 @@ export function AddPackageDrawer({
       }
       if (isEditableTarget(e.target) && text.trim()) return;
       e.preventDefault();
-      pasteRef.current(got.files[0]!);
+      pasteRef.current(got.files);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
   }, [canPaste]);
 
-  const [dragOver, setDragOver] = useState(false);
-  function onPhotoDrop(e: DragEvent) {
-    e.preventDefault();
-    setDragOver(false);
-    if (order) return;
-    const f = extractImages(e.dataTransfer).files[0];
-    if (f) pickImage(f);
-    else setError("拖进来的不是图片文件");
-  }
-  const dropProps = {
-    onDragOver: (e: DragEvent) => {
-      if (order) return;
-      e.preventDefault();
-      setDragOver(true);
-    },
-    onDragLeave: () => setDragOver(false),
-    onDrop: onPhotoDrop,
-    "data-over": dragOver ? "true" : undefined,
-  };
+  const named = goods.filter((g) => g.name.trim()).length;
+  const keep = keepPreset ?? named <= 1;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -302,17 +264,23 @@ export function AddPackageDrawer({
       trackRef.current?.focus();
       return;
     }
+    const list = order ? { items: [], photos: [] } : readGoods(goods);
+    if ("error" in list) {
+      setError(list.error);
+      document.getElementById(`ap-name-${goods.findIndex((g) => g.key === list.key)}`)?.focus();
+      return;
+    }
+    const forwarder: ForwarderId | null = place.forwarder === "unknown" ? null : place.forwarder;
     setSaving("正在添加…");
     try {
       const r = await addPackage({
         trackingNo: normalized,
-        forwarder: forwarder && forwarder !== "unknown" ? forwarder : null,
-        warehouse: forwarder && forwarder !== "unknown" ? warehouse.trim() || undefined : undefined,
-        productName: order ? undefined : productName.trim() || undefined,
+        forwarder,
+        warehouse: forwarder ? place.warehouse.trim() || undefined : undefined,
+        items: list.items.length ? list.items : undefined,
         platform: order ? undefined : platform || undefined,
         orderId: order?.id,
-        reuseImageId: !order && !image && reuseImage ? reuseImage : undefined,
-        savePreset: !order && keepPreset && productName.trim() ? true : undefined,
+        savePreset: keep && list.items.length ? true : undefined,
       });
       if (!r.ok) {
         if (r.code === "exists" && r.packageId) {
@@ -321,27 +289,31 @@ export function AddPackageDrawer({
         setError(r.message);
         return;
       }
-      let note = "";
-      if (image && !r.linked) {
-        setSaving("正在上传商品图…");
+      const failed: string[] = [];
+      for (const [i, ph] of list.photos.entries()) {
+        setSaving(list.photos.length > 1 ? `正在上传商品图 ${i + 1} / ${list.photos.length}…` : "正在上传商品图…");
         try {
-          const prepared = await prepareImage(image.file);
+          const prepared = await prepareImage(ph.image.file);
           await uploadImage({
             orderId: r.orderId,
-            orderItemId: r.orderItemId,
+            orderItemId: ph.item == null ? null : (r.orderItemIds[ph.item] ?? null),
             kind: "product",
-            fileName: image.file.name,
-            isMain: true,
+            fileName: ph.image.file.name,
+            isMain: ph.first,
             source: "upload",
             ...prepared,
           });
         } catch (err) {
-          note = `；商品图没传上去（${(err as Error).message}），可以到运单详情里再加`;
+          failed.push(`「${ph.image.file.name}」（${(err as Error).message}）`);
         }
       }
-      if (r.presetSaved) void qc.invalidateQueries({ queryKey: PRODUCT_REUSE_KEY });
+      const note = failed.length ? `；${failed.length} 张商品图没传上去：${failed.join("、")}，可以到运单详情里再加` : "";
+      // 「复制上一单」和历史商品也多了这几样，不只是常用商品
+      void qc.invalidateQueries({ queryKey: PRODUCT_REUSE_KEY });
       onAdded(
-        `已添加 ${normalized}${r.linked ? `，挂到订单 ${order ? orderLabel(order) : ""}` : ""}，开始追踪${r.presetSaved ? "，已存为常用商品" : ""}${note}。`,
+        r.filled
+          ? `${normalized} 已填进订单 ${order ? orderLabel(order) : ""} 等单号的那个包裹，开始追踪。`
+          : `已添加 ${normalized}${r.linked ? `，挂到订单 ${order ? orderLabel(order) : ""}` : ""}，开始追踪${r.presetSaved ? "，已存为常用商品" : ""}${note}。`,
       );
     } catch (err) {
       setError((err as Error).message || "没加上，请再试一次");
@@ -400,34 +372,72 @@ export function AddPackageDrawer({
           <section className="ap-section ap-sep">
             <div className="ap-row">
               <span className="ap-label" id="ap-fwd">
-                转运商
+                转运仓库
               </span>
-              <span className="ap-hint">不确定时可先选「暂不确定」</span>
+              {reusedTag("place") ?? <span className="ap-hint">不确定时可先选「暂不确定」</span>}
             </div>
             <div className="ap-chips" role="radiogroup" aria-labelledby="ap-fwd">
-              {[...FORWARDER_TABS.map((f) => ({ id: f.id as Pick, name: f.id === "other" ? "其他" : f.name })), { id: "unknown" as Pick, name: "暂不确定" }].map(
-                (f) => (
+              {[...chips, { key: "unknown", forwarder: "unknown" as const, code: "", name: "暂不确定", from: "" }].map((c) => {
+                const on = c.key === "unknown" ? place.forwarder === "unknown" : chip?.key === c.key;
+                return (
                   <button
-                    key={f.id}
+                    key={c.key}
                     type="button"
                     role="radio"
-                    aria-checked={forwarder === f.id}
+                    aria-checked={on}
                     className="ap-chip"
-                    data-on={forwarder === f.id || undefined}
-                    onClick={() => setForwarder(f.id)}
+                    data-on={on || undefined}
+                    title={c.code ? `${c.name}（${c.code}）` : undefined}
+                    onClick={() => (on ? undefined : choose({ forwarder: c.forwarder, warehouse: c.code, byHand: !c.code }))}
                   >
-                    {f.name}
+                    {c.name}
+                    {c.from ? <small>{c.from}</small> : null}
                   </button>
-                ),
-              )}
+                );
+              })}
             </div>
+            {chip && !chip.code ? (
+              <div className="ap-grid">
+                <label className="ap-field">
+                  <span>仓库名（选填，还没登记的在这里写）</span>
+                  <input
+                    className="ap-input"
+                    value={place.warehouse}
+                    maxLength={80}
+                    placeholder="如：日本仓、英国仓"
+                    onChange={(e) => choose({ forwarder: place.forwarder, warehouse: e.target.value, byHand: true })}
+                  />
+                </label>
+                {chip.key === "other" && others.length ? (
+                  <label className="ap-field">
+                    <span>哪家的</span>
+                    <select className="ap-input" value={place.forwarder ?? "other"} onChange={(e) => choose({ forwarder: e.target.value as ForwarderId, warehouse: place.warehouse, byHand: true })}>
+                      <option value="other">别家 / 说不清</option>
+                      {others.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+            {onNewWarehouse ? (
+              <span className="ap-wh-foot">
+                <small>{whs.isError ? "没读到登记过的仓库，先按转运商选" : ""}</small>
+                <button type="button" className="fwd-link" title="会离开这里去转运仓库页新建，这里填的不保留" onClick={onNewWarehouse}>
+                  ＋ 新建自定义仓库
+                </button>
+              </span>
+            ) : null}
           </section>
 
           <section className="ap-section ap-sep">
             <div className="ap-row">
               <h3 className="ap-h3">补充信息（选填）</h3>
               {last && !order ? (
-                <button type="button" className="ap-copy-last" onClick={() => applyProduct(last)} title="复用上一单的商品图、名称、采购来源、仓库">
+                <button type="button" className="ap-copy-last" onClick={() => applyProduct(last)} title="复用上一单的商品图、名称、采购来源、转运仓库">
                   复制上一单
                   <small>
                     {last.name}
@@ -479,122 +489,50 @@ export function AddPackageDrawer({
               </div>
             ) : null}
 
-            <div className="ap-name-row">
-              {image ? (
-                <span className="ap-photo ap-photo-set" title="再粘贴或拖进来一张可以换掉" {...dropProps}>
-                  <img src={image.preview} alt="已选的商品图" />
-                  <button type="button" aria-label="去掉商品图" onClick={() => setImage(null)}>
-                    ×
-                  </button>
-                </span>
-              ) : reuseImage && !order ? (
-                <span className="ap-photo ap-photo-set" data-reused="true" title="粘贴或拖进来一张可以换掉" {...dropProps}>
-                  <img src={imageUrl(reuseImage, "thumb")} alt="复用的商品图" />
-                  <button type="button" aria-label="去掉复用的商品图" onClick={() => (setReuseImage(null), dropMark("image"))}>
-                    ×
-                  </button>
-                  {"image" in reused ? <em>已复用</em> : null}
-                </span>
-              ) : (
+            <div className="ap-goods" role="group" aria-label="商品">
+              {(order ? goods.slice(0, 1) : goods).map((g, n) => (
+                <PackageGoodsRow
+                  key={g.key}
+                  goods={g}
+                  n={n}
+                  many={!order && goods.length > 1}
+                  locked={Boolean(order)}
+                  aimed={g.key === aimed.key}
+                  history={history}
+                  suggestOpen={suggestFor === g.key}
+                  forwarderName={forwarderName}
+                  onSuggest={(open) => setSuggestFor((cur) => (open ? g.key : cur === g.key ? null : cur))}
+                  onAim={() => setAim(g.key)}
+                  onChange={(patch) => patchGoods(g.key, patch)}
+                  onFiles={(files) => void takeFiles(g.key, files)}
+                  onApply={(p) => applyProduct(p, g.key)}
+                  onUndo={(field) => {
+                    const { [field]: before, ...was } = g.was;
+                    patchGoods(g.key, field === "name" ? { name: before ?? "", was } : { reuseImage: before ?? null, was });
+                  }}
+                  onRemove={() => setGoods((prev) => prev.filter((x) => x.key !== g.key))}
+                />
+              ))}
+              {order ? null : canAddGoods(goods) ? (
                 <button
                   type="button"
-                  className="ap-photo"
-                  disabled={Boolean(order)}
-                  title={order ? "关联已有订单时沿用那一单的商品图" : "点一下选图，也可以直接 Ctrl+V 粘贴截图或把图片拖进来"}
-                  aria-label={order ? "商品图（沿用已有订单的）" : "添加商品图：点选、Ctrl+V 粘贴或拖进来"}
-                  onClick={() => fileRef.current?.click()}
-                  {...dropProps}
+                  className="btn-secondary btn-sm ap-goods-add"
+                  onClick={() => {
+                    const g = newGoods();
+                    focusLast.current = true;
+                    setGoods((prev) => [...prev, g]);
+                    setAim(g.key);
+                  }}
                 >
-                  <span aria-hidden="true">＋</span>
-                  商品图
-                  {order ? null : <small className="ap-photo-hint">可粘贴</small>}
+                  ＋ 再加一样商品
                 </button>
+              ) : (
+                <span className="ap-hint">一次最多填 {MAX_PACKAGE_GOODS} 样</span>
               )}
-              <input ref={fileRef} type="file" accept={ACCEPT_ATTR} hidden onChange={(e) => {
-                pickImage(e.target.files?.[0]);
-                e.target.value = "";
-              }} />
-              <div className="ap-field ap-grow ap-name-field">
-                <span className="ap-field-head">
-                  <label htmlFor="ap-name">商品名称（选填）</label>
-                  {reusedTag("name")}
-                </span>
-                <input
-                  id="ap-name"
-                  className="ap-input"
-                  value={order ? "" : productName}
-                  disabled={Boolean(order)}
-                  autoComplete="off"
-                  role="combobox"
-                  aria-expanded={showSuggest}
-                  aria-controls="ap-suggest"
-                  aria-autocomplete="list"
-                  aria-activedescendant={showSuggest ? `ap-suggest-${activeIdx}` : undefined}
-                  placeholder={order ? "沿用关联订单的商品" : history.length ? "输入商品名，可从历史商品复用" : "如：降噪耳机（可稍后补充）"}
-                  onChange={(e) => {
-                    setProductName(e.target.value);
-                    dropMark("name");
-                    // 有匹配才算打开（Esc 先收列表，没列表时直接关抽屉）
-                    setSuggestOpen(matchProducts(history, e.target.value).items.length > 0);
-                    setActive(0);
-                  }}
-                  onFocus={() => setSuggestOpen(suggest.items.length > 0)}
-                  onBlur={() => setTimeout(() => setSuggestOpen(false), 150)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                      if (!suggest.items.length) return;
-                      e.preventDefault();
-                      setSuggestOpen(true);
-                      if (!showSuggest) return;
-                      const n = suggest.items.length;
-                      setActive((activeIdx + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
-                    } else if (e.key === "Enter" && showSuggest) {
-                      e.preventDefault();
-                      applyProduct(suggest.items[activeIdx]!);
-                    }
-                  }}
-                />
-                {showSuggest ? (
-                  <div className="ap-suggest">
-                    <div className="ap-suggest-head">
-                      <span>从历史商品复用</span>
-                      <span>{suggest.total} 条匹配</span>
-                    </div>
-                    <ul id="ap-suggest" role="listbox" aria-label="历史商品">
-                      {suggest.items.map((p, i) => (
-                        <li
-                          key={p.key}
-                          id={`ap-suggest-${i}`}
-                          role="option"
-                          aria-selected={i === activeIdx}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onMouseEnter={() => setActive(i)}
-                          onClick={() => applyProduct(p)}
-                        >
-                          <span className="ap-suggest-img">
-                            {p.imageId ? <img src={imageUrl(p.imageId, "thumb")} alt="" loading="lazy" /> : <span aria-hidden="true">▣</span>}
-                          </span>
-                          <span className="ap-suggest-text">
-                            <b>
-                              {markName(p.name, productName).map((part, j) =>
-                                part.hit ? <mark key={j}>{part.text}</mark> : <span key={j}>{part.text}</span>,
-                              )}
-                            </b>
-                            <small>{productMeta(p, forwarderName)}</small>
-                          </span>
-                          {i === activeIdx ? <span className="ap-suggest-go">一键填入 ↵</span> : null}
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="ap-suggest-foot">↑↓ 选择 · Enter 填入商品图、名称、采购来源、仓库 · 物流单号和转运商不会复用</div>
-                  </div>
-                ) : null}
-              </div>
             </div>
 
             <div className="ap-grid">
-              <label className="ap-field">
+              <label className="ap-field ap-span">
                 <span className="ap-field-head">
                   <span>采购来源（选填）</span>
                   {order ? null : reusedTag("platform")}
@@ -615,48 +553,6 @@ export function AddPackageDrawer({
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="ap-field">
-                <span className="ap-field-head">
-                  <span>入库仓库（选填）</span>
-                  {reusedTag("warehouse")}
-                </span>
-                <input
-                  className="ap-input"
-                  value={warehouse}
-                  disabled={!forwarder || forwarder === "unknown"}
-                  title={warehouse && (!forwarder || forwarder === "unknown") ? "选了转运商才会记仓库" : undefined}
-                  placeholder={!forwarder || forwarder === "unknown" ? "先选转运商" : whOptions.length ? "选转运仓库，或填：日本仓、英国仓" : "如：日本仓、英国仓"}
-                  onChange={(e) => {
-                    setWarehouse(e.target.value);
-                    dropMark("warehouse");
-                  }}
-                  list={whOptions.length ? "ap-warehouses" : undefined}
-                />
-                {whOptions.length ? (
-                  <datalist id="ap-warehouses">
-                    {whOptions.map((w) => (
-                      <option key={w.id} value={w.code}>
-                        {w.name}
-                      </option>
-                    ))}
-                  </datalist>
-                ) : null}
-                <span className="ap-wh-foot">
-                  {whPicked ? (
-                    <small>
-                      {whPicked.name}
-                      {warehouse === autoShown ? " · 已按转运商预选" : ""}
-                    </small>
-                  ) : (
-                    <small />
-                  )}
-                  {onNewWarehouse ? (
-                    <button type="button" className="fwd-link" title="会离开这里去转运仓库页新建，这里填的不保留" onClick={onNewWarehouse}>
-                      ＋ 新建自定义仓库
-                    </button>
-                  ) : null}
-                </span>
               </label>
               <div className="ap-field ap-span">
                 <label htmlFor="ap-order">关联已有订单（选填）</label>
@@ -722,9 +618,9 @@ export function AddPackageDrawer({
           ) : null}
           {!order ? (
             <label className="ap-keep">
-              <input type="checkbox" checked={keepPreset} onChange={(e) => setKeepPreset(e.target.checked)} />
+              <input type="checkbox" checked={keep} onChange={(e) => setKeepPreset(e.target.checked)} />
               <b>保存为常用商品</b>
-              <span>{productName.trim() ? "下次可一键复用" : "填了商品名称才会保存"}</span>
+              <span>{named > 1 ? `${named} 样都会存；常用商品最多 ${reuseQ.data?.max ?? 8} 个，旧的会被挤掉` : named ? "下次可一键复用" : "填了商品名称才会保存"}</span>
             </label>
           ) : null}
           <button type="button" className="od-link ap-foot-link" onClick={onOpenTools}>

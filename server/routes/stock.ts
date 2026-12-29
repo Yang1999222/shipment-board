@@ -4,6 +4,8 @@
  *   GET  /api/stock?status&q&todo&site&brand&category&channel&route&uncosted&hideOld&sort&page&size
  *   GET  /api/stock/units/:id            成本组成、状态记录、卖出记录
  *   POST /api/stock/units/:id/costs      {kind, amount, currency, paidDay?, note?} 只算在这一件上的费用（改 / 删走 /api/costs/:id）
+ *   GET  /api/stock/refunds/:orderId      这一单记过的商家退款；POST 记一笔 {amount, currency, paidDay?, note?, unitIds, back}
+ *   POST /api/stock/refunds/:orderId/remove   删一笔 {ids, out?}（out = 撤销时一起放回库存的件）；/restore 放回 {ids}；都是要么全做要么不动
  *   GET  /api/stock/order-costs          每单的成本（清单用）
  *   GET  /api/stock/thumb/:id            商品图缩略图（只给商品图，单据截图不给）
  *   GET  /api/board/today                首页三个数 + 今天要处理
@@ -36,6 +38,7 @@ import { readImageBytes } from "../services/mediaImages.ts";
 import type { Done, StockFail } from "../services/actionResult.ts";
 import { backfillOrderRates } from "../services/bill.ts";
 import { addCost } from "../services/costs.ts";
+import { addRefund, orderRefunds, removeRefund, restoreRefund } from "../services/refunds.ts";
 import { completePackage } from "../services/orders.ts";
 import { cancelSale, createSale, createSales, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
 import { listUnits, markCheck, restoreUnits, unlistUnits, writeOffUnits } from "../services/stock/actions.ts";
@@ -99,6 +102,15 @@ const saleAction = (verb: string, run: (db: AppDb, id: string, body: Body) => Pr
   },
 });
 
+const refundAction = (verb: string, run: (db: AppDb, orderId: string, body: Body) => Promise<{ ok: boolean; status?: number }>): Route => ({
+  method: "POST",
+  pattern: new RegExp(`^/api/stock/refunds/([^/]+)/${verb}$`),
+  handle: async (ctx) => {
+    if (!isUuid(ctx.match[1])) return send(ctx.res, 404, { ok: false, message: "订单不存在" });
+    reply(ctx, await run(ctx.db, ctx.match[1], await bodyOf(ctx)));
+  },
+});
+
 const dayCount = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 365 ? (v as number) : null);
 
 export const stockRoutes: Route[] = [
@@ -143,6 +155,21 @@ export const stockRoutes: Route[] = [
       reply(ctx, await addCost(ctx.db, "unit", ctx.match[1], await bodyOf(ctx)));
     },
   },
+  {
+    method: "GET",
+    pattern: /^\/api\/stock\/refunds\/([^/]+)$/,
+    handle: async (ctx) => (isUuid(ctx.match[1]) ? reply(ctx, { ok: true, refunds: await orderRefunds(ctx.db, ctx.match[1]) } as { ok: boolean }) : send(ctx.res, 404, { ok: false, message: "订单不存在" })),
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/stock\/refunds\/([^/]+)$/,
+    handle: async (ctx) => {
+      if (!isUuid(ctx.match[1])) return send(ctx.res, 404, { ok: false, message: "订单不存在" });
+      reply(ctx, await addRefund(ctx.db, ctx.match[1], await bodyOf(ctx)));
+    },
+  },
+  refundAction("remove", removeRefund),
+  refundAction("restore", restoreRefund),
   action("/api/stock/list", (db, b) => listUnits(db, b as never), true),
   action("/api/stock/unlist", (db, b) => unlistUnits(db, b.unitIds), true),
   action("/api/stock/check", (db, b) => markCheck(db, b.unitIds, b.state), true),

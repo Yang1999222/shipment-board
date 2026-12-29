@@ -6,12 +6,13 @@ import type { MailClassification, MatchDecision } from "../../../src/domain/type
 import { isOrderConfirmation, isReturnMail, orderLinesFromMails } from "../../../shared/domain/mailItems.ts";
 import { carrierName } from "../../../shared/domain/names.ts";
 import { readNeedsAction } from "../../../shared/domain/needsAction.ts";
+import { RETURN_NO_ORDER } from "../../../shared/domain/returnMail.ts";
 import { findSameOrders } from "../../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
-import { packFromMails, tellsParcel } from "../orders/mailParcels.ts";
+import { numberFromMail, packFromMails, tellsParcel } from "../orders/mailParcels.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
 import { listedByHand, recounted } from "../orders/touched.ts";
 import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
@@ -71,6 +72,12 @@ function finishedProcessReply(row: NonNullable<Awaited<ReturnType<typeof getSour
     idempotent: true as const,
     processResult: row.processResult,
   };
+}
+
+/** 以前认出来的：这封信是哪一单的、说的是看板里哪个包裹（orders/mailParcels.ts 记的）。重新识别、中途出错都要留着，不然人删掉的包裹又会建回来。 */
+function parcelBefore(result: unknown): { orderId?: string; packageId: string } | null {
+  const { orderId, packageId } = (result ?? {}) as { orderId?: unknown; packageId?: unknown };
+  return typeof packageId === "string" ? { packageId, ...(typeof orderId === "string" ? { orderId } : {}) } : null;
 }
 
 export async function processSourceRecord(db: AppDb, id: string) {
@@ -151,16 +158,18 @@ export async function processSourceRecord(db: AppDb, id: string) {
   // B1: business writes (order / package / events / review / audit) and the
   // source-record outcome commit together. A crash or error rolls all of it
   // back, so the lease-based retry never sees a half-applied mail.
+  const was = parcelBefore(row.processResult);
   try {
     return await db.transaction(async (raw) => {
       const tx = raw as unknown as AppDb;
       const done = await applySourceRecord(tx, row);
+      if (was && ("orderId" in done ? done.orderId : undefined) === was.orderId) await tx.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || jsonb_build_object('packageId', ${was.packageId}::text)` }).where(eq(sourceRecords.id, id));
       if (done.ok && done.action !== "ignored") {
         await fillFromMail(tx, id);
         await fillOrderDays(tx, id);
       }
       // 件数跟着信改好了，再分哪件在哪个包裹
-      if (done.ok && done.action === "order_updated" && done.orderId) await packFromMails(tx, done.orderId);
+      if (done.ok && (done.action === "order_updated" || done.action === "order_created") && done.orderId) await packFromMails(tx, done.orderId);
       return done;
     });
   } catch (err) {
@@ -173,6 +182,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
           action: "failed",
           error: message.slice(0, 500),
           failedAt: new Date().toISOString(),
+          ...was,
         },
       })
       .where(eq(sourceRecords.id, id));
@@ -272,6 +282,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const asks = readNeedsAction({ subject: row.subject, body: row.rawText, sender: row.sender }) !== null;
   // 「不交就取消」「交了才能送达」说的是后果，不是真的取消、送到了
   if (asks && (extracted.statusHint === "已取消" || extracted.statusHint === "已签收")) extracted.statusHint = undefined;
+  // 退货、退款、换货的信：看板里没有这一单也不新建，有的只挂上去。真的取消了的照旧，建一张已取消的，晚到的确认信才不会当成新单
+  const returned = isReturnMail(row.subject) && extracted.statusHint !== "已取消";
   // 读出来的到货日记在这封信上：后来的信改了日期要比先后，补读旧信也靠它认哪些读过
   const arrivalDay = extracted.eta ?? "";
   // 是亚马逊邮件但判断不了哪个站：可以更新已有订单，不能新建。
@@ -436,6 +448,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
 
   // 看板里有「待填单号」的包裹：商家发货信里的单号填进去
   const fillEmpty = tellsParcel(row) ? (proposed.items ?? []) : undefined;
+  // 信里的单号是哪个包裹的：说不准的不记，是另一个包裹的不填进等着的那几个
+  const numbered = async (orderId: string) => {
+    const seat = await numberFromMail(db, orderId, { id: row.id, ...proposed.package, items: proposed.items });
+    if (seat.to === "leave" && seat.why) await db.insert(auditLogs).values({ actor: "mail_job", action: "order.mail_update", objectType: "order", objectId: orderId, summary: `信里写着单号 ${proposed.package!.trackingNo}，没有填：${seat.why}`, diff: { sourceRecordId: row.id, trackingNo: proposed.package!.trackingNo } });
+    return { package: seat.to === "leave" ? undefined : proposed.package, fillEmpty: seat.to === "new" ? undefined : fillEmpty };
+  };
 
   // 取消信要先认准是哪张：「号」和「号-2」都在的，不能默认是整号那张
   const cancelling = extracted.statusHint === "已取消";
@@ -455,8 +473,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
           items: cancelling ? proposed.items : undefined,
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
-          package: proposed.package,
-          fillEmpty,
+          ...(await numbered(orderId)),
           actor: "mail_job",
           matchReason,
         });
@@ -478,7 +495,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     // 同一个订单的另一张已经记了金额的，整单的数哪张都不写，不然加起来比实付多
     const wholeOrder = confirmed && !split?.paid(decision.targetId) && !(await keptOrders(db, [decision.targetId])).has(decision.targetId);
     const unmatched = split && proposed.items?.length ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
-    const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
+    const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: returned ? undefined : proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject
       notes: (unmatched !== "skip" && extracted.itemName) || undefined,
@@ -493,16 +510,9 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         extracted.itemName ||
         row.subject ||
         undefined,
-      items: proposed.items,
+      items: returned ? undefined : proposed.items,
       amountIfEmpty: !wholeOrder,
-      package: proposed.package as
-        | {
-            carrier?: string;
-            trackingNo?: string;
-            stage?: "in_transit";
-          }
-        | undefined,
-      fillEmpty,
+      ...(await numbered(decision.targetId)),
       actor: "mail_job",
       matchReason: decision.reason,
     });
@@ -535,11 +545,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     };
   }
 
-  // 要办的事里写的编号多半是转运商自己的，不是买东西的订单：不新建，留着让人看
-  if (decision.result === "create" && asks) {
-    const review = await createReviewItem(db, { reason: NEEDS_ACTION, candidates: [], proposed, sourceRecordId: row.id, actor: "mail_job" });
-    await finish({ action: "review_enqueued", reviewItemId: review.id, reason: NEEDS_ACTION });
-    return { ok: true as const, action: "review_enqueued" as const, reviewItemId: review.id, matchReason: NEEDS_ACTION };
+  // 要办的事里写的编号多半是转运商自己的，不是买东西的订单；退货、退款的信说的不是新买的：不新建，留着让人看
+  if (decision.result === "create" && (asks || returned)) {
+    const reason = asks ? NEEDS_ACTION : RETURN_NO_ORDER;
+    const review = await createReviewItem(db, { reason, candidates: [], proposed, sourceRecordId: row.id, actor: "mail_job" });
+    await finish({ action: "review_enqueued", reviewItemId: review.id, reason });
+    return { ok: true as const, action: "review_enqueued" as const, reviewItemId: review.id, matchReason: reason };
   }
 
   if (decision.result === "create" && !unknownSite) {
@@ -625,7 +636,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
 
   // decision.result === "review" (missing_keys / ambiguous_*)，或站点待定
   const reviewReason =
-    unknownSite && !decision.reason.startsWith("ambiguous") ? "unknown_site" : asks && decision.reason === "missing_keys" ? NEEDS_ACTION : mapMatchReviewReason(decision.reason);
+    unknownSite && !decision.reason.startsWith("ambiguous") ? "unknown_site" : decision.reason === "missing_keys" && (asks || returned) ? (asks ? NEEDS_ACTION : RETURN_NO_ORDER) : mapMatchReviewReason(decision.reason);
   const review = await createReviewItem(db, {
     reason: reviewReason,
     candidates: (decision.candidateIds || []).map((oid) => ({ id: oid })),

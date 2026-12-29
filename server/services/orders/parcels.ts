@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
-import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
+import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type HeldShare, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
 import { apartMarks, foldRepeats, nameKey, type BoxShare, type Folded } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, stockUnits } from "../../db/schema.ts";
@@ -17,10 +17,12 @@ import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts"
 import { savedCarrier } from "../savedNames.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
+import { idsAfter } from "./itemIds.ts";
 import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
 import { orderGone, withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
-import { linkPackage } from "./packageOps.ts";
+import { mailedBoxes } from "./mailParcels.ts";
+import { linkPackage, putLast } from "./packageOps.ts";
 import { patchOrderFields } from "./writes.ts";
 
 type ItemRow = typeof orderItems.$inferSelect & { boxes: BoxShare[]; apart: boolean | null };
@@ -39,7 +41,7 @@ async function readAll(db: AppDb, orderId: string) {
   const split = rows.some((r) => r.boxes.length || isSplit(r.raw, orderId));
   // 分过的单，没写进分配、可已经到手（上架、卖出）的件坐在哪
   const units = split
-    ? await db.select({ itemId: stockUnits.orderItemId, packageId: stockUnits.packageId, saleState: stockUnits.saleState, receivedAt: stockUnits.receivedAt }).from(stockUnits)
+    ? await db.select({ itemId: stockUnits.orderItemId, packageId: stockUnits.packageId, saleState: stockUnits.saleState, receivedAt: stockUnits.receivedAt, checkedAt: stockUnits.checkedAt }).from(stockUnits)
         .where(and(inArray(stockUnits.orderItemId, rows.map((r) => r.id)), isNotNull(stockUnits.packageId), eq(stockUnits.surplus, false)))
     : [];
   const waiting = (await finalPackages(db, pkgs)).filter((p) => p.stage !== "delivered" && p.stage !== "cancelled").length;
@@ -65,7 +67,7 @@ const stampOf = (items: ParcelsView["items"], parcels: ParcelsView["parcels"]): 
 
 function viewOf(all: All): ParcelsView {
   const items = all.lines.map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: l.cancelled }));
-  const parcels = all.pkgs.map((p) => ({ id: p.id, trackingNo: p.trackingNo?.trim() || null, carrier: p.carrier?.trim() || null, stage: p.stage, boxed: all.boxed.has(p.id), items: sharesOf(all, p.id) }));
+  const parcels = all.pkgs.map((p): ParcelsView["parcels"][number] => ({ id: p.id, trackingNo: p.trackingNo?.trim() || null, carrier: p.carrier?.trim() || null, stage: p.stage, boxed: all.boxed.has(p.id), items: sharesOf(all, p.id) }));
   // 没写进分配的，和库存算的一样放（looseParcel）
   const live = parcels.filter((p) => p.stage !== "cancelled");
   const ids = live.map((p) => p.id);
@@ -91,12 +93,30 @@ function viewOf(all: All): ParcelsView {
       left -= n;
     }
   }
+  for (const p of live) {
+    const held = heldOf(all, p.id);
+    if (held.length) p.held = held;
+  }
   return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting, stamp: stampOf(items, parcels) };
 }
 
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {
   const all = await readAll(db, orderId);
-  return all ? { ok: true, view: viewOf(all) } : { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
+  if (!all) return { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
+  const mailed = await mailedBoxes(db, orderId);
+  return { ok: true, view: { ...viewOf(all), ...(mailed ? { mailed } : {}) } };
+}
+
+/** 上架、卖出、出库、验过货的件坐在哪个包裹：改成没选包裹，它们也不挪（boxes.ts 的 letGo）。 */
+function heldOf(all: Pick<All, "lines" | "units">, packageId: string): HeldShare[] {
+  const here = all.units.filter((u) => u.packageId === packageId);
+  return all.lines.flatMap((l) => {
+    const mine = here.filter((u) => rowIds(l).includes(u.itemId));
+    return (["sold", "written_off", "listed", "checked"] as const).flatMap((why) => {
+      const quantity = mine.filter((u) => (u.saleState === "unlisted" ? why === "checked" && u.checkedAt != null : u.saleState === why)).length;
+      return quantity ? [{ itemId: l.id, quantity, why }] : [];
+    });
+  });
 }
 
 type Saved = { ok: true; view: ParcelsView; /** 换了、加了单号的包裹：存完去查一次 */ tracked: string[]; added: string[] };
@@ -180,9 +200,12 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
   // 0. 件数、补登记的商品：先写好再重新读，后面和别的商品一样算
   const counted = await saveCounts(db, all, input.counts ?? []);
   const items: { name: string; quantity: number }[] = [];
-  for (const n of input.newItems ?? []) {
-    const [row] = await db.insert(orderItems).values({ orderId, name: n.name, quantity: n.quantity, unitPrice: n.unitPrice }).returning({ id: orderItems.id });
-    for (const p of input.parcels) for (const s of p.items) if (s.itemId === n.key) s.itemId = row!.id;
+  const more = input.newItems ?? [];
+  const ids = idsAfter(all.rows.map((r) => r.id).sort().at(-1), more.length);
+  for (const [i, n] of more.entries()) {
+    const id = ids[i]!;
+    await db.insert(orderItems).values({ id, orderId, name: n.name, quantity: n.quantity, unitPrice: n.unitPrice });
+    for (const p of input.parcels) for (const s of p.items) if (s.itemId === n.key) s.itemId = id;
     items.push({ name: n.name.slice(0, 40), quantity: n.quantity });
   }
   if (counted.length || items.length) all = (await readAll(db, orderId))!;
@@ -206,10 +229,9 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
     // 单号对调的：另一个包裹这次也换掉了，不算撞
     if (owner && owner !== p.id && !input.parcels.some((o) => o.id === owner && o.trackingNo && o.trackingNo !== p.trackingNo)) throw new Stop(`第 ${i + 1} 个包裹的单号，这一单里已经有一个包裹在用`);
     if (!pkg) {
-      const made = await linkPackage(db, orderId, { trackingNo: p.trackingNo || undefined, carrier: p.carrier || undefined, stage: p.trackingNo ? "in_transit" : "pending_ship", linkSource: "manual" });
+      const made = await linkPackage(db, orderId, { trackingNo: p.trackingNo || undefined, carrier: p.carrier || undefined, stage: p.trackingNo || p.shipped ? "in_transit" : "pending_ship", linkSource: "manual" });
       if (!made) throw new Stop(`第 ${i + 1} 个包裹没建出来，再试一次`);
-      // 一次加几个的，建立时间一样，先后就乱了：按填的顺序错开
-      await db.update(orderPackages).set({ createdAt: sql`now() + ${added.length} * interval '1 millisecond'` }).where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, made.id)));
+      await putLast(db, orderId, made.id);
       added.push(made.id);
       if (p.trackingNo) tracked.push(made.id);
       shares.set(made.id, p.items);

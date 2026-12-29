@@ -1,4 +1,5 @@
 import { mailBody } from "../../shared/domain/mailBody.ts";
+import { germanAmazonMail, type GermanKind } from "../../shared/domain/mailGerman.ts";
 import { isCancelMail } from "../../shared/domain/mailItems.ts";
 import { readNeedsAction } from "../../shared/domain/needsAction.ts";
 import type { MailClassification } from "./types.ts";
@@ -172,6 +173,15 @@ const ORDER = [
   /\bOrdered:\s*[「"']/i,
 ];
 
+/** 德国亚马逊的德文信，每一种归哪类；取消的在前面认过了，没取消成的不用管 */
+const GERMAN: Partial<Record<GermanKind, MailClassification>> = {
+  ordered: "order", waiting: "order", returned: "order",
+  shipped: "shipment",
+  out: "tracking", delivered: "tracking", missed: "tracking", eta: "tracking",
+  pickup: "action_required",
+  noise: "non_logistics",
+};
+
 type Rule = { label: MailClassification; patterns: RegExp[] };
 
 const LOGISTICS_RULES: Rule[] = [
@@ -207,6 +217,9 @@ export function classifyMail(input: ClassifyInput): MailClassification {
   if (isCancelMail(subject) && /订单|注文|bestell|\border\b/i.test(full)) return "order";
   // 要资料、要补税的信，下面的规则只认中文标题
   if (readNeedsAction({ subject, body: input.bodyText, sender: input.sender ?? from })) return "action_required";
+
+  const german = germanAmazonMail({ subject, body, sender: input.sender ?? from });
+  if (german && GERMAN[german]) return GERMAN[german];
 
   const subjectLogistics = firstMatch(subject, LOGISTICS_RULES);
   if (

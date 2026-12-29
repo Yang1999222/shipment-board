@@ -177,3 +177,35 @@ describe("商品加起来", () => {
     expect(totalNote([box({ price: "3300円" }), box({ price: "¥1,900" })], "", "JPY")?.text).toContain("¥5,200");
   });
 });
+
+describe("运费（v3.13.0）", () => {
+  const read = (parcels: ParcelDraft[], currency = "JPY") => readParcels(parcels, currency);
+  const fees = (r: ReturnType<typeof read>) => (r.ok ? r.parcels.map((p) => p.fee ?? null) : r.message);
+
+  it("每个包裹各填各的；币种没选过就跟整单，写着币种的按写的", () => {
+    expect(fees(read([box({ itemNote: "DEMO 录音笔", fee: "1,200" }), box({ itemNote: "DEMO 麦克风", fee: "35.5", feeCurrency: "CNY" }), box({ itemNote: "DEMO 支架", fee: "$8" }), box({ itemNote: "DEMO 充电线" })]))).toEqual([
+      { amount: "1200", currency: "JPY" },
+      { amount: "35.5", currency: "CNY" },
+      { amount: "8", currency: "USD" },
+      null,
+    ]);
+  });
+
+  it("填 0 就是没有运费；看不出的、币种对不上的、没币种的不存", () => {
+    expect(fees(read([box({ itemNote: "DEMO 录音笔", fee: "0" })]))).toEqual([null]);
+    expect(fees(read([box({ itemNote: "DEMO 录音笔", fee: "包邮" })]))).toBe("这一单的运费看不出是多少，请只写一个大于 0 的数字");
+    expect(fees(read([box({ itemNote: "DEMO 录音笔", fee: "$8", feeCurrency: "CNY" })]))).toBe("这一单的运费写的是 USD，选的是 CNY");
+    expect(fees(read([box({ itemNote: "DEMO 录音笔" }), box({ itemNote: "DEMO 麦克风", fee: "8" })], ""))).toBe("第 2 个包裹的运费还没选币种");
+    // 价格里写了币种的，整单就是它
+    expect(fees(read([box({ itemNote: "DEMO 录音笔", price: "$12", fee: "8" })], ""))).toEqual([{ amount: "8", currency: "USD" }]);
+  });
+
+  it("草稿留着运费；只填了运费也算有内容；运费不进「商品加起来」那一行", () => {
+    const d = { ...emptyDraft("manual"), manualFee: "35", manualFeeCurrency: "CNY", parcels: [box({ fee: "8", feeCurrency: "USD" })] };
+    saveDraft("k", d);
+    expect(loadDraft("k")).toEqual(d);
+    expect(draftHasContent({ ...emptyDraft("manual"), manualFee: "35" })).toBe(true);
+    expect(draftHasContent({ ...emptyDraft("manual"), parcels: [box({ fee: "8" })] })).toBe(true);
+    expect(totalNote([box({ itemNote: "DEMO 录音笔", price: "100", fee: "8" })], "100", "CNY")).toEqual({ warn: false, text: totalNote([box({ itemNote: "DEMO 录音笔", price: "100" })], "100", "CNY")!.text });
+  });
+});

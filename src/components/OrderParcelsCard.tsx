@@ -10,7 +10,7 @@ import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { fetchParcels, parcelsKey, trySave, type ParcelsSaved } from "../lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeMailed, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
@@ -54,7 +54,14 @@ export function OrderParcelsCard({
   }, [sign, orderId, qc]);
 
   /** 打开编辑框时的样子：开着的时候后台又读到新的，不换掉正在填的 */
-  const [edit, setEdit] = useState<{ view: ParcelsView; add: boolean } | null>(null);
+  type Opened = { view: ParcelsView; add?: boolean; /** 照发货信先填好 */ mailed?: boolean };
+  const [edit, setEdit] = useState<Opened | null>(null);
+  /** 刚存完要说的：拿出来了、却还留在原来包裹里的。再点「编辑」就收起来 */
+  const [stayed, setStayed] = useState<{ orderId: string; lines: string[] } | null>(null);
+  const open = (next: Opened) => {
+    setStayed(null);
+    setEdit(next);
+  };
   const view = q.data;
   // 编辑框收起来以后光标回到「编辑」，不然键盘要从头按起
   const editButton = useRef<HTMLButtonElement>(null);
@@ -67,6 +74,7 @@ export function OrderParcelsCard({
   function saved(r: ParcelsSaved) {
     qc.setQueryData(parcelsKey(orderId), r.view);
     setEdit(null);
+    setStayed({ orderId, lines: r.stayed ?? [] });
     onNotify?.(r.added.length ? `已存好，加了 ${r.added.length} 个包裹` : "已存好");
     void qc.invalidateQueries({ queryKey: TRADE_KEY });
     void qc.invalidateQueries({ queryKey: ["order-allocations", orderId] });
@@ -81,7 +89,7 @@ export function OrderParcelsCard({
       <header className="detail-stitch-panel-head">
         <h3 id="detail-parcels-h">包裹和商品</h3>
         {view && !edit ? (
-          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => setEdit({ view, add: false })}>
+          <button ref={editButton} type="button" className="detail-route-map" aria-label="编辑包裹和商品" onClick={() => open({ view })}>
             编辑
           </button>
         ) : null}
@@ -94,12 +102,47 @@ export function OrderParcelsCard({
           </button>
         </p>
       ) : null}
+      {!edit && stayed?.orderId === orderId
+        ? stayed.lines.map((line) => (
+            <p key={line} className="form-msg form-msg-warn" role="status">
+              {line}
+            </p>
+          ))
+        : null}
       {edit ? (
-        <ParcelsEditor opened={edit.view} addOne={edit.add} onCancel={() => setEdit(null)} onSaved={saved} />
+        <ParcelsEditor opened={edit.view} addOne={edit.add} mailed={edit.mailed} onCancel={() => setEdit(null)} onSaved={saved} />
       ) : view ? (
-        <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => setEdit({ view, add: true })} />
+        <>
+          <MailedHint view={view} onTake={() => open({ view, mailed: true })} />
+          <ParcelsList view={view} packageId={packageId} siblings={siblings} nowMs={nowMs} onOpen={onOpen} onAdd={() => open({ view, add: true })} />
+        </>
       ) : null}
     </section>
+  );
+}
+
+/** 发货信里说的包裹比看板里的多、或者还没选里面是什么：列出来，点一下照信填好，人核对过再存。 */
+function MailedHint({ view, onTake }: { view: ParcelsView; onTake: () => void }) {
+  const { mailed } = view;
+  if (!mailed) return null;
+  const have = view.parcels.filter((p) => p.stage !== "cancelled").length;
+  const name = new Map(view.items.map((i) => [i.id, i.name]));
+  return (
+    <div className="parcel-loose parcel-mailed">
+      <p>
+        发货信说这一单分 {mailed.length} 个包裹寄，看板里{have < mailed.length ? `${have ? `只有 ${have} 个` : "还没有"}` : "还没选哪件在哪个包裹"}：
+      </p>
+      <ul>
+        {mailed.map((m, i) => (
+          <li key={i}>
+            {Number(m.day.slice(5, 7))} 月 {Number(m.day.slice(8))} 日来的信：{m.items.map((s) => `${name.get(s.itemId)} ×${s.quantity}`).join("、")}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="btn-secondary btn-sm" onClick={onTake}>
+        照信分好
+      </button>
+    </div>
   );
 }
 
@@ -193,9 +236,9 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
 let made = 0;
 const newKey = () => `new-${(made += 1)}`;
 
-function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsView; addOne: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
+function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: ParcelsView; addOne?: boolean; /** 打开时先照发货信填好 */ mailed?: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
   /** view：填的这些是照哪一份改的；没存上、重新读过以后换成新的 */
-  const [{ view, form }, setState] = useState<{ view: ParcelsView; form: ParcelsForm }>(() => ({ view: opened, form: addOne ? addParcel(opened, formOf(opened), newKey()) : formOf(opened) }));
+  const [{ view, form }, setState] = useState<{ view: ParcelsView; form: ParcelsForm }>(() => ({ view: opened, form: addOne ? addParcel(opened, formOf(opened), newKey()) : mailed ? takeMailed(opened, formOf(opened), newKey) : formOf(opened) }));
   const [busy, setBusy] = useState(false);
   /** 连点、连按回车时，灰掉之前的那几下 */
   const sending = useRef(false);
@@ -272,6 +315,7 @@ function ParcelsEditor({ opened, addOne, onCancel, onSaved }: { opened: ParcelsV
         void submit();
       }}
     >
+      {mailed ? <p className="form-msg form-msg-warn">已照发货信填好，还没存。亚马逊的信里不写快递单号，哪个单号装的是哪几样是按先后猜的：对一下，不对就在下面换，再点保存。</p> : null}
       <fieldset disabled={busy}>
         <legend>包裹</legend>
         {form.parcels.map((p, i) => (

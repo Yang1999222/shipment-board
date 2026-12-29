@@ -96,7 +96,7 @@ describe("别家的信", () => {
 describe("是不是订单确认信", () => {
   it.each([
     ["已订购：“DEMO 已发货贴纸”", true],
-    ["Ihre Amazon.de Bestellung von DEMO Tasse", false],
+    ["Ihre Amazon.de Bestellung von DEMO Tasse", true],
     ["Ihre Bestellung bei Amazon.de", true],
     ["Ihre Bestellung wurde versandt", false],
     ["Your Amazon.co.uk order of DEMO cup has been dispatched", false],

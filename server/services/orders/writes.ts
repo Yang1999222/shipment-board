@@ -1,7 +1,7 @@
 /** orders · writes (split from server/services/orders.ts). */
-import { randomUUID } from "node:crypto";
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
+import { insertFreight } from "../costs.ts";
 import { preferFullerProductName } from "../../../src/domain/extract.ts";
 import { lockFields, mergeFieldsWithLocks, unlockFields } from "../../../src/domain/fields.ts";
 import type { FieldLocks } from "../../../src/domain/fields.ts";
@@ -24,6 +24,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { normalizeCurrency } from "../../../src/fx/currencyCode.ts";
 import { withBoxes } from "./boxes.ts";
 import { dropMailDay } from "./fillDays.ts";
+import { idsAfter, idsInOrder } from "./itemIds.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
@@ -105,11 +106,8 @@ function readableDate(v: unknown): Date | undefined {
   return iso ? new Date(iso) : undefined;
 }
 
-/** 一次存几样商品时的编号，从小到大：各处都按编号列商品，这样顺序和填的一样（v3.11.0）。 */
-const idsInOrder = (n: number) => Array.from({ length: n }, () => randomUUID()).sort();
-
 /** 几个包裹各建一条，商品按包裹分好；哪件在哪个包裹写进 order_item_allocations。返回第一个包裹。 */
-async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean) {
+async function insertParcels(tx: AppDb, orderId: string, parcels: readonly CheckedParcel[], stage: PackageStage, dead: boolean, orderedAt?: Date) {
   const { ensurePackageLeg } = await import("../packageLegs.ts");
   const boxes: (typeof packages.$inferSelect)[] = [];
   const at = Date.now();
@@ -123,6 +121,7 @@ async function insertParcels(tx: AppDb, orderId: string, parcels: readonly Check
       .returning();
     await tx.insert(orderPackages).values({ orderId, packageId: pkg!.id, linkSource: "manual", createdAt });
     await ensurePackageLeg(tx, pkg!.id);
+    if (p.fee) await insertFreight(tx, pkg!.id, p.fee, orderedAt);
     boxes.push(pkg!);
   }
   const lines = newOrderLines(parcels);
@@ -201,9 +200,10 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
     }
 
     let pkg = null;
-    if (input.package?.trackingNo || input.package?.carrier) {
-      const trackingNo = input.package.trackingNo;
-      const carrier = (await savedCarrier(dbTx, input.package.carrier, trackingNo)) || undefined;
+    // 填了运费、还没单号的，也先有个包裹，钱才有地方记
+    if (input.package?.trackingNo || input.package?.carrier || only?.fee) {
+      const trackingNo = input.package?.trackingNo;
+      const carrier = (await savedCarrier(dbTx, input.package?.carrier, trackingNo)) || undefined;
       const carrierTrackingKey = buildTrackingKey(carrier, trackingNo);
       const [createdPkg] = await dbTx
         .insert(packages)
@@ -211,7 +211,7 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
           carrier,
           trackingNo,
           carrierTrackingKey: carrierTrackingKey ?? undefined,
-          stage: dead ? "cancelled" : input.package.stage || "pending_ship",
+          stage: dead ? "cancelled" : input.package?.stage || "pending_ship",
         })
         .returning();
       pkg = createdPkg;
@@ -222,8 +222,9 @@ export async function createOrder(db: AppDb, given: CreateOrderInput) {
       });
       const { ensurePackageLeg } = await import("../packageLegs.ts");
       await ensurePackageLeg(dbTx, createdPkg!.id);
+      if (only?.fee) await insertFreight(dbTx, createdPkg!.id, only.fee, order!.orderedAt ?? undefined);
     }
-    if (input.parcels?.length) pkg = await insertParcels(dbTx, order!.id, input.parcels, statusToStage(input.status) ?? "pending_ship", dead);
+    if (input.parcels?.length) pkg = await insertParcels(dbTx, order!.id, input.parcels, statusToStage(input.status) ?? "pending_ship", dead, order!.orderedAt ?? undefined);
 
     await dbTx.insert(auditLogs).values({
       actor: input.actor || currentActor(),
@@ -339,13 +340,15 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     held,
   );
   const merged = mergeResult.merged;
+  // 没有包裹的旧单，「已签收」是人写的：晚到的信不能把它算回待发货
+  const closed = existing.status === "已签收" && !(await db.$count(orderPackages, eq(orderPackages.orderId, orderId)));
   const money = { was: { amount: existing.amount, currency: existing.currency }, now: { amount: merged.amount as string | null, currency: merged.currency as string | null } } satisfies MoneyMove;
 
   await db
     .update(orders)
     .set({
       // 取消了的，只有真的发货了才变
-      status: existing.status === CANCELLED && !back ? CANCELLED : (merged.status as string) || existing.status,
+      status: closed ? existing.status : existing.status === CANCELLED && !back ? CANCELLED : (merged.status as string) || existing.status,
       notes: (merged.notes as string | null) ?? existing.notes,
       currency: (merged.currency as string | null) ?? existing.currency,
       amount: (merged.amount as string | null) ?? existing.amount,
@@ -372,6 +375,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     const hits = countLines(foldRepeats(await withBoxes(db, currentItems)), lines, unmatched === "same");
     // 整单取消以后才补上的商品，也是取消的
     const allOff = existing.status === CANCELLED && !back && (await cancelState(db, orderId)).whole;
+    let last = currentItems.map((i) => i.id).sort().at(-1);
     for (const it of lines) {
       const said = hits.get(it);
       if (said) {
@@ -389,7 +393,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       if (said === null || unmatched === "skip") continue;
       // 没见过的商品：订单还没有明细，或者邮件逐件列了价格，才补一行
       if (currentItems.length && (it.unitPrice == null || locks.itemName?.locked)) continue;
-      await db.insert(orderItems).values({ orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice), cancelled: allOff });
+      [last] = idsAfter(last, 1);
+      await db.insert(orderItems).values({ id: last, orderId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice == null ? undefined : String(it.unitPrice), cancelled: allOff });
     }
   }
 
@@ -434,6 +439,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           statusToStage(input.status) ||
           "in_transit",
         linkSource: "auto",
+        items: input.fillEmpty,
+        arrived: input.status === "已签收",
         fillEmpty: input.fillEmpty && input.package.trackingNo ? await emptyParcelFor(db, orderId, { trackingNo: input.package.trackingNo, carrier: input.package.carrier, items: input.fillEmpty }) : undefined,
       });
       linkedPackageId = pkg?.id;
@@ -458,7 +465,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     },
   });
 
-  await refreshOrderStatus(db, orderId);
+  if (!closed) await refreshOrderStatus(db, orderId);
   // 别的信里有更全的商品名就补上
   await enrichOrderProductFromMail(db, orderId);
   return {

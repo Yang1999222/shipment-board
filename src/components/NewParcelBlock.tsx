@@ -1,9 +1,10 @@
 import { useId } from "react";
 import { itemsOf, withItems, type ParcelDraft } from "../lib/newParcelForm.ts";
 import { guessCarrier } from "../lib/tracking.ts";
+import { FreightInput } from "./FreightInput.tsx";
 import { NewItemRows } from "./NewItemRows.tsx";
 
-/** 新增订单 · 其中一个包裹（v3.11.0）：单号、承运商、装的是哪几样、几件、每件多少钱。 */
+/** 新增订单 · 其中一个包裹（v3.11.0）：单号、承运商、运费、装的是哪几样、几件、每件多少钱。 */
 export function NewParcelBlock({
   index,
   value,
@@ -53,6 +54,7 @@ export function NewParcelBlock({
         <span>承运商（可选）</span>
         <input value={value.carrier} placeholder={guessed?.name || "DHL / 顺丰 / ECMS…"} autoComplete="off" onChange={(e) => onChange({ carrier: e.target.value })} />
       </label>
+      <FreightInput id={`${numberId}-fee`} fee={value.fee} feeCurrency={value.feeCurrency} currency={currency} onChange={onChange} />
       <NewItemRows items={itemsOf(value)} currency={currency} priced idBase={`${numberId}-item`} placeholder="这个包裹里装的是什么" onChange={(items) => onChange(withItems(items))} onRemove={onRemoveItem} />
     </div>
   );

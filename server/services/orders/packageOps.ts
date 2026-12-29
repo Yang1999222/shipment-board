@@ -5,15 +5,17 @@ import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
+import type { MailLine } from "../../../shared/domain/mailItems.ts";
 import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
 import { carrierForNumber, savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { ensureStock } from "../stock/reconcile.ts";
 import { dropShares, keepApart } from "./boxes.ts";
+import { parcelsByCarrier } from "./emptyParcel.ts";
 import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
@@ -30,6 +32,10 @@ type LinkInput = {
    * which would leave the empty one under 「缺运单号」. A package id fills that one only.
    */
   fillEmpty?: boolean | string;
+  /** 信里写的商品：没写单号时，靠它看说的是不是已有的那个包裹 */
+  items?: readonly MailLine[];
+  /** 信说已经送到了 */
+  arrived?: boolean;
 };
 
 export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
@@ -41,6 +47,17 @@ export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: Lin
   const done = await withOrder(db, orderId, async (tx) => ({ ok: true as const, pkg: await link(tx, orderId, pkgInput) }));
   if (!done.ok) throw new Error(done.message);
   return done.pkg;
+}
+
+/**
+ * 把刚加的包裹排在这一单原来的后面，一次加几个的按加的先后。
+ * 不能只写「现在」：电脑的钟往回拨过，新的会插到前面，「包裹 2」就换了一个。
+ */
+export async function putLast(db: AppDb, orderId: string, packageId: string): Promise<void> {
+  await db
+    .update(orderPackages)
+    .set({ createdAt: sql`greatest(now(), (SELECT max(o.created_at) + interval '1 millisecond' FROM order_packages o WHERE o.order_id = ${orderId} AND o.package_id <> ${packageId}))` })
+    .where(and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, packageId)));
 }
 
 async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
@@ -79,6 +96,23 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
     }
     await refreshOrderStatus(db, orderId);
     return existing.pkg;
+  }
+
+  // 信里只写了哪家在送、没写单号的：说的就是这家（或者还不知道哪家）的那个包裹。每来一封都新建，会多出一串空的
+  if (auto && newCarrier && !pkgInput.trackingNo) {
+    const may = await parcelsByCarrier(db, orderId, { carrier: newCarrier, items: pkgInput.items ?? [] });
+    const said = linked.find((row) => row.pkg.id === may[0]?.id)?.pkg;
+    // 只剩签收了的，单子却还有货没到、信也没说送到了：是又发了一个
+    if (said && (said.stage !== "delivered" || pkgInput.arrived || (await refreshOrderStatus(db, orderId)) === "已签收")) {
+      // 就这一个、还写着待发货的：信说发货了，改成运输中。送没送到不照它改
+      if (may.length === 1 && said.stage === "pending_ship" && pkgInput.stage === "in_transit") {
+        await db.update(packages).set({ stage: "in_transit", updatedAt: new Date() }).where(eq(packages.id, said.id));
+        await mirrorPackageOntoOpenLeg(db, said.id, { stage: "in_transit" });
+        said.stage = "in_transit";
+        await refreshOrderStatus(db, orderId);
+      }
+      return said;
+    }
   }
 
   if (pkgInput.fillEmpty && pkgInput.trackingNo) {
@@ -366,7 +400,21 @@ export async function completePackage(
     .select()
     .from(packages)
     .where(eq(packages.id, packageId));
-  return { ok: true as const, package: fresh, already: false as const };
+  return { ok: true as const, package: fresh, already: false as const, boxmates: await boxmates(db, packageId) };
+}
+
+/** 和它装在同一箱、走着同一段、还没标完的别的包裹：一箱是一起到的，标完一个顺口问一句。已经另开了一段的不算。 */
+async function boxmates(db: AppDb, packageId: string): Promise<string[]> {
+  const last = sql`${packageLegs.seq} = (SELECT max(l.seq) FROM package_legs l WHERE l.package_id = ${packageLegs.packageId})`;
+  const [own] = await db.select({ box: packageLegs.consolidationId }).from(packageLegs).where(and(eq(packageLegs.packageId, packageId), last));
+  if (!own?.box) return [];
+  const rows = await db
+    .select({ id: packages.id })
+    .from(packageLegs)
+    .innerJoin(packages, eq(packages.id, packageLegs.packageId))
+    .where(and(eq(packageLegs.consolidationId, own.box), last, notInArray(packages.stage, ["delivered", "cancelled"])))
+    .orderBy(asc(packages.createdAt), asc(packages.id));
+  return rows.map((r) => r.id);
 }
 
 /**

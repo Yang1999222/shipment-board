@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPointsPlatform, itemsTotal, pointsStatusLabel, pointsView, pointValue } from "../src/lib/orderPoints.ts";
+import { isPointsPlatform, itemsTotal, pointsStatusLabel, pointsView, pointValue, readPaid, startCurrency } from "../src/lib/orderPoints.ts";
 
 const base = { amount: "11000.0000", currency: "JPY", pointsUsed: null, pointsEarned: null, pointsStatus: null, preDiscountAmount: null };
 
@@ -38,5 +38,23 @@ describe("orderPoints", () => {
     expect(isPointsPlatform("美国亚马逊")).toBe(false);
     expect(pointsStatusLabel("received")).toBe("已到账");
     expect(pointsStatusLabel(null)).toBe("未记录");
+  });
+
+  it("填实付时能选币种：先按订单登记的，没登记看哪个亚马逊站，都没有就空着", () => {
+    expect(startCurrency({ currency: "jpy", platform: "Amazon.com" })).toBe("JPY");
+    expect(startCurrency({ currency: null, platform: "Amazon.de" })).toBe("EUR");
+    expect(startCurrency({ currency: null, platform: "某家小店" })).toBe("");
+  });
+
+  it("金额、币种改了哪个都存；没选币种、看不出是多少的不存，说清楚", () => {
+    const none = { amount: null, currency: null };
+    expect(readPaid(none, "35.90", "EUR")).toEqual({ changed: { amount: "35.9", currency: "EUR" } });
+    expect(readPaid(none, "35.90", "")).toEqual({ error: "请选择实付金额的币种" });
+    expect(readPaid(none, "三十", "EUR")).toHaveProperty("error");
+    // 只改币种也算改了；什么都没动、只是替人先选了币种的不算
+    expect(readPaid({ amount: "20.0000", currency: "USD" }, "20", "EUR")).toEqual({ changed: { amount: "20", currency: "EUR" } });
+    expect(readPaid({ amount: "20.0000", currency: "USD" }, "20", "USD")).toEqual({ changed: null });
+    expect(readPaid(none, "", "USD")).toEqual({ changed: null });
+    expect(readPaid({ amount: "20", currency: "USD" }, "", "USD")).toEqual({ changed: { amount: null, currency: "USD" } });
   });
 });

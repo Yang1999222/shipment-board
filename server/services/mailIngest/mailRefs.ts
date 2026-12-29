@@ -47,6 +47,13 @@ export async function mailRefs(db: AppDb, ids: readonly string[]): Promise<Map<s
   return new Map(refsOf(await db.select(COLUMNS).from(sourceRecords).where(inArray(sourceRecords.id, [...ids]))).map((m) => [m.id, m]));
 }
 
+/** 查询条件：算这一单收到过的信。处理时算给它的，和核实队列里归给它的（关联、新建、系统自己收掉的）；忽略的不算。查 source_records 时用。 */
+export const receivedBy = (db: AppDb, orderId: string) =>
+  or(
+    sql`${sourceRecords.processResult}->>'orderId' = ${orderId}`,
+    inArray(sourceRecords.id, db.select({ id: reviewItems.sourceRecordId }).from(reviewItems).where(and(eq(reviewItems.status, "resolved"), sql`${reviewItems.resolution}->'sideEffect'->>'orderId' = ${orderId}`))),
+  );
+
 /** 每一单收到过的信，新的在前：处理时算给它的、核实队列里人归给它的；没归给它、但写着它单号的也找出来，标 named。 */
 export async function mailsOfOrders(db: AppDb, orderIds: readonly string[]): Promise<Map<string, MailRef[]>> {
   const out = new Map<string, MailRef[]>(orderIds.map((id) => [id, []]));

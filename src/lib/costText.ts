@@ -7,7 +7,7 @@ export function todayBeijing(nowMs = Date.now()): string {
 }
 
 /** 「JP¥3,200（约 ¥150.20）」 */
-export function costText(c: CostView): string {
+export function costText(c: Pick<CostView, "amount" | "currency" | "cny">): string {
   const n = Number(c.amount).toLocaleString("en-US", { maximumFractionDigits: 4 });
   const cny = c.currency === "CNY" ? "" : c.cny ? `（约 ¥${Number(c.cny).toFixed(2)}）` : "（没有汇率，暂未折算）";
   return `${currencySymbol(c.currency)}${n}${cny}`;

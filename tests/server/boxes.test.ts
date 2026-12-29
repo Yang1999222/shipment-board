@@ -9,8 +9,8 @@ import { createBox, createSplit, listBoxes, undoBox, updateBox } from "../../ser
 import { addCost, packageCosts, removeCost, restoreCost, yearFees } from "../../server/services/costs.ts";
 import { listPackageForwarding } from "../../server/services/forwarding.ts";
 import { exportLedgerBackup, importLedgerBackup } from "../../server/services/ledgerBackup.ts";
-import { createOrder, getOrder } from "../../server/services/orders.ts";
-import { listPackageLegs, removeLastPackageLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
+import { completePackage, createOrder, getOrder, undoCompletePackage } from "../../server/services/orders.ts";
+import { listPackageLegs, openPackageLeg, removeLastPackageLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { listPackageRoutes } from "../../server/services/packageRoute.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
 import { deleteShipments, restoreTrash } from "../../server/services/trash.ts";
@@ -100,6 +100,22 @@ describe("合箱", () => {
     expect((await listPackageRoutes(db))[a.id]).toEqual({ route: "forwarding", how: "consolidation" });
     // 箱子那段是跨境运输，不算「国内段单号」
     expect((await listPackageForwarding(db)).get(a.id)).toMatchObject({ forwarder: "jchere", domesticTrackingNo: null, domesticCarrier: null });
+  });
+
+  it("标完一个包裹，告诉人同一箱还有哪几个没标：到了、取消了、已经另开一段的不算；没合箱的什么都不说", async () => {
+    const [a, b, c, d, e, alone] = [await parcel(), await parcel(), await parcel(), await parcel(), await parcel(), await parcel()];
+    ok(await createBox(db, { packageIds: [a.id, b.id, c.id, d.id, e.id], trackingNo: "DEMOBOX-MATES", carrier: "佐川急便" }));
+    await db.update(packages).set({ stage: "cancelled" }).where(eq(packages.id, d.id));
+    await openPackageLeg(db, e.id, { trackingNo: "DEMOLAST-MATES", carrier: "顺丰" });
+    const done = async (id: string) => (ok(await completePackage(db, id)) as { boxmates?: string[] }).boxmates;
+    expect(await done(a.id)).toEqual([b.id, c.id]);
+    expect(await done(b.id)).toEqual([c.id]);
+    expect(await done(b.id)).toBeUndefined();
+    expect(await done(c.id)).toEqual([]);
+    expect(await done(e.id)).toEqual([]);
+    expect(await done(alone.id)).toEqual([]);
+    ok(await undoCompletePackage(db, c.id));
+    expect((await pkg(c.id)).stage).toBe("in_transit");
   });
 
   it("先合箱、单号以后再填：没填之前包裹还在仓、不能进别的箱；填上后一起发出", async () => {

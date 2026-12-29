@@ -8,7 +8,7 @@ import {
   preferFullerProductName,
 } from "../../src/domain/extract.ts";
 import { isPlausibleItemName } from "../../src/lib/displayName.ts";
-import { sameItem } from "../../shared/domain/mailItems.ts";
+import { isReturnMail, sameItem } from "../../shared/domain/mailItems.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
 import { nameKey, repeatsOf } from "../../shared/domain/stock.ts";
@@ -52,6 +52,8 @@ async function resolveFullProductFromMail(
   let best: string | undefined;
   const listed: string[] = [];
   for (const src of sources) {
+    // 退货、退款、换货的信说的可能只是其中一样，名字也常写不全：不拿它改商品名
+    if (isReturnMail(src.subject)) continue;
     const extracted = extractMail({
       subject: src.subject,
       from: src.sender,

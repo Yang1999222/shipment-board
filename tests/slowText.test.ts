@@ -13,8 +13,12 @@ import { cleanTitle } from "../server/services/taskSync/types.ts";
 import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/domain/amazonSite.ts";
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
 import { mailBody } from "../shared/domain/mailBody.ts";
+import { germanAmazonMail, germanItem, germanKind, germanParcel, isGermanText } from "../shared/domain/mailGerman.ts";
+import { isDeliveredMail, isShippedMail } from "../shared/domain/mailParcels.ts";
 import { buildMailSample } from "../shared/domain/mailSample.ts";
+import { listsAll } from "../shared/domain/mailItems.ts";
 import { subjectFrame } from "../shared/domain/mailSubject.ts";
+import { shopParcelIn } from "../shared/domain/shopParcel.ts";
 import { cleanMarketUrl } from "../shared/domain/marketSearch.ts";
 import { senderDomains } from "../shared/domain/mailCompanies.ts";
 import { carrierName, platformName } from "../shared/domain/names.ts";
@@ -83,6 +87,8 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   // 收信
   "邮件分类（标题）": (s) => classifyMail({ subject: s, from: "", bodyText: "" }),
   "邮件分类（正文）": (s) => classifyMail({ subject: "", from: s, bodyText: s }),
+  "德文信（标题）": (s) => ["", "Versandt: „", "Ihre Amazon.de Bestellung von ", "Ihre Bestellung "].map((p) => [germanKind(p + s), germanItem(p + s), germanAmazonMail({ subject: p + s, body: "", sender: "a@amazon.de" })]),
+  "德文信（正文）": (s) => ["", "Sendungsnummer: ", "Versand durch "].map((p) => [germanParcel("Versandt: „DEMO“", p + s), isGermanText("", p + s), readArrivalDay({ subject: "", body: `Ihr Paket wird ${s} am 2. Januar ${s} zugestellt`, receivedAt: at, site: "de" })]),
   要人处理吗: (s) => [subjectNeedsAction(s), isDeadEnd({ subject: s })],
   "要人去办的信（标题）": (s) => readNeedsAction({ subject: s, body: "", sender: s }),
   "要人去办的信（正文）": (s) => [readNeedsAction({ subject: "", body: s }), readNeedsAction({ subject: "回复：请上传清关资料", body: s })],
@@ -93,7 +99,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   链接域名: (s) => linkHostsOf(s),
   邮件去标签: (s) => stripTags(s),
   邮件出错提示: (s) => [explainMailError(new Error(s), "demo-secret", "demo@example.com", "imap.example.com"), mailErrorKind(s)],
-  标题去商品名: (s) => subjectFrame(s),
+  标题去商品名: (s) => [subjectFrame(s), isDeliveredMail(s), isDeliveredMail(`已送达：${s}`), isShippedMail(`Versandt: ${s}`)],
   认亚马逊站: (s) => [detectAmazonSite({ from: s, linkHosts: s, text: s, currency: s }), looksAmazon(s), mentionsSiteCurrency(s, "jp")],
   "脱敏样本（正文）": (s) =>
     buildMailSample(part({ subject: "DEMO", sender: "a@example.com", text: s }), { extra: ["演示 词"], addresses: ["演示 地址 一号"], phones: ["000-000"] }),
@@ -101,6 +107,8 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   看邮件原文: (s) => [hideLinks(s), readableMailBody(s), plainLinks(s), plainLinks(s, "shop.example"), hasMismatch(s), senderParts(s)],
   "看邮件原文（网页）": (s) => [readableMailBody(`<p>x</p>${s}`), originalText(`<p>x</p>${s}`), originalText(`<a href="https://x.example">${s}</a>`), originalText(`<a ${s}>x</a>`)],
   信的正文: (s) => [mailBody(s), mailBody(`<div>x</div>${s}`), mailBody(`<style>${s}`), mailBody(`body{a:b}${s}`), mailBody(`<div><!--${s}`), mailBody(`<div><a href="${s}`)],
+  亚马逊的包裹编号: (s) => ["", "https://www.amazon.de/x?shipmentId=", "https://www.amazon.co.jp/gp/r.html?U=%2Fx%3FshipmentId%3DDEMOa1%26orderId%3D", "shipmentId https://", "shipmentId %25"].map((p) => shopParcelIn(p + s, "250-0000001-0000001")),
+  发货信的标题: (s) => ["", "已发货：“", "已发货 1 ", "Shipped: 1 ", "已发货：“DEMO” 和另外 "].map((p) => [isShippedMail(p + s), listsAll(p + s, [])]),
   轨迹说的证件: (s) => [papersState(s), papersState(`身份证${s}`), papersState(`additional ${s} information`)],
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类
@@ -183,6 +191,8 @@ const PIECES = [
   ..." \n\t　01a中.,:-+/*#@=·'\"`<([【「『《}])】",
   ...["\n ", ": ", "- ", "1,", "1.", "1/", "0 ", "<a ", "<p>", "<br>\n", "<meta ", "<meta", "{} ", "a@", "@a.", "@中", "中 ", "a-1", "``` "],
   ...["Order ", "Order # ", "订单 ", "Tracking ", "Total ", "合計 ", "合計: ¥1 ", "Your e ", "Dear Demo,\n", "您好 ", "收货地址:\n", "1% ", "¥1 ", "省市", "市中", "国内", "UPS ", "耳机", "sony ", "iphone 用 ", "対応 ", "今天 ", "12月15日 "],
+  // 德文信里的词
+  ...["„", "“", "»", "wird ", "wurde ", "nicht ", "Ihre Bestellung ", "Ihre Amazon.de Bestellung von ", "Ihr Paket ", "Zustellung ", "Sendungsnummer ", "JJD 1234 ", "1234 ", "versandt mit ", "DHL ", "am 2. Januar ", "statt ", "Danke für "],
 ];
 const EDGES: [string, string][] = [["", "\u0001"], ["1", "x"], ["Order", "x"], ["订单", "x"], ["Tracking", "x"], ["Total", "x"], ["您好", "1"], ["Dear", "\n"], ["¥", "-"], ["a-", "x"]];
 const TEXTS: string[] = [

@@ -102,6 +102,67 @@ export async function ownTracks(db: AppDb, where: SQL): Promise<OwnTrack[]> {
   return [...out.values()];
 }
 
+/** 找「这个包裹哪天到的」要看的（stock/arrivals.ts）；早的在前 */
+export type ArrivalEvents = {
+  /** 现在这个单号的轨迹里，像是写着签收的 */
+  track: { at: number; text: string }[];
+  /** 人标已签收（done）、撤销、改成别的阶段；saved 是什么时候点的 */
+  hand: { at: number; saved: number; done: boolean }[];
+  /** 现在这个单号查到了轨迹时：只有别的单号写过的那些时刻 */
+  foreign: Set<number>;
+  /** 用上现在这个单号的时间 */
+  numberedAt: number;
+  /** 包裹最后一次变动 */
+  touched: Date;
+};
+
+export async function arrivalEvents(db: AppDb, packageIds: readonly string[]): Promise<Map<string, ArrivalEvents>> {
+  const out = new Map<string, ArrivalEvents>();
+  if (!packageIds.length) return out;
+  const wanted = new Set(packageIds);
+  const some = packageIds.length <= WIDE_IN_LIST ? sql`WHERE p.id IN (${sql.join([...wanted].map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
+  const seen = sql`JOIN events e ON e.object_type = 'package' AND e.object_id = p.id AND ${past(Date.now())}`;
+  const [pkgs, said, other] = await Promise.all([
+    rowsOf(db, sql`SELECT p.id, p.updated_at, leg.created_at AS numbered_at FROM packages p LEFT JOIN ${lastLeg(sql`p.id`)} ${some}`),
+    rowsOf(db, sql`SELECT p.id, e.event_type, e.summary, e.occurred_at, e.received_at FROM packages p LEFT JOIN ${lastLeg(sql`p.id`)}
+      ${seen} AND ((${TRACK} AND ${OWN} AND e.summary ~* '签收|妥投|派送成功|deliver') OR e.event_type IN ('user_complete', 'user_complete_undo', 'user_stage_correct'))
+      ${some} ORDER BY p.id, e.occurred_at, e.received_at`),
+    rowsOf(db, sql`SELECT * FROM (SELECT p.id, e.occurred_at, bool_or(${OWN}) AS own, bool_or(bool_or(${OWN} AND ${TRACK})) OVER (PARTITION BY p.id) AS checked FROM packages p JOIN ${lastLeg(sql`p.id`)} ${seen} ${some} GROUP BY p.id, e.occurred_at) x
+      WHERE x.checked AND x.own IS NOT TRUE`),
+  ]);
+  for (const r of pkgs) if (wanted.has(String(r.id))) out.set(String(r.id), { track: [], hand: [], foreign: new Set(), numberedAt: r.numbered_at ? new Date(r.numbered_at).getTime() : 0, touched: new Date(r.updated_at!) });
+  for (const r of said) {
+    const at = new Date(r.occurred_at!).getTime();
+    const type = String(r.event_type ?? "");
+    const p = out.get(String(r.id));
+    if (type.startsWith("user_")) p?.hand.push({ at, saved: new Date(r.received_at!).getTime(), done: type === "user_complete" || (type === "user_stage_correct" && /→ 已签收（/.test(String(r.summary))) });
+    else p?.track.push({ at, text: String(r.summary) });
+  }
+  for (const r of other) out.get(String(r.id))?.foreign.add(new Date(r.occurred_at!).getTime());
+  for (const p of out.values()) p.hand.sort((a, b) => a.saved - b.saved);
+  return out;
+}
+
+/**
+ * 这几个包裹最晚什么时候就已经发出了：商家发的那一段、现在这个单号最早的一条轨迹；人标了「已签收」的，看标的那天。`from` 以前的不看。
+ * 错单号的轨迹、人改成「运输中」之类的不算：人改得早，不等于发得早。
+ */
+export async function sentBefore(db: AppDb, packageIds: readonly string[], from: Date): Promise<Map<string, number>> {
+  if (!packageIds.length) return new Map();
+  const [tracks, marks] = await Promise.all([
+    rowsOf(db, sql`SELECT e.object_id AS id, min(e.occurred_at) AS at FROM events e LEFT JOIN package_legs leg ON leg.package_id = e.object_id AND leg.seq = 1
+      WHERE e.object_type = 'package' AND e.object_id IN (${sql.join([...new Set(packageIds)].map((id) => sql`${id}::uuid`), sql`, `)}) AND e.occurred_at >= ${from} AND ${TRACK} AND (leg.id IS NULL OR ${OWN})
+      GROUP BY e.object_id`),
+    arrivalEvents(db, packageIds),
+  ]);
+  const out = new Map(tracks.map((r) => [String(r.id), new Date(r.at!).getTime()]));
+  for (const [id, { hand }] of marks) {
+    const last = hand.at(-1);
+    if (last?.done && last.at >= from.getTime()) out.set(id, Math.min(out.get(id) ?? Infinity, last.at));
+  }
+  return out;
+}
+
 /**
  * 现在这个单号查到已签收：件上的到手时间要是照别的单号记的（填错的单号写过「已签收」），清掉，
  * 对账时（stock/reconcile.ts）照这个单号重新取。对账只在件变成到手时取一次时间，中间没退回过在途的不会自己改。

@@ -16,6 +16,8 @@ export type ParcelRow = {
   boxed: boolean;
   /** 包裹取消了：不能再往里放东西 */
   off: boolean;
+  /** 照发货信加的：没有单号也是在路上 */
+  shipped?: boolean;
 };
 export type ParcelsForm = {
   amount: string;
@@ -115,6 +117,20 @@ export function takeTotal(view: ParcelsView, form: ParcelsForm): ParcelsForm {
 export function addParcel(view: ParcelsView, form: ParcelsForm, key: string): ParcelsForm {
   const first = form.parcels.every((p) => p.off);
   return { ...form, parcels: [...form.parcels, { key, trackingNo: "", carrier: "", own: "", typed: false, boxed: false, off: false }], put: first ? { ...form.put, ...allIn(view, key) } : form.put, from: {} };
+}
+
+/** 「照信分好」：发货信里说的每个包裹各装什么，先填进表里；看板里还没有的那几个加上。只是填好，存不存由人定。 */
+export function takeMailed(view: ParcelsView, form: ParcelsForm, key: () => string): ParcelsForm {
+  const parcels = [...form.parcels];
+  const put = { ...form.put };
+  const said = (view.mailed ?? []).map((m) => {
+    if (m.packageId && parcels.some((p) => p.key === m.packageId)) return { box: m.packageId, items: m.items };
+    const box = key();
+    parcels.push({ key: box, trackingNo: "", carrier: "", own: "", typed: false, boxed: false, off: false, shipped: true });
+    return { box, items: m.items };
+  });
+  for (const id of new Set(said.flatMap((m) => m.items.map((s) => s.itemId)))) put[id] = Object.fromEntries(said.flatMap((m) => m.items.filter((s) => s.itemId === id).map((s) => [m.box, s.quantity])));
+  return { ...form, parcels, put, from: {} };
 }
 
 /** 去掉刚加、还没存的那个；它里面的东西回到原来的包裹，原来就没定的还是没定 */
@@ -235,6 +251,7 @@ export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: 
       ...(p.id ? { id: p.id } : {}),
       ...(!o || trackingText(o.trackingNo) !== trackingText(p.trackingNo) ? { trackingNo: p.trackingNo } : {}),
       ...(!o || o.carrier !== p.carrier.trim() ? { carrier: p.carrier.trim() } : {}),
+      ...(p.shipped ? { shipped: true } : {}),
       items,
     };
   });

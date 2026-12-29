@@ -12,7 +12,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,13 +90,21 @@ export async function stopProcessTree(child: ChildProcess | null | undefined): P
   }
 }
 
-/** A port nobody uses, given out by the system: test files run side by side and must not pick the same one. */
+let tried = 0;
+/**
+ * A port nobody uses. Not one the system hands out: a board that restarts leaves its port free for a few
+ * seconds, and any outgoing connection could be given it meanwhile (Linux from 32768, Windows from 49152).
+ * Test files run side by side, so each process starts looking from its own place.
+ */
 export async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((ok, bad) => probe.once("error", bad).listen(0, "127.0.0.1", ok));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((ok) => probe.close(ok));
-  return port;
+  for (;;) {
+    const port = 20_000 + ((process.pid * 7 + tried++) % 12_000);
+    const probe = createServer();
+    const free = await new Promise<boolean>((ok) => probe.once("error", () => ok(false)).listen(port, "127.0.0.1", () => ok(true)));
+    if (!free) continue;
+    await new Promise((ok) => probe.close(ok));
+    return port;
+  }
 }
 
 export async function startTestServer(opts: {

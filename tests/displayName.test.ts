@@ -53,4 +53,9 @@ describe("displayName", () => {
       ),
     ).toBe("Amazon.co.jp｜250-1234567-1234567");
   });
+
+  it("退货、退款信里的半句话不算商品名；真的名字里有这些字的照样算", () => {
+    for (const bad of ["below, we'll issue your refund.", "(s) below, we'll issue your refund.", "below.", "を受け取り次第、返金いたします。", "の到着後30日以内であれば返品できます。", "签收后 30 天内可以退货。"]) expect(isPlausibleItemName(bad), bad).toBe(false);
+    for (const good of ["Below Zero DEMO 保冷袋", "DEMO Refund Tracker Notebook", "Above & Beyond DEMO Poster", "DEMO を飾るフレーム", "签收单 DEMO 100张"]) expect(isPlausibleItemName(good), good).toBe(true);
+  });
 });
