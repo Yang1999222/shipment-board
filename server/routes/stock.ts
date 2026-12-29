@@ -4,7 +4,7 @@
  *   GET  /api/stock?status&q&todo&site&brand&category&channel&route&uncosted&hideOld&sort&page&size
  *   GET  /api/stock/units/:id            成本组成、状态记录、卖出记录
  *   POST /api/stock/units/:id/costs      {kind, amount, currency, paidDay?, note?} 只算在这一件上的费用（改 / 删走 /api/costs/:id）
- *   GET  /api/stock/refunds/:orderId      这一单记过的商家退款 refunds，退款信里写着、还没记的 mails；POST 记一笔 {amount, currency, paidDay?, note?, unitIds, back}
+ *   GET  /api/stock/refunds/:orderId      这一单记过的商家退款 refunds，退款信里写着、还没记的 mails；POST 记一笔 {amount, currency, paidDay?, note?, unitIds, back, mailIds?}
  *   POST /api/stock/refunds/:orderId/remove   删一笔 {ids, out?}（out = 撤销时一起放回库存的件）；/restore 放回 {ids}；都是要么全做要么不动
  *   GET  /api/stock/order-costs          每单的成本（清单用）
  *   GET  /api/stock/thumb/:id            商品图缩略图（只给商品图，单据截图不给）

@@ -109,6 +109,167 @@ describe("提示", () => {
     await skip([id]);
   });
 
+  const two = () => make([{ name: "DEMO 路由器", quantity: 1 }, { name: "DEMO 网线", quantity: 1 }]);
+  const sums = async (o: any) => (await hints(o)).map((h) => `${h.amount}${h.done ? "" : " 没到账"}`);
+  const later = (name: string, amount: string) => `收到您退回的商品后，我们会退款。\n商品： ${name}     数量： 1\n预计退款总额：￥${amount}`;
+  const quiet = async (o: any) => { for (const h of await hints(o)) await skip(h.mailIds); };
+
+  it("别的事退回来的钱，不会把没记的退款盖掉：另一件手动记过更多的、包裹上退过押金的", async () => {
+    const o = await two();
+    const [router] = (await units(o)).filter((u) => u.name === "DEMO 路由器");
+    await book(o, { amount: "3000", currency: "JPY", day: "2026-12-01", unitIds: [router.id] });
+    await mail(o.id, done("DEMO 网线"));
+    expect(await sums(o)).toEqual(["1200"]);
+    await quiet(o);
+    const p = await make(undefined, { package: { trackingNo: "DEMORM0002" } });
+    await call(db, "POST", `/api/packages/${p.packages[0].id}/costs`, { kind: "deposit_refund", amount: "3000", currency: "JPY", paidDay: "2026-12-06" });
+    await mail(p.id, done("DEMO 路由器"));
+    expect(await sums(p)).toEqual(["1200"]);
+    await quiet(p);
+  });
+
+  it("手动记过再来信：一样多的、拆成两次记的、照信记时多填了一点的，都算记过了", async () => {
+    for (const amounts of [["1200"], ["500", "700"], ["1250"]]) {
+      const o = await two();
+      const [u] = (await units(o)).filter((x) => x.name === "DEMO 网线");
+      for (const amount of amounts) await book(o, { amount, currency: "JPY", day: "2026-12-05", unitIds: [u.id] });
+      await mail(o.id, done("DEMO 网线"));
+      expect([amounts, await sums(o)]).toEqual([amounts, []]);
+    }
+  });
+
+  it("一行几件：手动记在另一件上的，也算记过了", async () => {
+    const o = await make([{ name: "DEMO 网线", quantity: 3 }]);
+    const list = (await units(o)).sort((a, b) => a.seq - b.seq);
+    await book(o, { amount: "500", currency: "JPY", day: "2026-12-01", unitIds: [list[2].id] });
+    await book(o, { amount: "1200", currency: "JPY", day: "2026-12-05", unitIds: [list[1].id] });
+    await mail(o.id, done("DEMO 网线"));
+    expect(await sums(o)).toEqual([]);
+  });
+
+  it("先来的信没写是哪件：两件各退一样多的还是两笔；认得出是哪件的，跟着写上", async () => {
+    const o = await two();
+    const a = await mail(o.id, done("DEMO 路由器"), { day: 5 });
+    const b = await mail(o.id, done("DEMO 网线"), { day: 6 });
+    const c = await mail(o.id, "您的退款已处理。退款总额：￥1,200", { day: 7 });
+    const list = await hints(o);
+    expect(list.map((h) => h.mailIds)).toEqual([[c, b], [a]]);
+    expect(list.map((h) => h.unitIds.length)).toEqual([1, 1]);
+    await quiet(o);
+  });
+
+  it("说已退的信之后又来一封说收到货再退的：还是已退，日期照已退的那封", async () => {
+    const o = await two();
+    await mail(o.id, done("DEMO 网线"), { day: 5 });
+    await mail(o.id, later("DEMO 网线", "1,200"), { day: 8 });
+    expect((await hints(o)).map((h) => [h.amount, h.done, h.day])).toEqual([["1200", true, "2026-12-05"]]);
+    await quiet(o);
+  });
+
+  it("两件都说会退：一件退到了，另一件还提着", async () => {
+    const o = await two();
+    await mail(o.id, later("DEMO 路由器", "4,000"), { day: 2 });
+    await mail(o.id, later("DEMO 网线", "900"), { day: 3 });
+    expect((await sums(o)).sort()).toEqual(["4000 没到账", "900 没到账"]);
+    await mail(o.id, done("DEMO 网线", "880"), { day: 6 });
+    expect((await sums(o)).sort()).toEqual(["4000 没到账", "880"]);
+    const h = (await hints(o)).find((x) => x.done)!;
+    await book(o, h);
+    expect(await sums(o)).toEqual(["4000 没到账"]);
+    await quiet(o);
+  });
+
+  it("记过以后改件数、货退回去出了库，不会又提一遍", async () => {
+    const o = await make([{ name: "DEMO 网线", quantity: 3 }]);
+    await mail(o.id, done("DEMO 网线"));
+    const [h] = await hints(o);
+    expect((await book(o, h!, true)).status).toBe(200);
+    for (const quantity of [2, 1, 3]) {
+      await client.query("update order_items set quantity = $1 where order_id = $2", [quantity, o.id]);
+      await units(o);
+      expect([quantity, await sums(o)]).toEqual([quantity, []]);
+    }
+  });
+
+  it("照信记时改了数，也算记过了，不再提；删掉那笔又提，放回来又不提", async () => {
+    const o = await two();
+    const id = await mail(o.id, done("DEMO 网线"));
+    const [h] = await hints(o);
+    const r = await call(db, "POST", `/api/stock/refunds/${o.id}`, { amount: "1100", currency: "JPY", paidDay: h!.day, unitIds: h!.unitIds, back: false, mailIds: h!.mailIds });
+    expect([r.status, await sums(o)]).toEqual([200, []]);
+    // 另一件一样多的，照样提
+    await mail(o.id, done("DEMO 路由器", "1,100"), { day: 7 });
+    expect(await sums(o)).toEqual(["1100"]);
+    await quiet(o);
+    const undo = (verb: string) => call(db, "POST", `/api/stock/refunds/${o.id}/${verb}`, { ids: r.json.ids });
+    expect((await undo("remove")).status).toBe(200);
+    expect((await hints(o)).map((x) => x.mailIds)).toEqual([[id]]);
+    expect((await undo("restore")).status).toBe(200);
+    expect(await sums(o)).toEqual([]);
+  });
+
+  it("还没到账就先记了的，后来说已退的信数不一样，也不再提", async () => {
+    const o = await two();
+    await mail(o.id, later("DEMO 网线", "900"), { day: 3 });
+    const [h] = await hints(o);
+    expect((await call(db, "POST", `/api/stock/refunds/${o.id}`, { amount: "900", currency: "JPY", paidDay: h!.day, unitIds: h!.unitIds, back: false, mailIds: h!.mailIds })).status).toBe(200);
+    expect(await sums(o)).toEqual([]);
+    await mail(o.id, done("DEMO 网线", "880"), { day: 6 });
+    expect(await sums(o)).toEqual([]);
+  });
+
+  it("照信记到一半，别处已经记过、点过「不用记」：拦下来，不记第二遍", async () => {
+    const o = await two();
+    await mail(o.id, done("DEMO 网线"));
+    const [h] = await hints(o);
+    const save = () => call(db, "POST", `/api/stock/refunds/${o.id}`, { amount: "1190", currency: "JPY", paidDay: h!.day, unitIds: h!.unitIds, back: false, mailIds: h!.mailIds });
+    const r = await book(o, h!);
+    const again = await save();
+    expect([again.status, again.json.message]).toEqual([409, expect.stringContaining("已经记过")]);
+    const kept = (await call(db, "GET", `/api/stock/refunds/${o.id}`)).json.refunds as any[];
+    expect(kept.map((x) => x.amount)).toEqual(["1200"]);
+    await call(db, "POST", `/api/stock/refunds/${o.id}/remove`, { ids: r.json.ids });
+    await skip(h!.mailIds);
+    expect((await save()).status).toBe(409);
+    await skip(h!.mailIds, false);
+    expect((await save()).status).toBe(200);
+  });
+
+  it("记过退款的那件成了多出来的，也不会又提一遍", async () => {
+    const o = await make([{ name: "DEMO 网线", quantity: 2 }]);
+    const list = await units(o);
+    expect((await call(db, "POST", "/api/stock/list", { unitIds: list.map((u) => u.id), price: "300" })).status).toBe(200);
+    await mail(o.id, done("DEMO 网线"));
+    await book(o, { amount: "1200", currency: "JPY", day: "2026-12-05", unitIds: [list.find((u) => u.seq === 2).id] });
+    expect(await sums(o)).toEqual([]);
+    await client.query("update order_items set quantity = 1 where order_id = $1", [o.id]);
+    expect((await units(o)).filter((u) => u.surplus).map((u) => u.seq)).toEqual([2]);
+    expect(await sums(o)).toEqual([]);
+  });
+
+  it("写的是信里退的那一样的名字，不是这一单的头一样", async () => {
+    const o = await make([{ name: "DEMO 路由器", quantity: 1 }, { name: "DEMO 网线", quantity: 1 }, { name: "DEMO 台灯", quantity: 1 }]);
+    const name = async () => { const [h] = await hints(o); await skip(h!.mailIds); return h!.name; };
+    await mail(o.id, done("DEMO 台灯"));
+    expect(await name()).toBe("DEMO 台灯");
+    await mail(o.id, "您的退款已处理。退款总额：￥300", { day: 8 });
+    expect(await name()).toMatch(/^DEMO .+ 等 3 种$/);
+  });
+
+  it("选哪几件：一行几件信里没写数的不替人选；分在两个包裹里的，全退才都选上", async () => {
+    const pieces = async (o: any) => { const [h] = await hints(o); await skip(h!.mailIds); return [h!.unitIds.length, h!.name]; };
+    const three = await make([{ name: "DEMO 网线", quantity: 3 }, { name: "DEMO 路由器", quantity: 1 }]);
+    await mail(three.id, "已为您￥1,200成功办理退款。\n商品： DEMO 网线");
+    expect((await pieces(three))[0]).toBe(0);
+    await mail(three.id, done("DEMO 网线", "1,300", "质量问题", 2));
+    expect((await pieces(three))[0]).toBe(2);
+    const boxes = () => make(undefined, { items: undefined, parcels: ["A", "B"].map((x) => ({ trackingNo: `DEMORM1${n}${x}`, items: [{ name: "DEMO 杯", quantity: 1 }] })) });
+    const [one, all] = [await boxes(), await boxes()];
+    await mail(one.id, done("DEMO 杯"));
+    await mail(all.id, done("DEMO 杯", "1,200", "质量问题", 2));
+    expect([await pieces(one), await pieces(all)]).toEqual([[0, "DEMO 杯"], [2, "DEMO 杯"]]);
+  });
+
   it("不用记：不再提，能撤销；没归到单子的、忽略掉的、不是退款信的不提", async () => {
     const o = await make();
     const id = await mail(o.id, done("DEMO 路由器"));

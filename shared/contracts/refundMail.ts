@@ -5,7 +5,7 @@ export type RefundHint = {
   platform: string;
   /** 商品名，给人认 */
   name: string;
-  /** 说这一笔的信，新的在前；几封说的是同一笔 */
+  /** 说这一笔的信，几封说的是同一笔；最前面是照着填的那封 */
   mailIds: string[];
   /** 收信那天（北京时间），也当到账日期 */
   day: string;
