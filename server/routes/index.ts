@@ -2,6 +2,7 @@ import type { Route } from "../http/router.ts";
 import { backupRoutes } from "./backups.ts";
 import { fxRoutes } from "./fx.ts";
 import { ledgerRoutes } from "./ledger.ts";
+import { mailInboxRoutes } from "./mailInbox.ts";
 import { mailRoutes } from "./mail.ts";
 import { membersRoutes } from "./members.ts";
 import { opsRoutes } from "./ops.ts";
@@ -48,6 +49,7 @@ export const ROUTES: readonly Route[] = [
   ...opsRoutes,
   ...tidyRoutes,
   ...refundMailRoutes,
+  ...mailInboxRoutes,
   ...mailRoutes,
   ...trackRoutes,
   ...providerRoutes,

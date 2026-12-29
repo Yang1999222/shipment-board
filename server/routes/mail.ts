@@ -340,7 +340,8 @@ export const mailRoutes: Route[] = [
     pattern: /^\/api\/mail\/sources\/([^/]+)$/,
     handle: async ({ res, db, match }) => {
       const mailSourceOne = match;
-      const row = await getSourceRecord(db, mailSourceOne[1]!);
+      // 付款通知、没认出来的，存着的正文只给管理员看
+      const row = await getSourceRecord(db, mailSourceOne[1]!, { all: currentIdentity().role === "admin" });
       if (!row) {
         send(res, 404, { ok: false, message: "来源记录不存在" });
         return;

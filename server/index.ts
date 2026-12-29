@@ -57,6 +57,8 @@ import { ROUTES } from "./routes/index.ts";
 import { startTrackPoller, stopTrackPoller } from "./services/trackRefresh.ts";
 import { startDailySyncScheduler } from "./services/dailySync.ts";
 import { backfillMailAmounts } from "./services/mailIngest/amounts.ts";
+import { seedCoverage } from "./services/mailIngest/coverage.ts";
+import { clearOldTitles } from "./services/mailIngest/oldTitles.ts";
 import { fillOrderDays } from "./services/mailIngest/orderDays.ts";
 import { backfillMailArrivals } from "./services/mailIngest/arrivals.ts";
 import { tidySummary } from "./services/tidy.ts";
@@ -398,6 +400,14 @@ async function main() {
         .then(() => settleReviews(board))
         .then((n) => n && console.log(`[邮件] 核实队列：${n} 封信的单号已经在看板里，自动并进去`))
         .catch((err) => console.warn("[邮件] 核实队列没收拾成，下次同步再试：", err instanceof Error ? err.message : err));
+    }
+    // 收到的邮件（v3.15）：从以前的拉取记录里认出哪几天读全过；满 90 天的无关旧信清掉标题。
+    if (!isWriteFrozen()) {
+      void seedCoverage(board)
+        .catch((err) => console.warn("[邮件] 以前拉过哪几天没认出来，下次启动再试：", err instanceof Error ? err.message : err))
+        .then(() => clearOldTitles(board))
+        .then((n) => n && console.log(`[邮件] 清掉 ${n} 封满 90 天的无关旧信的标题`))
+        .catch((err) => console.warn("[邮件] 旧信的标题没清成，下次同步再试：", err instanceof Error ? err.message : err));
     }
     dailyScheduler = startDailySyncScheduler(board);
     // AI 每日 / 每周小结（v3 P5）：到点了、还没写的才写。

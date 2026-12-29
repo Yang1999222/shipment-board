@@ -14,6 +14,7 @@ import { currentActor } from "../identity.ts";
 import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { backfillMailAmounts } from "./mailIngest/amounts.ts";
+import { clearOldTitles } from "./mailIngest/oldTitles.ts";
 import { fillOrderDays } from "./mailIngest/orderDays.ts";
 import { backfillMailArrivals } from "./mailIngest/arrivals.ts";
 import { settleReviews } from "./mailIngest/reviewSweep.ts";
@@ -169,6 +170,10 @@ export async function runDailySync(
                 ? "汇率 停写中，没有更新"
                 : "汇率 已是最新",
       );
+
+      // 跟买货无关的信只留 90 天的标题
+      const cleared = isWriteFrozen() ? 0 : await clearOldTitles(db).catch(() => 0);
+      if (cleared) parts.push(`清掉 ${cleared} 封无关旧信的标题`);
 
       // 以前处理过的发货邮件里写了到货日的，补给还空着的订单（每封只读一次，不联网）
       const dates = isWriteFrozen() ? null : await backfillMailArrivals(db).catch(() => null);

@@ -6,9 +6,11 @@ import { MAIL_TEXT_MAX, mailBody } from "../../../shared/domain/mailBody.ts";
 import { MAIL_SOURCES } from "../../../shared/domain/mailSources.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, sourceRecords } from "../../db/schema.ts";
-import { and, asc, desc, eq, gte, inArray, lt, ne, notInArray } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, desc, eq, gte, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 import { classifySourceMail } from "./config.ts";
 import { processSourceRecord } from "./process.ts";
+import { ruleOf } from "./senderRules.ts";
 
 function errorLooksUnique(err: unknown): boolean {
   const parts: string[] = [];
@@ -39,8 +41,11 @@ export function stripNul(text: string): string {
   return text.includes("\u0000") ? text.split("\u0000").join("") : text;
 }
 
+/** 标题的指纹：满 90 天清掉标题以后，还认得出是不是同一封 */
+export const subjectPrint = (subject: string | null | undefined): string => createHash("sha256").update(subject || "").digest("hex").slice(0, 16);
+
 /** 太长的先去掉排版再截，不然存下来的可能全是样式 */
-const storedText = (raw: string) => (raw.length > MAIL_TEXT_MAX ? mailBody(raw, MAIL_TEXT_MAX) : raw);
+export const storedText = (raw: string) => (raw.length > MAIL_TEXT_MAX ? mailBody(raw, MAIL_TEXT_MAX) : raw);
 
 const AMAZON_ORDER_NO = /(?<![\d-])\d{3}-\d{7}-\d{7}(?![\d-])/;
 
@@ -71,11 +76,12 @@ async function sameMailElsewhere(
   const keys = MAIL_SOURCES.map((s) => buildDedupeKey(s, input.externalId)).filter((k): k is string => Boolean(k));
   const legacy = input.legacyId ? buildDedupeKey(input.source, input.legacyId) : null;
   const rows = await db
-    .select({ key: sourceRecords.dedupeKey, subject: sourceRecords.subject, receivedAt: sourceRecords.receivedAt })
+    .select({ key: sourceRecords.dedupeKey, subject: sourceRecords.subject, receivedAt: sourceRecords.receivedAt, print: sql<string | null>`${sourceRecords.processResult}->>'subjectPrint'` })
     .from(sourceRecords)
     .where(inArray(sourceRecords.dedupeKey, legacy ? [...keys, legacy] : keys));
   return rows.some(
-    (r) => r.subject === subject && (r.key !== legacy || new Date(r.receivedAt).getTime() === input.receivedAt.getTime()),
+    // 标题清掉了的，和清之前留的指纹比
+    (r) => (r.print ? r.print === subjectPrint(subject) : r.subject === subject) && (r.key !== legacy || new Date(r.receivedAt).getTime() === input.receivedAt.getTime()),
   );
 }
 
@@ -93,6 +99,9 @@ export async function upsertSourceRecord(
     linkHosts?: string;
     /** v3.4.0 邮件没有 Message-ID 时，v3.3.0 及更早存的 externalId（uid-N） */
     legacyId?: string;
+    /** v3.15 哪一次拉的、哪个邮箱收的 */
+    syncRunId?: string;
+    mailboxId?: string;
   },
 ) {
   // v2.20.0: one mail with a NUL byte used to fail the whole pull.
@@ -133,11 +142,14 @@ export async function upsertSourceRecord(
         sender: stripNul(input.sender || "").trim().slice(-300) || null,
         linkHosts: stripNul(input.linkHosts || "") || null,
         // 和订单无关的邮件（验证码、广告……）不留正文。
-        rawText: keepsMailBody(classification, input.subject, input.rawText) ? storedText(input.rawText) : null,
+        // 说过「以后这个发件人都有用」的照留，处理时要看。
+        rawText: keepsMailBody(classification, input.subject, input.rawText) || (await ruleOf(db, input.sender)) === "useful" ? storedText(input.rawText) : null,
         storageUri: `${input.source === "manual" ? "manual" : "imap"}://${input.source}/${input.externalId}`,
         classification,
         processStatus: "pending",
         dedupeKey,
+        syncRunId: input.syncRunId,
+        mailboxId: input.mailboxId,
       })
       .returning();
     return { inserted: true as const, record: row! };
@@ -169,13 +181,14 @@ export async function listSourceRecords(
   return rows.map((r) => (r.processStatus === "ignored" ? { ...r, rawText: null } : r));
 }
 
-export async function getSourceRecord(db: AppDb, id: string) {
+/** `all`：连没归上的信（付款通知、没认出来的）存着的正文也给，只给管理员看。 */
+export async function getSourceRecord(db: AppDb, id: string, opts?: { all?: boolean }) {
   const [row] = await db
     .select()
     .from(sourceRecords)
     .where(eq(sourceRecords.id, id));
   if (!row) return null;
-  return row.processStatus === "ignored" ? { ...row, rawText: null } : row;
+  return row.processStatus === "ignored" && !opts?.all ? { ...row, rawText: null } : row;
 }
 
 /** Pending / stuck processing / failed sources eligible for crash recovery sweep. */
