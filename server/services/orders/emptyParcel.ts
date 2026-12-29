@@ -5,7 +5,7 @@
  */
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { MailLine } from "../../../shared/domain/mailItems.ts";
-import { emptyBoxFor } from "../../../shared/domain/mailParcels.ts";
+import { emptyBoxFor, type EmptyBox } from "../../../shared/domain/mailParcels.ts";
 import { carrierKey } from "../../../shared/domain/names.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -35,20 +35,24 @@ export async function waitingParcels(db: AppDb, orderId: string): Promise<{ id: 
   return bare.filter((p) => !out.some((o) => o.id === p.id) && legs.filter((l) => l.packageId === p.id).length < 2 && !legs.some((l) => l.packageId === p.id && l.box)).map(({ id, carrier, stage }) => ({ id, carrier, stage }));
 }
 
-/** 填进哪个包裹；没有合适的返回空的。要在锁着这一单的事务里调。 */
-export async function emptyParcelFor(db: AppDb, orderId: string, mail: { trackingNo: string; carrier?: string; items: readonly MailLine[] }): Promise<string | undefined> {
+/** 等单号的几个包裹和这一单的商品，emptyBoxFor 照它们选。这个单号是哪个包裹前一段用过的，不是新的包裹，一个都不列。 */
+export async function emptyBoxes(db: AppDb, orderId: string, mail: { trackingNo: string; carrier?: string }) {
   const waiting = await waitingParcels(db, orderId);
-  if (!waiting.length) return undefined;
-  // 这个单号是哪个包裹前一段用过的：不是新的包裹
-  const used = await db.select({ no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId)).where(eq(orderPackages.orderId, orderId));
-  if (used.some((l) => trackingText(l.no) === trackingText(mail.trackingNo))) return undefined;
+  const used = waiting.length ? await db.select({ no: packageLegs.trackingNo }).from(packageLegs).innerJoin(orderPackages, eq(orderPackages.packageId, packageLegs.packageId)).where(eq(orderPackages.orderId, orderId)) : [];
+  if (!waiting.length || used.some((l) => trackingText(l.no) === trackingText(mail.trackingNo))) return { own: [], empties: [] };
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id));
   const carrier = carrierKey(await savedCarrier(db, mail.carrier, mail.trackingNo));
   const rows = await withBoxes(db, items);
   const boxesOf = new Map(rows.map((r) => [r.id, r.boxes]));
-  return emptyBoxFor(foldRepeats(rows), waiting.map((p) => ({
+  return { own: foldRepeats(rows), empties: waiting.map((p): EmptyBox => ({
     id: p.id,
     fits: !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier,
     has: (list) => list.flatMap((r) => [r.id, ...r.repeats]).flatMap((id) => boxesOf.get(id) ?? []).reduce((n, b) => n + (b.packageId === p.id ? b.quantity : 0), 0),
-  })), mail.items);
+  })) };
+}
+
+/** 填进哪个包裹；没有合适的返回空的。要在锁着这一单的事务里调。 */
+export async function emptyParcelFor(db: AppDb, orderId: string, mail: { trackingNo: string; carrier?: string; items: readonly MailLine[] }): Promise<string | undefined> {
+  const { own, empties } = await emptyBoxes(db, orderId, mail);
+  return emptyBoxFor(own, empties, mail.items);
 }

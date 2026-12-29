@@ -13,20 +13,22 @@
  *
  * 一封信说的是看板里哪个包裹，记在它自己的 process_result.packageId：下次照旧，也知道人删掉过哪个。
  */
-import { and, asc, eq, gte, inArray, isNotNull, min, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { isOrderConfirmation, isReturnMail, listsAll, orderLinesFromMails, parcelMarks, type MailLine } from "../../../shared/domain/mailItems.ts";
-import { isParcelMail, isShippedMail, parcelShares, type MailShare } from "../../../shared/domain/mailParcels.ts";
+import { emptyBoxFor, isParcelMail, isShippedMail, parcelShares, type MailShare } from "../../../shared/domain/mailParcels.ts";
 import { pairParcels, type MailedParcel } from "../../../shared/domain/pairParcels.ts";
 import type { MailedBox } from "../../../shared/domain/parcels.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, consolidationPackages, costEntries, events, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, saleLines, sourceRecords, stockUnits } from "../../db/schema.ts";
+import { auditLogs, consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, saleLines, sourceRecords, stockUnits } from "../../db/schema.ts";
 import { detectForwarder } from "../forwarding.ts";
 import { shanghaiDay } from "../fxRates.ts";
+import { sentBefore } from "../lastTrack.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
 import { receivedBy } from "../mailIngest/mailRefs.ts";
-import { withBoxes } from "./boxes.ts";
+import { markSplit, withBoxes } from "./boxes.ts";
+import { emptyBoxes, parcelOnceNumbered } from "./emptyParcel.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
@@ -84,14 +86,26 @@ async function pack(db: AppDb, orderId: string): Promise<void> {
   const markOf = new Map([...pairs.boxOf].map(([mark, id]) => [id, mark]));
   const apart = [...pairs.fresh, ...pairs.unsure, ...pairs.gone];
   const spare = (mark: string) => `mail:${mark}`;
-  const shares = parcelShares(own, new Map(items.map((i) => [i.id, i.quantity])), [
-    ...boxes.map((b) => ({ id: b.id, no: markOf.get(b.id) ?? (pairs.unsure.length ? "" : b.no) })),
-    ...apart.map((mark) => ({ id: spare(mark), no: mark })),
-  ], letters.map((l) => ({ no: l.mark, items: l.items })), {
+  const known = {
     was: logs.some((l) => l.renamed) ? (byMail.at(-1) ?? []).filter((s) => !s.rest) : [],
     held: await heldUnits(db, items.map((i) => i.id)),
     apart: split.has(orderId),
-  });
+  };
+  const deal = (list: readonly Box[]) => parcelShares(own, new Map(items.map((i) => [i.id, i.quantity])), [
+    ...list.map((b) => ({ id: b.id, no: markOf.get(b.id) ?? (pairs.unsure.length ? "" : b.no) })),
+    ...apart.map((mark) => ({ id: spare(mark), no: mark })),
+  ], letters.flatMap((l) => (l.items.length ? [{ no: l.mark, items: l.items }] : [])), known);
+  // 取消了的那几行照原样留着
+  const off = new Set(items.flatMap((i) => (i.cancelled ? [i.id] : [])));
+  const old = before.filter((s) => !off.has(s.itemId));
+  const text = (list: readonly MailShare[]) => list.map((s) => `${spot(s)}|${s.quantity}`).sort().join();
+  let shares = deal(boxes);
+  if (!shares.length && old.length) {
+    // 多出来的是没有信说过里面是什么的包裹（比如人又加了一个），信说的还是那几个、还是那样：分好的不动
+    const listed = new Set(letters.flatMap((l) => (l.items.length ? [l.mark] : [])));
+    const same = deal(boxes.filter((b) => listed.has(markOf.get(b.id) ?? "")));
+    if (text(same) === text(old)) shares = same;
+  }
   /** 信里说这个包裹有几件；都对上了单里的哪一样 */
   const told = (mark: string) => sum(orderLinesFromMails(letters.filter((l) => l.mark === mark).map((l) => ({ confirmed: false, trackingNo: mark, items: l.items }))));
   const clear = (mark: string, id: string) => told(mark) > 0 && sum(shares.filter((s) => s.packageId === id)) === told(mark);
@@ -112,15 +126,13 @@ async function pack(db: AppDb, orderId: string): Promise<void> {
 
   const seen = await remember(db, letters, new Map([...pairs.boxOf, ...[...made].map(([k, id]) => [k.slice(5), id] as const)]));
   const moved = await shipOut(db, boxes.filter((b) => seen.has(b.id) && b.stage === "pending_ship").map((b) => b.id));
-  // 取消了的那几行照原样留着
-  const off = new Set(items.flatMap((i) => (i.cancelled ? [i.id] : [])));
-  const old = before.filter((s) => !off.has(s.itemId));
-  const text = (list: readonly MailShare[]) => list.map((s) => `${spot(s)}|${s.quantity}`).sort().join();
   const changed = text(old) !== text(now);
   if (changed) {
     const stale = [...new Set(old.map((s) => s.itemId))];
     if (stale.length) await db.delete(orderItemAllocations).where(inArray(orderItemAllocations.orderItemId, stale));
     if (now.length) await db.insert(orderItemAllocations).values(now.map((s) => ({ orderItemId: s.itemId, packageId: s.packageId, quantity: s.quantity })));
+    // 说不清了，全撤掉：记下分过，已经到手的留在原来的包裹里
+    else if (all > 1) await markSplit(db, orderId);
   }
   if (changed || made.size) {
     const names = new Map(items.map((i) => [i.id, i.name]));
@@ -167,8 +179,8 @@ async function parcels(db: AppDb, orderId: string): Promise<{ boxes: Box[]; link
   return { boxes: [...seen.values()], linked: mine.length, cancelled };
 }
 
-/** 一封信：mark 是哪个包裹（parcelMarks），packageId 是以前认出来的看板里的那个 */
-type Letter = { id: string; mark: string; no: string; at: number; /** 是「发货了」那封：那时候刚发出 */ shipped: boolean; items: MailLine[]; packageId: string | null };
+/** 一封信：mark 是哪个包裹（parcelMarks），shop 是信里有没有亚马逊自己的编号，packageId 是以前认出来的看板里的那个 */
+type Letter = { id: string; mark: string; shop: boolean; no: string; at: number; /** 是「发货了」那封：那时候刚发出 */ shipped: boolean; /** 里面是什么；信里没列全的是空的 */ items: MailLine[]; packageId: string | null };
 
 /** 这一单收到过的发货、派送、签收信，说的是哪个包裹、装了什么。 */
 async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[], split: Awaited<ReturnType<typeof splitOrders>>): Promise<Letter[]> {
@@ -181,9 +193,16 @@ async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[], sp
   const byShop = !split.has(orderId);
   const read = rows.flatMap((r) => {
     const m = mails.get(r.id);
-    return m?.items.length && listsAll(r.subject, m.items) ? [{ ...r, no: trackingText(m.trackingNo), shop: byShop ? (m.shopParcel ?? null) : null, orderKey: m.orderKey, items: m.items }] : [];
+    if (!m) return [];
+    const no = trackingText(m.trackingNo);
+    const shop = byShop ? (m.shopParcel ?? null) : null;
+    const items = listsAll(r.subject, m.items) ? m.items : [];
+    // 没列全里面是什么的，只用来认包裹：信里的编号，说的就是填着这个单号的那个
+    return items.length || (shop && no && boxes.some((b) => b.no === no)) ? [{ ...r, no, shop, orderKey: m.orderKey, items }] : [];
   });
-  const marks = parcelMarks(read.map((r) => ({ trackingNo: r.no, shopParcel: r.shop })));
+  // 以前照编号认出来的包裹，现在填着什么单号：只写了单号的信，说的也是它
+  const numbered = read.flatMap((r) => (r.shop && r.packageId ? [{ trackingNo: boxes.find((b) => b.id === r.packageId)?.no, shopParcel: r.shop }] : []));
+  const marks = parcelMarks([...numbered, ...read.map((r) => ({ trackingNo: r.no, shopParcel: r.shop }))]).slice(numbered.length);
   return read.flatMap((r, n): Letter[] => {
     const box = r.no ? boxes.find((b) => b.no === r.no) : undefined;
     if (!marks[n] || (!box && !r.shop)) return [];
@@ -193,7 +212,7 @@ async function parcelMails(db: AppDb, orderId: string, boxes: readonly Box[], sp
     const text = trackingText(r.text);
     if (boxes.some((b) => b !== box && b.no.length >= 8 && text.includes(b.no))) return [];
     // 手动粘贴的，时间是粘贴那天
-    return [{ id: r.id, mark: marks[n]!, no: r.no, at: r.at.getTime(), shipped: r.source !== "manual" && isShippedMail(r.subject), items: r.items, packageId: r.packageId }];
+    return [{ id: r.id, mark: marks[n]!, shop: Boolean(r.shop), no: r.no, at: r.at.getTime(), shipped: r.source !== "manual" && isShippedMail(r.subject), items: r.items, packageId: r.packageId }];
   });
 }
 
@@ -204,12 +223,8 @@ async function pair(db: AppDb, boxes: readonly Box[], letters: readonly Letter[]
     return { key, no: list.find((l) => l.no)?.no ?? "", at: Math.min(...list.map((l) => l.at)), ...(shipped.length ? { shippedAt: Math.min(...shipped) } : {}) };
   });
   const known = new Map(letters.flatMap((l) => (l.packageId ? [[l.mark, l.packageId] as const] : [])));
-  const since = new Map<string, number>();
-  if (boxes.length && told.length) {
-    // 单号会重复用：很久以前的轨迹不是这一趟的
-    const from = new Date(Math.min(...told.map((t) => t.at)) - 30 * DAY_MS);
-    for (const e of await db.select({ id: events.objectId, at: min(events.occurredAt) }).from(events).where(and(eq(events.objectType, "package"), inArray(events.objectId, boxes.map((b) => b.id)), gte(events.occurredAt, from))).groupBy(events.objectId)) if (e.at) since.set(e.id, e.at.getTime());
-  }
+  // 单号会重复用：很久以前的轨迹不是这一趟的
+  const since = told.length ? await sentBefore(db, boxes.map((b) => b.id), new Date(Math.min(...told.map((t) => t.at)) - 30 * DAY_MS)) : new Map<string, number>();
   return pairParcels(boxes.map((b) => ({ id: b.id, no: b.no, ...(since.has(b.id) ? { since: since.get(b.id)! } : {}) })), told, known);
 }
 
@@ -225,7 +240,7 @@ export async function mailedBoxes(db: AppDb, orderId: string): Promise<MailedBox
   const letters = found ? await parcelMails(db, orderId, found.boxes, split) : [];
   if (!found || new Set(letters.map((l) => l.mark)).size < 2 || (await mergedInto(db, [orderId])).has(orderId)) return null;
   const pairs = await pair(db, found.boxes, letters);
-  const told = [...groupMap(letters.filter((l) => !pairs.gone.includes(l.mark)), (l) => l.mark)].map(([mark, list]) => ({ mark, at: Math.min(...list.map((l) => l.at)), items: list.map((l) => l.items) })).sort((a, b) => a.at - b.at || (a.mark < b.mark ? -1 : 1));
+  const told = [...groupMap(letters.filter((l) => l.items.length && !pairs.gone.includes(l.mark)), (l) => l.mark)].map(([mark, list]) => ({ mark, at: Math.min(...list.map((l) => l.at)), items: list.map((l) => l.items) })).sort((a, b) => a.at - b.at || (a.mark < b.mark ? -1 : 1));
 
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(orderItems.id);
   const rows = await withBoxes(db, items);
@@ -245,6 +260,52 @@ export async function mailedBoxes(db: AppDb, orderId: string): Promise<MailedBox
     items: shares.filter((s) => s.packageId === t.mark).map((s) => ({ itemId: own.find((r) => r.id === s.itemId || r.repeats.includes(s.itemId))!.id, quantity: s.quantity })),
   }));
   return out.every((b) => b.said > 0 && sum(b.items) === b.said) ? out.map(({ said: _, ...b }) => b) : null;
+}
+
+/** 信里的快递单号往哪儿记 */
+export type NumberSeat = { to: "usual" | "new" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是哪个：这一单有几个包裹在等单号 */ unsure?: number };
+
+/**
+ * 一封信里写着快递单号，这一单又有照亚马逊的包裹编号认出来的包裹：这个单号是哪一个的（v3.13.0）。
+ * 以前的信认出来是哪个包裹就填进哪个，别的信说的那几个不往里填；没有编号、头一回见的，看里面的商品（emptyBoxFor）。
+ *
+ * - new：是还没登记的另一个包裹，照旧另建，不填进等着的那几个。
+ * - leave：单号不记，一样都不动。说不准是哪个；或者那个包裹人删掉了、取消了、已经签收了、填着别的快递：再建一个就多出来了，到手的货也会跟着退回去。
+ * - usual：和以前一样。没有信用编号说过这一单的包裹；或者单号已经在单上了，这次填好的也是。
+ *
+ * 有编号、只写了快递公司的，单上已经有包裹就是 leave：包裹照编号认、照编号建（pack），再添一个没单号的就多出来了。
+ */
+export async function numberFromMail(db: AppDb, orderId: string, mail: { id: string; trackingNo?: string; carrier?: string; items?: readonly MailLine[] }): Promise<NumberSeat> {
+  const { trackingNo, carrier, items = [] } = mail;
+  const [source] = trackingNo || carrier ? await db.select({ subject: sourceRecords.subject, sender: sourceRecords.sender }).from(sourceRecords).where(eq(sourceRecords.id, mail.id)) : [];
+  if (!source || !tellsParcel(source)) return { to: "usual" };
+  const shop = (await storedMails(db, [mail.id])).get(mail.id)?.shopParcel;
+  const seat = await withOrder(db, orderId, async (tx): Promise<NumberSeat> => {
+    const found = await parcels(tx, orderId);
+    if (!found) return { to: "usual" };
+    const split = await splitOrders(tx, [orderId]);
+    const letters = await parcelMails(tx, orderId, found.boxes, split);
+    const { boxOf, gone } = await pair(tx, found.boxes, letters);
+    const mark = parcelMarks([{ trackingNo: null, shopParcel: split.has(orderId) ? null : shop }])[0]!;
+    const lost = gone.includes(mark);
+    if (!trackingNo) return { to: mark && (found.linked || lost) ? "leave" : "usual" };
+    if (!letters.some((l) => l.shop) || found.boxes.some((b) => b.no === trackingText(trackingNo)) || (await parcelOnceNumbered(tx, orderId, trackingNo))) return { to: "usual" };
+
+    if (lost) return { to: "leave", why: "它说的包裹已经删掉或者取消了" };
+    const known = mark ? boxOf.get(mark) : undefined;
+    const { own, empties } = await emptyBoxes(tx, orderId, { trackingNo, carrier });
+    const others = new Set(mark ? boxOf.values() : []);
+    const open = empties.filter((b) => (known ? b.id === known : !others.has(b.id)));
+    const fill = known ? open.find((b) => b.fits)?.id : emptyBoxFor(own, open, items);
+    if (fill) {
+      const { linkPackage } = await import("./packageOps.ts");
+      await linkPackage(tx, orderId, { carrier, trackingNo, stage: "in_transit", linkSource: "auto", fillEmpty: fill });
+      return { to: "usual" };
+    }
+    if (known) return { to: "leave", why: "它说的包裹已经签收了，或者填着别的快递" };
+    return open.some((b) => emptyBoxFor(own, [b], items)) ? { to: "leave", why: "说不准是哪个包裹的", unsure: empties.length } : { to: "new" };
+  });
+  return "to" in seat ? seat : { to: "usual" };
 }
 
 /** 哪几个包裹是新消息：旧信说的、早收完了的单，不替人建包裹。 */

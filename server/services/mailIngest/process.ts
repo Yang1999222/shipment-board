@@ -11,7 +11,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
-import { packFromMails, tellsParcel } from "../orders/mailParcels.ts";
+import { numberFromMail, packFromMails, tellsParcel } from "../orders/mailParcels.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
 import { listedByHand, recounted } from "../orders/touched.ts";
 import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
@@ -71,6 +71,12 @@ function finishedProcessReply(row: NonNullable<Awaited<ReturnType<typeof getSour
     idempotent: true as const,
     processResult: row.processResult,
   };
+}
+
+/** 以前认出来的：这封信是哪一单的、说的是看板里哪个包裹（orders/mailParcels.ts 记的）。重新识别、中途出错都要留着，不然人删掉的包裹又会建回来。 */
+function parcelBefore(result: unknown): { orderId?: string; packageId: string } | null {
+  const { orderId, packageId } = (result ?? {}) as { orderId?: unknown; packageId?: unknown };
+  return typeof packageId === "string" ? { packageId, ...(typeof orderId === "string" ? { orderId } : {}) } : null;
 }
 
 export async function processSourceRecord(db: AppDb, id: string) {
@@ -151,10 +157,12 @@ export async function processSourceRecord(db: AppDb, id: string) {
   // B1: business writes (order / package / events / review / audit) and the
   // source-record outcome commit together. A crash or error rolls all of it
   // back, so the lease-based retry never sees a half-applied mail.
+  const was = parcelBefore(row.processResult);
   try {
     return await db.transaction(async (raw) => {
       const tx = raw as unknown as AppDb;
       const done = await applySourceRecord(tx, row);
+      if (was && ("orderId" in done ? done.orderId : undefined) === was.orderId) await tx.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || jsonb_build_object('packageId', ${was.packageId}::text)` }).where(eq(sourceRecords.id, id));
       if (done.ok && done.action !== "ignored") {
         await fillFromMail(tx, id);
         await fillOrderDays(tx, id);
@@ -173,6 +181,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
           action: "failed",
           error: message.slice(0, 500),
           failedAt: new Date().toISOString(),
+          ...was,
         },
       })
       .where(eq(sourceRecords.id, id));
@@ -436,6 +445,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
 
   // 看板里有「待填单号」的包裹：商家发货信里的单号填进去
   const fillEmpty = tellsParcel(row) ? (proposed.items ?? []) : undefined;
+  // 信里的单号是哪个包裹的：说不准的不记，是另一个包裹的不填进等着的那几个
+  const numbered = async (orderId: string) => {
+    const seat = await numberFromMail(db, orderId, { id: row.id, ...proposed.package, items: proposed.items });
+    if (seat.to === "leave" && seat.why) await db.insert(auditLogs).values({ actor: "mail_job", action: "order.mail_update", objectType: "order", objectId: orderId, summary: `信里写着单号 ${proposed.package!.trackingNo}，没有填：${seat.why}`, diff: { sourceRecordId: row.id, trackingNo: proposed.package!.trackingNo } });
+    return { package: seat.to === "leave" ? undefined : proposed.package, fillEmpty: seat.to === "new" ? undefined : fillEmpty };
+  };
 
   // 取消信要先认准是哪张：「号」和「号-2」都在的，不能默认是整号那张
   const cancelling = extracted.statusHint === "已取消";
@@ -455,8 +470,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
           items: cancelling ? proposed.items : undefined,
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
-          package: proposed.package,
-          fillEmpty,
+          ...(await numbered(orderId)),
           actor: "mail_job",
           matchReason,
         });
@@ -495,14 +509,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         undefined,
       items: proposed.items,
       amountIfEmpty: !wholeOrder,
-      package: proposed.package as
-        | {
-            carrier?: string;
-            trackingNo?: string;
-            stage?: "in_transit";
-          }
-        | undefined,
-      fillEmpty,
+      ...(await numbered(decision.targetId)),
       actor: "mail_job",
       matchReason: decision.reason,
     });
