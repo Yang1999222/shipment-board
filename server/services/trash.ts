@@ -56,6 +56,7 @@ import { rememberLost, settleMerge } from "./orders/mergeSettle.ts";
 import { afterUnmerge, beforeUnmerge, keepResaved, stillMerged, type MergeUndo } from "./orders/unmerge.ts";
 import { boxesWanted, handOverBoxes, holderOf, inRestoreOrder, keyBeforeMerge, mergedLater, movedAway, sharesMerged, undoOf, wasMerged, withoutKeep, type TrashRow } from "./trashNeeds.ts";
 import { refillKeys } from "./trashKeys.ts";
+import { noteLeaving } from "./stock/arrivals.ts";
 import { ensureStock } from "./stock/reconcile.ts";
 import { inTrash } from "./trashState.ts";
 
@@ -208,6 +209,10 @@ async function seatsIn(tx: Exec, orderId: string, packageId: string): Promise<Se
 /** 包裹回来了：件坐回去。这期间件没了、包裹没回来的不管；分配变过的，对账会再排。 */
 async function sitBack(tx: Exec, seats: readonly Seat[]): Promise<void> {
   const boxes = await aliveIds(tx, packages, seats as unknown as Record<string, unknown>[], "packageId");
+  // 这期间放进别的签收了的包裹的，对账还会排回那边去：那边的到手日期先记着
+  const seatOf = new Map(seats.flatMap((s) => (s.packageId && boxes.has(s.packageId) ? [[s.unitId, s.packageId] as const] : [])));
+  const now = seatOf.size ? await tx.select({ unitId: stockUnits.id, packageId: stockUnits.packageId, receivedAt: stockUnits.receivedAt }).from(stockUnits).where(inArray(stockUnits.id, [...seatOf.keys()])) : [];
+  await noteLeaving(tx, now.flatMap(({ unitId, packageId, receivedAt }) => (packageId && receivedAt && packageId !== seatOf.get(unitId) ? [{ unitId, packageId, receivedAt }] : [])));
   for (const s of seats) if (s.packageId ? boxes.has(s.packageId) : s.only) await tx.update(stockUnits).set({ packageId: s.packageId, receivedAt: s.receivedAt ? new Date(s.receivedAt) : null }).where(and(eq(stockUnits.id, s.unitId), s.only ? eq(stockUnits.packageId, s.only) : undefined));
 }
 

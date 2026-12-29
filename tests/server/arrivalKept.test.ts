@@ -432,6 +432,18 @@ describe("删掉签收了的包裹，里面的放到了别处，又恢复", () =
     await put(o, [[[0, 1]], [[1, 1]]]);
     expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 没到手"]);
   });
+
+  it("放到的那个包裹也签收了：恢复以后，那边的日期不变", async () => {
+    const o = await order([1], ["in_transit", "in_transit"], [[0, 0, 1]]);
+    await signed(o, 0, 5);
+    const restore = await remove(o, 0);
+    await put(second(o), [[[0, 1]]]);
+    await signed(o, 1, 8);
+    await restore();
+    expect(await units(o)).toEqual(["A 包裹2 2026-12-08"]);
+    await put(o, [[[0, 1]], []]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`]);
+  });
 });
 
 describe("同一箱一起标完成", () => {
