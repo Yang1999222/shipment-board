@@ -4,7 +4,7 @@
  * - 只看退货、退款的信（isReturnMail），归到了某一单、写明了金额的。
  * - 已经退了的才算数（done）；信里说「收到货以后退」的也给出来，写明还没到账。同一单后来到了「已退款」的信，前面说会退的就不再提。
  * - 同一单、一样多的钱、说的是同一件的，几封算一笔。
- * - 这一单已经记过一样多的退款（包裹上记成「押金退回」的也算），或者记过的加起来不比信里的少，就当记过了。
+ * - 这一单已经记过一样多的退款（包裹上记成「押金退回」的也算），几笔加起来正好一样多，或者来信以后在同一件上记的不比信里的少，就当记过了。别的件上记的、别的事退回来的钱不算。
  * - 点了「不用记」的，在 source_records.process_result.refundMail 留记号，能撤销。
  */
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
@@ -59,6 +59,8 @@ async function letters(db: AppDb): Promise<Letter[]> {
 
 const cents = (n: number | string) => Math.round(Number(n) * 100);
 const overlap = (a: readonly string[], b: readonly string[]) => a.some((x) => b.includes(x));
+/** 说的可能是同一件：有一边没写是哪件的也算 */
+const near = (a: readonly string[], b: readonly string[]) => !a.length || !b.length || overlap(a, b);
 
 async function findHints(db: AppDb): Promise<RefundHint[]> {
   const found = (await letters(db)).filter((l) => isUuid(l.orderId));
@@ -67,7 +69,7 @@ async function findHints(db: AppDb): Promise<RefundHint[]> {
   const [heads, units] = await Promise.all([
     db.select({ id: orders.id, orderNo: orders.orderNo, platform: orders.platform, currency: orders.currency }).from(orders).where(inArray(orders.id, ids)),
     db
-      .select({ id: stockUnits.id, orderId: orderItems.orderId, itemId: orderItems.id, name: orderItems.name })
+      .select({ id: stockUnits.id, orderId: orderItems.orderId, itemId: orderItems.id, packageId: stockUnits.packageId, name: orderItems.name })
       .from(stockUnits)
       .innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId))
       .where(and(inArray(orderItems.orderId, ids), eq(stockUnits.surplus, false)))
@@ -83,20 +85,29 @@ async function findHints(db: AppDb): Promise<RefundHint[]> {
     const own = units.filter((u) => u.orderId === o.id);
     // 单子取消了、没有货，没有地方记
     if (!own.length) continue;
-    const items = [...groupMap(own, (u) => u.itemId).values()];
+    // 同一样东西写成几行的，合起来看
+    const items = [...groupMap(own, (u) => u.name).values()];
+    /** 分在几行、几个包裹里 */
+    const spread = items.map((list) => new Set(list.map((u) => `${u.itemId}|${u.packageId}`)).size);
     const hints: RefundHint[] = [];
     for (const l of byOrder.get(o.id)!) {
       const currency = moneyKind(l.read, o.currency);
       const said = refundedGoods(l.read.body, items.map((list) => list[0]!.name));
-      const unitIds = own.length === 1 ? [own[0]!.id] : items.flatMap((list, i) => list.slice(0, said[i]).map((u) => u.id));
+      // 没写几件、又不止一件的，分在几个包裹里、只退其中几件的：说不准，留给人选
+      const unsure = items.some((list, i) => said[i] !== 0 && list.length > 1 && (said[i] == null || (spread[i]! > 1 && said[i]! < list.length)));
+      const unitIds = own.length === 1 ? [own[0]!.id] : unsure ? [] : items.flatMap((list, i) => list.slice(0, said[i] ?? 1).map((u) => u.id));
+      const day = [shanghaiDay(l.at), today].sort()[0]!;
       const amount = String(l.read.amount);
-      const same = hints.find((h) => h.amount === amount && h.currency === currency && (!h.unitIds.length || !unitIds.length || overlap(h.unitIds, unitIds)));
-      // 新的在前：先来的那封多半只说会退
-      if (same) same.mailIds.push(l.id);
-      else
+      const same = hints.find((h) => h.amount === amount && h.currency === currency && near(h.unitIds, unitIds));
+      if (same) {
+        if (!same.unitIds.length) same.unitIds = unitIds;
+        // 新的在前，先来的那封多半只说会退；反过来的，照说已退的那封
+        if (l.read.done && !same.done) Object.assign(same, { mailIds: [l.id, ...same.mailIds], day, done: true, reason: l.read.reason, kept: l.read.kept });
+        else same.mailIds.push(l.id);
+      } else
         hints.push({
           orderId: o.id, orderNo: o.orderNo, platform: o.platform, name: items.length > 1 ? `${own[0]!.name} 等 ${items.length} 种` : own[0]!.name,
-          mailIds: [l.id], day: [shanghaiDay(l.at), today].sort()[0]!, amount, currency, done: l.read.done, reason: l.read.reason, kept: l.read.kept, unitIds,
+          mailIds: [l.id], day, amount, currency, done: l.read.done, reason: l.read.reason, kept: l.read.kept, unitIds,
         });
     }
     // 「不用记」的要先一起算：后来说已退的那封不用记，前面说会退的也不该又冒出来
@@ -112,22 +123,34 @@ function moneyKind(read: RefundMail, order: string | null): string {
   return read.loose && order && family.includes(order) ? order : read.currency;
 }
 
+const total = (list: readonly { cents: number }[]) => list.reduce((n, x) => n + x.cents, 0);
+
 /** 去掉已经记过的。hints 新的在前。 */
 function unbooked(hints: RefundHint[], costs: (typeof costEntries.$inferSelect)[]): RefundHint[] {
-  const sum = new Map<string, number>();
-  for (const c of costs) sum.set(c.currency, (sum.get(c.currency) ?? 0) + cents(c.amount));
-  const booked = [...groupMap(costs, refundKey).values()].map((list) => ({ currency: list[0]!.currency, amount: list.reduce((n, c) => n + cents(c.amount), 0), units: list.flatMap((c) => (c.scopeType === "unit" ? [c.scopeId] : [])) }));
+  const booked = [...groupMap(costs, refundKey).values()].map((list) => ({ currency: list[0]!.currency, day: shanghaiDay(list[0]!.paidAt), cents: total(list.map((c) => ({ cents: cents(c.amount) }))), units: list.flatMap((c) => (c.scopeType === "unit" ? [c.scopeId] : [])) }));
   const done = hints.filter((h) => h.done);
-  const covered = (currency: string) => done.filter((h) => h.currency === currency).reduce((n, h) => n + cents(h.amount), 0) <= (sum.get(currency) ?? 0);
-  const left = done.filter((h) => !covered(h.currency)).filter((h) => {
-    const like = booked.filter((b) => b.currency === h.currency && b.amount === cents(h.amount));
-    const hit = like.find((b) => overlap(b.units, h.unitIds)) ?? like.find((b) => !b.units.length || !h.unitIds.length);
-    if (hit) booked.splice(booked.indexOf(hit), 1);
+  const free = new Set(booked);
+  // 一样多的先一笔对一笔
+  const rest = done.map((hint) => ({ hint, cents: cents(hint.amount) })).filter((h) => {
+    const like = [...free].filter((b) => b.currency === h.hint.currency && b.cents === h.cents);
+    const hit = like.find((b) => overlap(b.units, h.hint.unitIds)) ?? like.find((b) => near(b.units, h.hint.unitIds));
+    if (hit) free.delete(hit);
     return !hit;
   });
-  // 说会退的：后来到了「已退款」的信，或者那天以后记过退款，就不用再提
-  const coming = hints.filter((h) => !h.done && !done.some((d) => d.day >= h.day) && !costs.some((c) => shanghaiDay(c.paidAt) >= h.day));
-  return [...left, ...coming.slice(0, 1)];
+  const left = rest.filter((h) => {
+    const mine = [...free].filter((b) => b.currency === h.hint.currency);
+    const others = rest.filter((x) => x.hint.currency === h.hint.currency);
+    // 几笔合起来记的、一笔拆开记的
+    if (total(mine) === total(others)) return false;
+    // 照信记的时候改过数的：记在同一件上，不早于来信那天
+    const on = mine.filter((b) => b.day >= h.hint.day && overlap(b.units, h.hint.unitIds));
+    return !on.length || total(on) < total(others.filter((x) => on.some((b) => overlap(b.units, x.hint.unitIds))));
+  });
+  // 说会退的：同一件后来到了「已退款」的信，或者那天以后记过退款，就不用再提；同一件说过几次的只留最新那封
+  const coming: RefundHint[] = [];
+  for (const h of hints)
+    if (!h.done && ![...done, ...coming].some((d) => (coming.includes(d) || d.day >= h.day) && near(d.unitIds, h.unitIds)) && !booked.some((b) => b.day >= h.day && near(b.units, h.unitIds))) coming.push(h);
+  return [...left.map((h) => h.hint), ...coming];
 }
 
 /** 不用记（skip），或者撤销「不用记」。 */
