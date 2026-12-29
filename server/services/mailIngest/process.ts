@@ -85,6 +85,12 @@ function parcelBefore(result: unknown): { orderId?: string; packageId: string } 
 /** 人点过「这封有用」的：照买货的信读，读不出单号也进核实队列，不再当成没用的 */
 const isWanted = (result: unknown): boolean => (result as { wanted?: unknown } | null)?.wanted === true;
 
+/** 人在这封信上答过的：这封有用、转运费和退款「记了 / 不用记」。重读一遍也留着，不会又问。 */
+export function answersBefore(result: unknown): Record<string, unknown> {
+  const all = (result ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(["wanted", "forwarderFee", "refundMail"].flatMap((k) => (all[k] == null ? [] : [[k, all[k]]])));
+}
+
 export async function processSourceRecord(db: AppDb, id: string) {
   const row = await getSourceRecord(db, id);
   if (!row) return { ok: false as const, message: "来源记录不存在" };
@@ -164,7 +170,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
   // source-record outcome commit together. A crash or error rolls all of it
   // back, so the lease-based retry never sees a half-applied mail.
   const was = parcelBefore(row.processResult);
-  const wanted = isWanted(row.processResult);
+  const answers = answersBefore(row.processResult);
   try {
     return await watchOrders(() => db.transaction(async (raw) => {
       const tx = raw as unknown as AppDb;
@@ -176,7 +182,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
       }
       // 件数跟着信改好了，再分哪件在哪个包裹
       if (done.ok && (done.action === "order_updated" || done.action === "order_created") && done.orderId) await packFromMails(tx, done.orderId);
-      if (wanted) await tx.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || '{"wanted":true}'::jsonb` }).where(eq(sourceRecords.id, id));
+      if (Object.keys(answers).length) await tx.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || ${JSON.stringify(answers)}::jsonb` }).where(eq(sourceRecords.id, id));
       await saveChanges(tx, id);
       return done;
     }));
@@ -191,7 +197,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
           error: message.slice(0, 500),
           failedAt: new Date().toISOString(),
           ...was,
-          ...(wanted ? { wanted } : {}),
+          ...answers,
         },
       })
       .where(eq(sourceRecords.id, id));
@@ -256,6 +262,8 @@ export function readSource(row: SourceRow) {
     receivedAt: row.receivedAt,
     pasted: row.source === "manual",
   });
+  // 付款通知只能看、不记账：人说它有用、归到单上了，里面的钱也不当成实付
+  if ((row.classification ?? classifySourceMail({ subject: row.subject, bodyText: row.rawText, sender: row.sender })) === "payment") extracted.amount = extracted.currency = undefined;
   // 要人去办事的信（传资料、补凭证、补税）：归到单上也照样提醒
   const asks = readNeedsAction({ subject: row.subject, body: row.rawText, sender: row.sender }) !== null;
   // 「不交就取消」「交了才能送达」说的是后果，不是真的取消、送到了

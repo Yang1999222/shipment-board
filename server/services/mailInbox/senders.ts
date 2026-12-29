@@ -5,7 +5,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, mailSenderRules, sourceRecords } from "../../db/schema.ts";
 import { oneAddress } from "../mailIngest/senderRules.ts";
 import { isUuid } from "../trash.ts";
-import { knownFrom } from "./list.ts";
+import { statesFrom } from "./list.ts";
 
 export async function listSenders(db: AppDb): Promise<MailSenders> {
   const rows = await db.select().from(mailSenderRules).orderBy(desc(mailSenderRules.createdAt), mailSenderRules.address);
@@ -20,9 +20,10 @@ export async function saveSender(db: AppDb, input: { mailId?: unknown; rule?: un
   const address = oneAddress(mail.sender);
   if (!address) return { ok: false, message: "这封信没写清楚是哪个发件地址，记不了" };
   if (rule === "useless") {
-    const n = await knownFrom(db, address);
+    const n = await statesFrom(db, address);
     // 同一个地址既发广告又发发货信：整个当没用，新买的货就漏了
-    if (n) return { ok: false, message: `${address} 有 ${n} 封信是买货的，已经归到单上了，不能整个当成没用。不想看的一封一封标就行` };
+    if (n.known) return { ok: false, message: `${address} 有 ${n.known} 封信是买货的，已经归到单上了，不能整个当成没用。不想看的一封一封标就行` };
+    if (n.review) return { ok: false, message: `${address} 还有 ${n.review} 封在核实队列里等着，先看看是不是买货的，再决定` };
   }
   await db.insert(mailSenderRules).values({ address, rule }).onConflictDoUpdate({ target: mailSenderRules.address, set: { rule, createdAt: new Date() } });
   await db.insert(auditLogs).values({ actor, action: "mail.sender_rule", objectType: "mail_sender", summary: `记住一个发件人：以后的信都${rule === "useful" ? "当有用的" : "收起来"}`, diff: { address, rule } });

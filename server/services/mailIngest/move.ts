@@ -9,6 +9,7 @@ import type { MailMoved, MailRefused } from "../../../shared/contracts/mailInbox
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, reviewItems, sourceRecords } from "../../db/schema.ts";
 import { ordersOf } from "../mailInbox/list.ts";
+import { settleOldReviews } from "../mailInbox/marks.ts";
 import { lockOrder, orderGone } from "../orders/lock.ts";
 import { orderLabel } from "../reviewChoices.ts";
 import { createReviewItem, MERGED_NOTE, resolveReviewItem } from "../reviewItems.ts";
@@ -58,6 +59,8 @@ export async function moveMail(db: AppDb, id: string, orderId: unknown, actor: s
         if (!ordersOf(null, was as Parameters<typeof ordersOf>[1]).length) continue;
         await tx.update(reviewItems).set({ resolution: { ...was, action: "link_existing", targetOrderId: orderId, sideEffect: { ...was.sideEffect, orderId, packageId: undefined, linkedPackageId: undefined } } }).where(eq(reviewItems.id, r.id));
       }
+
+      await settleOldReviews(tx, id, "moved");
 
       let said = `这封信归到 ${await orderLabel(tx, orderId)} 了`;
       if (row.rawText) said = await apply(tx, row as SourceRow, orderId, actor, said);

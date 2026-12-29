@@ -51,7 +51,7 @@ const base = (amazon: string[]) => {
       SELECT s.id, s.source, s.external_id, s.received_at, s.subject, s.sender, s.mailbox_id, s.sync_run_id, s.process_status, s.process_result,
         coalesce(s.raw_text, '') <> '' AS has_text,
         r.open_id, r.open_reason, r.answer, coalesce(r.dropped, false) AS dropped, coalesce(m.note, '') AS note,
-        CASE WHEN m.mark = 'todo' AND t.status IS NOT NULL AND t.status <> 'open' THEN 'done' ELSE m.mark END AS mark,
+        CASE WHEN t.status = 'open' THEN 'todo' WHEN m.mark = 'todo' AND t.status IS NOT NULL THEN 'done' ELSE m.mark END AS mark,
         ${amz} AS amazon,
         CASE
           WHEN r.open_id IS NOT NULL THEN 'review'
@@ -148,6 +148,18 @@ async function runOf(db: AppDb, run: string): Promise<MailInbox["run"]> {
   return row ? { id: row.id, at: new Date(row.at).toISOString(), total: row.total } : null;
 }
 
+/** 没指定哪一封时，列表里列哪些 */
+function listed(query: MailInboxQuery, scope: SQL[]): SQL[] {
+  const pick = [...scope];
+  if (query.state) pick.push(sql`a.state = ${query.state}`);
+  // 按标记找的时候不管是哪种，标过的都要找得到
+  else if (!query.mark) pick.push(sql`a.state <> 'other'`);
+  if (query.mark) pick.push(sql`a.mark = ${query.mark}`);
+  const [, at, id] = /^(\d{4}-[\dT:.Z-]+)\|([0-9a-f-]{36})$/.exec(query.after ?? "") ?? [];
+  if (at && id && isUuid(id) && !Number.isNaN(Date.parse(at))) pick.push(sql`(date_trunc('milliseconds', a.received_at), a.id) < (${at}::timestamptz, ${id}::uuid)`);
+  return pick;
+}
+
 export async function mailInbox(db: AppDb, query: MailInboxQuery): Promise<MailInbox> {
   const run = query.run ? await runOf(db, query.run) : null;
   const scope: SQL[] = [];
@@ -158,13 +170,7 @@ export async function mailInbox(db: AppDb, query: MailInboxQuery): Promise<MailI
   const where = (more: SQL[]) => (more.length ? sql`WHERE ${sql.join(more, sql` AND `)}` : sql``);
   const cte = sql`WITH ${base(await amazonMails(db))}`;
 
-  const pick = [...scope];
-  if (query.state) pick.push(sql`a.state = ${query.state}`);
-  // 按标记找的时候不管是哪种，标过的都要找得到
-  else if (!query.mark) pick.push(sql`a.state <> 'other'`);
-  if (query.mark) pick.push(sql`a.mark = ${query.mark}`);
-  const [, at, id] = /^(\d{4}-[\dT:.Z-]+)\|([0-9a-f-]{36})$/.exec(query.after ?? "") ?? [];
-  if (at && id && isUuid(id) && !Number.isNaN(Date.parse(at))) pick.push(sql`(date_trunc('milliseconds', a.received_at), a.id) < (${at}::timestamptz, ${id}::uuid)`);
+  const pick = query.id ? [isUuid(query.id) ? sql`a.id = ${query.id}::uuid` : sql`false`] : listed(query, scope);
   const size = Math.min(Math.max(query.limit || PAGE, 1), 200);
 
   const [tally, found, boxes] = await Promise.all([
@@ -213,7 +219,7 @@ async function describe(db: AppDb, page: Raw[], labels: Map<string, string>): Pr
       mailbox: boxName(r, labels),
       cleared: Boolean(r.process_result?.clearedAt),
       moved: Boolean(r.process_result?.movedAt),
-      can: { useful: r.state !== "known" && r.state !== "review", move: r.state === "known" && mine[i]!.length > 0 },
+      can: { useful: r.state !== "known" && r.state !== "review", move: r.state === "known" },
       address,
       rule: (address && rules.get(address)) || null,
     };
@@ -235,8 +241,9 @@ export async function countsOfRun(db: AppDb, runId: string): Promise<Record<Mail
   return counts;
 }
 
-/** 这个发件地址有几封信是归到单上的 */
-export async function knownFrom(db: AppDb, address: string): Promise<number> {
-  const rows = await rowsOf<{ sender: string | null }>(db, sql`WITH ${base(await amazonMails(db))} SELECT a.sender FROM a WHERE a.state = 'known' AND a.sender ILIKE ${like(address)}`);
-  return rows.filter((r) => oneAddress(r.sender) === address).length;
+/** 这个发件地址有几封信归到单上了、几封在核实队列里等着 */
+export async function statesFrom(db: AppDb, address: string): Promise<{ known: number; review: number }> {
+  const rows = await rowsOf<{ sender: string | null; state: MailState }>(db, sql`WITH ${base(await amazonMails(db))} SELECT a.sender, a.state FROM a WHERE a.state IN ('known', 'review') AND a.sender ILIKE ${like(address)}`);
+  const n = (state: MailState) => rows.filter((r) => r.state === state && oneAddress(r.sender) === address).length;
+  return { known: n("known"), review: n("review") };
 }

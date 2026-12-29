@@ -47,7 +47,8 @@ export type MailInbox = {
 };
 
 /** GET /api/mail/inbox 的参数。state 不给 = 除了 other 全列；run 给 "last" = 最近拉进新信的那一次 */
-export type MailInboxQuery = { state?: MailState; mark?: MailMark; run?: string; mailbox?: string; q?: string; after?: string; limit?: number };
+/** 带 id：只要这一封，不管哪种状态，别的条件都不看；找不到 mails 是空的 */
+export type MailInboxQuery = { id?: string; state?: MailState; mark?: MailMark; run?: string; mailbox?: string; q?: string; after?: string; limit?: number };
 
 /** GET /api/mail/coverage：最近 90 天（不含今天）里，每个启用的邮箱哪几天没拉过、哪几天说不准。日期是北京日期，两头都算。 */
 export type MailCoverage = {

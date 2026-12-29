@@ -60,6 +60,7 @@ const { moveMail } = await import("../../server/services/mailIngest/move.ts");
 const { mailIsUseful } = await import("../../server/services/mailIngest/useful.ts");
 const { clearOldTitles } = await import("../../server/services/mailIngest/oldTitles.ts");
 const { mailsOfOrders } = await import("../../server/services/mailIngest/mailRefs.ts");
+const { resolveReviewItem } = await import("../../server/services/reviewItems.ts");
 const { completeTask, listTasks, reopenTask } = await import("../../server/services/tasks.ts");
 const { boardCalendarItems } = await import("../../server/services/google/calendarSync.ts");
 const { exportLedgerBackup, importLedgerBackup } = await import("../../server/services/ledgerBackup.ts");
@@ -138,6 +139,14 @@ describe("每封信是什么状态", () => {
   it("当成无关、信里却写着亚马逊订单号的，算没认出来，不藏起来", async () => {
     const id = await take({ subject: "Tell us what you think", body: `About your purchase ${no()}: rate it now.`, from: "Demo Reviews <r@reviews.example>" });
     expect(await rowOf(id)).toMatchObject({ state: "missed", why: expect.stringContaining("亚马逊订单号") });
+  });
+
+  it("指定要哪一封：不管哪种状态，别的条件都不看；没有的、乱写的是空的", async () => {
+    const id = await take();
+    await take(DEAD);
+    expect((await mailInbox(db, { id, state: "known", q: "没有的字" })).mails.map((m) => m.ref.id)).toEqual([id]);
+    expect((await mailInbox(db, { id: "00000000-0000-4000-8000-000000000001" })).mails).toEqual([]);
+    expect((await mailInbox(db, { id: "x' or 1=1" })).mails).toEqual([]);
   });
 
   it("单子删了，信上写明，不给点", async () => {
@@ -358,6 +367,17 @@ describe("这封有用", () => {
     expect(await moveMail(db, id, o.order!.id, "u")).toMatchObject({ ok: true, said: expect.stringContaining("没有改动"), left: [] });
     expect(await rowOf(id)).toMatchObject({ state: "known", orders: [{ id: o.order!.id }] });
     expect(await getOrder(db, o.order!.id)).toEqual(was);
+  });
+
+  it("付款通知说有用、归到单上，里面的钱不当成实付", async () => {
+    const id = await take({ ...PAY, body: `招商银行信用卡还款提醒\n合计 CNY 1234.00` });
+    expect((await rowOf(id)).state).toBe("payment");
+    expect(await mailIsUseful(db, id, "u")).toMatchObject({ ok: true, state: "review" });
+    const o = await createOrder(db, { platform: "Amazon.co.uk", orderNo: no(), items: [{ name: "Acme Mug", quantity: 1 }] });
+    const [item] = await db.select().from(reviewItems);
+    expect(await resolveReviewItem(db, item!.id, { action: "link_existing", targetOrderId: o.order!.id })).toMatchObject({ ok: true });
+    expect((await db.select().from(orders).where(eq(orders.id, o.order!.id)))[0]!.amount).toBeNull();
+    expect((await rowOf(id)).orders.map((x) => x.id)).toEqual([o.order!.id]);
   });
 
   it("标过没用的，点了有用，标记去掉", async () => {

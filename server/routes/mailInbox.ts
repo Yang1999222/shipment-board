@@ -23,7 +23,7 @@ export const mailInboxRoutes: Route[] = [
     role: "admin",
     handle: async ({ res, db, url }) => {
       const get = (k: string) => url.searchParams.get(k) || undefined;
-      const query: MailInboxQuery = { state: one(url.searchParams.get("state"), MAIL_STATES), mark: one(url.searchParams.get("mark"), MAIL_MARKS), run: get("run"), mailbox: get("mailbox"), q: get("q"), after: get("after"), limit: Number(get("limit")) || undefined };
+      const query: MailInboxQuery = { id: get("id"), state: one(url.searchParams.get("state"), MAIL_STATES), mark: one(url.searchParams.get("mark"), MAIL_MARKS), run: get("run"), mailbox: get("mailbox"), q: get("q"), after: get("after"), limit: Number(get("limit")) || undefined };
       send(res, 200, await mailInbox(db, query));
     },
   },

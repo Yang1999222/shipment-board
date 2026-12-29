@@ -83,6 +83,13 @@ it("拉完看得到每一封、能标记、无关的点了有用回邮箱只读�
   expect((await call("GET", "/api/mail/senders")).json.senders).toMatchObject([{ address: "news@example.com", rule: "useful" }]);
   expect((await call("DELETE", "/api/mail/senders", { address: "news@example.com" })).json.ok).toBe(true);
 
+  // 主界面的「立即同步」拉到新信，也带回这一次认出几封；没有新信的不带
+  putMail(box, shippedMail("ship-2", "304-7654321-1000002", "Acme Mug"));
+  const daily = (await call("POST", "/api/sync/daily", {})).json;
+  expect(daily.mail).toMatchObject({ runId: expect.any(String), counts: { known: 1, other: 0 } });
+  expect((await call("GET", `/api/mail/inbox?run=${daily.mail.runId}`)).json.mails).toHaveLength(1);
+  expect((await call("POST", "/api/sync/daily", {})).json).not.toHaveProperty("mail");
+
   // 帮手和普通成员都看不到、点不了
   const tries: [string, string, unknown?][] = [["GET", "/api/mail/inbox"], ["GET", "/api/mail/coverage"], ["GET", "/api/mail/senders"], ["POST", "/api/mail/senders", { mailId: news.ref.id, rule: "useful" }], ["POST", "/api/mail/marks", { ids: [news.ref.id], mark: "todo" }], ["POST", "/api/mail/marks/undo", marked.json.undo], ["POST", `/api/mail/sources/${news.ref.id}/useful`, {}], ["POST", `/api/mail/sources/${news.ref.id}/move`, { orderId }]];
   for (const role of ["helper", "member"]) {

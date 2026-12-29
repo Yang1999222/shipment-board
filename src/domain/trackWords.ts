@@ -716,7 +716,7 @@ export function trackZh(text: string | null | undefined): string | null {
   // 日文的括号可能是话的一部分：整句先对一遍
   const whole = PHRASES.get(norm(s));
   const [body, place] = whole !== undefined ? [s, ""] : at ? [at[1]!, at[2]!] : front ? [front[2]!, front[1]!] : [s, ""];
-  const foreign = KANA.test(body) || PHRASES.has(norm(body)) || (LETTER.test(body) && !HAN.test(body.replace(/【[^】]{0,60}】/g, "")));
+  const foreign = KANA.test(body) || PHRASES.has(norm(body)) || (LETTER.test(body) && !HAN.test(body.replace(/【[^】]{0,120}】/g, "")));
   const zh = foreign ? whole || sentence(body) || null : null;
   const where = zh && place ? placeZh(place) : null;
   const out = zh && !(place && !where && FAILED.test(place)) && (where && !zh.includes(where) ? `${zh}（${where}）` : zh) || null;

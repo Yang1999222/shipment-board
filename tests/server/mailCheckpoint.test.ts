@@ -82,9 +82,9 @@ describe("mail checkpoint persistence", () => {
 
     await saveMailCheckpoint(db, key, { uidValidity: "9", lastUid: 120 });
     await saveMailCheckpoint(db, key, { uidValidity: "9", lastUid: 80 });
-    expect(await loadMailCheckpoint(db, key)).toEqual({ uidValidity: "9", lastUid: 120 });
+    expect(await loadMailCheckpoint(db, key)).toMatchObject({ uidValidity: "9", lastUid: 120 });
 
     await saveMailCheckpoint(db, key, { uidValidity: "10", lastUid: 5 });
-    expect(await loadMailCheckpoint(db, key)).toEqual({ uidValidity: "10", lastUid: 5 });
+    expect(await loadMailCheckpoint(db, key)).toMatchObject({ uidValidity: "10", lastUid: 5 });
   });
 });

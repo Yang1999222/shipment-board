@@ -32,7 +32,8 @@ async function readMails(tx: AppDb, ids: string[]): Promise<Mail[]> {
   return rows.map((r) => ({
     id: r.id,
     subject: r.subject,
-    mark: r.mark === "todo" && r.status && r.status !== "open" ? "done" : r.mark,
+    // 和 list.ts 里的算法一样：连着的待办开着就是要处理，勾完了就是已处理
+    mark: r.status === "open" ? "todo" : r.mark === "todo" && r.status ? "done" : r.mark,
     note: r.note ?? "",
     taskId: r.taskId,
     taskOpen: r.status === "open",
@@ -44,6 +45,24 @@ const titleOf = (m: Mail, note: string) => {
   const subject = hideLinks(m.subject ?? "").replaceAll("（网址）", "").trim().slice(0, 120) || "没有标题的信";
   return note ? `${note}（信：${subject}）` : `处理这封信：${subject}`;
 };
+
+/** 这几封信里，还在核实队列里等着的那一条，和它的待办 */
+async function waitingOf(tx: AppDb, ids: string[]) {
+  const open = await tx.select({ id: reviewItems.id, rowVersion: reviewItems.rowVersion, sourceId: reviewItems.sourceRecordId }).from(reviewItems).where(and(eq(reviewItems.status, "open"), inArray(reviewItems.sourceRecordId, ids))).for("update");
+  const list = open.length ? await tx.select({ id: tasks.id, of: tasks.objectId }).from(tasks).where(and(eq(tasks.objectType, "review_item"), eq(tasks.status, "open"), inArray(tasks.objectId, open.map((r) => r.id)))) : [];
+  const taskOf = new Map(list.map((t) => [t.of!, t.id]));
+  return new Map(open.map((r) => [r.sourceId!, { id: r.id, rowVersion: r.rowVersion, taskId: taskOf.get(r.id) ?? null }]));
+}
+
+/** 标了要处理的信后来进了核实队列：那边已经有待办了，自己这条收起来，不算两次 */
+export async function joinReviewTask(db: AppDb, id: string, actor: string): Promise<void> {
+  await db.transaction(async (raw) => {
+    const tx = raw as unknown as AppDb;
+    const [m] = await readMails(tx, [id]);
+    const task = (await waitingOf(tx, [id])).get(id)?.taskId;
+    if (m?.mark === "todo" && m.ownTask && task) await setMark(tx, m, "todo", m.note, actor, task);
+  });
+}
 
 /** 把一封信改成这个标记；待办跟着建、放回或收起。reviewTask = 它在核实队列里那一条的待办 */
 async function setMark(tx: AppDb, m: Mail, mark: MailMark | null, note: string, actor: string, reviewTask: string | null): Promise<void> {
@@ -60,7 +79,11 @@ async function setMark(tx: AppDb, m: Mail, mark: MailMark | null, note: string, 
       const made = await createTask(tx, { type: "manual", kind: "goods", title: titleOf(m, note), objectType: "source_record", objectId: m.id, sourceRecordId: m.id, source: MAIL_TASK, actor });
       taskId = made.ok ? made.task!.id : null;
     }
-  } else await close(mark === "done" ? "done" : "ignored");
+  } else {
+    await close(mark === "done" ? "done" : "ignored");
+    // 核实队列的待办不是这封信的：去掉标记就不再连着它
+    if (!mark && !m.ownTask) taskId = null;
+  }
   if (!mark && !note && !taskId) {
     await tx.delete(mailMarks).where(eq(mailMarks.sourceRecordId, m.id));
     return;
@@ -86,16 +109,14 @@ export async function markMails(db: AppDb, input: { ids?: unknown; mark?: unknow
     const tx = raw as unknown as AppDb;
     const mails = await readMails(tx, ids);
     if (!mails.length) return refuse("找不到这几封信，可能已经清理了");
-    const open = await tx.select({ id: reviewItems.id, rowVersion: reviewItems.rowVersion, sourceId: reviewItems.sourceRecordId }).from(reviewItems).where(and(eq(reviewItems.status, "open"), inArray(reviewItems.sourceRecordId, mails.map((m) => m.id)))).for("update");
-    const waiting = new Map(open.map((r) => [r.sourceId!, r]));
-    const reviewTasks = new Map(open.length ? (await tx.select({ id: tasks.id, of: tasks.objectId }).from(tasks).where(and(eq(tasks.objectType, "review_item"), eq(tasks.status, "open"), inArray(tasks.objectId, open.map((r) => r.id))))).map((t) => [t.of!, t.id]) : []);
+    const waiting = await waitingOf(tx, mails.map((m) => m.id));
     const undo: MailMarkUndo = { before: [], reviews: [] };
     let inQueue = 0;
     for (const m of mails) {
       const next = mark === undefined ? (m.mark as MailMark | null) : mark;
       undo.before.push({ id: m.id, mark: m.mark as MailMark | null, note: m.note });
       const review = waiting.get(m.id);
-      const reviewTask = review ? (reviewTasks.get(review.id) ?? null) : null;
+      const reviewTask = review?.taskId ?? null;
       // 只改备注的，标记和待办不动（待办的标题跟着备注走）
       if (mark === undefined && !(next === "todo" && m.ownTask)) {
         const row = { note: note!, markedAt: new Date() };
@@ -134,22 +155,26 @@ export async function undoMarks(db: AppDb, input: { before?: unknown; reviews?: 
     const tx = raw as unknown as AppDb;
     const reviews = idsOf(input.reviews).slice(0, MAIL_MARK_BATCH);
     const back = reviews.length
-      ? await tx.select({ id: reviewItems.id, rowVersion: reviewItems.rowVersion, at: reviewItems.resolvedAt, sourceId: reviewItems.sourceRecordId }).from(reviewItems).where(and(inArray(reviewItems.id, reviews), sql`${reviewItems.status} <> 'open'`, sql`${reviewItems.resolution}->>'note' LIKE ${`${FROM_HERE}%`}`)).for("update")
+      ? // 收起以后又重新读过、改归过的，不再放回去（那时记了 later）
+        await tx.select({ id: reviewItems.id, rowVersion: reviewItems.rowVersion, at: reviewItems.resolvedAt }).from(reviewItems).where(and(inArray(reviewItems.id, reviews), sql`${reviewItems.status} <> 'open'`, sql`${reviewItems.resolution}->>'note' LIKE ${`${FROM_HERE}%`}`, sql`${reviewItems.resolution}->>'later' IS NULL`)).for("update")
       : [];
-    const reviewTasks = new Map<string, string>();
     for (const r of back) {
       await tx.update(reviewItems).set({ status: "open", resolution: null, resolvedBy: null, resolvedAt: null, rowVersion: r.rowVersion + 1 }).where(eq(reviewItems.id, r.id));
       // 只放回那一下一起关的待办
-      const [t] = r.at ? await tx.update(tasks).set({ status: "open", completedAt: null }).where(and(eq(tasks.objectType, "review_item"), eq(tasks.objectId, r.id), eq(tasks.completedAt, r.at))).returning({ id: tasks.id }) : [];
-      if (t && r.sourceId) reviewTasks.set(r.sourceId, t.id);
+      if (r.at) await tx.update(tasks).set({ status: "open", completedAt: null }).where(and(eq(tasks.objectType, "review_item"), eq(tasks.objectId, r.id), eq(tasks.completedAt, r.at)));
     }
     const want = new Map(before.map((b) => [b.id, b]));
     const mails = await readMails(tx, [...want.keys()]);
+    const waiting = await waitingOf(tx, mails.map((m) => m.id));
     for (const m of mails) {
       const b = want.get(m.id)!;
-      await setMark(tx, m, b.mark, b.note.slice(0, MAIL_NOTE_MAX), actor, reviewTasks.get(m.id) ?? null);
+      await setMark(tx, m, b.mark, b.note.slice(0, MAIL_NOTE_MAX), actor, waiting.get(m.id)?.taskId ?? null);
     }
     await tx.insert(auditLogs).values({ actor, action: "mail.mark_undo", objectType: "source_record", summary: `收到的邮件：撤销 ${mails.length} 封的标记`, diff: { ids: mails.map((m) => m.id), reviews: back.map((r) => r.id) } });
     return { ok: true as const, said: "撤销了，回到刚才的样子" };
   });
 }
+
+/** 这封信重新读过、改归过了：以前收掉的核实项不能再靠「撤销」放回队列 */
+export const settleOldReviews = (tx: AppDb, sourceId: string, why: "reread" | "moved") =>
+  tx.update(reviewItems).set({ resolution: sql`coalesce(${reviewItems.resolution}, '{}'::jsonb) || jsonb_build_object('later', ${why}::text)` }).where(and(eq(reviewItems.sourceRecordId, sourceId), sql`${reviewItems.status} <> 'open'`));
