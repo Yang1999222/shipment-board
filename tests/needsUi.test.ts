@@ -116,6 +116,40 @@ it("核实队列：可能是哪一单，单号点得开；没给打开的办法�
   expect(draw({})).toMatch(/可能是 <span>DEMO-9001<\/span>/);
 });
 
+describe("核实队列：看板里后来有了这一单", () => {
+  const NO = "250-9620001-1000001";
+  const here = (name: string, more: Partial<ApiReviewItem> = {}) => show(createElement(ReviewQueue, {
+    items: [item({ needs: null, reason: "unknown_site", proposed: { platform: "亚马逊", orderNo: NO, trackingNo: "JD9620000000001", extract: { merchant: "amazon_unknown" } }, choices: name ? [{ orderId: "o1", name, status: "待发货", day: "2026-12-20", goods: ["DEMO 保温杯 ×1"] }] : [], ...more })],
+    apiOnline: true, onChanged: none, onOpenOrder: none,
+  }));
+  /** 「关联与拆分」外面的：一眼看到的 */
+  const outside = (html: string) => html.replace(/<details.*?<\/details>/gs, "");
+  const button = (html: string, text: string) => html.match(new RegExp(`<button[^>]*>${text}`))?.[0] ?? "";
+
+  it("还没有：先选站点才能新建", () => {
+    const html = here("");
+    expect(html).toContain("看板里还没有这一单，可以新建，也可以填订单号关联");
+    expect(outside(html)).toContain("建单前请选");
+    expect(button(html, "确认采用该值")).toContain("disabled");
+  });
+  it("有了：写是哪一单，直接并进去，不拦着选站点；真要另建的，在「关联与拆分」里选", () => {
+    const html = here(NO);
+    expect(html).not.toContain("看板里还没有这一单");
+    expect(html).toMatch(new RegExp(`可能是 <button[^>]*>${NO}</button>`));
+    expect(outside(html)).not.toContain("建单前请选");
+    expect(html).toContain("建单前请选");
+    expect(button(html, "并进这一单")).toMatch(/^(?!.*disabled).*btn-primary/);
+    expect(button(html, "拆分新建")).toContain("disabled");
+    expect(html).toContain("并进去不会再建一单");
+  });
+  it("只有拆开记的「号-2」：问是不是这一单，不拿确认去再建一单", () => {
+    const html = here(`${NO}-2`, { reason: "untrusted_sender", proposed: { platform: "Amazon.co.jp", orderNo: NO } });
+    expect(html).toContain("这个订单是拆开记的，信里说的是哪一单？");
+    expect(button(html, "是这一单")).not.toBe("");
+    expect(button(html, "确认采用该值")).toBe("");
+  });
+});
+
 it("核实队列按原因筛选，旧信归在「要你办的」", () => {
   const items = [item(), item({ id: "r2", needs: null })];
   expect(filterReviewCards(items, { reason: "needs_action" }).map((r) => r.item.id)).toEqual(["r1"]);

@@ -1,5 +1,6 @@
 /** orders · queries (split from server/services/orders.ts). */
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { shownNote } from "../../../shared/domain/orderNote.ts";
 import { findSameOrders, isSplitOnPurpose, type OrderRef } from "../../../shared/domain/sameOrder.ts";
 import { buildMergeKey, buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import type { MatchInput } from "../../../src/domain/match.ts";
@@ -109,6 +110,9 @@ async function doneByHand(db: AppDb, packageIds: readonly string[]): Promise<Set
   return new Set((await db.selectDistinct({ id: events.objectId }).from(events).where(and(eq(events.objectType, "package"), eq(events.eventType, "user_complete"), some))).map((r) => r.id));
 }
 
+/** 页面、Notion 看到的备注：看板自己记的那几句不给人看（orderNote.ts）。以前也会带进最新动态。 */
+const shownTexts = (o: { notes: string | null; latestSummary: string | null }) => ({ notes: shownNote(o.notes), latestSummary: shownNote(o.latestSummary) });
+
 async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderListView) {
   const board = view === "board";
   // The board view selects fewer columns; the row type is the same for the
@@ -169,6 +173,7 @@ async function buildOrderList(db: AppDb, where: SQL | undefined, view: OrderList
   const catMap = await categoryIdByOrder(db, where ? rows.map((r) => r.id) : "all");
   return rows.map((order) => ({
     ...order,
+    ...shownTexts(order),
     tagIds: tagMap.get(order.id) || [],
     categoryId: catMap.get(order.id) ?? null,
     /** Amount in CNY at the rate of the order date (null: no amount / unknown currency). */
@@ -226,6 +231,7 @@ export async function getOrder(db: AppDb, id: string) {
   const catMap = await categoryIdByOrder(db, [id]);
   return {
     ...order,
+    ...shownTexts(order),
     tagIds: tagMap.get(id) || [],
     categoryId: catMap.get(id) ?? null,
     amountCny: amountToCny(fx, order.amount, order.currency, orderDay(order), order.fxRate),

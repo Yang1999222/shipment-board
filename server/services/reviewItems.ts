@@ -11,6 +11,7 @@ import type { AppDb } from "../db/client.ts";
 import { carrierKey } from "../../shared/domain/names.ts";
 import { checkNewParcels } from "../../shared/domain/newParcels.ts";
 import { needsText, senderWarning } from "../../shared/domain/needsAction.ts";
+import { shownNote } from "../../shared/domain/orderNote.ts";
 import { isDeadEnd } from "./mailIngest/deadEnd.ts";
 import { needsOfSources } from "./mailIngest/needsRead.ts";
 import {
@@ -38,9 +39,9 @@ import {
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
 import { emptyParcelFor, parcelOnceNumbered, waitingParcels } from "./orders/emptyParcel.ts";
-import { numberFromMail, packFromMails, tellsParcel } from "./orders/mailParcels.ts";
+import { ANOTHER_BOX, numberFromMail, packFromMails, tellsParcel } from "./orders/mailParcels.ts";
 import { savedCarrier } from "./savedNames.ts";
-import { cancelledText, choiceIds, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
+import { cancelledText, choicesOf, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
 import { insertFreight, packageCosts } from "./costs.ts";
 import { createTask } from "./tasks.ts";
 import { isUuid } from "./trash.ts";
@@ -128,13 +129,15 @@ type Numbered = { carrier?: string; /** 只写了承运商的是空的 */ tracki
  * - 信里有亚马逊的包裹编号，先听编号的（numberFromMail）：填进编号说的那个；那个已经删掉、签收、填着别的快递的，不填也不另建（left：为什么）。
  * - 单号已经在这一单上的，或者是哪个包裹前一段用过的（known），不另建。
  * - 商家的信写了里面是哪几样的，填进装着它们、在等单号的那个；都不是它们的，另建一个。
+ * - 没写单号，看得出是又发了一箱的（another），另建一个等填单号。
  * - 几个都在等、里面分好了东西，又看不出是哪个的（ask），请人自己填：填错了，以后的签收就记到别的商品上。
  */
-async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: string; left?: string }> {
+async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: string; left?: string; another?: true }> {
   const items = list.map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 }));
   const ask = (count: number) => ({ ask: `这一单有 ${count} 个包裹在等单号，说不准 ${trackingNo} 是哪一个。打开这一单，在「包裹和商品」里填到对应的包裹，再回来点一次` });
   const seat = mail ? await numberFromMail(db, orderId, { id: mail.id, trackingNo, carrier: by, items }) : null;
   if (seat?.to === "leave") return seat.unsure ? ask(seat.unsure) : { left: seat.why ?? "" };
+  if (seat?.to === "another") return { another: true };
   if (!trackingNo || seat?.to === "new") return {};
   const no = trackingText(trackingNo);
   const now = await db.select({ no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId));
@@ -301,15 +304,14 @@ async function withHints<T extends { status: string; reason: string; candidates:
   const orderIds = [...new Set([...found.values()].flatMap((f) => f.all.map((o) => o.orderId)))];
   const names = new Map<string, string>();
   if (orderIds.length) {
-    for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, o.notes || o.no || "没有名字的单");
+    for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, shownNote(o.notes) || o.no || "没有名字的单");
     for (const i of await db.select({ id: orderItems.orderId, name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, orderIds))) names.set(i.id, i.name);
   }
   // 只有拆开记的「号-2」：写出是哪几张，不然人点了新建，两边都算
   const partIds = (r: T) => (r.reason === "split_parts_only" && Array.isArray(r.candidates) ? (r.candidates as { id?: unknown }[]).map((c) => String(c?.id ?? "")).filter(isUuid) : []);
   const wanted = [...new Set(open.flatMap(partIds))];
   const partNo = new Map(wanted.length ? (await db.select({ id: orders.id, no: orders.orderNo }).from(orders).where(inArray(orders.id, wanted))).map((o) => [o.id, o.no ?? ""]) : []);
-  const mayBe = new Map<T, string[]>();
-  for (const r of open) mayBe.set(r, await choiceIds(db, r));
+  const mayBe = await choicesOf(db, open, owners);
   const choice = await describeChoices(db, [...new Set([...mayBe.values()].flat())]);
   const asks = await needsOfSources(db, ids);
   return rows.map((r) => {
@@ -643,11 +645,12 @@ export async function resolveReviewItem(
         fillEmpty: into.fillEmpty,
         items: (normalizeReviewProposed(proposed).items ?? []).map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 })),
         arrived: normalizeReviewProposed(proposed).status === "已签收",
+        another: into.another,
       });
       if (linked?.id && !into.known) {
         await seedLinkedPackageFromReview(db, linked.id, proposed);
       }
-      said = into.known ? `${pkg.trackingNo} 说的是 ${name} 已有的那个包裹，没有另加` : pkg.trackingNo ? `${pkg.trackingNo} 已记到 ${name}` : `已并进 ${name}`;
+      said = into.known ? `${pkg.trackingNo} 说的是 ${name} 已有的那个包裹，没有另加` : pkg.trackingNo ? `${pkg.trackingNo} 已记到 ${name}` : into.another ? `已并进 ${name}。${ANOTHER_BOX}` : `已并进 ${name}`;
       // 一次填了几个包裹的：有单号的都挂上，不能只剩第一个
       const at = new Map<string, string>();
       if (pkg.trackingNo && linked?.id) at.set(trackingText(pkg.trackingNo), linked.id);
@@ -714,17 +717,8 @@ export async function resolveReviewItem(
       currency: norm.currency,
       amount: norm.amount,
       status: norm.status || "运输中",
-      notes:
-        [
-          norm.notes,
-          input.note,
-          !norm.orderNo && norm.trackingNo
-            ? `以运单 ${norm.trackingNo} 作为订单键`
-            : undefined,
-          `核实${input.action === "split" ? "拆分" : "确认"}创建 #${id.slice(0, 8)}`,
-        ]
-          .filter(Boolean)
-          .join("；") || undefined,
+      // 从哪条核实建的，记在账号键和处理记录里；备注是给人看的，只写商品名
+      notes: shownNote([norm.notes, input.note].filter(Boolean).join("；")) || undefined,
       expectedDeliveryDate: norm.expectedDeliveryDate,
       ...(parcelsOf(proposed) ? { parcels: parcelsOf(proposed) } : { items: norm.items, package: norm.package }),
       actor,

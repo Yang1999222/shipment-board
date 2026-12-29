@@ -1,7 +1,8 @@
 /** 从邮件 / 粘贴文本里读实付的合计，认欧洲写法（1.299,00 €）和英美写法（$1,299.00）。 */
 
-import { subjectFrame } from "./mailSubject.ts";
+import { aboutCancel } from "./cancelMail.ts";
 import { calmSubject } from "./mailText.ts";
+import { isReturnMail } from "./returnMail.ts";
 
 export type ParsedMoney = { amount: number; currency: string };
 
@@ -58,8 +59,6 @@ const NEXT_MONEY = new RegExp(`^[ \\t]*\\n\\s*${MONEY}[ \\t]*(?:\\n|$)`, "i");
 /** 合计前面不远处有这些词，说的是退款、预授权，或只是一部分。 */
 const NOT_PAID = /refund|pre-?authori[sz]|erstattung|gutschrift|返金|返品|仮売上|退款|退货|预授权/i;
 const PART = /(?:sub|before|items?|shipping|postage|savings|tax|vat|points)[ \t]*$/i;
-/** 标题说这封是退款、退货、取消的，里面的钱都不是付款。 */
-const NOT_PAID_MAIL = /\brefund|\breturns?\b|\bcancell?(?:ed|ation)|erstattung|gutschrift|rücksend|rückgabe|retoure|storn|返金|返品|キャンセル|退款|退货|取消/i;
 
 /** MONEY 抓到的四个组 → 金额；看不懂的、日元写了小数的不算。loose：只写了 ¥ 或 $ */
 export function moneyIn(groups: readonly (string | undefined)[]): (ParsedMoney & { loose: boolean }) | null {
@@ -187,7 +186,8 @@ export function readMailMoney(mail: { subject?: string | null; body?: string | n
   const numbers = [...text.matchAll(ORDER_NO)].map((m) => ({ no: m[0], at: m.index }));
   const all = [...new Set(numbers.map((n) => n.no))];
   const keys = all.length ? all : [""];
-  const marks = NOT_PAID_MAIL.test(subjectFrame(subject)) ? [] : marksOf(text);
+  // 退货、退款、取消的信，里面的钱都不是付款；「Order confirmed | Free returns」这种顺口提到的照读
+  const marks = isReturnMail(mail.subject) || aboutCancel(mail.subject) ? [] : marksOf(text);
   if (marks.some((m) => m.kind === "refund")) return new Map(keys.map((k) => [k, NONE]));
   if (keys.length === 1) return new Map([[keys[0]!, settle(marks)]]);
   const own = split(marks, numbers);

@@ -61,6 +61,28 @@ describe("退款、取消的信", () => {
   });
 });
 
+describe("标题顺口提到退货、取消的，还是正常的信", () => {
+  const usd = { amount: 30, currency: "USD" };
+  it.each([
+    "Order confirmed | Free returns", "Your Amazon.com order is confirmed | Free returns", "Order confirmation (easy returns & exchanges)", "Order #10023 confirmed. Returns accepted until Jan 31",
+    "Order received. Cancellation possible until dispatch", "Your order has shipped and can no longer be cancelled",
+    "ご注文の確認（返品・交換について）", "【返品無料】ご注文ありがとうございます", "ご注文確認（キャンセル不可）",
+    "订单确认（7天无理由退货）", "订单已支付，支持极速退款", "下单成功（取消请联系客服）",
+    "Bestellbestätigung – 30 Tage Rückgaberecht", "Ihre Bestellung 10023 ist bestätigt – Rückgabe bis 31. Januar möglich", "Ihre Amazon.de Bestellung wurde versandt – kostenlose Rücksendung",
+  ])("%s：读得到实付", (subject) => {
+    expect(read("Order Total: $30.00", subject).paid).toEqual(usd);
+  });
+  it.each([
+    "Your refund for order 10023", "Return received – order confirmed as returned", "Delivered: Your return", "Your replacement order is confirmed", "Refund notice | Order #10023",
+    "Payment failed – order cancelled", "Cancellation of your order – no payment was taken", "Your request to cancel your order", "Successfully cancelled: ‘DEMO cup’",
+    "返金手続き完了のお知らせ", "ご注文のキャンセルについて", "返品のご注文の確認", "交換商品を発送しました",
+    "订单已送达，退款已到账", "您的退换货申请已通过", "订单已取消", "取消申请已提交",
+    "Ihre Rückerstattung", "Storniert: „DEMO Becher“", "Stornierung Ihrer Bestellung", "Stornierung beantragt", "Ihre Stornierung wurde abgelehnt", "Zahlung erforderlich, sonst Stornierung Ihrer Bestellung", "Gutschrift zu Ihrer Bestellung",
+  ])("%s：退货、退款、取消的，不读", (subject) => {
+    expect(read("Order Total: $30.00", subject)).toMatchObject({ paid: null, maybe: [] });
+  });
+});
+
 describe("一封信里几个订单", () => {
   const each = (body: string) => Object.fromEntries([...readMailMoney({ body })].map(([no, r]) => [no, r.paid?.amount ?? null]));
   it("各有合计的分开取；合计写在单号前面也行", () => {

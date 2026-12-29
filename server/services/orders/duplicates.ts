@@ -6,6 +6,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { DuplicateGroup, DuplicateOrder, OrderSource } from "../../../shared/contracts/duplicates.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
+import { notedName } from "../../../shared/domain/orderNote.ts";
 import { isSplitOnPurpose, realAccount, sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -75,7 +76,7 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
       const live = own.filter((i) => !i.cancelled);
       const boxes = parcels(o.id);
       return {
-        id: o.id, orderNo: o.orderNo, platform: o.platform, status: o.status, name: (live[0] ?? own[0])?.name ?? noted(o),
+        id: o.id, orderNo: o.orderNo, platform: o.platform, status: o.status, name: (live[0] ?? own[0])?.name ?? notedName(o.notes),
         quantity: foldRepeats(counted.get(o.id) ?? []).reduce((n, i) => n + i.quantity, 0), amount: o.amount, currency: o.currency,
         packages: boxes.length, trackingNos: boxes.flatMap((b) => b.no?.trim() || []), createdDay: shanghaiDay(o.createdAt), source: sources.get(o.id)!,
         traded: used.filter((u) => u.traded && orderOfItem.get(u.unit.orderItemId) === o.id).length, recommended: o.id === best.id, separate: isSeparate(sides.get(o.id)!, best),
@@ -85,9 +86,6 @@ async function findGroups(db: AppDb): Promise<DuplicateGroup[]> {
   }
   return out.sort((a, b) => b.newest - a.newest || (a.group.key < b.group.key ? -1 : 1)).map((g) => g.group);
 }
-
-/** 老数据的商品名写在备注里 */
-const noted = (o: { notes: string | null }) => o.notes?.split(/[；;\n]/)[0]?.trim() ?? "";
 
 /** 每张单拿来比的几样：来源、商品、单号、金额。 */
 export async function sidesOf(db: AppDb, rows: readonly (typeof orders.$inferSelect)[]) {
@@ -101,7 +99,7 @@ export async function sidesOf(db: AppDb, rows: readonly (typeof orders.$inferSel
   const sides = new Map(rows.map((o): [string, Side] => {
     const live = items.filter((i) => i.orderId === o.id && !i.cancelled).map((i) => i.name);
     return [o.id, {
-      id: o.id, cancelled: CANCELLED.test(o.status), fromMail: sources.get(o.id) === "mail", createdAt: o.createdAt, products: live.length ? live : [noted(o)].filter(Boolean),
+      id: o.id, cancelled: CANCELLED.test(o.status), fromMail: sources.get(o.id) === "mail", createdAt: o.createdAt, products: live.length ? live : [notedName(o.notes)].filter(Boolean),
       tracking: parcels(o.id).map((b) => trackingText(b.no)).filter(Boolean), amount: o.amount == null ? null : Number(o.amount), currency: o.currency,
     }];
   }));

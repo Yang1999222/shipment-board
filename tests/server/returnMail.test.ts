@@ -4,10 +4,11 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { orderItems, orders, packages, sourceRecords } from "../../server/db/schema.ts";
+import { backfillMailAmounts } from "../../server/services/mailIngest/amounts.ts";
 import { mailsOfOrders } from "../../server/services/mailIngest/mailRefs.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { settleReviews } from "../../server/services/mailIngest/reviewSweep.ts";
@@ -242,5 +243,31 @@ describe("正常的下单、发货信：顺口提到退货的照样建单", () =
     expect((await db.select().from(orders)).map((o) => [o.status, o.notes])).toEqual([[status, name]]);
     expect((await db.select().from(orderItems)).map((i) => [i.name, i.quantity])).toEqual([[name, 1]]);
     expect((await board()).packages.map(([, stage]) => stage)).toEqual(status === "运输中" ? ["in_transit"] : []);
+  });
+
+  it("标题写着免费退货的确认信，实付照样填上；后来的退款信不动它", async () => {
+    await receive(us("Order confirmed | Free returns", `Thanks for your order.\n${en}Order Total: $30.00\n`));
+    await receive(jp("ご注文の確認（返品・交換について）", `ご注文ありがとうございます。\n${ja}合計: ¥1,980\n`));
+    const paid = async () => (await db.select().from(orders).orderBy(orders.orderNo)).map((o) => [o.orderNo, o.amount && Number(o.amount), o.currency]);
+    expect(await paid()).toEqual([[US, 30, "USD"], [JP, 1980, "JPY"]]);
+    await receive(us("Your refund for order", `Once we receive the item, we'll issue your refund.\nOrder Total: $24.90\n`));
+    expect(await paid()).toEqual([[US, 30, "USD"], [JP, 1980, "JPY"]]);
+  });
+
+  it("以前收过、当时没读到金额的确认信：升级后第一次打开就补上，已有的金额不动", async () => {
+    await receive(us("Order confirmed | Free returns", `Thanks for your order.\n${en}Order Total: $30.00\n`));
+    await receive(jp("ご注文の確認（返品・交換について）", `ご注文ありがとうございます。\n${ja}合計: ¥1,980\n`));
+    // 旧版本留下的样子：信处理过、记着「没写钱」，美亚那单的金额空着，日亚那单人已经填过
+    await db.execute(sql`UPDATE source_records SET process_result = process_result || '{"amountFor": []}'::jsonb`);
+    await db.update(orders).set({ amount: null }).where(eq(orders.orderNo, US));
+    await db.update(orders).set({ amount: "2500" }).where(eq(orders.orderNo, JP));
+    expect(await backfillMailAmounts(db)).toMatchObject({ filled: 1 });
+    expect((await db.select().from(orders).orderBy(orders.orderNo)).map((o) => [o.orderNo, Number(o.amount), o.currency])).toEqual([[US, 30, "USD"], [JP, 2500, "JPY"]]);
+  });
+
+  it("还没填过金额的单，补发的确认信标题写着免费退货：照样补上", async () => {
+    await createOrder(db, { platform: "Amazon.com", orderNo: US, items: [{ name: "DEMO Cup", quantity: 1 }], actor: "user" });
+    await receive(us("Order confirmed | Free returns", `Thanks for your order.\n${en}Order Total: $30.00\n`));
+    expect((await db.select().from(orders)).map((o) => [o.orderNo, o.amount && Number(o.amount), o.currency])).toEqual([[US, 30, "USD"]]);
   });
 });

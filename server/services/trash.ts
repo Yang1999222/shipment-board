@@ -18,6 +18,7 @@
 import { and, eq, getTableColumns, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { platformName } from "../../shared/domain/names.ts";
+import { notedName, shownNote } from "../../shared/domain/orderNote.ts";
 import type { AppDb } from "../db/client.ts";
 import {
   auditLogs,
@@ -175,12 +176,15 @@ function daysLeft(purgeAt: Date, now: number): number {
   return Math.max(0, Math.ceil((purgeAt.getTime() - now) / DAY_MS));
 }
 
+/** 这一条叫什么。以前删的，标题可能是看板自己记在备注里的那几句 */
+const titleOf = (r: { title: string; platform?: string | null }): string => shownNote(r.title) || platformName(r.platform) || "未命名运单";
+
 function toEntry(r: typeof deletedShipments.$inferSelect, now: number): TrashEntry {
   return {
     id: r.id,
     orderId: r.orderId,
     packageId: r.packageId,
-    title: r.title,
+    title: titleOf(r),
     trackingNo: r.trackingNo,
     platform: platformName(r.platform),
     stageBefore: r.stageBefore,
@@ -394,7 +398,7 @@ export async function titleFor(tx: Exec, orderId: string, packageId?: string | n
   if (!o) return null;
   const [item] = await tx.select({ name: orderItems.name }).from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
   const own = packageId ? (await packedNames(tx, [orderId]))(orderId, packageId)?.join("、") : null;
-  const title = own || item?.name || o.notes?.split(/[；;\n]/)[0]?.trim() || o.orderNo || o.platform || "未命名运单";
+  const title = own || item?.name || notedName(o.notes) || o.orderNo || o.platform || "未命名运单";
   return { title: String(title).slice(0, 120), platform: o.platform };
 }
 
@@ -615,7 +619,7 @@ export type RestoreNote = { id: string; title: string; note: string };
 /** 说得清为什么不能恢复的。别的错是出了意外。 */
 class NotYet extends Error {}
 
-const named = (r: { title: string; trackingNo: string | null }) => `「${r.title}」${r.trackingNo ? `（${r.trackingNo}）` : ""}`;
+const named = (r: { title: string; trackingNo: string | null }) => `「${titleOf(r)}」${r.trackingNo ? `（${r.trackingNo}）` : ""}`;
 
 /** 它的包裹还在最近删除的另一条里就不恢复，说清先恢复哪一单。返回已经没了的那几个。 */
 async function goneBoxes(tx: Exec, r: TrashRow, payload: Payload, given: ReadonlyMap<string, unknown>): Promise<Set<string>> {
@@ -647,7 +651,7 @@ async function checkCancelledBox(tx: AppDb, r: TrashRow, payload: Payload): Prom
 async function checkUnmerge(tx: Exec, r: TrashRow, undo: MergeUndo, given: ReadonlySet<string>): Promise<void> {
   const inside = undo.later.length ? await tx.select().from(deletedShipments).where(and(inTrash, inArray(deletedShipments.orderId, undo.later))) : [];
   const next = inside.find((m) => mergedLater(undo, m));
-  if (next) throw new NotYet(`「${next.title}」是后来合进同一单的，动过它的东西。先恢复那一张，或者一起勾上恢复`);
+  if (next) throw new NotYet(`「${titleOf(next)}」是后来合进同一单的，动过它的东西。先恢复那一张，或者一起勾上恢复`);
   const holder = await holderOf(tx, movedAway(undo).filter((id) => !given.has(id)), r.id, undo.keepId);
   if (holder) throw new NotYet(`合并时搬走的东西，后来跟着 ${named(holder)} 一起删了。先恢复那一单，或者一起勾上恢复`);
 }
@@ -708,7 +712,7 @@ export async function restoreTrash(
           }
           else if (undo) {
             const [into] = await tx.select({ title: deletedShipments.title }).from(deletedShipments).where(and(eq(deletedShipments.orderId, undo.keepId), eq(deletedShipments.orderDeleted, true), inTrash));
-            if (into) throw new NotYet(`它合并到的那一单「${into.title}」也在最近删除里，先恢复那一单`);
+            if (into) throw new NotYet(`它合并到的那一单「${titleOf(into)}」也在最近删除里，先恢复那一单`);
             payload = withoutKeep(payload, undo.keepId);
             undo = undefined;
           }
@@ -752,7 +756,7 @@ export async function restoreTrash(
           action: "shipment.restore",
           objectType: r.packageId ? "package" : "order",
           objectId: r.packageId || r.orderId,
-          summary: `恢复运单「${r.title}」${r.trackingNo ? `（${r.trackingNo}）` : ""}`,
+          summary: `恢复运单${named(r)}`,
           diff,
         }).returning({ id: auditLogs.id });
         if (undo) {
@@ -774,10 +778,10 @@ export async function restoreTrash(
         return said;
       });
       restored.push(toEntry(r, now));
-      notes.push(...said.map((note) => ({ id: r.id, title: r.title, note })));
+      notes.push(...said.map((note) => ({ id: r.id, title: titleOf(r), note })));
     } catch (err) {
       if (!(err instanceof NotYet)) console.error("[最近删除] 恢复出错", err instanceof Error ? err.message : err);
-      failed.push({ id: r.id, title: r.title, reason: err instanceof NotYet ? err.message : "没恢复成功，这一单原样留在最近删除里，可以再试一次" });
+      failed.push({ id: r.id, title: titleOf(r), reason: err instanceof NotYet ? err.message : "没恢复成功，这一单原样留在最近删除里，可以再试一次" });
     }
   }
   return { ok: true, restored, failed, notes };
@@ -831,8 +835,8 @@ export async function purgeTrash(
       const held = rows.find((r) => r.orderDeleted && waiting(r).length);
       if (held) {
         const others = waiting(held);
-        const names = others.slice(0, 3).map((m) => `「${m.title}」`).join("、");
-        return { ok: false, status: 409, message: `没有删：合掉的 ${names}${others.length > 3 ? ` 等 ${others.length} 张` : ""}要靠「${held.title}」才恢复得了。要留着，就一起勾上恢复；都不要了，就一起勾上永久删除。` };
+        const names = others.slice(0, 3).map((m) => `「${titleOf(m)}」`).join("、");
+        return { ok: false, status: 409, message: `没有删：合掉的 ${names}${others.length > 3 ? ` 等 ${others.length} 张` : ""}要靠「${titleOf(held)}」才恢复得了。要留着，就一起勾上恢复；都不要了，就一起勾上永久删除。` };
       }
     }
   }

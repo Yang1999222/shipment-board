@@ -7,6 +7,7 @@
  * Order-level amounts only (packages and items are not priced separately).
  */
 import { nameLabels } from "../../shared/domain/names.ts";
+import { notedName, shownNote } from "../../shared/domain/orderNote.ts";
 import type { AppDb } from "../db/client.ts";
 import { costEntries, orderItems, orders as ordersTable } from "../db/schema.ts";
 import { add } from "../../src/fx/core/money/index.ts";
@@ -154,7 +155,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
     const amount = o.amount == null ? null : String(o.amount);
     const currency = o.currency || null;
     const cny = amountToCny(rows, amount, currency, day, o.fxRate);
-    const title = o.deletedTitle || firstItem.get(o.id) || o.notes?.split(/[；;\n]/)[0] || o.orderNo || o.platform;
+    const title = shownNote(o.deletedTitle) || firstItem.get(o.id) || notedName(o.notes) || o.orderNo || o.platform;
     orders.push({
       id: o.id,
       orderNo: o.orderNo,
