@@ -45,6 +45,7 @@ describe("分开写的几项、退不成的、数写得特别的", () => {
     ["Your refund was issued", "Item Refund: $20.00\nItem Tax: $1.60\nShipping: $3.00\nYou'll see $24.60 on your statement."],
     ["Your refund was issued", "Subtotal refund: $20.00\nTax refund: $1.60"],
     ["Your refund was issued", "We've issued a refund of $20.00 for the item and $1.60 for tax."],
+    ["Your refund was issued", "We've issued a refund of $20.00 for the item.\nItem subtotal: $20.00\nTax: $1.60"],
     ["Your refund was issued", "$10.00 has been refunded to your gift card and $15.99 to your card."],
     ["Your refund was issued", "We've refunded $10.00 to your gift card balance.\nWe've refunded $10.00 to your Visa."],
     ["Your refund was issued", "DEMO Lamp refund: $10.00\nDEMO Cup refund: $10.00"],
@@ -55,6 +56,8 @@ describe("分开写的几项、退不成的、数写得特别的", () => {
     ["返金のお知らせ", "送料の返金: ￥410"],
     ["退款通知", "退款：￥1,000\n运费：￥200\n税：￥100\n共退回￥1,300"],
     ["退款通知", "税费退款：￥100"],
+    ["返金のお知らせ", "ギフトカードに￥2,000を返金しました。\n商品の返金額： ￥2,000\n税の返金額： ￥300"],
+    ["退款通知", "已为您￥900退款至礼品卡。\n商品：￥900\n运费：￥400"],
   ])("只写了其中一部分的，不当成整笔：%s｜%s", (subject, body) => expect(read(subject, body)).toBeNull());
   it("一句话里的数和合计对不上，不猜；合计和分项都写了，取合计", () => {
     expect(read("Your refund was issued", "We've issued a refund of $20.00.\nItem Refund: $20.00\nItem Tax Refund: $1.60\nRefund total: $21.60")).toBeNull();
@@ -63,10 +66,18 @@ describe("分开写的几项、退不成的、数写得特别的", () => {
     expect(sum("退款通知", "退款小计：￥1,000\n退款税费：￥100\n退款合计：￥1,100")).toEqual([1100, "JPY"]);
     expect(sum("Your refund was issued", "We've issued your refund of $25.99.\nItem Refund: $23.99\nItem Tax Refund: $2.00\nVisa: $25.99")).toEqual([25.99, "USD"]);
     expect(sum("Refund confirmation", "Refund amount: £25.99\nItem price: £23.99\nPostage: £2.00")).toEqual([25.99, "GBP"]);
+    expect(sum("返金のお知らせ", "返金額: ￥1,610\n商品の返金額: ￥1,200\n送料の返金: ￥410")).toEqual([1610, "JPY"]);
     expect(sum("返金のお知らせ", "返金額: ￥1,000\nAmazonポイントでの返金: 200ポイント")).toEqual([1000, "JPY"]);
+  });
+  it("整笔都退到礼品卡的、分项加起来正好的，照读", () => {
+    expect(sum("Your refund was issued", "$25.99 has been refunded to your gift card.\nItem Refund: $23.99\nItem Tax Refund: $2.00")).toEqual([25.99, "USD"]);
+    expect(sum("Your refund was issued", "$25.99 has been refunded to your gift card.")).toEqual([25.99, "USD"]);
+    expect(sum("退款通知", "已为您￥1,100成功办理退款。\n商品退款：￥1,000\n运费退款：￥200\n手续费：-￥100")).toEqual([1100, "JPY"]);
   });
   it("先写全额、再扣掉一笔的，全额不是到手的数", () => {
     expect(read("Your refund was issued", "Refund amount: $30.00\nRestocking fee: -$6.00\nNet refund to card: $24.00")).toBeNull();
+    expect(read("Your refund was issued", "Refund amount: $30.00\nRestocking fee: $6.00\nNet refund to card: $24.00")).toBeNull();
+    expect(read("Your refund was issued", "We've issued a refund of $30.00 for the item.\nItem refund: $30.00\nReturn shipping: -$6.00\nVisa: $24.00")).toBeNull();
     expect(read("返金のお知らせ", "返金額: ￥3,000\n手数料: -￥300\nお振込額: ￥2,700")).toBeNull();
     expect(read("Ihre Erstattung", "Erstattungsbetrag: 25,99 €, abzüglich Rücksendekosten 4,99 €")).toBeNull();
     expect(sum("Ihre Erstattung", "Erstattungsbetrag: 25,99 € abzüglich Rücksendekosten 4,99 €. Wir haben 21,00 € erstattet.")).toEqual([21, "EUR"]);
@@ -87,6 +98,7 @@ describe("分开写的几项、退不成的、数写得特别的", () => {
   });
   it("名目一列、金额一列的，分不清哪个是合计；一行名目一行金额的认得", () => {
     expect(read("Your refund was issued", "Item refund\nTax refund\nRefund total\n$20.00\n$1.60\n$21.60")).toBeNull();
+    expect(read("Your refund was issued", "Item refund\nRestocking fee\nTotal refund\n$20.00\n-$2.00\n$18.00")).toBeNull();
     expect(sum("Your refund was issued", "Order total\n$59.99\nRefund total\n$25.99\nTax\n$2.00")).toEqual([25.99, "USD"]);
   });
   it.each([

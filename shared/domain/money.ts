@@ -54,8 +54,7 @@ const LABELS = [
 type Kind = (typeof LABELS)[number][0];
 /** 名目后面的空格一次吃完，不回头重试（(?![ \t])），长文字也不慢 */
 const MARKS = new RegExp(`(?<![A-Za-z0-9-])(?:${LABELS.map(([k, words]) => `(?<${k}>${words})`).join("|")})[ \\t]*(?![ \\t])(?:\\([^()\\n]{0,30}\\))?[\\s:]{0,40}([-−])?[ \\t]*${MONEY}`, "giu");
-/** 紧接着又是单独一行金额：名目排一列、金额排一列的表 */
-export const NEXT_MONEY = new RegExp(`^[ \\t]*\\n\\s*${MONEY}[ \\t]*(?:\\n|$)`, "i");
+const NEXT_MONEY = new RegExp(`^[ \\t]*\\n\\s*${MONEY}[ \\t]*(?:\\n|$)`, "i");
 /** 合计前面不远处有这些词，说的是退款、预授权，或只是一部分。 */
 const NOT_PAID = /refund|pre-?authori[sz]|erstattung|gutschrift|返金|返品|仮売上|退款|退货|预授权/i;
 const PART = /(?:sub|before|items?|shipping|postage|savings|tax|vat|points)[ \t]*$/i;

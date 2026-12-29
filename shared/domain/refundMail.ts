@@ -1,5 +1,5 @@
 /** 退货、退款的信里写着退了多少（v3.13.1）。只读，记不记由人点。 */
-import { MONEY, moneyIn, NEXT_MONEY, type ParsedMoney } from "./money.ts";
+import { MONEY, moneyIn, type ParsedMoney } from "./money.ts";
 import { isReturnMail } from "./returnMail.ts";
 
 export type RefundMail = ParsedMoney & {
@@ -41,6 +41,14 @@ const OWN = /(?:^|[\n\t.。!！])[^\p{L}\p{N}\n\t]*(?:(?:your|the|estimated|expe
 const OTHER = re(["(?:refund|退款|返金|erstattung)[^\\n\\t\\d]{0,40}?MONEY"]);
 /** 从全额里扣掉一笔的 */
 const LESS = re(["(?<![\\p{L}\\p{N}])[-−]MONEY", "(?<!\\p{L})(?:minus|less|deduct\\w*|withheld|abzüglich|abgezogen|扣除|扣掉|差し引\\S?|控除)[^\\n\\t\\d]{0,30}MONEY"], "iu");
+/** 紧接着又是单独一行金额：名目排一列、金额排一列的表 */
+const NEXT = re(["^[ \\t]*\\n\\s*[-−]?MONEY[ \\t]*(?:\\n|$)"], "iu");
+/** 说的是退到礼品卡、积分里的，或者单说商品的：多半只是一份 */
+const CARD = /for the item|für den Artikel|gift ?card|geschenk|guthaben|ギフト|ポイント|礼品卡|禮品卡|余额|餘額|积分|points?\b/i;
+/** 扣了多少，没写减号的 */
+const HELD = re(["(?:\\bfee|gebühr|手数料|手续费|手續費|扣|deduct\\w*|withheld|return shipping|rücksendekosten|返送料|退货运费)[^\\n\\t\\d−-]{0,30}MONEY"], "iu");
+/** 数前面写着减号、「减掉」「手续费」的 */
+const MINUS = /(?:[-−]|(?:(?<!\p{L})(?:minus|less|deduct\w*|withheld)|abzüglich|abgezogen|扣除|扣掉|差し引\S?|控除|\bfee|gebühr|手数料|手续费|手續費|return shipping|rücksendekosten|返送料|退货运费)[^\n\t\d]{0,30})$/iu;
 /** 「$20.00 for the item and $1.60 for tax」 */
 const PLUS = re(["^[^\\n\\d.。]{0,60}(?:\\band|\\bplus|\\bund|\\bsowie|以及|和|と|\\+)\\s?(?:a |another )?MONEY"], "iu");
 /** 退到哪里：两句一样多、退到两处的，是两份 */
@@ -71,6 +79,21 @@ function saidIn(text: string, says: RegExp): Said[] {
 }
 const same = (a: ParsedMoney, b: ParsedMoney) => a.amount === b.amount && a.currency === b.currency;
 const ANY = re([SUM]);
+/** 信里列着的几项，接连几项加（扣）起来正好是这个数 */
+function addsUp(text: string, one: Said): boolean {
+  const list = saidIn(text, ANY).map((s) => Math.round(s.amount * 100) * (MINUS.test(text.slice(Math.max(0, s.from - 60), s.from)) ? -1 : 1)).slice(0, 40);
+  const mine = Math.round(one.amount * 100);
+  return list.some((_, start) => {
+    let sum = list[start]!;
+    for (let end = start + 1; end < list.length; end++) if ((sum += list[end]!) === mine) return true;
+    return false;
+  });
+}
+/** 一句话里的数：另外列着几项、扣过钱，怎么加都不是它的，只是其中一份 */
+function isShare(text: string, one: Said): boolean {
+  const parts = saidIn(text, CARD.test(text.slice(Math.max(0, one.from - 40), one.to + 40)) ? ANY : OTHER);
+  return (parts.some((s) => !same(s, one)) || LESS.test(text)) && !addsUp(text, one);
+}
 /** 从这个数开始接连几个加起来，正好是再下一个：它只是其中一项。只看附近的 */
 function isPart(text: string, one: Said): boolean {
   const list = saidIn(text.slice(Math.max(0, one.from - 400), one.to + 400), ANY).map((s) => Math.round(s.amount * 100)).slice(0, 40);
@@ -93,16 +116,18 @@ function wholeRefund(text: string): Said | null {
     return !NOT_BEFORE.test(before.split(/[\n\t。]|[.!?] /).at(-1)!) && !NOT_AFTER.test(after);
   });
   const sure = [...spoken, ...saidIn(text, TOTAL)];
-  const lines = sure.length ? [] : saidIn(text, LINE);
+  const all = sure.length ? [] : saidIn(text, LINE);
+  const lines = all.filter((l) => OWN.test(around(l)[0]));
   const found = sure.length ? sure : lines;
   const [one] = found;
   if (!one || found.some((f) => !same(f, one))) return null;
   // 「1 234,56 €」只读到一截；名目一列、金额一列的，分不清哪个是哪个的
-  if (found.some((f) => /\d $/.test(around(f)[0]) || /^ \d{3}(?!\d)/.test(around(f)[1]) || (/\n/.test(text.slice(f.from, f.to)) && NEXT_MONEY.test(text.slice(f.to))))) return null;
+  if (found.some((f) => /\d $/.test(around(f)[0]) || /^ \d{3}(?!\d)/.test(around(f)[1]) || (/\n/.test(text.slice(f.from, f.to)) && NEXT.test(text.slice(f.to))))) return null;
   if (spoken.some((s) => PLUS.test(around(s)[1]))) return null;
   const places = new Set(spoken.flatMap((s) => WHERE.exec(around(s)[1])?.[1]!.toLowerCase() ?? []));
-  if (places.size > 1 && sure.length === spoken.length) return null;
-  if (lines.length && (lines.some((l) => !OWN.test(around(l)[0])) || saidIn(text, OTHER).some((o) => !same(o, one)) || LESS.test(text) || isPart(text, one))) return null;
+  if (spoken.length && sure.length === spoken.length && (places.size > 1 || isShare(text, one))) return null;
+  // 只有单独一行的：几项加起来正好是它最好，不然不能另外还有别的退款、扣款
+  if (lines.length && !addsUp(text, one) && (all.length > lines.length || saidIn(text, OTHER).some((o) => !same(o, one)) || LESS.test(text) || HELD.test(text) || isPart(text, one))) return null;
   return one;
 }
 
