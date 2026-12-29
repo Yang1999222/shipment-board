@@ -272,6 +272,8 @@ export type MailExtractUpdateInput = {
   };
   /** 商家的发货、派送、签收信里写的商品（没写的是 []）：单号先往「待填单号」的包裹里填，不另建 */
   fillEmpty?: { name: string; quantity: number; unitPrice?: number }[];
+  /** 没写单号，但看得出是又发的一箱：另建一个等填单号 */
+  another?: boolean;
   actor?: string;
   matchReason?: string;
 };
@@ -441,6 +443,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
         linkSource: "auto",
         items: input.fillEmpty,
         arrived: input.status === "已签收",
+        another: input.another,
         fillEmpty: input.fillEmpty && input.package.trackingNo ? await emptyParcelFor(db, orderId, { trackingNo: input.package.trackingNo, carrier: input.package.carrier, items: input.fillEmpty }) : undefined,
       });
       linkedPackageId = pkg?.id;

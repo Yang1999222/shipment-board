@@ -36,6 +36,8 @@ type LinkInput = {
   items?: readonly MailLine[];
   /** 信说已经送到了 */
   arrived?: boolean;
+  /** 没写单号，但看得出是又发的一箱（mailParcels.ts 的 sentAgain）：不当成已有的那个 */
+  another?: boolean;
 };
 
 export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
@@ -99,7 +101,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
   }
 
   // 信里只写了哪家在送、没写单号的：说的就是这家（或者还不知道哪家）的那个包裹。每来一封都新建，会多出一串空的
-  if (auto && newCarrier && !pkgInput.trackingNo) {
+  if (auto && newCarrier && !pkgInput.trackingNo && !pkgInput.another) {
     const may = await parcelsByCarrier(db, orderId, { carrier: newCarrier, items: pkgInput.items ?? [] });
     const said = linked.find((row) => row.pkg.id === may[0]?.id)?.pkg;
     // 只剩签收了的，单子却还有货没到、信也没说送到了：是又发了一个

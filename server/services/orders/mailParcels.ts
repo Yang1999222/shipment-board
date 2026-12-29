@@ -13,10 +13,12 @@
  *
  * 一封信说的是看板里哪个包裹，记在它自己的 process_result.packageId：下次照旧，也知道人删掉过哪个。
  */
-import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
+import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
+import { senderAddresses } from "../../../shared/domain/mailCompanies.ts";
 import { isOrderConfirmation, isReturnMail, listsAll, orderLinesFromMails, parcelMarks, type MailLine } from "../../../shared/domain/mailItems.ts";
 import { emptyBoxFor, isParcelMail, isShippedMail, parcelShares, type MailShare } from "../../../shared/domain/mailParcels.ts";
-import { pairParcels, type MailedParcel } from "../../../shared/domain/pairParcels.ts";
+import { pairParcels, SLACK_MS, type MailedParcel } from "../../../shared/domain/pairParcels.ts";
 import type { MailedBox } from "../../../shared/domain/parcels.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
@@ -27,8 +29,9 @@ import { shanghaiDay } from "../fxRates.ts";
 import { sentBefore } from "../lastTrack.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
 import { receivedBy } from "../mailIngest/mailRefs.ts";
+import { savedCarrier } from "../savedNames.ts";
 import { markSplit, withBoxes } from "./boxes.ts";
-import { emptyBoxes, parcelOnceNumbered } from "./emptyParcel.ts";
+import { emptyBoxes, parcelOnceNumbered, parcelsByCarrier } from "./emptyParcel.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
@@ -264,7 +267,7 @@ export async function mailedBoxes(db: AppDb, orderId: string): Promise<MailedBox
 }
 
 /** 信里的快递单号往哪儿记 */
-export type NumberSeat = { to: "usual" | "new" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是哪个：有几个包裹在等单号 */ unsure?: number };
+export type NumberSeat = { to: "usual" | "new" | "another" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是哪个：有几个包裹在等单号 */ unsure?: number };
 
 /**
  * 一封信里写着快递单号，这一单又有照亚马逊的包裹编号认出来的包裹：这个单号是哪一个的（v3.13.0）。
@@ -275,10 +278,11 @@ export type NumberSeat = { to: "usual" | "new" } | { to: "leave"; /** 为什么�
  * - usual：和以前一样。没有信用编号说过这一单的包裹；或者单号已经在单上了，这次填好的也是。
  *
  * 有编号、只写了快递公司的，单上已经有包裹就是 leave：包裹照编号认、照编号建（pack），再添一个没单号的就多出来了。
+ * 没有编号、只写了快递公司的，平常都当成单上已有的那个（usual）；看得出是又发了一箱的是 another（sentAgain），另建一个。
  */
 export async function numberFromMail(db: AppDb, orderId: string, mail: { id: string; trackingNo?: string; carrier?: string; items?: readonly MailLine[] }): Promise<NumberSeat> {
   const { trackingNo, carrier, items = [] } = mail;
-  const [source] = trackingNo || carrier ? await db.select({ subject: sourceRecords.subject, sender: sourceRecords.sender }).from(sourceRecords).where(eq(sourceRecords.id, mail.id)) : [];
+  const [source] = trackingNo || carrier ? await db.select({ ...LETTER, made: sql<string | null>`CASE WHEN ${sourceRecords.processResult}->>'orderId' = ${orderId} THEN ${sourceRecords.processResult}->>'packageId' END` }).from(sourceRecords).where(eq(sourceRecords.id, mail.id)) : [];
   if (!source || !tellsParcel(source)) return { to: "usual" };
   const read = (await storedMails(db, [mail.id])).get(mail.id);
   const seat = await withOrder(db, orderId, async (tx): Promise<NumberSeat> => {
@@ -289,7 +293,13 @@ export async function numberFromMail(db: AppDb, orderId: string, mail: { id: str
     const { boxOf, gone } = await pair(tx, found.boxes, letters);
     const mark = parcelMarks([{ trackingNo: null, shopParcel: split.has(orderId) ? null : read?.shopParcel }])[0]!;
     const lost = gone.includes(mark);
-    if (!trackingNo) return { to: mark && (found.linked || lost) ? "leave" : "usual" };
+    if (!trackingNo && mark) return { to: found.linked || lost ? "leave" : "usual" };
+    if (!trackingNo) {
+      if (read?.shopParcel) return { to: "usual" };
+      // 以前读这封信的时候建过：还在就是它，人删掉了也不再建
+      if (source.made) return { to: "leave" };
+      return { to: !split.has(orderId) && (await sentAgain(tx, orderId, found.linked, source, { carrier: carrier!, items })) ? "another" : "usual" };
+    }
     if (!letters.some((l) => l.shop) || found.numbers.has(trackingText(trackingNo)) || (await parcelOnceNumbered(tx, orderId, trackingNo))) return { to: "usual" };
 
     if (lost) return { to: "leave", why: "它说的包裹已经删掉或者取消了" };
@@ -311,6 +321,47 @@ export async function numberFromMail(db: AppDb, orderId: string, mail: { id: str
     return could.length ? { to: "leave", why: "说不准是哪个包裹的", unsure: open.length } : { to: "new" };
   });
   return "to" in seat ? seat : { to: "usual" };
+}
+
+/** 照 sentAgain 另建的那一箱，写给人看的 */
+export const ANOTHER_BOX = "又来了一封发货信，原来的包裹早就在路上了：先建好 1 个包裹，等你填单号";
+const LETTER = { subject: sourceRecords.subject, sender: sourceRecords.sender, source: sourceRecords.source, at: sourceRecords.receivedAt };
+type Sent = { subject: string | null; sender: string | null; source: string; at: Date };
+/** 商家自己发来的「发货了」那封。粘贴进来的不算：时间是粘贴那天 */
+const justSent = (m: Sent) => m.source !== "manual" && isShippedMail(m.subject) && tellsParcel(m);
+const addressOf = (m: Sent) => senderAddresses(m.sender)[0]?.address ?? "";
+
+/**
+ * 信里只写了哪家在送，没写单号、也没有编号：是不是又发了一箱（v3.13.1）。
+ * 平常都当成单上已有的那个（packageOps.ts）：每来一封就建一个，会多出一串空的。下面几条都对得上，才算又一箱：
+ * - 是「发货了」那封，不是旧信。派送、签收信看不出说的是哪个。
+ * - 这家的包裹，在这封信一天以前都已经在路上了（看轨迹，人标了已签收的也算），「刚发货」的不会是它们。没单号、没轨迹的说不准。
+ * - 单上有几个包裹，这家店以前就来过几封发货信。发货信来得晚的店，头一封说的还是原来那个。
+ * - 还有东西可能没发：件数比包裹多，也没有都分好；信里写了是哪样的，那样还没分完。
+ * 收完了的、取消了的、还并着别的单的，不建。
+ */
+async function sentAgain(db: AppDb, orderId: string, linked: number, letter: Sent, { carrier, items: lines }: { carrier: string; items: readonly MailLine[] }): Promise<boolean> {
+  if (!justSent(letter) || letter.at.getTime() < Date.now() - OLD_DAYS * DAY_MS) return false;
+  const [order] = await db.select({ status: orders.status, confirmed: orders.fulfillmentConfirmedAt }).from(orders).where(eq(orders.id, orderId));
+  if (!order || order.confirmed || order.status === CANCELLED || order.status === "已签收") return false;
+
+  const before = letter.at.getTime() - SLACK_MS;
+  const may = await parcelsByCarrier(db, orderId, { carrier: await savedCarrier(db, carrier), items: [] });
+  // 单号会重复用：很久以前的轨迹不是这一趟的
+  const since = may.length ? await sentBefore(db, may.map((p) => p.id), new Date(letter.at.getTime() - 30 * DAY_MS)) : new Map<string, number>();
+  if (!may.length || may.some((p) => (since.get(p.id) ?? Infinity) >= before)) return false;
+
+  const sent = (await db.select({ id: sourceRecords.id, ...LETTER }).from(sourceRecords).where(and(receivedBy(db, orderId), lte(sourceRecords.receivedAt, new Date(before))))).filter((m) => justSent(m) && addressOf(m) === addressOf(letter));
+  const read = await storedMails(db, sent.map((m) => m.id));
+  if (new Set(sent.map((m) => trackingText(read.get(m.id)?.trackingNo) || shanghaiDay(m.at))).size < linked) return false;
+
+  const rows = (await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id)))).filter((r) => !r.cancelled);
+  const left = rows.filter((r) => r.quantity > sum(r.boxes));
+  if (sum(rows) <= linked || !left.length || (await mergedInto(db, [orderId])).has(orderId)) return false;
+  // 有一样认不准是哪行的，就不拿商品去分
+  const hits = [...countLines(foldRepeats(rows), lines).values()];
+  const said = new Set(hits.includes(null) ? [] : hits.flatMap((c) => rowIds(c!.rows)));
+  return !said.size || left.some((r) => said.has(r.id));
 }
 
 /** 哪几个包裹是新消息：旧信说的、早收完了的单，不替人建包裹。 */
