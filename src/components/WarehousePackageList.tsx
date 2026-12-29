@@ -23,6 +23,7 @@ import { shipmentLight } from "../lib/shipmentLight.ts";
 import { StatusLight } from "./StatusLight.tsx";
 import { FUTURE_GRACE_MS, type PackageLight } from "../../shared/domain/packageLight.ts";
 import { useNow } from "../lib/useNow.ts";
+import { TrackZh } from "./TrackZh.tsx";
 
 /** 每组最多列几件，多的去我的转运看。 */
 const GROUP_LIMIT = 20;
@@ -347,7 +348,10 @@ function RecentEvents({
         <li key={e.id || i}>
           {i === current ? <StatusLight light={light} /> : <span className="wh-event-dot" data-future={isFuture(e.occurredAt) || undefined} aria-hidden="true" />}
           <time>{shortTime(e.occurredAt)}</time>
-          <span>{e.summary || e.rawText}</span>
+          <span>
+            {e.summary || e.rawText}
+            <TrackZh text={e.summary || e.rawText} />
+          </span>
         </li>
       ))}
     </ol>

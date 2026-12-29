@@ -52,6 +52,7 @@ import { PlaceWordsCard } from "../components/PlaceWordsCard.tsx";
 import type { Shipment } from "../types.ts";
 import { GlobeView } from "../components/GlobeView.tsx";
 import { frame as frameGlobe, type Camera } from "../domain/globe.ts";
+import { TrackZh } from "../components/TrackZh.tsx";
 
 /** v2.45.0 二维地图 / 3D 地球（记在本机，默认 3D） */
 type MapDim = "globe" | "flat";
@@ -966,6 +967,7 @@ function OverviewAside({
                     <span>
                       {e.summary}
                       {e.place ? ` · ${placeByKey(e.place)?.label}` : ""}
+                      <TrackZh text={e.summary} />
                     </span>
                   </span>
                 </button>

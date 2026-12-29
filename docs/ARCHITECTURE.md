@@ -192,6 +192,8 @@ shipment-status/
 | `AddPackageDrawer` | v2.16.0 我的转运 · 添加包裹抽屉：只要单号；转运商单选（含「暂不确定」）；选填商品图 / 名称 / 来源 / 仓库；「关联已有订单」在 `serverOrders` 里按订单号 / 商品名查找。提交到 `POST /api/forwarding/add-package`，新单有商品图时再 `uploadImage`。v2.28.0 复用商品信息：`GET /api/product-presets`（react-query `["product-presets"]`）给常用商品和历史商品，`src/lib/productReuse.ts` 的 `matchProducts`（开头优先、每个词都要对上）/ `productMeta` / `markName`；填入时记下原值（`reused`）好撤销，复用的图以 `reuseImageId` 交给服务端复制，勾选时带 `savePreset`。我的转运列表用 `GET /api/images/main-thumbs` 一页取一次商品主图。v3.13.0 那一排改成转运仓库（`src/lib/warehousePick.ts` 的 `warehouseChips` / `Place`：选一格同时定下仓库和转运商，没登记的手写）；商品能放几样，一样一行 `PackageGoodsRow`，规则在 `src/lib/packageGoods.ts`，图按服务端回的 `orderItemIds` 各传到自己的商品行 |
 | `FreightInput` | v3.13.0 新增订单的运费：币种 + 金额，手动填写和「这一单还有别的包裹」里共用；校验在 `shared/domain/newParcels.ts` 的 `readFee`，网页和服务端同一份 |
 | `stock/RefundBox` | v3.13.0 运单详情「库存和成本」下面的退款：表单规则在 `shared/domain/refund.ts`（页面和服务端同一份）和 `src/lib/refundForm.ts`；「撤销」= 删掉这一笔、撤销出库 |
+| `TrackZh` · `src/domain/trackWords.ts` | v3.14.0 轨迹的中文：整句对照 → 「到达 / 离开 / 发往 + 地方」的句式 → 按标点拆开，每段都认得才算，否则 `null`。纯函数、按原文记住结果；地方借 `places.ts`。只管显示，判断阶段的（`segments.ts`、`packageLight.ts`）不用它。加新句子就在表里加一行，再到 `tests/trackWords.test.ts` 加一条 |
+| `tidy/RefundMailDrawer` | v3.14.0 退款信里的钱：一笔一行，「照信记」展开的就是 `RefundBox` 里的 `RefundForm`；先填什么由 `lib/refundForm.ts` 的 `startFromMail` 定。只从首页进，不放进 `useTrade`：帮手的页面也用它 |
 | `stock/StockTable` 的「删除」 | v3.13.0 库存总表、手机卡片每行一个；卖出、出库、多出来的件没有。确认框是 `DeleteShipmentsDialog`（和运单详情同一个），写这一单一共几件，几件时多一个去「手动出库」的入口；帮手没有这个按钮；确认框由 `App` 传进去（`StockDelete.tsx`），帮手那边不下载 |
 | `OrderPointsCard` | v2.17.0 订单详情抽屉 · 金额与积分：`lib/orderPoints.ts`（`pointsView` 推算抵扣前应付 / 差额，1 pt = 1 JPY 只用于日元单；`isPointsPlatform`；`itemsTotal`）。实付金额走 `PATCH /api/orders/:id`（字段锁），积分走 `PUT /api/orders/:id/points` |
 | `ProductImagesCard` · `AddImagesDialog` · `ImageLightbox` | v2.13.0 图片：运单详情「商品图片」卡（三个标签）、添加图片对话框（拖放 / 点选 / 粘贴，`lib/imagesApi.ts` 的 `prepareImage` 在浏览器里缩到 2560 px + 320 px 缩略图，XHR 上传带进度）、大图查看（按 id 记住当前张，捕获阶段处理 Esc / ← →，不连带关抽屉）；共用 `useOrderImages`（`["order-images", id]`） |
@@ -258,6 +260,7 @@ shipment-status/
 | 文件 | 职责 |
 |------|------|
 | `classify.ts` | 邮件是否物流相关、分类；v3.9.0 要人办事的信（`shared/domain/needsAction.ts`）算 `action_required` |
+| `shared/domain/cancelMail.ts` · `orderNote.ts` | v3.14.0 是不是取消信（从 `mailItems.ts` 分出来，金额也用它：退货、取消的信不读实付）；订单备注给人看之前去掉看板自己记的几句（`shownNote`），凡是把备注当标题、商品名的地方都走它 |
 | `shared/domain/returnMail.ts` · `mailAsides.ts` · `itemLabel.ts` | v3.13.0 收信多三个判断：是不是退货退款信（只看标题）；标题里顺口提到的退货、取消政策，先拿掉再判断；正文里写明的商品名，写成标签的才算，一句话中间的「item(s) below…」「以下の商品を…」不算 |
 | `shared/domain/mailBody.ts` | v3.9.0 整页网页的信去掉样式、脚本、标签变成文字，纯文字的不动。**先 `mailBody` 再截长度**：认信、`amounts`、`forwarderMail`、`extract`、`classify`、脱敏样本、存信都用它，别处不要再先截后认 |
 | `shared/domain/needsTrack.ts` | v3.9.0 轨迹在不在等证件 `waitingPapers`、来信以后办好没有 `doneByTrack`（哪种事看哪几种轨迹）；首页、核实队列、运单详情共用 |

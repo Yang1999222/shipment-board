@@ -10,7 +10,7 @@ import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { fetchParcels, parcelsKey, trySave, type ParcelsSaved } from "../lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeMailed, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, formTotal, moveAll, placed, pricesMixed, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, stayingText, takeMailed, takeTotal, type ParcelsForm } from "../lib/parcelsForm.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
@@ -362,6 +362,7 @@ function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: 
           const isNew = fresh.has(it.id);
           const say = isNew ? it.name.trim() || "新加的商品" : same ? `${it.name}（${same}）` : it.name;
           const note = !many || it.quantity < 1 ? "" : left < 0 ? `分到包裹里的多了 ${-left} 件${it.quantity > 1 ? "" : "，选一下它在哪个包裹"}` : left > 0 && it.quantity > 1 ? `还有 ${left} 件没选在哪个包裹` : "";
+          const staying = many && !isNew ? stayingText(view, form, it.id) : "";
           return (
             <div key={it.id} className="parcel-edit-box" role="group" aria-labelledby={`${id}-i${n}`}>
               {isNew ? (
@@ -428,6 +429,11 @@ function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: 
               {note ? (
                 <small className="parcel-left" data-bad={left < 0 ? "true" : undefined}>
                   {note}
+                </small>
+              ) : null}
+              {staying ? (
+                <small className="parcel-staying" role="status">
+                  {staying}
                 </small>
               ) : null}
             </div>

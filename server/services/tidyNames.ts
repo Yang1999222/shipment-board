@@ -15,6 +15,7 @@ import { isPlaceholderPlatform, nameLabels, realCarrier } from "../../shared/dom
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
 import { sameOrderKey } from "../../shared/domain/sameOrder.ts";
 import { guessCarrier } from "../../shared/domain/tracking.ts";
+import { shownNote } from "../../shared/domain/orderNote.ts";
 import { lockFields } from "../../src/domain/fields.ts";
 import { buildMergeKey, buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import type { AppDb } from "../db/client.ts";
@@ -41,7 +42,7 @@ async function plan(db: AppDb, picks: Map<string, string>, groups: readonly stri
   const items = await itemRows(db);
   const itemOf = new Map<string, string>();
   for (const i of items) if (!itemOf.has(i.orderId)) itemOf.set(i.orderId, i.name);
-  const titleOf = (o: OrderRow) => (itemOf.get(o.id) || o.notes || "没有商品名").slice(0, 120);
+  const titleOf = (o: OrderRow) => (itemOf.get(o.id) || shownNote(o.notes) || "没有商品名").slice(0, 120);
 
   const apart = apartIn(groups);
   const platformOf = nameLabels("platform", rows.map((o) => o.platform));

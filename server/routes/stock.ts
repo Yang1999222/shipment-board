@@ -4,7 +4,7 @@
  *   GET  /api/stock?status&q&todo&site&brand&category&channel&route&uncosted&hideOld&sort&page&size
  *   GET  /api/stock/units/:id            成本组成、状态记录、卖出记录
  *   POST /api/stock/units/:id/costs      {kind, amount, currency, paidDay?, note?} 只算在这一件上的费用（改 / 删走 /api/costs/:id）
- *   GET  /api/stock/refunds/:orderId      这一单记过的商家退款；POST 记一笔 {amount, currency, paidDay?, note?, unitIds, back}
+ *   GET  /api/stock/refunds/:orderId      这一单记过的商家退款 refunds，退款信里写着、还没记的 mails；POST 记一笔 {amount, currency, paidDay?, note?, unitIds, back, mailIds?}
  *   POST /api/stock/refunds/:orderId/remove   删一笔 {ids, out?}（out = 撤销时一起放回库存的件）；/restore 放回 {ids}；都是要么全做要么不动
  *   GET  /api/stock/order-costs          每单的成本（清单用）
  *   GET  /api/stock/thumb/:id            商品图缩略图（只给商品图，单据截图不给）
@@ -38,6 +38,7 @@ import { readImageBytes } from "../services/mediaImages.ts";
 import type { Done, StockFail } from "../services/actionResult.ts";
 import { backfillOrderRates } from "../services/bill.ts";
 import { addCost } from "../services/costs.ts";
+import { refundHintsOf } from "../services/refundMails.ts";
 import { addRefund, orderRefunds, removeRefund, restoreRefund } from "../services/refunds.ts";
 import { completePackage } from "../services/orders.ts";
 import { cancelSale, createSale, createSales, patchSale, realizeSale, returnSale, shipSale, type SaleFail, type SaleOk } from "../services/sales/sales.ts";
@@ -158,7 +159,12 @@ export const stockRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/api\/stock\/refunds\/([^/]+)$/,
-    handle: async (ctx) => (isUuid(ctx.match[1]) ? reply(ctx, { ok: true, refunds: await orderRefunds(ctx.db, ctx.match[1]) } as { ok: boolean }) : send(ctx.res, 404, { ok: false, message: "订单不存在" })),
+    handle: async (ctx) => {
+      if (!isUuid(ctx.match[1])) return send(ctx.res, 404, { ok: false, message: "订单不存在" });
+      // 刚录的单还没有件，先建好，信里的钱才有地方对
+      await ensureStock(ctx.db);
+      reply(ctx, { ok: true, refunds: await orderRefunds(ctx.db, ctx.match[1]), mails: await refundHintsOf(ctx.db, ctx.match[1]) } as { ok: boolean });
+    },
   },
   {
     method: "POST",

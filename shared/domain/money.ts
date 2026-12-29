@@ -1,7 +1,8 @@
 /** 从邮件 / 粘贴文本里读实付的合计，认欧洲写法（1.299,00 €）和英美写法（$1,299.00）。 */
 
-import { subjectFrame } from "./mailSubject.ts";
+import { aboutCancel } from "./cancelMail.ts";
 import { calmSubject } from "./mailText.ts";
+import { isReturnMail } from "./returnMail.ts";
 
 export type ParsedMoney = { amount: number; currency: string };
 
@@ -34,7 +35,8 @@ export function parseMoneyNumber(raw: string): number | null {
 
 const CUR = "(?:JP¥|US\\$|HK\\$|JPY|EUR|GBP|USD|CNY|RMB|HKD|[€£$¥￥])";
 const NUM = "(\\d[\\d.,]*\\d|\\d)";
-const MONEY = `(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))`;
+/** 一个金额。四个组：前面的币种、数、数、后面的币种，交给 moneyIn 读 */
+export const MONEY = `(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))`;
 
 /**
  * 金额前面的字说的是什么钱。同一个位置排前面的先认：「Total estimated refund」是退款，不是合计。
@@ -57,8 +59,16 @@ const NEXT_MONEY = new RegExp(`^[ \\t]*\\n\\s*${MONEY}[ \\t]*(?:\\n|$)`, "i");
 /** 合计前面不远处有这些词，说的是退款、预授权，或只是一部分。 */
 const NOT_PAID = /refund|pre-?authori[sz]|erstattung|gutschrift|返金|返品|仮売上|退款|退货|预授权/i;
 const PART = /(?:sub|before|items?|shipping|postage|savings|tax|vat|points)[ \t]*$/i;
-/** 标题说这封是退款、退货、取消的，里面的钱都不是付款。 */
-const NOT_PAID_MAIL = /\brefund|\breturns?\b|\bcancell?(?:ed|ation)|erstattung|gutschrift|rücksend|rückgabe|retoure|storn|返金|返品|キャンセル|退款|退货|取消/i;
+
+/** MONEY 抓到的四个组 → 金额；看不懂的、日元写了小数的不算。loose：只写了 ¥ 或 $ */
+export function moneyIn(groups: readonly (string | undefined)[]): (ParsedMoney & { loose: boolean }) | null {
+  const [c1, n1, n2, c2] = groups;
+  const sign = (c1 ?? c2)!.toUpperCase();
+  const amount = parseMoneyNumber((n1 ?? n2)!);
+  const currency = SYMBOL_CURRENCY[sign];
+  if (amount === null || !currency || (currency === "JPY" && !Number.isInteger(amount))) return null;
+  return { amount, currency, loose: sign === "¥" || sign === "$" };
+}
 
 type Mark = ParsedMoney & { kind: Kind; at: number; /** 只写了 ¥ 或 $，看不出是哪国的 */ loose: boolean };
 /** 可能是实付、但说不准的金额，给人看着选。 */
@@ -80,17 +90,15 @@ function marksOf(text: string): Mark[] {
   const out: Mark[] = [];
   for (const m of text.matchAll(MARKS)) {
     const kind = LABELS.find(([k]) => m.groups![k])![0];
-    const [minus, c1, n1, n2, c2] = m.slice(-5);
-    const sign = (c1 ?? c2)!.toUpperCase();
-    const amount = parseMoneyNumber((n1 ?? n2)!);
-    const currency = SYMBOL_CURRENCY[sign];
-    if (amount === null || !currency || (currency === "JPY" && !Number.isInteger(amount))) continue;
+    const [minus, ...sum] = m.slice(-5);
+    const money = moneyIn(sum);
+    if (!money) continue;
     if (minus && kind !== "gift") continue;
     // 名目排一列、金额排一列的表，分不清哪个金额是哪一项的
     if (NEXT_MONEY.test(text.slice(m.index + m[0].length))) continue;
     const before = text.slice(Math.max(0, m.index - 60), m.index);
     if (RANKS.includes(kind) && (PART.test(before) || NOT_PAID.test(before))) continue;
-    out.push({ kind, at: m.index, amount, currency, loose: sign === "¥" || sign === "$" });
+    out.push({ kind, at: m.index, ...money });
   }
   return out;
 }
@@ -178,7 +186,8 @@ export function readMailMoney(mail: { subject?: string | null; body?: string | n
   const numbers = [...text.matchAll(ORDER_NO)].map((m) => ({ no: m[0], at: m.index }));
   const all = [...new Set(numbers.map((n) => n.no))];
   const keys = all.length ? all : [""];
-  const marks = NOT_PAID_MAIL.test(subjectFrame(subject)) ? [] : marksOf(text);
+  // 退货、退款、取消的信，里面的钱都不是付款；「Order confirmed | Free returns」这种顺口提到的照读
+  const marks = isReturnMail(mail.subject) || aboutCancel(mail.subject) ? [] : marksOf(text);
   if (marks.some((m) => m.kind === "refund")) return new Map(keys.map((k) => [k, NONE]));
   if (keys.length === 1) return new Map([[keys[0]!, settle(marks)]]);
   const own = split(marks, numbers);

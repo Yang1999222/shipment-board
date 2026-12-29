@@ -10,6 +10,7 @@ import {
 import { isPlausibleItemName } from "../../src/lib/displayName.ts";
 import { isReturnMail, sameItem } from "../../shared/domain/mailItems.ts";
 import { cleanOrderNo } from "../../shared/domain/orderNo.ts";
+import { shownNote } from "../../shared/domain/orderNote.ts";
 import { isSameOrder, isSplitPair } from "../../shared/domain/sameOrder.ts";
 import { nameKey, repeatsOf } from "../../shared/domain/stock.ts";
 import type { AppDb } from "../db/client.ts";
@@ -88,11 +89,8 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
     .select()
     .from(orderItems)
     .where(eq(orderItems.orderId, orderId));
-  const current =
-    preferFullerProductName(
-      items[0]?.name,
-      order.notes,
-    ) || asText(items[0]?.name) || asText(order.notes) || "";
+  const notes = asText(shownNote(order.notes));
+  const current = preferFullerProductName(items[0]?.name, notes) || asText(items[0]?.name) || notes;
 
   const { best: fromMail, listed } = await resolveFullProductFromMail(db, order);
   const next = preferFullerProductName(current, fromMail) || fromMail || current;
@@ -129,7 +127,6 @@ export async function enrichOrderProductFromMail(db: AppDb, orderId: string) {
   }
 
   if (!notesLocked) {
-    const notes = asText(order.notes);
     const shouldReplaceNotes =
       !notes ||
       notes === current ||

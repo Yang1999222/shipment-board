@@ -2,9 +2,10 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { costEntries, orderItems, saleLines, stockMoves, stockUnits } from "../../db/schema.ts";
+import { isRefund } from "../costs.ts";
 
 export type UnitRow = typeof stockUnits.$inferSelect;
-export type UnitUse = { unit: UnitRow; /** 上过架、卖过或出过库；false = 只标过验货或记过费用 */ traded: boolean };
+export type UnitUse = { unit: UnitRow; /** 上过架、卖过或出过库；false = 只标过验货或记过费用 */ traded: boolean; /** 只是记过退款：删掉退款，就和没动过的一样 */ refunded: boolean };
 
 const TRADE_MOVES = new Set(["listed", "sold", "written_off"]);
 
@@ -18,12 +19,15 @@ export async function unitsOfItems(db: AppDb, itemIds: string[]): Promise<{ used
   const moves = await db.select({ id: stockMoves.stockUnitId, to: stockMoves.to }).from(stockMoves).where(and(inArray(stockMoves.stockUnitId, ids), ne(stockMoves.actor, "system")));
   const moved = new Set(moves.map((m) => m.id));
   const tradedBefore = new Set(moves.filter((m) => TRADE_MOVES.has(m.to)).map((m) => m.id));
-  const costs = new Set((await db.select({ id: costEntries.scopeId }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), inArray(costEntries.scopeId, ids)))).map((r) => r.id));
+  const fees = await db.select().from(costEntries).where(and(eq(costEntries.scopeType, "unit"), inArray(costEntries.scopeId, ids)));
+  const costs = new Set(fees.map((r) => r.scopeId));
+  const other = new Set(fees.filter((r) => !isRefund(r)).map((r) => r.scopeId));
   const used: UnitUse[] = [];
   const idle: UnitRow[] = [];
   for (const unit of units) {
     const traded = unit.saleState !== "unlisted" || unit.listingId != null || lines.has(unit.id) || tradedBefore.has(unit.id);
-    if (traded || moved.has(unit.id) || costs.has(unit.id) || unit.needsCheck || unit.checkedAt) used.push({ unit, traded });
+    const touched = traded || moved.has(unit.id) || other.has(unit.id) || unit.needsCheck || unit.checkedAt != null;
+    if (touched || costs.has(unit.id)) used.push({ unit, traded, refunded: !touched });
     else idle.push(unit);
   }
   return { used, idle };

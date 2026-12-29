@@ -6,7 +6,7 @@
  * 只有一个包裹、也没分过的，不写分配：库存本来就知道都在那一个里。
  */
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { checkParcels, isSplit, looseParcel, looseShares, staysPut, trackingText, type HeldShare, type ParcelShare, type ParcelsIn, type ParcelsView } from "../../../shared/domain/parcels.ts";
 import { apartMarks, foldRepeats, nameKey, type BoxShare, type Folded } from "../../../shared/domain/stock.ts";
@@ -15,6 +15,7 @@ import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, pac
 import { currentActor } from "../../identity.ts";
 import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts";
 import { savedCarrier } from "../savedNames.ts";
+import type { FilledCarrier } from "../trackRefresh.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
 import { idsAfter } from "./itemIds.ts";
@@ -65,6 +66,35 @@ const stampOf = (items: ParcelsView["items"], parcels: ParcelsView["parcels"]): 
     .digest("base64url")
     .slice(0, 16);
 
+/**
+ * 编辑框开着的时候，后台查件给包裹补上了承运商：人没改过，不算别处改过。
+ * 把最近补的一个一个退回去，退到和打开时一样的，返回那几个包裹打开时写的承运商；退不到一样（人真改过）的是 null。
+ */
+async function filledSince(db: AppDb, { items, parcels }: ParcelsView, stamp: string): Promise<ReadonlyMap<string, string | null> | null> {
+  if (!parcels.length) return null;
+  const { objectId, action, diff } = auditLogs;
+  const logs = await db
+    .select({ id: objectId, action, diff })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.objectType, "package"), inArray(objectId, parcels.map((p) => p.id)), or(eq(action, "package.tracking_set"), and(eq(action, "package.track_refresh"), sql`${diff}->'carrier' IS NOT NULL`))))
+    .orderBy(desc(auditLogs.createdAt));
+  const then = new Map(parcels.map((p) => [p.id, { ...p }]));
+  const back = new Map<string, string | null>();
+  const seen = new Set<string>();
+  for (const log of logs) {
+    const p = then.get(log.id!)!;
+    // 只看每个包裹最后一次：补上以后人又改过的，不退
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    const filled = log.action === "package.track_refresh" ? (log.diff as { carrier: FilledCarrier }).carrier : null;
+    if (!filled || filled.to !== p.carrier) continue;
+    p.carrier = filled.from?.trim() || null;
+    back.set(p.id, p.carrier);
+    if (stampOf(items, [...then.values()]) === stamp) return back;
+  }
+  return null;
+}
+
 function viewOf(all: All): ParcelsView {
   const items = all.lines.map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, cancelled: l.cancelled }));
   const parcels = all.pkgs.map((p): ParcelsView["parcels"][number] => ({ id: p.id, trackingNo: p.trackingNo?.trim() || null, carrier: p.carrier?.trim() || null, stage: p.stage, boxed: all.boxed.has(p.id), items: sharesOf(all, p.id) }));
@@ -113,7 +143,7 @@ function heldOf(all: Pick<All, "lines" | "units">, packageId: string): HeldShare
   return all.lines.flatMap((l) => {
     const mine = here.filter((u) => rowIds(l).includes(u.itemId));
     return (["sold", "written_off", "listed", "checked"] as const).flatMap((why) => {
-      const quantity = mine.filter((u) => (u.saleState === "unlisted" ? why === "checked" && u.checkedAt != null : u.saleState === why)).length;
+      const quantity = mine.filter((u) => (u.saleState === "unlisted" ? why === "checked" && u.checkedAt != null && staysPut(u) : u.saleState === why)).length;
       return quantity ? [{ itemId: l.id, quantity, why }] : [];
     });
   });
@@ -186,8 +216,12 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
   // 先看版本：照旧的一份填的，商品、包裹对不上是因为别处改过，不是填错了
   const seen = (raw as ParcelsIn | null)?.expectedVersion;
   const stamp = (raw as ParcelsIn | null)?.expectedStamp;
-  if ((seen !== undefined && Number(seen) !== order.rowVersion) || (stamp !== undefined && stamp !== viewOf(all).stamp)) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
-  const checked = checkParcels(onlyNew(raw, pkgs), all.lines, pkgs, order.currency);
+  const current = viewOf(all);
+  const filled = stamp === undefined || stamp === current.stamp ? new Map<string, string | null>() : await filledSince(db, current, stamp);
+  if ((seen !== undefined && Number(seen) !== order.rowVersion) || !filled) throw new Stop("这一单刚在别处改过，没有保存。关掉重新打开，照新的再改一次", 409);
+  // 承运商照打开时看到的比：改了单号、没写承运商的，按新单号认，不沿用刚给旧单号补上的
+  const opened = pkgs.map((p) => (filled.has(p.id) ? { ...p, carrier: filled.get(p.id)! } : p));
+  const checked = checkParcels(onlyNew(raw, opened), all.lines, pkgs, order.currency);
   if (!checked.ok) throw new Stop(checked.message);
   const input = checked.value;
 
@@ -252,7 +286,7 @@ async function save(db: AppDb, orderId: string, raw: unknown): Promise<Saved> {
       named = true;
       continue;
     }
-    const r = await setPackageTracking(db, pkg.id, { trackingNo: p.trackingNo || now, carrier: p.carrier, actor: currentActor() });
+    const r = await setPackageTracking(db, pkg.id, { trackingNo: p.trackingNo || now, carrier: p.carrier ?? (filled.has(pkg.id) ? "" : undefined), actor: currentActor() });
     if (!r.ok) throw new Stop(`第 ${i + 1} 个包裹：${r.message}`);
     tracked.push(pkg.id);
   }

@@ -238,7 +238,7 @@ export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels">, packageI
   return own.items.length ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
 }
 
-const HELD_WHY: Record<HeldShare["why"], string> = { sold: "已经卖出", written_off: "已经出库", listed: "已经上架", checked: "验过货了" };
+export const HELD_WHY: Record<HeldShare["why"], string> = { sold: "已经卖出", written_off: "已经出库", listed: "已经上架", checked: "验过货了" };
 
 /** 存完写在卡片上的话：人改成「没选包裹」、却还在原来那个包裹里的，一样一句。`opened` 是打开时的样子，`now` 是存完的。 */
 export function stayedText(opened: Pick<ParcelsView, "items">, body: Pick<ParcelsIn, "parcels">, now: Pick<ParcelsView, "items" | "parcels">): string[] {

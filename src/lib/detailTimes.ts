@@ -61,6 +61,12 @@ export function etaCountdown(etaDay: string, nowMs = Date.now()): string {
   return diff > 0 ? `还剩 ${diff} 天` : `已过 ${-diff} 天`;
 }
 
+/** 标题就是原文、或者原文后面加了个地方「（Shanghai City）」：原文不用再写一遍 */
+export const sameWords = (raw: string, title: string): boolean => {
+  const [r, t] = [raw.trim(), title.trim()];
+  return r === t || (t.startsWith(r) && /^ ?（[^（）]*）$/.test(t.slice(r.length)));
+};
+
 export type TimelineInput = {
   key: string;
   title: string;

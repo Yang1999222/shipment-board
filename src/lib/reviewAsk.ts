@@ -1,4 +1,5 @@
 /** 核实队列的一条该问什么：是哪一单、能不能新建、按钮怎么写。 */
+import { orderNoKey, wholeOrderNo } from "../../shared/domain/orderNo.ts";
 import { RETURN_NO_ORDER } from "../../shared/domain/returnMail.ts";
 import type { ApiReviewItem, ReviewChoice } from "./reviewApi.ts";
 import { normalizeReviewProposed, reviewSaysCancelled } from "./reviewProposed.ts";
@@ -13,6 +14,8 @@ export type ReviewAsk = {
   cancelling: boolean;
   /** 只有拆开记的「号-2」：再建一张整单，两边都算 */
   split: boolean;
+  /** 正好有一张同号的：点确认是并进去，不会新建 */
+  merging: boolean;
   /** 退货、退款、换货的信，看板里没有这一单：一般看过收起，还是能新建 */
   returned: boolean;
   head: string;
@@ -30,10 +33,13 @@ export function mailGoods(proposed: unknown): string[] {
 export function reviewAsk(item: ApiReviewItem): ReviewAsk {
   const cancelling = reviewSaysCancelled(item.proposed);
   const choices = !cancelling && item.sameTracking ? [] : (item.choices ?? []);
-  const split = !cancelling && item.reason === "split_parts_only" && choices.length > 0;
-  const picking = cancelling || choices.length > 1 || (choices.length > 0 && ASK_WHICH.has(item.reason));
+  const no = orderNoKey(normalizeReviewProposed(item.proposed).orderNo);
+  const whole = choices.some((c) => orderNoKey(c.name) === no);
+  const split = !cancelling && (item.reason === "split_parts_only" ? choices.length > 0 : Boolean(no) && !whole && choices.some((c) => orderNoKey(wholeOrderNo(c.name)) === no));
+  const picking = cancelling || split || choices.length > 1 || (choices.length > 0 && ASK_WHICH.has(item.reason));
+  const merging = !picking && Boolean(no) && whole;
   const returned = !cancelling && !item.sameTracking && item.reason === RETURN_NO_ORDER;
-  const base = { picking, choices, cancelling, split, returned };
+  const base = { picking, choices, cancelling, split, merging, returned };
   if (cancelling) {
     const what = mailGoods(item.proposed).length ? "只取消信里写的那几样" : "整单都取消";
     return {

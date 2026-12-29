@@ -15,12 +15,13 @@ import { useEffect, useMemo, useState } from "react";
 import { aiExplainKey, fetchExplanation } from "../lib/aiApi.ts";
 import { numberEvents } from "../lib/aiExplain.ts";
 import { legState, nowNote, timelineLight } from "../lib/detailLight.ts";
-import { groupTimeline, mdTime, type TimelineDay, type TimelineInput } from "../lib/detailTimes.ts";
+import { groupTimeline, mdTime, sameWords, type TimelineDay, type TimelineInput } from "../lib/detailTimes.ts";
 import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
 import type { PackageLight } from "../../shared/domain/packageLight.ts";
 import type { Shipment } from "../types.ts";
 import { DetailRoutePicker } from "./DetailRoutePicker.tsx";
 import { StatusLight } from "./StatusLight.tsx";
+import { TrackZh } from "./TrackZh.tsx";
 import { useMailRefs } from "../lib/mailRefs.ts";
 import { OrderMails } from "./OrderMails.tsx";
 import type { Notify } from "./Toast.tsx";
@@ -226,13 +227,16 @@ export function DetailStitchBody({
                 <div className="detail-tl-body">
                   <div className="detail-tl-card">
                     <div className="detail-tl-top">
-                      <strong>{row.title}</strong>
+                      <div className="detail-tl-say">
+                        <strong>{row.title}</strong>
+                        <TrackZh text={row.title} />
+                      </div>
                       {newest ? <span className="detail-tl-new">最新</span> : null}
                       {cited ? <span className="detail-tl-ai">✦ AI 引用 · 事件 {n}</span> : null}
                       <span className="detail-tl-rel tabular-nums">{row.relative}</span>
                     </div>
                     {row.place ? <p className="detail-tl-place">{row.place}</p> : null}
-                    {row.key === latest && row.raw && row.raw !== row.title ? (
+                    {row.key === latest && row.raw && !sameWords(row.raw, row.title) ? (
                       <pre className="detail-stitch-raw" tabIndex={0}>
                         {row.raw}
                       </pre>
@@ -371,6 +375,7 @@ export function DetailStitchBody({
                   <p className="field-hint">
                     {[leg.carrier, leg.latestSummary].filter(Boolean).join(" · ") ||
                       "—"}
+                    <TrackZh text={leg.latestSummary} />
                   </p>
                   {leg.consolidationId ? (
                     <p className="field-hint">合箱发出。改单号或拆开，在「我的转运」的「合好的箱子」里。</p>

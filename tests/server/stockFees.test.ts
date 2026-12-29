@@ -122,6 +122,76 @@ describe("件数改少，去掉的那件单独记过费用", () => {
   });
 });
 
+describe("件数又改回来", () => {
+  const costRows = async () => (await db.select().from(costEntries)).map((c) => [Number(c.amount), c.scopeId, c.note]).sort((a, b) => Number(a[0]) - Number(b[0]));
+  const moved = async () => (await db.select().from(auditLogs).where(eq(auditLogs.action, "cost.move")).orderBy(auditLogs.createdAt)).map((l) => l.summary);
+
+  it("转走的费用回到原来那一件（第几件一样），后来加在备注里的那句去掉；本来就记在留下那件上的不动", async () => {
+    await order({ name: CUP, quantity: 3 });
+    const [a, b, c] = await units();
+    await fee(a!.id, "10", "DEMO 甲");
+    await fee(b!.id, "20");
+    await fee(c!.id, "30", "DEMO 丙");
+    await setQuantity(CUP, 1);
+    expect(brief(await units())).toEqual([[a!.id, false, 60]]);
+    await setQuantity(CUP, 2);
+    const two = await units();
+    expect(two.map((u) => [u.seq, Number(u.feesCny)])).toEqual([[1, 40], [2, 20]]);
+    await setQuantity(CUP, 3);
+    const three = await units();
+    expect(three.map((u) => [u.seq, Number(u.feesCny)])).toEqual([[1, 10], [2, 20], [3, 30]]);
+    expect(await costRows()).toEqual([[10, a!.id, "DEMO 甲"], [20, three[1]!.id, null], [30, three[2]!.id, "DEMO 丙"]]);
+    const said = await moved();
+    expect(said.slice(0, 2).sort()).toEqual([2, 3].map((k) => `「${CUP}」第 ${k} 件随件数改少去掉了，单独记的 ${k}0 CNY 转到第 1 件`));
+    expect(said.slice(2)).toEqual([2, 3].map((k) => `「${CUP}」第 ${k} 件又算进来了，单独记的 ${k}0 CNY 从第 1 件转回去`));
+  });
+
+  it("多买了几件，不是原来那几件：不搬", async () => {
+    await order({ name: CUP, quantity: 1 }, { name: LAMP, quantity: 3 });
+    const lamp = await itemOf(LAMP);
+    const lamps = (await units()).filter((u) => u.orderItemId === lamp);
+    await fee(lamps[0]!.id, "10");
+    await fee(lamps[2]!.id, "30");
+    await setQuantity(LAMP, 1);
+    await units();
+    // 杯子加到 3 件：第 3 件是杯子，不是台灯
+    await setQuantity(CUP, 3);
+    expect(brief((await units()).filter((u) => u.orderItemId === lamp))).toEqual([[lamps[0]!.id, false, 40]]);
+    // 没记过费用的第 2 件先没的，第 3 件后没的：加回一件，回来的是第 3 件
+    await setQuantity(LAMP, 2);
+    expect((await units()).filter((u) => u.orderItemId === lamp).map((u) => [u.seq, Number(u.feesCny)])).toEqual([[1, 10], [3, 30]]);
+    await setQuantity(LAMP, 3);
+    expect((await units()).filter((u) => u.orderItemId === lamp).map((u) => [u.seq, Number(u.feesCny)])).toEqual([[1, 10], [2, 0], [3, 30]]);
+  });
+
+  it("升级以前转走的，操作记录里没写是哪一行：照备注里的第几件认；合并过别的单的不认", async () => {
+    for (const merged of [false, true]) {
+      await client.exec("truncate orders, packages, cost_entries, deleted_shipments, audit_logs cascade");
+      const id = await order({ name: CUP, quantity: 2 });
+      const [a, b] = await units();
+      await fee(a!.id, "10");
+      await fee(b!.id, "30");
+      await setQuantity(CUP, 1);
+      await units();
+      await client.exec("update audit_logs set diff = diff - 'item' - 'seq', created_at = created_at - interval '1 hour' where action = 'cost.move'");
+      if (merged) await db.insert(auditLogs).values({ actor: "DEMO", action: "order.merge", objectType: "order", objectId: id, summary: "DEMO", diff: { dropIds: [] } });
+      await setQuantity(CUP, 2);
+      expect((await units()).map((u) => Number(u.feesCny)), String(merged)).toEqual(merged ? [40, 0] : [10, 30]);
+    }
+  });
+
+  it("两行分开买的同名商品并成一行、又分开：费用回到自己那一行", async () => {
+    const id = await order({ name: LAMP, quantity: 1 }, { name: CUP, quantity: 1, unitPrice: "500" });
+    const [lamp, cup] = [await itemOf(LAMP), await itemOf(CUP)];
+    await fee((await units()).find((u) => u.orderItemId === lamp)!.id, "30");
+    await db.update(orderItems).set({ name: CUP }).where(eq(orderItems.id, lamp));
+    expect((await units()).map((u) => [u.orderItemId, Number(u.feesCny)])).toEqual([[cup, 30]]);
+    await db.update(orderItems).set({ name: LAMP }).where(eq(orderItems.id, lamp));
+    expect(Object.fromEntries((await units()).map((u) => [u.orderItemId, Number(u.feesCny)]))).toEqual({ [cup]: 0, [lamp]: 30 });
+    expect(id).toBeTruthy();
+  });
+});
+
 describe("这样商品一件都不剩了", () => {
   it.each([["整单取消", async (id: string) => void (await db.update(orders).set({ status: "已取消" }).where(eq(orders.id, id)))], ["只取消这一样", async () => void (await db.update(orderItems).set({ cancelled: true }).where(eq(orderItems.name, CUP)))]] as const)("%s：记过费用的那件留着，标成订单里没有了，不算到别的商品头上；没记过的照旧去掉", async (_, cancel) => {
     const id = await order({ name: CUP, quantity: 2 }, { name: LAMP, quantity: 1 });

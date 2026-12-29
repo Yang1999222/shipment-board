@@ -7,6 +7,7 @@
  */
 import type { ApiOrder } from "./ordersApi.ts";
 import { normalizeCurrency } from "../fx/currencyCode.ts";
+import { notedName } from "../../shared/domain/orderNote.ts";
 
 export type OrderPickEntry = {
   order: ApiOrder;
@@ -26,8 +27,7 @@ export function trimAmount(amount: string | number | null | undefined): string {
 
 export function orderTitle(o: ApiOrder): string {
   const item = o.items?.find((i) => i.name?.trim())?.name.trim();
-  const note = o.notes?.split(/[；;\n]/)[0]?.trim();
-  return item || note || o.orderNo || o.platform || "订单";
+  return item || notedName(o.notes) || o.orderNo || o.platform || "订单";
 }
 
 /** Orders that can be converted to CNY, newest first. */

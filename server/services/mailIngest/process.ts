@@ -12,7 +12,7 @@ import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
 import { applyMailExtractUpdate, createOrder, listMatchCandidates, trackingOwners, trackingText } from "../orders.ts";
 import { createReviewItem } from "../reviewItems.ts";
-import { numberFromMail, packFromMails, tellsParcel } from "../orders/mailParcels.ts";
+import { ANOTHER_BOX, numberFromMail, packFromMails, tellsParcel } from "../orders/mailParcels.ts";
 import { mergedInto } from "../orders/mergedInto.ts";
 import { listedByHand, recounted } from "../orders/touched.ts";
 import { splitOfMail, splitOrders, splitPieces, type SplitOrders } from "../orders/splitOrders.ts";
@@ -452,8 +452,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const numbered = async (orderId: string) => {
     const seat = await numberFromMail(db, orderId, { id: row.id, ...proposed.package, items: proposed.items });
     if (seat.to === "leave" && seat.why) await db.insert(auditLogs).values({ actor: "mail_job", action: "order.mail_update", objectType: "order", objectId: orderId, summary: `信里写着单号 ${proposed.package!.trackingNo}，没有填：${seat.why}`, diff: { sourceRecordId: row.id, trackingNo: proposed.package!.trackingNo } });
-    return { package: seat.to === "leave" ? undefined : proposed.package, fillEmpty: seat.to === "new" ? undefined : fillEmpty };
+    const another = seat.to === "another";
+    if (another) await db.insert(auditLogs).values({ actor: "mail_job", action: "order.mail_update", objectType: "order", objectId: orderId, summary: ANOTHER_BOX, diff: { sourceRecordId: row.id } });
+    return { package: seat.to === "leave" ? undefined : proposed.package, fillEmpty: seat.to === "new" ? undefined : fillEmpty, another };
   };
+  /** 照这封信另建的那一箱，记在信上：再读一遍不多建，人删掉了也不建回来 */
+  const madeBy = (seat: { another: boolean }, done: object) => (seat.another && "packageId" in done && done.packageId ? { packageId: done.packageId } : {});
 
   // 取消信要先认准是哪张：「号」和「号-2」都在的，不能默认是整号那张
   const cancelling = extracted.statusHint === "已取消";
@@ -465,6 +469,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     // 只更新物流、状态和到货日。金额、商品、件数是整单的还是这一张的，信里看不出来
     const orderId = picked.orderId;
     const matchReason = picked.owners ? "tracking_fallback" : "same_order_no";
+    const seat = picked.owners ? { another: false } : await numbered(orderId);
     const updated = picked.owners
       ? await applyKnownTracking(db, picked.owners, { extracted: { eta: extracted.eta, statusHint: extracted.statusHint }, receivedAt: row.receivedAt })
       : await applyMailExtractUpdate(db, orderId, {
@@ -473,12 +478,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
           items: cancelling ? proposed.items : undefined,
           latestSummary: extracted.statusHint || undefined,
           expectedDeliveryDate: extracted.eta && !(await newerArrivalKnown(db, orderId, row.receivedAt)) ? extracted.eta : undefined,
-          ...(await numbered(orderId)),
+          ...seat,
           actor: "mail_job",
           matchReason,
         });
     if (!updated.ok) return { ok: false as const, message: updated.message };
-    await finish({ action: "order_updated", orderId, matchReason });
+    await finish({ action: "order_updated", orderId, matchReason, ...madeBy(seat, updated) });
     await remind(orderId);
     return { ok: true as const, action: "order_updated" as const, orderId, matchReason };
   }
@@ -495,6 +500,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     // 同一个订单的另一张已经记了金额的，整单的数哪张都不写，不然加起来比实付多
     const wholeOrder = confirmed && !split?.paid(decision.targetId) && !(await keptOrders(db, [decision.targetId])).has(decision.targetId);
     const unmatched = split && proposed.items?.length ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
+    const seat = known.length ? { another: false } : await numbered(decision.targetId);
     const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: returned ? undefined : proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject
@@ -512,7 +518,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         undefined,
       items: returned ? undefined : proposed.items,
       amountIfEmpty: !wholeOrder,
-      ...(await numbered(decision.targetId)),
+      ...seat,
       actor: "mail_job",
       matchReason: decision.reason,
     });
@@ -528,6 +534,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
           action: "order_updated",
           orderId: decision.targetId,
           matchReason: decision.reason,
+          ...madeBy(seat, updated),
           extractEngine: extracted.engine,
           merchant: extracted.merchant,
         },

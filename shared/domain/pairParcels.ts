@@ -24,7 +24,7 @@ export type Pairs = {
 };
 
 /** 单号在亚马逊的页面上先出来，信晚一点到 */
-const SLACK_MS = 24 * 3_600_000;
+export const SLACK_MS = 24 * 3_600_000;
 
 export function pairParcels(boxes: readonly PairBox[], parcels: readonly MailedParcel[], known: ReadonlyMap<string, string> = new Map()): Pairs {
   const boxOf = new Map<string, string>();

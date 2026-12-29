@@ -21,6 +21,7 @@ import { boardKeys } from "../queries/boardData.ts";
 import type { Shipment } from "../types.ts";
 import { OrderImageQuick, type ImageTarget } from "./OrderImageQuick.tsx";
 import { StatusLight } from "./StatusLight.tsx";
+import { TrackZh } from "./TrackZh.tsx";
 
 export type TrackWatchKindFilter = "all" | TrackWatchKind | "customs";
 
@@ -373,6 +374,7 @@ export function TrackWatchBoard({
                       </td>
                       <td data-label="最近物流事件" title={item.reason}>
                         <span className="track-watch-event">{item.latest}</span>
+                        <TrackZh text={item.latest} />
                       </td>
                       <td data-label="距上次轨迹" className="track-watch-when tabular-nums">
                         {item.kind === "stale" ? (

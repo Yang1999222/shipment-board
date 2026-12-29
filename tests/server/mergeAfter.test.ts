@@ -777,12 +777,12 @@ describe("两张单各记过同一笔包裹费", () => {
     const b = await byMail({ pkgs: [{ no: T1 }] });
     await fee(a.pkgs[0]!);
     await fee(b.pkgs[0]!, more);
-    return ((await merge(a.id, [b.id])).notes as string[]).filter((x) => /一样的费用/.test(x));
+    return ((await merge(a.id, [b.id])).notes as string[]).filter((x) => /同一笔|一样的/.test(x));
   };
 
-  it("种类、金额、币种、日期都一样：合并后说一声可能记重了，两笔都还在", async () => {
-    expect(await pair({ paidAt: AT(52) })).toEqual([expect.stringMatching(new RegExp(`包裹 ${T1} 有两笔一样的费用（转运费 30 CNY，2026-12-03 付），可能记重了`))]);
-    expect(await db.select().from(costEntries)).toHaveLength(2);
+  it("种类、金额、币种、日期都一样：只算一笔，说一声（v3.14.0 起，以前两笔都算）", async () => {
+    expect(await pair({ paidAt: AT(52) })).toEqual([expect.stringMatching(/同一笔转运费 30 CNY（2026-12-03 付），只算一笔/)]);
+    expect(await db.select().from(costEntries)).toHaveLength(1);
   });
 
   it.each([["种类", { kind: "import_tax" }], ["金额", { amount: "31" }], ["币种", { currency: "JPY" }], ["日期", { paidAt: AT(80) }]])("%s不一样的不提醒", async (_, more) => {
@@ -794,6 +794,6 @@ describe("两张单各记过同一笔包裹费", () => {
     const b = await byMail({ pkgs: [{ no: T1 }] });
     await fee(b.pkgs[0]!);
     await fee(b.pkgs[0]!);
-    expect(((await merge(a.id, [b.id])).notes as string[]).filter((x) => /一样的费用/.test(x))).toEqual([]);
+    expect(((await merge(a.id, [b.id])).notes as string[]).filter((x) => /同一笔|一样的/.test(x))).toEqual([]);
   });
 });

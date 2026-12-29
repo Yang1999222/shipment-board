@@ -7479,6 +7479,27 @@ button.track-watch-thumb:focus-visible {
   font-weight: 650;
 }
 
+/* v3.14.0 轨迹的中文：在原文下面另起一行 */
+.track-zh {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* 宽的时候「最新」「几天前」在右边，窄的时候在中文下面 */
+.detail-tl-say {
+  min-width: 0;
+}
+
+.detail-tl-say > .track-zh,
+.dfc-event > .track-zh {
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
 .track-watch-event {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -21417,6 +21438,15 @@ html[data-theme="ink"] .tm-page {
   font-size: 0.7rem;
 }
 
+/* 重量、日期没存上：原因写在那一格下面 */
+.cpv-bad {
+  display: block;
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
 .cpv-deadline {
   display: block;
   margin-top: 4px;
@@ -21438,6 +21468,14 @@ html[data-theme="ink"] .tm-page {
 .cpv-deadline[data-tone="over"] {
   color: var(--danger);
   font-weight: 650;
+}
+
+@media (max-width: 640px) {
+  /* 一格里有几行的：都跟内容对齐，不落到左边标签底下 */
+  .cpv-table td .cpv-bad,
+  .cpv-table td .cpv-deadline {
+    grid-column: 2;
+  }
 }
 
 .cpv-act {
@@ -27566,6 +27604,57 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   margin: 0;
 }
 
+/* v3.14.0 退款信里写着、还没记的 */
+.refund-hint {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.refund-hint p {
+  margin: 0;
+}
+
+.refund-hint b {
+  font-family: var(--font-mono);
+}
+
+.refund-hint small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.refund-hint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.trade-picked > .refund-mail-row {
+  flex-wrap: wrap;
+}
+
+.trade-picked > .refund-mail-row > :is(.refund-form, .form-msg, .field-hint) {
+  flex: 1 0 100%;
+}
+
+.refund-mail-row .refund-mail-name {
+  padding-inline: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.refund-mail-row .fee-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .refund-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -28241,6 +28330,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-chip {
   padding: 2px 8px;
+  font-style: normal;
   border-radius: 4px;
   background: var(--surface-2);
   color: var(--muted);
@@ -30374,6 +30464,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .parcel-left[data-bad="true"] {
   color: var(--danger);
+  font-size: 0.8125rem;
+}
+
+.parcel-staying {
+  color: var(--warning);
   font-size: 0.8125rem;
 }
 

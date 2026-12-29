@@ -65,7 +65,8 @@ const ELSEWHERE = any(
   "(?:海关|报关)?(?:(?<!进)出口|(?:始发|起运|启运|发件|寄件|发货)[国地]|始发|起运|启运)[^，。；,;进到目]{0,4}(?:清关|报关|通关|海关|口岸|查验|检查|放行|申报)[^，。；,; 进到抵目]{0,6}",
   "安检[^，。；,;]{0,4}放行",
   "\\b(?:export|origin(?: country)?)[ -](?:customs(?: clearance)?|clearance)(?: (?:is|has|been|was|started|completed?|cleared|released|finished)\\b){0,3}",
-  "\\b(?:customs(?: clearance)?|clearance)[ -](?:for |at )?(?:the )?(?:export|origin)\\b",
+  // Clearance delay - Export、Returned from customs (export)
+  "\\b(?:customs(?: clearance)?|clearance)(?: delay(?:ed)?)?[ -]{1,3}\\(?(?:for |at )?(?:the )?(?:export|origin)\\b",
   "(?:zollabfertigung|verzollung) (?:im|in der|für die|für den|zur|zum) (?:ausfuhr|export|ursprung)\\S*",
   "export-?(?:zoll|verzoll)\\S*",
   "ausfuhr\\S*",
@@ -95,6 +96,11 @@ const DONE = {
   ].join("|"),
   en: [
     "\\b(?:released(?! to customs)|cleared)\\b",
+    // FedEx：International shipment release - Import
+    "\\b(?:shipment|customs|import) release\\b",
+    "\\brelease (?:by|from) (?:the )?(?:import )?customs\\b",
+    // 邮政：海关看完，交回邮局了（和「税関から受領」一样）
+    "\\breturned from (?:the )?(?:import )?customs\\b",
     `\\bclearance\\b(?:(?!${WAIT.en})[^.,;]){0,20}\\b(?:completed?|finished|success(?:ful(?:ly)?)?)\\b`,
     "\\b(?:completed|finished|passed) (?:the )?(?:import )?(?:customs )?clearance\\b",
     "\\b(?:left|departed|exited|passed|out of) (?:from |through |the )?(?:import )?customs\\b",
@@ -115,7 +121,7 @@ const CUSTOMS_WAIT = any(
   // 「清关完成后将安排派送」是还没完成；「放行后已交快递」是过了
   `(?:${DONE.zh})[之以]?后(?!续)(?![^。；;]{0,12}已)`,
   `(?:${WAIT.en})[^.,;]{0,40}(?:${DONE.en})`,
-  `(?:${DONE.en}) (?:once|when|if|upon|until)\\b`,
+  `(?:${DONE.en}) (?:is |was |has been )?(?:once|when|if|upon|until|pending|scheduled|expected|requested|required|delayed|not)\\b`,
   `(?:${WAIT.de})[^.,;]{0,40}(?:${DONE.de})`,
   `(?:${DONE.ja})(?:[^。、 ]{0,6}(?:待|ませ|ない|次第|申請|必要)|予定|見込|前|中)`,
 );

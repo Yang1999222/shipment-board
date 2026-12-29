@@ -159,8 +159,11 @@ export function parcelShares(own: readonly Row[], sizes: ReadonlyMap<string, num
   return out;
 }
 
-/** 还没有单号的包裹；fits：信里的承运商和它的不冲突。has：这几行在它里面分了几件 */
-export type EmptyBox = { id: string; fits: boolean; has: (rows: readonly Row[]) => number };
+/**
+ * 还没有单号的包裹，最像的在前。fits：信里的承运商和它的不冲突。has：这几行在它里面分了几件。
+ * marks：人在上面另外记的（运费、走不走转运……），几个都记得一样，才当成一样的。
+ */
+export type EmptyBox = { id: string; fits: boolean; has: (rows: readonly Row[]) => number; marks: string };
 
 /**
  * 发货信带来一个新单号，填进哪个还没有单号的包裹；没有合适的就是空的，照旧另建。
@@ -183,4 +186,18 @@ export function emptyBoxFor(own: readonly Row[], empties: readonly EmptyBox[], i
   const holds = empties.filter((b) => b.fits && b.has(live) >= sum(said) && said.every((x) => inside(b, x) >= x.quantity));
   const exact = holds.find((b) => b.has(live) === sum(said));
   return (exact ?? (holds.length === 1 ? holds[0] : undefined))?.id;
+}
+
+/**
+ * 带单号的信来了，几个在等单号的填哪个（v3.14.0）。自动收进来的、核实队列里人归的，都照这一条。
+ * - 都还空着、人在上面记的也一样：填哪个都一样，选第一个。`taken`：别的信说过是哪个的，不算空着。
+ * - 不然看信里写的商品（emptyBoxFor）。
+ * - 几个都可能是、分不出来的，不填（unsure）：填错了，以后的签收、运费就算到别的商品上。
+ * - 哪个都不可能是的，两样都没有：是另外一个包裹。
+ */
+export function seatFor(own: readonly Row[], empties: readonly EmptyBox[], items: readonly MailLine[], taken: ReadonlySet<string> = new Set()): { id?: string; unsure: boolean } {
+  const could = empties.filter((b) => emptyBoxFor(own, [b], items));
+  const alike = could.every((b) => !b.has(own) && !taken.has(b.id) && b.marks === could[0]!.marks);
+  const id = alike ? could[0]?.id : emptyBoxFor(own, empties.filter((b) => b.fits), items);
+  return { id, unsure: !id && could.length > 0 };
 }

@@ -68,7 +68,7 @@
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
 | `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
-| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过；v3.8.0 最新动态取 `newestTrackEvent`，不照查回来的最后一条写；v3.9.0 写进了新轨迹就调 `settleNeeds`，出错只记日志，不算查件失败 |
+| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过；v3.8.0 最新动态取 `newestTrackEvent`，不照查回来的最后一条写；v3.9.0 写进了新轨迹就调 `settleNeeds`，出错只记日志，不算查件失败；v3.14.0 查件补上承运商的，审计 `diff.carrier` 记补之前、之后写的什么 |
 | `packageLegs.ts` | 运输段：第一段 `ensurePackageLeg`（补建的从建包裹时算起）、开新段 `openPackageLeg`、改当前单号 `setPackageTracking`、删最后一段。v3.8.0：改成另一个单号时，段的 `created_at` 改成现在，`received_at` 比它早的轨迹算错单号的；`newestTrackEvent` 取现在这个单号最新的一条（时间写在将来的、看板自己记的不算）；`claimTrackEvents` 把这次查回来、以前已经收过的轨迹认回现在这一段（同一个单号重新填的） |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
 | `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍（`checkDatabase`）。v3.9.1 起平时启动先 `quickCheck`（每张表都在、订单和包裹这 4 张读得出来）就打开页面，3 秒后在后台做完整的；刚恢复过备份、刚换过版本时照旧做完才打开。后台查出坏的：停下后台活、关库、换到恢复模式，开着的页面收到 503 `recovery` 自己换成恢复页。自动备份、异地备份、回收站清理等查完没问题才开始 |
@@ -82,16 +82,19 @@
 | `addPackage.ts` | v2.16.0 添加包裹：`findPackageByTracking`（包裹或任一段单号）→ 已在追踪返回 exists；有 orderId 用 `linkPackage`，否则 `createOrder`（平台默认「本地录入」）；选了转运商 `setPackageForwarding`。复用的图和预设走 `productReuse`；`mediaImages.mainThumbsFor` 给列表一批订单各一张商品主图。v3.13.0 收 `items`（几样商品，旧的 `productName` 照样能用），回 `orderItemIds`，和填的先后一致 |
 | `orderPoints.ts` | v2.17.0 订单积分：`checkPoints`、`setOrderPoints`（写 `orders.points_used / points_earned / points_status / pre_discount_amount` + 审计 `order.points_set`）。`orders.amount` 始终是实付 |
 | `mediaImages.ts` | v2.13.0 图片：`sniffImage`（看文件头，只认 JPEG/PNG/WEBP）、`isPdf`（v3.10.0：只有 `DOC_KINDS` 面单 / 订单截图 / 其他 / 发票收 PDF，原样存，没有缩略图和宽高）、`decodeBase64`、`setImageKind`（v3.11.0：商品图、单据、发票之间改类别，主图让出来时换下一张顶上）、`addImage`（校验订单 / 商品行 / 包裹归属，第一张商品图自动成主图）、`setMainImage`、`removeImage`（删主图时同一行最早的接替）、`readImageBytes` |
-| `orders/parcels.ts` | v3.11.0 一单几个包裹：`readParcels` 给「包裹和商品」卡片要的全部，`saveParcels` 在 `withOrder` 里一次存单号（`setPackageTracking` / `linkPackage`）、分配、每件价格、实付（`patchOrderFields`），半路不对抛 `Stop` 整个退回；操作记录 `order.parcels`，`diff.assigned` 是 true 的才算人分过。存完由路由在后台各查一次新单号 |
+| `orders/parcels.ts` | v3.11.0 一单几个包裹：`readParcels` 给「包裹和商品」卡片要的全部，`saveParcels` 在 `withOrder` 里一次存单号（`setPackageTracking` / `linkPackage`）、分配、每件价格、实付（`patchOrderFields`），半路不对抛 `Stop` 整个退回；操作记录 `order.parcels`，`diff.assigned` 是 true 的才算人分过。存完由路由在后台各查一次新单号。v3.14.0 编辑时后台补了承运商的（`filledSince` 看审计），退回去再比，一样就照存 |
 | `orders/mailParcels.ts` | v3.11.0 发货、派送、签收信里写的商品分到各自的包裹：`packFromMails` 每次把这一单收到过的信合起来重算，重读、先后颠倒结果一样；怎么分在 `shared/domain/mailParcels.ts`，只在说得清时分。人分过的、还并着别的单的不动。v3.13.0 起亚马逊的信照它自己的包裹编号认（`shared/domain/shopParcel.ts` 从链接里读），信里的包裹是看板里哪一个由 `shared/domain/pairParcels.ts` 对：对上的、新的、说不准的、人删掉过的分开；新的先建一个没有单号的（`addBare`），每封信对上了哪个包裹记在它的 `process_result.packageId`。说不准的由 `mailedBoxes` 交给页面列出来 |
 | `orders/addByHand.ts` | v3.13.0 人填一个单号（运单详情、录入、粘贴、我的转运）：这一单只有一个包裹在等单号的，填进它；有几个的回 409 说到哪里填；没有的照旧新建 |
 | `orders/itemIds.ts` | v3.13.0 商品行的编号：各处按编号列，编号从小到大就是填的先后。一次填几样用 `idsInOrder`，往已有的单里加用 `idsAfter`（比现有的都大）。加商品行的地方都从这里取编号，不用数据库自带的随机编号 |
 | `orders/wholeParcel.ts` | v3.13.0 一单只有一个包裹时，看不看得出整单都在里面（`allInOne`），`lifecycle.ts` 算订单状态时用 |
 | `stock/arrivals.ts` | v3.13.0 件的到手日期 = 所在的包裹哪天到的，按先后找：挪走时记下的 → 签收轨迹 → 人标的已签收 → 同一包裹里别的件 → 最后一条动态。挪走、跟着整单算到手，各在操作记录里记一笔（`stock.left_parcel`、`stock.whole_order`），撤销时照着退回 |
 | `mailIngest/mailRefs.ts` · `receivedBy` | v3.13.0 哪些信算一单收到过的：处理时算给它的，加上核实队列里归给它的（关联、新建、系统自己收掉的）。分包裹、看整单到齐没有都用这一个条件 |
-| `orders/emptyParcel.ts` | v3.11.0 信里带来新单号时：`emptyParcelFor` 找这一单里「还没有单号」的包裹填进去，不再多建；`parcelOnceNumbered` 认出换过后续单号的那个包裹 |
+| `orders/mergeFees.ts` | v3.14.0 合并时几张单各记过的同一笔费用只算一笔：没算的那笔存在恢复资料的 `undo.fees`（`twin` = 替它算数的那笔），拆开时放回，永久删除一张时由 `settleFees` 改归保留的单；说不准的只提醒；放不下时算出先删哪笔退款（`refundTip`） |
+| `stock/goneUnits.ts` | v3.14.0 随件数改少去掉、改回来还要认得的件：去掉时写操作记录（哪一行第几件，连它一共几件），`reconcile.ts` 照它把费用、「退回商家」放回原来那件 |
+| `orders/emptyParcel.ts` | v3.14.0 选哪个包裹改用 `shared/domain/mailParcels.ts` 的 `seatFor`，核实队列也用它。v3.11.0 信里带来新单号时：`emptyParcelFor` 找这一单里「还没有单号」的包裹填进去，不再多建；`parcelOnceNumbered` 认出换过后续单号的那个包裹 |
 | `orders/boxes.ts` · 分过没有 | v3.11.0 `order_items.raw.split`（里面是订单编号）记「这一单分过包裹」：分配跟着包裹删光以后，没选在哪的货不算进剩下的那个（`shared/domain/parcels.ts` 的 `looseParcel`，库存对账和卡片共用）。`packedOf` 给每个包裹写自己装的那几样（`shared/domain/packed.ts`），清单、首页、合箱、AI、最近删除都用它 |
 | `refunds.ts` | v3.13.0 商家退款：`GET|POST /api/stock/refunds/:orderId`。分到选中的几件上，存成件上的 `deposit_refund`（减成本），同一个事务写的合成一笔读出来；货退回去的同时出库。锁住订单再查有没有超过实付，两边一起点也不会多退 |
+| `refundMails.ts` | v3.14.0 退款信里写着、还没记的钱：`GET /api/tidy/refund-mails`（全部）、`GET /api/stock/refunds/:orderId` 的 `mails`（这一单），`POST /api/tidy/refund-mails {mailIds, skip}` 不用记 / 撤销。读信在 `shared/domain/refundMail.ts`，只给提示，记的那一步仍是 `refunds.ts`。记号在 `source_records.process_result.refundMail`：不用记是 `{did:"skip"}`，照信记的是 `{did:"booked", ids}`（费用的编号，`refunds.ts` 收到 `mailIds` 时写；那几条删掉了就又提示） |
 | `deletePreview.ts` | v3.11.0 删运单之前先看一眼：`POST /api/shipments/delete/preview`，只读，返回会整单删掉几单、里面一共几件货（`pieces`，v3.13.0）、包裹上记着多少费用；算法和 `trash.ts` 的 `deleteShipments` 一样。带金额，不对帮手开放。单独删、解绑包裹时，里面有上架、卖出、出库的件就回 409（`orders/usedUnits.ts`） |
 | `orders/packageOps.ts` · 物流时间 | v2.22.1 `appendPackageEvent` 用 `src/domain/eventTime.ts` 的 `parseEventTime` 读时间，读不出返回 `{inserted:false, reason:"bad_time"}`，不抛错；指纹仍按原始文字。`trackRefresh.ts` 的批量查件一票出错只记这票失败 |
 | `customPlaces.ts` | v2.23.0 自定义地名 + 认不出的地名报告：`placeWordsReport`（认不出地名的用 `src/domain/placeWords.ts` 的 `candidateWords` 挑词，按票数排序）；`addCustomPlace` / `removeCustomPlace`（表 `custom_places`）；`loadCustomPlaces` 把表里的装进 `src/domain/places.ts`（`setCustomPlaces`，自定义优先于自带；新地点 key 为 `custom-<id>`）。`transitMap.ts` 每次算之前装一次，并在结果里带上 `customPlaces` 给前端装。路由 `routes/places.ts`；前端 `components/PlaceWordsCard.tsx`（运输地图右边） |
