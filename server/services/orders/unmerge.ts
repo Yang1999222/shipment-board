@@ -2,19 +2,20 @@
  * 从「最近删除」恢复一张被合掉的单时，把合并搬走的东西搬回去（trash.ts 的恢复调它）。
  * 只搬还在保留那张单上的；合并之后又被人改过、挪走的不动。
  */
-import { and, desc, eq, getTableColumns, gt, gte, inArray, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { isSplit } from "../../../shared/domain/parcels.ts";
 import type { OrderStatus } from "../../../src/domain/types.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
-  auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockUnits, tasks,
+  auditLogs, costEntries, deletedShipments, events, importBatchItems, mediaImages, notionMirrors, orderCategories, orderItemAllocations, orderItems, orderPackages, orders, orderTags, packageForwarding, packageInbound, packageLegs, packages, reviewItems, sourceRecords, stockMoves, stockUnits, tasks,
 } from "../../db/schema.ts";
 import { swapFeeKey } from "../feeKey.ts";
 import { storedMails } from "../mailIngest/amounts.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { inTrash } from "../trashState.ts";
-import { clearSplit, keepApart } from "./boxes.ts";
+import { clearSplit, keepApart, withBoxes } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { CANCELLED, cancelState, settleSummary, splitCancels } from "./mailCancel.ts";
 import { feesBack } from "./mergeFees.ts";
@@ -49,7 +50,7 @@ export type MergeUndo = {
   mails: string[];
   /** 更早删掉的包裹，在最近删除里的编号 */
   trash: { id: string; own: boolean; swap: [string, string][] }[];
-  /** 合并前每件在哪个包裹、到手日期；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
+  /** 合并前每件在哪个包裹、到手日期（那时还没到手的没有这一项）；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
   units: { id: string; o: string; set: Record<string, Plain> }[];
   /** 被搬来的件顶掉的没动过的件 */
   replaced: Record<string, unknown>[];
@@ -148,11 +149,11 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo, since: Date): Promi
   if (added.inbound.length) await tx.delete(packageInbound).where(inArray(packageInbound.packageId, added.inbound));
 }
 
-/** 原来的行放回去之后：搬走的东西搬回来。p = 放回去的行。返回要告诉人的话。 */
-export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Rows; packages?: Rows }): Promise<string[]> {
+/** 原来的行放回去之后：搬走的东西搬回来。p = 放回去的行，since = 什么时候合的。返回要告诉人的话。 */
+export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Rows; packages?: Rows }, since: Date): Promise<string[]> {
   const others = await stillMerged(tx, u);
   const all = [...others, ...(await sameTexts(tx, u))];
-  await moveBack(tx, u, others);
+  await moveBack(tx, u, others, since);
   await feesBack(tx, u, others);
   // 保留的单自己没分过，是合着时别的单带来的分配删光了才记的
   if (u.split === false && !others.length) await clearSplit(tx, u.keepId);
@@ -185,9 +186,35 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Ro
     const status = await refreshOrderStatus(tx, id);
     if (id === u.dropId && turned.has(id)) await settleSummary(tx, id, status, true);
     if (id === u.keepId) await settleKeep(tx, id, status, turned.has(id));
+    if (status !== "已签收" && (id === u.keepId || id === u.dropId)) await notHereYet(tx, id, [...others.flatMap((o) => o.undo.units), ...u.units]);
     await enqueueNotionMirrorJob(tx, id);
   }
   return others.length ? [] : shortOfWhole(tx, u);
+}
+
+/**
+ * 合并前还没到手、合着时才算到手的件，退回在途：坐的包裹跟着别的单走了，或者不知道在哪个包裹、这张单自己又没到齐。
+ * 不退的话，对账会当它到过手，一直算在手。没分过包裹的单不看日期，不用退；算到手以后人又动过的（上架、卖出、验货）也不退，和 arrivals.ts 一样。
+ */
+async function notHereYet(tx: AppDb, orderId: string, units: MergeUndo["units"]): Promise<void> {
+  const items = await withBoxes(tx, await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId)));
+  if (!items.some((i) => i.boxes.length || isSplit(i.raw, orderId))) return;
+  const before = new Map(units.map((x) => [x.id, x.set]));
+  const rows = await tx.select({ id: stockUnits.id, box: stockUnits.packageId }).from(stockUnits)
+    .leftJoin(orderPackages, and(eq(orderPackages.orderId, orderId), eq(orderPackages.packageId, stockUnits.packageId)))
+    .where(and(inArray(stockUnits.orderItemId, items.map((i) => i.id)), isNotNull(stockUnits.receivedAt), isNull(orderPackages.packageId)));
+  const early = new Set(rows.flatMap((r) => {
+    const was = before.get(r.id);
+    return was && !was.receivedAt && (r.box || was.packageId == null) ? [r.id] : [];
+  }));
+  if (!early.size) return;
+  const touched = new Set<string>();
+  for (const m of await tx.select().from(stockMoves).where(inArray(stockMoves.stockUnitId, [...early])).orderBy(stockMoves.at)) {
+    if (m.actor !== "system") touched.add(m.stockUnitId);
+    else if (m.to === "inhand") touched.delete(m.stockUnitId);
+  }
+  const ids = [...early].filter((id) => !touched.has(id));
+  if (ids.length) await tx.update(stockUnits).set({ receivedAt: null }).where(inArray(stockUnits.id, ids));
 }
 
 const PLAIN: readonly string[] = ["待发货", "运输中", "待取件", "待集运", "部分签收", "已签收"] satisfies OrderStatus[];
@@ -291,7 +318,7 @@ async function shortOfWhole(tx: AppDb, u: MergeUndo): Promise<string[]> {
 }
 
 /** 每一处只在还是合并时改成的样子才退回去；后面别的单又改过的，把「原来是什么」交给它，等它恢复时再退。 */
-async function moveBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void> {
+async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date): Promise<void> {
   const seats = new Map<string, { packageId: string; seq: number }>();
   // 同一处可能先后改过两次，倒着退
   for (const m of [...u.moved].reverse()) {
@@ -337,13 +364,24 @@ async function moveBack(tx: AppDb, u: MergeUndo, others: Other[]): Promise<void>
   }
   const alive = new Set((await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, [...u.units.map((x) => x.set.packageId).filter((x): x is string => typeof x === "string"), u.keepId]))).map((r) => r.id));
   const cols = getTableColumns(stockUnits) as Record<string, PgColumn>;
+  // 比它后合的，件记的是它还在时候的样子：它走了，改记它合进来之前的
+  const before = new Map(u.units.map((x) => [x.id, x]));
+  for (const o of others) {
+    if (o.at <= since) continue;
+    o.undo.units = o.undo.units.map((x) => before.get(x.id) ?? x);
+    o.dirty = true;
+  }
   for (const x of u.units) {
     const { packageId: box, ...rest } = x.set;
     const set = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, asColumn(cols[k]!, v)]));
     // 合着时件可能换过包裹：坐回原来那个，对账才不会把别的件算成到手。原来的包裹还没回来就先不动
     const back = box == null || alive.has(String(box));
-    if (x.set.surplus) set.packageId = back ? box : null;
-    else if (back && (x.o === u.dropId || x.o === u.keepId)) set.packageId = box;
+    // 合并前还没到手的，在别的包裹里得来的到手日期不带回去，不然会记错哪天到的
+    if (x.set.surplus) Object.assign(set, { packageId: back ? box : null, receivedAt: set.receivedAt ?? null });
+    else if (back && (x.o === u.dropId || x.o === u.keepId)) {
+      set.packageId = box;
+      if (box != null) set.receivedAt ??= sql`CASE WHEN ${stockUnits.packageId} = ${box} THEN ${stockUnits.receivedAt} END`;
+    }
     if (!Object.keys(set).length) continue;
     await tx.update(stockUnits).set(set).where(eq(stockUnits.id, x.id));
   }

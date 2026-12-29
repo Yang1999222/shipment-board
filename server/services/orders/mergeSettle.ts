@@ -42,6 +42,8 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
     settleTexts(gone, undo);
     // 它的信也算保留的单自己的了，这张恢复时别当成合着时来的
     undo.mails.push(...gone.texts.flatMap((t) => (t.t === "source" ? [t.id] : [])));
+    // 它带来的件，合并前到没到手只有它这里记着
+    undo.units.push(...gone.units.filter((x) => x.o === gone.dropId && !undo.units.some((y) => y.id === x.id)));
     settleFields(undo, payload.orders?.[0] ?? {});
     undo.moved = undo.moved.map((m) => withLaterEdits(m, gone.moved));
     // 和别的单一样、当时没留的轨迹：那张单恢复后把自己的拿走，保留的单还要有一条

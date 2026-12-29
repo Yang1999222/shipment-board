@@ -760,7 +760,7 @@ export async function restoreTrash(
           diff,
         }).returning({ id: auditLogs.id });
         if (undo) {
-          said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload)));
+          said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload, r.deletedAt)));
           const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");
           await insertPayload(tx, { stockUnits: undo.replaced, events: undo.lastEvents.filter((e) => e.objectType === "order" || boxes.has(String(e.objectId))) });
         }
