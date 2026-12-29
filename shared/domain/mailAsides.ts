@@ -32,8 +32,10 @@ const MERELY = new RegExp([
 const SAYS_MORE = /(?<![\p{L}\p{N}])\p{Ll}|(?:[Bb]estell|[Zz]ahlung|[Ll]iefer|[Pp]aket|[Rr]echnung)s?\p{Ll}{4}|[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]/u;
 /** 送不到、丢了、坏了、没货的不是正常的信：后面跟着的退款、取消就是在说这件事 */
 const WENT_WRONG = /undeliver|out of stock|sold out|unavailable|缺货|断货|售罄|无货|库存不足|欠品|在庫切れ|品切れ|売り切れ|ausverkauft|\b(?:could|can|did|was|were|is|has)(?:\s?not|n['’]?t)\b|\bunable\b|\blost\b|\bmissing\b|damaged|\bproblem|\bissue\s+with|无法|未能|没能|失败|丢失|遗失|损坏|破损|できません|できない|できなかった|破損|紛失|(?<!\p{L})nicht(?!\p{L})|verloren|beschädigt/iu;
+/** 「没有扣款」「no payment was taken」「お支払いは発生しません」：跟在取消、退款后面的，不是在说正常进展 */
+const SAYS_NO = /\bnot?\b(?!\.?\s*\d)|n['’]t\b|(?<!\p{L})keine?[rnms]?(?!\p{L})|ません|不会|没有|未/iu;
 /** 这一段说的是正常的下单、付款、发货 */
-const fine = (part: string): boolean => !WENT_WRONG.test(part) && (USUAL.test(part) || (THING.test(part) && SAYS_MORE.test(part.replace(MERELY, " "))));
+const fine = (part: string): boolean => !WENT_WRONG.test(part) && !SAYS_NO.test(part) && (USUAL.test(part) || (THING.test(part) && SAYS_MORE.test(part.replace(MERELY, " "))));
 
 const EN = "(?:returns?|refunds?|exchanges?|cancell?ations?)";
 const ENS = `${EN}(?:(?:\\s*[&/+]\\s*|,?\\s+(?:and|or)\\s+)${EN}){0,3}`;

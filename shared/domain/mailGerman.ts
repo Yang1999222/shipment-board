@@ -83,8 +83,9 @@ const SENTENCES: [GermanKind, RegExp][] = [
 ];
 
 const RETURNING = new RegExp(GERMAN_RETURN, "iu");
-/** 退货办到哪一步了；没写的，跟在正常的下单、发货后面，只是顺口一提 */
-const RETURN_DONE = /(?:ihre|deine) (?:rück|retoure|erstattung|umtausch)|bestätigt|eingegangen|erhalten|veranlasst|storniert|gutgeschrieben/iu;
+/** 退货办到哪一步了，或者开门见山说的就是它；没写的，跟在正常的下单、发货后面，只是顺口一提 */
+export const GERMAN_RETURN_DONE = "(?:ihre|deine) (?:rück|retoure|erstattung|umtausch)|bestätigt|eingegangen|erhalten|veranlasst|storniert|registriert|angemeldet|genehmigt|bearbeitet|abgeschlossen|gutgeschrieben|gutschrift|^\\P{L}*(?:teil|rück)?erstattung (?:für|zu|von|über|ihrer|deiner)(?!\\p{L})|^\\P{L}*erstattung\\P{L}*$";
+const RETURN_DONE = new RegExp(GERMAN_RETURN_DONE, "iu");
 function frameOf(subject: string | null | undefined): string {
   const frame = subjectFrame(calmSubject(subject).replace(REPLIES, "")).normalize("NFC");
   if (!RETURNING.test(frame)) return frame.replace(/\s+/g, " ").trim();

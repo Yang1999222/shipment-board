@@ -93,11 +93,14 @@ describe("标题分几段：有一段在说订单、付款、包裹怎么样了�
     "【DEMO店】ご注文を承りました／返品・交換についてはこちら", "お買い物ありがとうございました♪返品もお気軽に", "お荷物は配送中です・返品をご希望の場合", "お支払い完了のお知らせ～返品についてもご確認ください～", "ご入金を確認しました。返品条件をご確認ください",
     "订单 10023 已确认，附退货说明", "订单处理中 | 退款规则", "宝贝已发出，收到不满意可退货哦", "订单支付成功—退换货请走客服", "发票已开具，退货时请一并寄回",
     "Ihre Bestellung 10023 ist bestätigt – Rückgabe bis 31. Januar möglich", "Ihr DEMO Paket kommt morgen – kostenlose Retoure inklusive", "Rechnung und Rücksendeschein zu Ihrer Bestellung", "Ihre Bestellung ist angekommen. Umtausch? Kein Problem", "Ihre Bestellung Nr. 77 wurde an DHL übergeben · Rückgabe siehe Beileger", "Wir packen Ihre Bestellung! Umtausch bis 31.1.",
+    "Your e-receipt from DEMO: keep it for returns", "ご注文91番の準備中です。変更・キャンセルは本日中に", "包裹已揽收，取消请联系客服", "Ihre Zahlung ist eingegangen. Widerruf und Rückgabe: siehe Anhang",
   ])("正常的信：%s", (s) => expect([isReturnMail(s), isCancelMail(s)]).toEqual([false, false]));
 
   it.each([
     // 只提了一下是哪一单
     "About your order 77: refund", "Your order 77 – refund notice", "Refund – order 8001", "ご注文について（返金のお知らせ）", "ご注文番号 8001 返品受付", "关于您的订单，退款通知", "订单 77：退款", "Bestellung 77 – Erstattung", "Ihre Bestellung 77: Gutschrift",
+    // 开门见山说的就是它，后面跟着钱怎么退
+    "Refund for order 91 – your card will be credited", "Return for order 91. Drop off at any shop", "ご注文 91 の返金（お支払い方法へ戻ります）", "返金額 1,980円｜お支払い方法：カード", "退款金额 100 元｜支付方式：信用卡", "Erstattung für Bestellung 91 – Zahlung unterwegs", "Rücksendung registriert – Paket im Shop abgeben",
     // 送不到、丢了、坏了
     "Your package was undeliverable. Refund information", "Your order was lost in transit – refund", "Item damaged: refund confirmation", "配達できませんでした／返金のご案内", "包裹丢失，退款说明", "您的包裹无法派送，将为您退款", "Ihr Paket konnte nicht zugestellt werden – Erstattung folgt",
     // 写了办到哪一步
@@ -108,6 +111,6 @@ describe("标题分几段：有一段在说订单、付款、包裹怎么样了�
 describe("取消也一样：真的取消了才算", () => {
   it.each(["予約注文を承りました（キャンセルは発売日前日まで）", "ご注文確定のご案内 ※キャンセルはお早めに", "ご注文ありがとうございます（キャンセルについて）", "Order received. Cancellation possible until dispatch", "Order acknowledgement no. 77 — cancellation terms apply", "We've got your order – here's how cancellation works", "Your order has shipped and can no longer be cancelled", "下单成功（取消请联系客服）", "您的预订已确认，取消需提前3天", "DEMO旗舰店：订单已接单，如需取消请尽快", "Bestellung bestätigt (Stornierung bis Versand möglich)"])(
     "没取消：%s", (s) => expect([isCancelMail(s), isReturnMail(s)]).toEqual([false, false]));
-  it.each(["Item cancelled from your order", "Your order 77 was cancelled. No charge", "Successful cancellation of item(s) from your Amazon.com order", "Cancellation confirmation", "ご注文商品の一部キャンセルについて", "商品キャンセルのご連絡", "您的商品缺货，订单取消", "订单 77 取消确认", "部分商品已取消", "Erfolgreiche Stornierung von Artikel(n) aus Ihrer Amazon.de Bestellung", "Stornierung Ihrer Bestellung"])(
+  it.each(["Cancellation of your order – no payment was taken", "Your order cancellation. You won't be charged", "Payment failed – order cancelled", "ご注文のキャンセルについて（お支払いは発生しません）", "【キャンセル】ご注文商品は入荷しませんでした", "订单超时未支付，已自动取消", "支付超时，订单已关闭并取消", "Item cancelled from your order", "Your order 77 was cancelled. No charge", "Successful cancellation of item(s) from your Amazon.com order", "Cancellation confirmation", "ご注文商品の一部キャンセルについて", "商品キャンセルのご連絡", "您的商品缺货，订单取消", "订单 77 取消确认", "部分商品已取消", "Erfolgreiche Stornierung von Artikel(n) aus Ihrer Amazon.de Bestellung", "Stornierung Ihrer Bestellung"])(
     "取消了：%s", (s) => expect(isCancelMail(s)).toBe(true));
 });

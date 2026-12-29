@@ -6,7 +6,7 @@
  * - 顺口提到的不算：「Order confirmed | Free returns」「订单确认（7天无理由退货）」（mailAsides.ts）。
  */
 import { BREAK, dropAsides, dropPolicy, USUAL } from "./mailAsides.ts";
-import { GERMAN_RETURN, germanKind, isGermanSwap } from "./mailGerman.ts";
+import { GERMAN_RETURN, GERMAN_RETURN_DONE, germanKind, isGermanSwap } from "./mailGerman.ts";
 import { subjectFrame, unquoted } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
 
@@ -36,10 +36,12 @@ const DONE = new RegExp([
   "\\b(?:issued|processed|received|(?<!s\\s)accepted|approved|started|initiated|requested|completed?|confirmed|sent|declined|denied|rejected)\\b|\\b(?:has|have|was|were|is|are) (?:been |being )?(?:refunded|returned|exchanged|cancell?ed)\\b",
   "\\brefund (?:notice|notification|confirmation|receipt)\\b",
   // 单独一段就写「退款」的，说的就是它；单独写「退货」「换货」的多半是顺口
-  "^[^\\p{L}\\p{N}]*(?:refunds?|退款|返金|erstattung|gutschrift)[^\\p{L}\\p{N}]*$",
+  "^[^\\p{L}\\p{N}]*(?:refunds?|退款|返金)[^\\p{L}\\p{N}]*$",
+  // 开门见山的：「Refund for order 77 – your card will be credited」
+  "^\\P{L}*(?:(?:partial|full|advance) )?(?:refund|return) (?:of|for|on|to|from)\\b|の(?:ご)?返金\\s*$|返金額|退款金额",
   "受け?付けました|受付(?:完了|済)|完了|受領|受け取りました|承認|しました|済み|返金(?:処理|手続き?)?(?:の|に関する)?(?:お知らせ|通知|ご連絡)",
   "您的(?:退|换货|換貨)|已|批准|通过|通過|收到|完成|成功|到账|退款(?:通知|确认|提醒)",
-  "(?:ihre|deine) (?:rück|retoure|erstattung|umtausch)|bestätigt|eingegangen|erhalten|veranlasst|storniert|gutschrift",
+  GERMAN_RETURN_DONE,
 ].join("|"), "iu");
 
 /** 「Your Amazon.com order of 商品名 has shipped」：商品名没有引号，到最后一个动词为止 */
