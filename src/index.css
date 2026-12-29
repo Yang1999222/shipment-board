@@ -10510,6 +10510,9 @@ span.recent-event-track {
 .review-adopted {
   scroll-margin-top: 110px; /* 手机上顶栏两行，别滚到它底下 */
 }
+.review-problem {
+  scroll-margin: 110px 0 100px; /* 下面留出提示条的位置 */
+}
 .review-adopted[data-tone="warn"] {
   border-color: var(--warning);
   background: var(--warning-bg);

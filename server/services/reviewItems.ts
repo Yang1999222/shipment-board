@@ -38,7 +38,7 @@ import {
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
 import { emptyParcelFor, parcelOnceNumbered, waitingParcels } from "./orders/emptyParcel.ts";
-import { packFromMails, tellsParcel } from "./orders/mailParcels.ts";
+import { numberFromMail, packFromMails, tellsParcel } from "./orders/mailParcels.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { cancelledText, choiceIds, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
 import { insertFreight, packageCosts } from "./costs.ts";
@@ -121,32 +121,38 @@ async function seedLinkedPackageFromReview(
   });
 }
 
-type Numbered = { carrier?: string; trackingNo: string; items: readonly { name: string; quantity?: number }[] };
+type Numbered = { carrier?: string; /** 只写了承运商的是空的 */ trackingNo?: string; items: readonly { name: string; quantity?: number }[] };
 
 /**
  * 人把信归到一单上，信里的单号记到哪个包裹，和自动收进来的信一样认：
+ * - 信里有亚马逊的包裹编号，先听编号的（numberFromMail）：填进编号说的那个；那个已经删掉、签收、填着别的快递的，不填也不另建（left：为什么）。
  * - 单号已经在这一单上的，或者是哪个包裹前一段用过的（known），不另建。
  * - 商家的信写了里面是哪几样的，填进装着它们、在等单号的那个；都不是它们的，另建一个。
  * - 几个都在等、里面分好了东西，又看不出是哪个的（ask），请人自己填：填错了，以后的签收就记到别的商品上。
  */
-async function boxOfNumber(db: AppDb, orderId: string, pkg: Numbered, fromShop: boolean): Promise<{ fillEmpty?: string | true; known?: string; ask?: string }> {
-  const no = trackingText(pkg.trackingNo);
+async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: string; left?: string }> {
+  const items = list.map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 }));
+  const ask = (count: number) => ({ ask: `这一单有 ${count} 个包裹在等单号，说不准 ${trackingNo} 是哪一个。打开这一单，在「包裹和商品」里填到对应的包裹，再回来点一次` });
+  const seat = mail ? await numberFromMail(db, orderId, { id: mail.id, trackingNo, carrier: by, items }) : null;
+  if (seat?.to === "leave") return seat.unsure ? ask(seat.unsure) : { left: seat.why ?? "" };
+  if (!trackingNo || seat?.to === "new") return {};
+  const no = trackingText(trackingNo);
   const now = await db.select({ no: packages.trackingNo }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId));
   if (now.some((p) => trackingText(p.no) === no)) return {};
   const known = await parcelOnceNumbered(db, orderId, no);
   if (known) return { known };
-  const into = await emptyParcelFor(db, orderId, { ...pkg, items: pkg.items.map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 })) });
+  const into = await emptyParcelFor(db, orderId, { trackingNo, carrier: by, items });
   if (into) return { fillEmpty: into };
-  const carrier = carrierKey(await savedCarrier(db, pkg.carrier, pkg.trackingNo));
+  const carrier = carrierKey(await savedCarrier(db, by, trackingNo));
   const waiting = (await waitingParcels(db, orderId)).filter((p) => !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier).map((p) => p.id);
   if (waiting.length > 1) {
     const packed = await db.select({ id: orderItemAllocations.packageId }).from(orderItemAllocations).where(inArray(orderItemAllocations.packageId, waiting)).limit(1);
     // 里面都还没分东西的，填哪个都一样
     if (!packed.length) return { fillEmpty: waiting[0]! };
-    return { ask: `这一单有 ${waiting.length} 个包裹在等单号，说不准 ${pkg.trackingNo} 是哪一个。打开这一单，在「包裹和商品」里填到对应的包裹，再回来点一次` };
+    return ask(waiting.length);
   }
   // 商家的单号不往转运那一段里填
-  return waiting.length || fromShop ? {} : { fillEmpty: true };
+  return waiting.length || mail?.fromShop ? {} : { fillEmpty: true };
 }
 
 /**
@@ -603,8 +609,8 @@ export async function resolveReviewItem(
       | undefined;
     const typed = parcelsOf(proposed) ?? [];
     const [mail] = item.sourceRecordId ? await db.select({ subject: sourceRecords.subject, sender: sourceRecords.sender }).from(sourceRecords).where(eq(sourceRecords.id, item.sourceRecordId)) : [];
-    const into = pkg?.trackingNo && !cancelling
-      ? await boxOfNumber(db, targetOrderId, { carrier: pkg.carrier, trackingNo: pkg.trackingNo, items: typed.find((p) => p.trackingNo === pkg.trackingNo)?.items ?? normalizeReviewProposed(proposed).items ?? [] }, Boolean(mail && tellsParcel(mail)))
+    const into = (pkg?.trackingNo || pkg?.carrier) && !cancelling
+      ? await boxOfNumber(db, targetOrderId, { carrier: pkg.carrier, trackingNo: pkg.trackingNo, items: (pkg.trackingNo && typed.find((p) => p.trackingNo === pkg.trackingNo)?.items) || (normalizeReviewProposed(proposed).items ?? []) }, mail && { id: item.sourceRecordId!, fromShop: tellsParcel(mail) })
       : {};
     if (into.ask) return { ok: false as const, message: into.ask };
     if (merged) {
@@ -621,7 +627,7 @@ export async function resolveReviewItem(
       const after = cancelledText(name, was === "已取消", "cancelNote" in done ? String(done.cancelNote) : "已取消");
       said = after.said;
       sideEffect = { orderId: targetOrderId, orderNo: resolved.orderNo, note: said, untouched: after.untouched };
-    } else if (pkg?.trackingNo || pkg?.carrier) {
+    } else if (into.left === undefined && (pkg?.trackingNo || pkg?.carrier)) {
       const linked = into.known ? { id: into.known } : await linkPackage(db, targetOrderId, {
         carrier: pkg.carrier,
         trackingNo: pkg.trackingNo,
@@ -647,7 +653,7 @@ export async function resolveReviewItem(
       if (pkg.trackingNo && linked?.id) at.set(trackingText(pkg.trackingNo), linked.id);
       const more = typed.filter((p) => p.trackingNo && p.trackingNo !== pkg.trackingNo);
       for (const p of more) {
-        const to = await boxOfNumber(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, items: p.items }, false);
+        const to = await boxOfNumber(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, items: p.items });
         if (to.ask) return { ok: false as const, message: to.ask };
         const next = to.known ? { id: to.known } : await linkPackage(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, stage: "in_transit", linkSource: "review", fillEmpty: to.fillEmpty });
         if (next?.id && !to.known) await seedLinkedPackageFromReview(db, next.id, { ...proposed, package: p });
@@ -663,7 +669,8 @@ export async function resolveReviewItem(
         orderNo: resolved.orderNo,
       };
     } else {
-      said = merged ? `${name} 已经在看板里，并进去了，没有新建` : `这封信归到 ${name}，信里没有快递单号，单子没有改动`;
+      const left = into.left ? `单号 ${pkg!.trackingNo} 没有填：${into.left}` : "";
+      said = merged ? `${name} 已经在看板里，并进去了，没有新建${left && `。${left}`}` : `这封信归到 ${name}，${left || "信里没有快递单号，单子没有改动"}`;
       said += await carryFees(db, proposed, new Map());
       sideEffect = { orderId: targetOrderId, orderNo: resolved.orderNo, note: said };
     }

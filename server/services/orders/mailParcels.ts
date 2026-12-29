@@ -155,13 +155,14 @@ async function pack(db: AppDb, orderId: string): Promise<void> {
 
 type Box = { id: string; no: string; stage: string; /** 别的单也挂着它 */ shared: boolean };
 
-/** 这一单没取消的包裹，和商家发货时的单号（单号一样的只列一个，linked 是一共挂着几个）；旧做法合过箱的是 null。cancelled：有取消了的包裹 */
-async function parcels(db: AppDb, orderId: string): Promise<{ boxes: Box[]; linked: number; cancelled: boolean } | null> {
+/** 这一单没取消的包裹，和商家发货时的单号（单号一样的只列一个，linked 是一共挂着几个）；旧做法合过箱的是 null。cancelled：有取消了的包裹；numbers：单上写着的单号，取消了的也算 */
+async function parcels(db: AppDb, orderId: string): Promise<{ boxes: Box[]; linked: number; cancelled: boolean; numbers: Set<string> } | null> {
   const all = await db.select({ id: packages.id, no: packages.trackingNo, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, orderId)).orderBy(asc(orderPackages.createdAt), asc(packages.id));
   const mine = all.filter((p) => p.stage !== "cancelled");
   const cancelled = mine.length < all.length;
+  const numbers = new Set(all.map((p) => trackingText(p.no)));
   const ids = mine.map((p) => p.id);
-  if (!ids.length) return { boxes: [], linked: 0, cancelled };
+  if (!ids.length) return { boxes: [], linked: 0, cancelled, numbers };
   const [legs, out, links] = await Promise.all([
     db.select({ packageId: packageLegs.packageId, no: packageLegs.trackingNo }).from(packageLegs).where(inArray(packageLegs.packageId, ids)).orderBy(asc(packageLegs.seq)),
     db.select({ id: consolidationPackages.packageId }).from(consolidationPackages).where(and(inArray(consolidationPackages.packageId, ids), eq(consolidationPackages.role, "outbound"))).limit(1),
@@ -176,7 +177,7 @@ async function parcels(db: AppDb, orderId: string): Promise<{ boxes: Box[]; link
     // 换了后面几段的单号以后，商家又来一封写着旧单号的信，会多挂一个一样的：是同一箱，只认先有的那个
     if (!seen.has(no || p.id)) seen.set(no || p.id, { id: p.id, no, stage: p.stage, shared: links.some((l) => l.id === p.id) });
   }
-  return { boxes: [...seen.values()], linked: mine.length, cancelled };
+  return { boxes: [...seen.values()], linked: mine.length, cancelled, numbers };
 }
 
 /** 一封信：mark 是哪个包裹（parcelMarks），shop 是信里有没有亚马逊自己的编号，packageId 是以前认出来的看板里的那个 */
@@ -263,11 +264,11 @@ export async function mailedBoxes(db: AppDb, orderId: string): Promise<MailedBox
 }
 
 /** 信里的快递单号往哪儿记 */
-export type NumberSeat = { to: "usual" | "new" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是哪个：这一单有几个包裹在等单号 */ unsure?: number };
+export type NumberSeat = { to: "usual" | "new" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是哪个：有几个包裹在等单号 */ unsure?: number };
 
 /**
  * 一封信里写着快递单号，这一单又有照亚马逊的包裹编号认出来的包裹：这个单号是哪一个的（v3.13.0）。
- * 以前的信认出来是哪个包裹就填进哪个，别的信说的那几个不往里填；没有编号、头一回见的，看里面的商品（emptyBoxFor）。
+ * 以前的信认出来是哪个包裹就填进哪个，别的信说的那几个不往里填；没有编号、头一回见的，看里面的商品（emptyBoxFor），这封没列商品就看同一个编号以前的信。
  *
  * - new：是还没登记的另一个包裹，照旧另建，不填进等着的那几个。
  * - leave：单号不记，一样都不动。说不准是哪个；或者那个包裹人删掉了、取消了、已经签收了、填着别的快递：再建一个就多出来了，到手的货也会跟着退回去。
@@ -279,31 +280,35 @@ export async function numberFromMail(db: AppDb, orderId: string, mail: { id: str
   const { trackingNo, carrier, items = [] } = mail;
   const [source] = trackingNo || carrier ? await db.select({ subject: sourceRecords.subject, sender: sourceRecords.sender }).from(sourceRecords).where(eq(sourceRecords.id, mail.id)) : [];
   if (!source || !tellsParcel(source)) return { to: "usual" };
-  const shop = (await storedMails(db, [mail.id])).get(mail.id)?.shopParcel;
+  const read = (await storedMails(db, [mail.id])).get(mail.id);
   const seat = await withOrder(db, orderId, async (tx): Promise<NumberSeat> => {
     const found = await parcels(tx, orderId);
     if (!found) return { to: "usual" };
     const split = await splitOrders(tx, [orderId]);
     const letters = await parcelMails(tx, orderId, found.boxes, split);
     const { boxOf, gone } = await pair(tx, found.boxes, letters);
-    const mark = parcelMarks([{ trackingNo: null, shopParcel: split.has(orderId) ? null : shop }])[0]!;
+    const mark = parcelMarks([{ trackingNo: null, shopParcel: split.has(orderId) ? null : read?.shopParcel }])[0]!;
     const lost = gone.includes(mark);
     if (!trackingNo) return { to: mark && (found.linked || lost) ? "leave" : "usual" };
-    if (!letters.some((l) => l.shop) || found.boxes.some((b) => b.no === trackingText(trackingNo)) || (await parcelOnceNumbered(tx, orderId, trackingNo))) return { to: "usual" };
+    if (!letters.some((l) => l.shop) || found.numbers.has(trackingText(trackingNo)) || (await parcelOnceNumbered(tx, orderId, trackingNo))) return { to: "usual" };
 
     if (lost) return { to: "leave", why: "它说的包裹已经删掉或者取消了" };
     const known = mark ? boxOf.get(mark) : undefined;
     const { own, empties } = await emptyBoxes(tx, orderId, { trackingNo, carrier });
-    const others = new Set(mark ? boxOf.values() : []);
-    const open = empties.filter((b) => (known ? b.id === known : !others.has(b.id)));
-    const fill = known ? open.find((b) => b.fits)?.id : emptyBoxFor(own, open, items);
+    const owned = new Set(boxOf.values());
+    const open = empties.filter((b) => b.fits && (known ? b.id === known : !mark || !owned.has(b.id)));
+    // 正文没列商品的，items 只是标题里的名字
+    const inside = (read?.items.length ? null : letters.filter((l) => l.mark === mark && l.items.length).at(-1)?.items) ?? items;
+    const could = known ? open : open.filter((b) => emptyBoxFor(own, [b], inside));
+    // 里面都还没分东西、也没有信说过的，填哪个都一样
+    const fill = (known || could.every((b) => !b.has(own) && !owned.has(b.id)) ? could[0]?.id : undefined) ?? emptyBoxFor(own, open, inside);
     if (fill) {
       const { linkPackage } = await import("./packageOps.ts");
       await linkPackage(tx, orderId, { carrier, trackingNo, stage: "in_transit", linkSource: "auto", fillEmpty: fill });
       return { to: "usual" };
     }
     if (known) return { to: "leave", why: "它说的包裹已经签收了，或者填着别的快递" };
-    return open.some((b) => emptyBoxFor(own, [b], items)) ? { to: "leave", why: "说不准是哪个包裹的", unsure: empties.length } : { to: "new" };
+    return could.length ? { to: "leave", why: "说不准是哪个包裹的", unsure: open.length } : { to: "new" };
   });
   return "to" in seat ? seat : { to: "usual" };
 }

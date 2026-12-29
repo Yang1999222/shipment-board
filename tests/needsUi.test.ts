@@ -109,6 +109,13 @@ it("核实队列：旧信也写「要你办的」，有同一句提醒、看原�
   expect(plain).not.toContain(">办好了<");
 });
 
+it("核实队列：可能是哪一单，单号点得开；没给打开的办法就只写出来", () => {
+  const items = [item({ needs: null, reason: "untrusted_sender", choices: [{ orderId: "o1", name: "DEMO-9001", status: "运输中", day: "2026-12-20", goods: ["DEMO 保温杯 ×1"] }] })];
+  const draw = (more: object) => show(createElement(ReviewQueue, { items, apiOnline: true, onChanged: none, ...more }));
+  expect(draw({ onOpenOrder: none })).toMatch(/可能是 <button[^>]*>DEMO-9001<\/button>/);
+  expect(draw({})).toMatch(/可能是 <span>DEMO-9001<\/span>/);
+});
+
 it("核实队列按原因筛选，旧信归在「要你办的」", () => {
   const items = [item(), item({ id: "r2", needs: null })];
   expect(filterReviewCards(items, { reason: "needs_action" }).map((r) => r.item.id)).toEqual(["r1"]);

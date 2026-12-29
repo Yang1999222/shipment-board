@@ -14,6 +14,7 @@ import {
 } from "../lib/ordersApi.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
 import { deleteShipments as apiDelete, deleteTargets, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
+import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
 
 function errText(err: unknown): string {
@@ -216,7 +217,7 @@ export function useOrderActions({
       await data.patchOrdersForPackage(shipment.serverPackageId, shipment.serverOrderId);
       notify(
         result.restoredStage
-          ? `已撤销完成：${shipment.name}（恢复 ${result.restoredStage}）`
+          ? `已撤销完成：${shipment.name}（恢复成「${packageStageLabel(result.restoredStage)}」）`
           : `已撤销完成：${shipment.name}`,
       );
     } catch (err) {
