@@ -336,7 +336,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
 
   /** 离开了签收了的包裹：原来的到手日期记下来，挪回去还用它 */
   const left: Leaving[] = [];
-  const leftBox = (u: Unit) => void (u.packageId && u.receivedAt && u.place === "inhand" && stageOf.get(u.packageId) === "delivered" && left.push({ unitId: u.id, packageId: u.packageId, receivedAt: u.receivedAt }));
+  const leftBox = (u: Unit) => void (u.packageId && u.receivedAt && stageOf.get(u.packageId) === "delivered" && left.push({ unitId: u.id, packageId: u.packageId, receivedAt: u.receivedAt }));
   const swept: Swept[] = [];
   const removing = new Set(remove);
   if (removing.size) for (const u of unitRows) if (removing.has(u.id)) leftBox(u);

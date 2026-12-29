@@ -7,7 +7,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { stayedText, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
+import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packageForwarding, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
 import { appendPackageEvent, undoCompletePackage } from "../../server/services/orders.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { dropOtherArrival } from "../../server/services/lastTrack.ts";
@@ -404,5 +404,63 @@ describe("改成没选包裹、却留在原处的，存完说一声", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("删掉签收了的包裹，里面的放到了别处，又恢复", () => {
+  /** 没有任何记录的老包裹：日期只记在件上 */
+  const signed = async (o: Order, box: number, day: number) => {
+    await db.update(packages).set({ stage: "delivered" }).where(eq(packages.id, o.boxes[box]!));
+    await ensureStock(db);
+    await db.update(stockUnits).set({ receivedAt: at(day) }).where(eq(stockUnits.packageId, o.boxes[box]!));
+  };
+  const remove = async (o: Order, box: number) => {
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: o.id, packageId: o.boxes[box] }] });
+    const [t] = (await ok("GET", "/api/trash")).items as { id: string }[];
+    return () => ok("POST", "/api/trash/restore", { ids: [t!.id] });
+  };
+  const second = (o: Order): Order => ({ ...o, boxes: [o.boxes[1]!] });
+
+  it("再放回来：还是原来那天", async () => {
+    const o = await order([1, 1], ["in_transit", "in_transit"], [[0, 0, 1], [1, 1, 1]]);
+    await signed(o, 0, 5);
+    const restore = await remove(o, 0);
+    await put(second(o), [[[0, 1], [1, 1]]]);
+    expect(await units(o)).toEqual(["A 包裹2 没到手", "B 包裹2 没到手"]);
+    await restore();
+    expect(await units(o)).toEqual(["A 包裹2 没到手", "B 包裹2 没到手"]);
+    await put(o, [[[0, 1]], [[1, 1]]]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`, "B 包裹2 没到手"]);
+  });
+});
+
+describe("同一箱一起标完成", () => {
+  it("撤销、再标、删了一个又恢复、再撤销：每件都回到原样", async () => {
+    const a = await order([2], ["at_warehouse"], []);
+    const b = await order([1, 1], ["at_warehouse", "delivered"], [[0, 0, 1], [1, 1, 1]]);
+    await gotOn(b, 1, 3);
+    const box = [b.boxes[0]!, a.boxes[0]!];
+    for (const packageId of box) await db.insert(packageForwarding).values({ packageId, forwarder: "jchere", warehouse: "DEMO 仓" });
+    await ok("POST", "/api/consolidations", { packageIds: box, trackingNo: "JD9600000777", carrier: "京东" });
+    const all = async () => [...(await units(a)), ...(await units(b)), ...(await db.select({ stage: packages.stage }).from(packages).orderBy(asc(packages.trackingNo))).map((p) => p.stage)];
+    const finish = async () => {
+      expect((await ok("POST", `/api/packages/${box[0]}/complete`, {})).boxmates).toEqual([box[1]]);
+      await ok("POST", `/api/packages/${box[1]}/complete`, {});
+    };
+    const undo = async () => { for (const id of box) await ok("POST", `/api/packages/${id}/complete/undo`, {}); };
+    const before = await all();
+    await finish();
+    const done = await all();
+    expect(done.slice(0, 4)).toEqual([`A 包裹1 ${today()}`, `A 包裹1 ${today()}`, `A 包裹1 ${today()}`, "B 包裹2 2026-12-03"]);
+    await undo();
+    expect(await all()).toEqual(before);
+    await finish();
+    expect(await all()).toEqual(done);
+    await ok("POST", "/api/shipments/delete", { items: [{ orderId: b.id, packageId: box[0] }] });
+    const [t] = (await ok("GET", "/api/trash")).items as { id: string }[];
+    await ok("POST", "/api/trash/restore", { ids: [t!.id] });
+    expect(await all()).toEqual(done);
+    await undo();
+    expect(await all()).toEqual(before);
   });
 });
