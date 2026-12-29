@@ -12,6 +12,7 @@ import type { AppDb } from "../../db/client.ts";
 import { consolidationPackages, deletedShipments, orderItemAllocations, orderItems, orderPackages, packages } from "../../db/schema.ts";
 import { packRows, type Payload, type TableKey } from "../trash.ts";
 import { keepApart } from "./boxes.ts";
+import { twinsOf } from "./mergeFees.ts";
 import { absorb, TRACKING_MIN } from "./mergePackages.ts";
 import { trackingText } from "./queries.ts";
 import { type MergeUndo, type Other, plain, sameTexts, stillMerged, swapAll, swapIds, type TextSwap } from "./unmerge.ts";
@@ -105,6 +106,9 @@ function carry(x: string, s: string, from: Log, to: Log, o: { whole: boolean; al
   give("packages", (r) => r.id === x);
   for (const key of ["packageLegs", "packageForwarding", "packageInbound"] as const) give(key, (r) => r.packageId === x);
   give("events", (r) => r.objectId === x);
+  const fees = new Set(give("costEntries", (r) => r.scopeId === x).map((r) => r.id));
+  const [twice, once] = split(from.undo.fees, (f) => fees.has(f.id));
+  if (twice.length) [from.undo.fees, to.undo.fees] = [once, [...(to.undo.fees ?? []), ...twice]];
   const [edits, others] = split(from.undo.moved, (m) => m.from[m.own] === x || (m.by ? m.by === x : alone && m.n != null && (m.t === "packages" ? m.id === s : m.from.packageId === s && m.to.packageId === s)));
   from.undo.moved = others;
   // 一处先后改过几次的，按先后排，恢复时才倒得回来
@@ -261,7 +265,8 @@ async function joinTwin(tx: AppDb, keepId: string, x: string, homeId: string | u
   const to = home ?? bringers(stay.id).find((l) => linksOf(l as Log, l.undo.dropId).includes(stay.id)) ?? bringers(stay.id)[0]!;
   const log = to as Log & Other;
   let n = now.getTime() * 1000;
-  await absorb(tx, away, stay, [log], now, () => ++n);
+  const { twins: twice, notes } = await twinsOf(tx, keepId, stay.id, { id: x, of: home?.undo.dropId ?? keepId }, logs);
+  await absorb(tx, away, stay, [log], now, () => ++n, twice);
   const [link] = await tx.delete(orderPackages).where(and(eq(orderPackages.orderId, keepId), eq(orderPackages.packageId, x))).returning();
   await keepApart(tx, x);
   const seats = await tx.delete(orderItemAllocations).where(eq(orderItemAllocations.packageId, x)).returning();
@@ -290,5 +295,5 @@ async function joinTwin(tx: AppDb, keepId: string, x: string, homeId: string | u
   log.undo.swap.push([x, stay.id]);
   await saveLog(tx, to);
   await tx.delete(packages).where(eq(packages.id, x));
-  return [`单子上已经有 ${away.trackingNo} 这个包裹，并成了一个；以后恢复合掉的那张，会再分开`];
+  return [`单子上已经有 ${away.trackingNo} 这个包裹，并成了一个；以后恢复合掉的那张，会再分开`, ...notes];
 }

@@ -34,6 +34,7 @@ import { markApart, markSplit, withBoxes } from "./boxes.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
 import type { MergeDiff } from "./mergedInto.ts";
+import { unitDoubts } from "./mergeFees.ts";
 import { mergeFields } from "./mergeFields.ts";
 import { settlePaid } from "./mergeMoney.ts";
 import { mergePackages } from "./mergePackages.ts";
@@ -150,7 +151,9 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
 
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
-  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, dead: isDead(keepId) ? (isDead(base) ? "none" : "all") : "dropped", logOf, notes, refuse: (m) => refuse(409, m), now });
+  const apart = dropIds.filter((d) => isSeparate(sides.get(d)!, sides.get(keepId)!));
+  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, apart: new Set(apart), dead: isDead(keepId) ? (isDead(base) ? "none" : "all") : "dropped", logOf, notes, refuse: (m) => refuse(409, m), now });
+  notes.push(...(await unitDoubts(tx, new Map(used.map((u) => [u.unit.id, orderOf.get(u.unit.orderItemId)!])))));
   const stays = (id: string) => gone.get(id) ?? id;
   const stayPut = (l: { orderId: string; packageId: string }) => l.orderId === keepId && !gone.has(l.packageId) && !behind.has(l.packageId);
   const kept = new Set(links.filter(stayPut).map((l) => l.packageId));
@@ -329,7 +332,6 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
     if (to && !sameProduct([i.name], [to.name])) f.differs.push({ field: "商品", kept: to.name, dropped: i.name });
   }
   // 为准那张单里对不上的商品：可能真是漏记的，得说一声
-  const apart = dropIds.filter((d) => isSeparate(sides.get(d)!, sides.get(keepId)!));
   for (const d of apart) notes.push(`合掉的那张是「${sides.get(d)!.products.join("、").slice(0, 60)}」，和留下的「${sides.get(keepId)!.products.join("、").slice(0, 60)}」像是两样东西。真是分开买的，到「最近删除」恢复它。`);
   const lost = counted.filter((i) => i.orderId !== base && !i.cancelled && !i.repeatOf && !match.has(i.id) && !apart.includes(i.orderId) && !(apart.length && i.orderId === keepId) && items.some((b) => b.orderId === base));
   if (lost.length) {

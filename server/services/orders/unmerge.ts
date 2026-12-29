@@ -17,6 +17,7 @@ import { inTrash } from "../trashState.ts";
 import { clearSplit, keepApart } from "./boxes.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { CANCELLED, cancelState, settleSummary, splitCancels } from "./mailCancel.ts";
+import { feesBack } from "./mergeFees.ts";
 import { amountTyped, moneyBeforeMails, type MoneyMove } from "./touched.ts";
 import { sameNumberOrders, trackingOwners, trackingText } from "./queries.ts";
 
@@ -28,6 +29,9 @@ export type Plain = string | number | boolean | null;
 export type Moved = { t: MovedTable; id: string; own: string; from: Record<string, Plain>; to: Record<string, Plain>; n?: number; by?: string };
 /** 只在 JSON 里记着编号的地方，换编号前后的样子。 */
 export type TextSwap = { t: "source" | "review"; col: "processResult" | "candidates" | "resolution"; id: string; before: unknown; after: unknown; n: number };
+
+/** 几张单各记过的同一笔费用，存着没算的一笔。twin = 替它算数的那笔；by、of = 这两笔各是哪几张单记的（mergeFees.ts） */
+export type SpareFee = { id: string; by: string[]; twin: string; of: string[] };
 
 export type MergeUndo = {
   keepId: string;
@@ -61,6 +65,8 @@ export type MergeUndo = {
   off?: string[];
   /** 它带来的、合着时永久删除了的包裹，单号是什么（v3.7.1 起） */
   lost?: string[];
+  /** 几张单各记过的同一笔费用，只算一笔：存在这里没算的（v3.13.1 起） */
+  fees?: SpareFee[];
 };
 
 export const emptyUndo = (keepId: string, dropId: string): MergeUndo => ({
@@ -147,6 +153,7 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Ro
   const others = await stillMerged(tx, u);
   const all = [...others, ...(await sameTexts(tx, u))];
   await moveBack(tx, u, others);
+  await feesBack(tx, u, others);
   // 保留的单自己没分过，是合着时别的单带来的分配删光了才记的
   if (u.split === false && !others.length) await clearSplit(tx, u.keepId);
   if (u.keepStatus == null && !others.length) await closeGaps(tx, u);

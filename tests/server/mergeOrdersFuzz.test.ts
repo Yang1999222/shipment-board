@@ -213,6 +213,12 @@ async function build(r: Rng, seed: number): Promise<Made> {
     if (r.chance(0.3)) await db.insert(notionMirrors).values({ id: r.id(), orderId: id, notionPageId: r.chance(0.6) ? `demo-page-${i}` : null, status: "synced", createdAt: AT(i) });
     if (r.chance(0.3)) await db.insert(importBatchItems).values({ id: r.id(), batchId, sourceKey: `k${i}`, plannedAction: "create", status: "committed", targetOrderId: id });
   }
+  // 几张单各记过同一笔费用
+  const again = rng(seed + 5_000_000);
+  if (again.chance(0.6)) for (const pid of packageIds) for (let k = again.pick([0, 1, 1, 1, 2]); k > 0; k--) {
+    await db.insert(costEntries).values({ id: again.id(), kind: "forwarding_fee", scopeType: "package", scopeId: pid, amount: "30", currency: "CNY", paidAt: AT(45), createdAt: AT(45) });
+    say(`  包裹 ${pid.slice(0, 4)} 记过转运费 30`);
+  }
   // 来信记录、核实项：提到一张或几张单、包裹、商品
   const mails: Row[] = [];
   if (r.chance(0.6)) mails.push({ action: "order_created", orderId: r.pick(ids), ...(packageIds.length ? { packageId: r.pick(packageIds) } : {}) });
@@ -296,6 +302,8 @@ function sentApart(d: Dump, rows: Row[]): Row[] {
   return split && packed > Math.max(...rows.map((i) => Number(i.quantity))) ? rows.filter((_, i) => boxes[i]!.length) : [];
 }
 const track = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const feeKey = (c: Row) => [c.kind, Number(c.amount), c.currency, c.paid_at].join("/");
+const ownersOf = (d: Dump, packageId: string) => list(d, "order_packages").filter((l) => l.package_id === packageId).map((l) => String(l.order_id));
 const ACTED = (d: Dump) => {
   const sold = new Set(list(d, "sale_lines").map((l) => l.stock_unit_id));
   const moved = new Set(list(d, "stock_moves").filter((m) => m.actor !== "system").map((m) => m.stock_unit_id));
@@ -325,13 +333,24 @@ function checkMerged(before: Dump, after: Dump, keepId: string, ids: string[], a
   for (const u of list(after, "stock_units")) if (u.surplus && !before.get("stock_units")!.get(String(u.id))?.surplus) add("合并后冒出多出来的件", u);
   const cancelled = (d: Dump, id: string) => /已取消/.test(String(d.get("orders")!.get(id)?.status));
   if (!cancelled(before, base) && cancelled(after, keepId)) add("没取消的单，合完变成已取消", { 原来: before.get("orders")!.get(keepId)!.status, 件: [list(before, "stock_units").length, list(after, "stock_units").length] });
-  // 1b 费用
+  // 1b 费用：几张单在同一个包裹上各记过的同一笔，只算一笔（照记得最多的那张），没算的存在最近删除里
+  const spots = new Map<string, Row[]>();
   for (const c of list(before, "cost_entries")) {
     const now = after.get("cost_entries")!.get(String(c.id));
-    if (!now) add("费用没了", c);
-    else if (!same([c.amount, c.currency, c.kind, c.scope_type], [now.amount, now.currency, now.kind, now.scope_type])) add("费用变了", { c, now });
+    if (c.scope_type === "package" && !left.has(String(c.scope_id))) {
+      const spot = `${joined[String(c.scope_id)] ?? c.scope_id}|${feeKey(c)}`;
+      spots.set(spot, [...(spots.get(spot) ?? []), c]);
+      if (!now && !inTrash("costEntries", "id", c.id)) add("没算的费用没存", c);
+    } else if (!now) add("费用没了", c);
+    if (now && !same([c.amount, c.currency, c.kind, c.scope_type], [now.amount, now.currency, now.kind, now.scope_type])) add("费用变了", { c, now });
   }
-  if (after.get("cost_entries")!.size !== before.get("cost_entries")!.size) add("费用条数变了");
+  for (const [spot, rows] of spots) {
+    const by = rows.map((c) => ownersOf(before, String(c.scope_id)));
+    const most = Math.max(...by.flat().map((o) => by.filter((l) => l.includes(o)).length));
+    const now = rows.filter((c) => after.get("cost_entries")!.get(String(c.id))?.scope_id === spot.split("|")[0]).length;
+    if (now !== most) add("同一笔费用算的笔数不对", { 应有: most, 现在: now, rows });
+  }
+  for (const c of list(after, "cost_entries")) if (!before.get("cost_entries")!.has(String(c.id))) add("多出一笔费用", c);
   // 1c 图片、待办、轨迹
   for (const t of ["media_images", "tasks", "task_links", "consolidation_packages", "consolidations", "source_records", "review_items", "import_batch_items", "listings"]) if (after.get(t)!.size !== before.get(t)!.size) add(`${t} 条数变了`, [before.get(t)!.size, after.get(t)!.size]);
   const mains = new Map<string, number>();
@@ -454,7 +473,17 @@ function checkRestored(before: Dump, after: Dump, add: (sig: string, detail?: un
 function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string, gone: string, backIds: string[], apart: string[], base: string | null, add: (sig: string, detail?: unknown) => void) {
   for (const t of ["sales", "sale_lines"]) for (const d of diffOf(before, after).filter((x) => x.t === t)) add(`清掉一张后 ${t} 变了：${d.col}`, d);
   for (const id of ACTED(before)) if (!after.get("stock_units")!.has(id)) add("清掉一张后：动过的件没了", id);
-  for (const t of ["cost_entries", "tasks", "media_images"]) if (after.get(t)!.size !== before.get(t)!.size) add(`清掉一张后 ${t} 条数变了`, [before.get(t)!.size, after.get(t)!.size]);
+  for (const t of ["tasks", "media_images"]) if (after.get(t)!.size !== before.get(t)!.size) add(`清掉一张后 ${t} 条数变了`, [before.get(t)!.size, after.get(t)!.size]);
+  // 费用：恢复的那张和原来一样；归了保留的单的，和别的单记过的同一笔，只算一笔
+  const onKeep = list(after, "cost_entries").filter((c) => c.scope_type === "package" && ownersOf(after, String(c.scope_id)).includes(keepId));
+  for (const c of list(before, "cost_entries")) {
+    const now = after.get("cost_entries")!.get(String(c.id));
+    if (now) continue;
+    const by = c.scope_type === "package" ? ownersOf(before, String(c.scope_id)) : [];
+    if (!by.length || by.some((o) => o !== keepId && o !== gone)) add("清掉一张后：别的单的费用没了", c);
+    else if (!list(after, "cost_entries").some((x) => x.scope_type === "package" && feeKey(x) === feeKey(c))) add("清掉一张后：费用没了", c);
+  }
+  for (const c of list(after, "cost_entries")) if (!before.get("cost_entries")!.has(String(c.id))) add("清掉一张后：多出一笔费用", c);
   for (const t of tables) if (!["audit_logs", "order_list_changes"].includes(t) && JSON.stringify(list(after, t)).includes(gone)) add(`清掉一张后 ${t} 还指着它`);
   const boxesOf = (d: Dump, id: string) => list(d, "order_packages").filter((l) => l.order_id === id).map((l) => d.get("packages")!.get(String(l.package_id))!);
   const linked = new Set(list(after, "order_packages").map((l) => l.package_id));
@@ -466,6 +495,13 @@ function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string
   const now = nos(boxesOf(after, keepId));
   // 和分开留着的单同单号的，合并时就归了那张
   const theirs = apart.flatMap((id) => nos(boxesOf(before, id)));
+  // 包裹和分开留着的单共用、同单号的，费用也归那张
+  const away = (id: string) => ownersOf(before, id).some((o) => apart.includes(o)) || theirs.includes(track(before.get("packages")!.get(id)!.tracking_no));
+  for (const o of [keepId, gone]) for (const key of new Set(list(before, "cost_entries").map(feeKey))) {
+    const had = list(before, "cost_entries").filter((c) => c.scope_type === "package" && feeKey(c) === key && ownersOf(before, String(c.scope_id)).includes(o) && !away(String(c.scope_id)));
+    const has = onKeep.filter((c) => feeKey(c) === key);
+    if (has.length < had.length) add("清掉一张后：保留的单少了费用", { 应有: had, 现在: has });
+  }
   for (const p of [...boxesOf(before, keepId), ...boxesOf(before, gone)]) if (p.tracking_no && (p.stage !== "cancelled" || dead) && !theirs.includes(track(p.tracking_no)) && !now.includes(track(p.tracking_no))) add("清掉一张后：保留的单少了包裹", { p, now });
   // 各自在箱里的，合并时就两个都留着；保留的单原来就有两个的也算
   const twice = (l: string[]) => l.filter((x, i) => l.indexOf(x) !== i);

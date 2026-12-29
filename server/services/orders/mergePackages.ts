@@ -1,22 +1,22 @@
 /**
  * 合并订单时的包裹：几张单各建了一个同单号的包裹，其实是同一个，并成一个；轨迹、费用、待办、图片搬过去。
  * 同单号但各自在不同的箱里、或都还挂着别的单的，分不清哪个该留，两个都留着。
+ * 几张单各记过同一笔费用的，只算一笔；都没单号、费用一样的，也是同一个包裹录了几遍（mergeFees.ts）。
  * 已取消的包裹不带过来，跟着合掉的单进最近删除。
  */
 import { and, count, eq, inArray, notInArray } from "drizzle-orm";
-import { COST_KIND_LABEL, isCostKind } from "../../../shared/domain/costs.ts";
 import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { AppDb } from "../../db/client.ts";
 import {
   aiExplanations, consolidationPackages, costEntries, events, mediaImages, orderPackages, packageForwarding, packageInbound, packageLegs, packages, stockUnits, tasks,
 } from "../../db/schema.ts";
-import { shanghaiDay } from "../fxRates.ts";
 import { mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { packRows, type TableKey } from "../trash.ts";
 import type { MergeLog } from "./merge.ts";
+import { doubtNotes, feeInCommon, onceNotes, twinFees } from "./mergeFees.ts";
 import { joinLegs } from "./mergeLegs.ts";
 import { trackingText } from "./queries.ts";
-import { plain, type Plain } from "./unmerge.ts";
+import { plain, type Plain, type SpareFee } from "./unmerge.ts";
 
 type Link = typeof orderPackages.$inferSelect;
 type Pkg = typeof packages.$inferSelect;
@@ -33,6 +33,8 @@ type Input = {
   siblings: ReadonlySet<string>;
   /** 哪些单上已取消的包裹不带：都不带（保留的单本来已取消，合完不该是）、只是合掉的单上的不带、都带（合完本来就是已取消） */
   dead: "all" | "dropped" | "none";
+  /** 和保留的那张像是分开买的两样 */
+  apart: ReadonlySet<string>;
   logOf: (orderIds: string[]) => MergeLog;
   notes: string[];
   refuse: (message: string) => never;
@@ -93,21 +95,41 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   // 一边只写了快递、还没单号，另一边有单号：是同一个包裹还没填单号
   const paired = new Set(pairs.flatMap(([a, b]) => [a.id, b.id]));
   const tracked = (x: Pkg) => Boolean(x.trackingNo?.trim());
+  const arrived = (x: Pkg) => x.stage === "delivered";
+  const blank = (x: Pkg) => owners(x.id).length > 0 && !tracked(x) && !fixed(x) && !eventCount.get(x.id) && !cancelled(x);
   for (const x of pkgs) {
-    if (!owners(x.id).length || tracked(x) || fixed(x) || eventCount.get(x.id) || x.stage === "delivered" || cancelled(x)) continue;
+    if (!blank(x) || arrived(x)) continue;
     const mine = owners(x.id);
-    const twin = pkgs.find((q) => owners(q.id).length && tracked(q) && !cancelled(q) && !paired.has(q.id) && !owners(q.id).some((o) => mine.includes(o)) && (!x.carrier?.trim() || !q.carrier?.trim() || x.carrier.trim().toLowerCase() === q.carrier.trim().toLowerCase()));
+    const twin = pkgs.find((q) => owners(q.id).length && tracked(q) && !cancelled(q) && !paired.has(q.id) && !owners(q.id).some((o) => mine.includes(o)) && sameCarrier(x, q));
     if (!twin) continue;
     paired.add(x.id).add(twin.id);
     pairs.push([x, twin]);
   }
 
+  // 还没对上的，和别的单记过同一笔费用：也是同一个包裹，录了几遍。都没单号的，要么都签收了，要么都没有
   const fees = await tx.select().from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, pkgs.map((x) => x.id)))).orderBy(costEntries.createdAt, costEntries.id);
+  const feesOn = (x: Pkg) => fees.filter((f) => f.scopeId === x.id);
+  const into = (stay: Pkg) => [stay, ...pairs.flatMap(([a, b]) => (b === stay ? [a] : []))];
+  const keepFirst = [...pkgs].sort((a, b) => Number(kept(b)) - Number(kept(a)));
+  for (const x of keepFirst.toReversed()) {
+    const mine = owners(x.id);
+    if (!blank(x) || paired.has(x.id) || mine.some((o) => p.apart.has(o))) continue;
+    const stay = keepFirst.find((q) => {
+      if (q === x || !owners(q.id).length || cancelled(q) || pairs.some(([a]) => a === q) || !sameCarrier(x, q) || (arrived(x) !== arrived(q) && !(tracked(q) && arrived(q)))) return false;
+      const all = into(q);
+      return !all.some((y) => owners(y.id).some((o) => mine.includes(o) || p.apart.has(o))) && feeInCommon(feesOn(x), all.flatMap(feesOn));
+    });
+    if (!stay) continue;
+    paired.add(x.id).add(stay.id);
+    pairs.push([x, stay]);
+  }
+  const booked = (x: Pkg) => feesOn(x).map((fee) => ({ fee, of: owners(x.id).length ? owners(x.id) : [x.id] }));
+  const twins = new Map([...new Set(pairs.map(([, stay]) => stay))].flatMap((stay) => [...twinFees(into(stay).flatMap(booked))]));
   let n = p.now.getTime() * 1000;
   for (const [away, stay] of pairs) {
     // 几张单共用这个包裹的，各存一份：先恢复哪张都找得回来（放回时已经有了就跳过）
     const logs = [...new Set(owners(away.id).map((id) => logOf([id])))];
-    await absorb(tx, away, stay, logs, p.now, () => ++n);
+    await absorb(tx, away, stay, logs, p.now, () => ++n, twins);
     out.gone.set(away.id, stay.id);
   }
 
@@ -123,26 +145,14 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
     await leaveBehind(tx, x, logs, p.keepId, host, () => p.refuse(`没有合并：已取消的包裹 ${name} 记过费用，留下的单还没有包裹可以挂这笔费用。先给留下的单加上包裹，或把费用改到别处，再合并。`));
     out.trashed.add(x.id);
   }
-  notes.push(...sameFees(fees, pkgs, (id) => (out.trashed.has(id) ? host?.id : out.gone.get(id)) ?? id));
+  const on = new Set(onKeep.map((x) => x.id));
+  const at = (id: string) => (out.trashed.has(id) ? host?.id : (out.gone.get(id) ?? id));
+  const nos = new Map(pkgs.map((x) => [x.id, x.trackingNo?.trim()]));
+  notes.push(...onceNotes(fees, twins), ...doubtNotes(pkgs.filter((x) => owners(x.id).length).flatMap((x) => booked(x).map((r) => ({ ...r, at: !twins.has(r.fee.id) && on.has(at(x.id) ?? "") ? at(x.id)! : null }))), (id) => (nos.get(id) ? `包裹 ${nos.get(id)}` : "没单号的包裹")));
   return out;
 }
 
-/** 两张单各记过同一笔费用，搬到一个包裹上就成了两笔，成本会算两遍。也可能真付了两次，只提醒，不删。 */
-function sameFees(fees: readonly (typeof costEntries.$inferSelect)[], pkgs: readonly Pkg[], now: (packageId: string) => string): string[] {
-  const seen = new Map<string, { at: string; from: Set<string>; fee: (typeof fees)[number] }>();
-  for (const fee of fees) {
-    const at = now(fee.scopeId);
-    const key = [at, fee.kind, Number(fee.amount), fee.currency, shanghaiDay(fee.paidAt)].join("|");
-    const same = seen.get(key) ?? { at, from: new Set(), fee };
-    same.from.add(fee.scopeId);
-    seen.set(key, same);
-  }
-  return [...seen.values()].filter((s) => s.from.size > 1).map(({ at, fee }) => {
-    const no = pkgs.find((x) => x.id === at)?.trackingNo?.trim();
-    const kind = isCostKind(fee.kind) ? COST_KIND_LABEL[fee.kind] : "费用";
-    return `包裹${no ? ` ${no} ` : ""}有两笔一样的费用（${kind} ${Number(fee.amount)} ${fee.currency}，${shanghaiDay(fee.paidAt)} 付），可能记重了，成本会算两遍。真是重的，到运单详情的「税费和转运费」里删掉一笔。`;
-  });
-}
+const sameCarrier = (a: Pkg, b: Pkg) => !a.carrier?.trim() || !b.carrier?.trim() || a.carrier.trim().toLowerCase() === b.carrier.trim().toLowerCase();
 
 const saver = (logs: readonly MergeLog[]) => (key: TableKey, rows: Record<string, unknown>[], to = logs) => {
   if (rows.length) for (const l of to) l.payload[key] = [...(l.payload[key] ?? []), ...packRows(key, rows)];
@@ -151,8 +161,8 @@ const saver = (logs: readonly MergeLog[]) => (key: TableKey, rows: Record<string
 const PKG_COLS = ["carrier", "route", "expectedDeliveryDate", "latestSummary", "stage"] as const;
 const LEG_COLS = ["packageId", "seq", "carrier", "stage", "latestSummary", "closedAt"] as const;
 
-/** away 并进 stay：说的是同一个包裹。 */
-export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[], now: Date, tick: () => number): Promise<void> {
+/** away 并进 stay：说的是同一个包裹。twins：两边各记过的同一笔费用，哪几笔不算（mergeFees.ts）。 */
+export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[], now: Date, tick: () => number, twins: ReadonlyMap<string, SpareFee>): Promise<void> {
   const log = logs[0]!;
   const save = saver(logs);
   save("packages", [away]);
@@ -184,6 +194,9 @@ export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly Mer
     const added = await tx.insert(table).values({ ...theirs, packageId: stay.id } as never).onConflictDoNothing().returning({ id: table.packageId });
     if (added.length) log.undo.added[key === "packageForwarding" ? "forwarding" : "inbound"].push(stay.id);
   }
+  const twice = twins.size ? await tx.delete(costEntries).where(and(inArray(costEntries.id, [...twins.keys()]), eq(costEntries.scopeType, "package"), eq(costEntries.scopeId, away.id))).returning() : [];
+  save("costEntries", twice);
+  if (twice.length) for (const l of logs) l.undo.fees = [...(l.undo.fees ?? []), ...twice.map((f) => structuredClone(twins.get(f.id)!))];
   await moveCosts(tx, away.id, stay.id, log);
   for (const r of await tx.update(tasks).set({ objectId: stay.id }).where(and(eq(tasks.objectType, "package"), eq(tasks.objectId, away.id))).returning({ id: tasks.id })) {
     log.undo.moved.push({ t: "tasks", id: r.id, own: "objectId", from: { objectId: away.id }, to: { objectId: stay.id } });
