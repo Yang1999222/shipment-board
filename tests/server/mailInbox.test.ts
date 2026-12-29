@@ -172,6 +172,10 @@ describe("每封信是什么状态", () => {
     expect((await mailInbox(db, { q: "50% 3" })).mails).toHaveLength(1);
     expect((await mailInbox(db, { q: "ACME.example" })).mails).toHaveLength(7);
     expect((await mailInbox(db, { q: "5%0" })).mails).toHaveLength(0);
+    // 单号写在正文里的也找得到
+    const a = no();
+    const id = await take(confirm(a, { subject: "Thanks for your order" }));
+    expect((await mailInbox(db, { q: a })).mails.map((m) => m.ref.id)).toEqual([id]);
   });
 });
 

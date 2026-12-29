@@ -166,7 +166,8 @@ export async function mailInbox(db: AppDb, query: MailInboxQuery): Promise<MailI
   if (query.run) scope.push(run ? sql`a.sync_run_id = ${run.id}::uuid` : sql`false`);
   if (query.mailbox) scope.push(query.mailbox.startsWith(OLD_BOX) ? sql`(a.source = ${query.mailbox.slice(OLD_BOX.length)} AND a.mailbox_id IS NULL)` : sql`a.mailbox_id = ${query.mailbox}`);
   const q = query.q?.trim().slice(0, 100);
-  if (q) scope.push(sql`(a.subject ILIKE ${like(q)} OR a.sender ILIKE ${like(q)} OR a.note ILIKE ${like(q)})`);
+  // 单号多半写在正文里：带几位数字的连正文一起找
+  if (q) scope.push(sql`(a.subject ILIKE ${like(q)} OR a.sender ILIKE ${like(q)} OR a.note ILIKE ${like(q)}${/\d{4}/.test(q) ? sql` OR a.id IN (SELECT id FROM source_records WHERE raw_text ILIKE ${like(q)})` : sql``})`);
   const where = (more: SQL[]) => (more.length ? sql`WHERE ${sql.join(more, sql` AND `)}` : sql``);
   const cte = sql`WITH ${base(await amazonMails(db))}`;
 

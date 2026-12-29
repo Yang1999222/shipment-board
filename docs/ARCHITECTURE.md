@@ -219,7 +219,9 @@ shipment-status/
 | `MailLinks` / `OrderMails` | v3.9.0「看原信」「去邮箱找」：一封信用 `MailLinks`，一单的几封用 `OrderMails`；信从 `lib/mailRefs.ts` 的 `useMailRefs`（`GET /api/mail/refs`）来，去哪家邮箱由 `shared/domain/mailLinks.ts` 的 `boxLinks` 算。一单有哪些信由 `mailIngest/mailRefs.ts` 现查，没归上的按单号补找（`mailNumbers.ts`，标 `named`） |
 | `AddOrderPanel` / `ManualImportPanel` | 粘贴识别 / 手动填写新增（清单页「＋ 手动录入」也用它，默认手动填写，可带备注）、手动导入 |
 | `MailIntakeCard` | v2.20.0 录入与运维「邮件接入解析」：`GET /api/mail/state`（拉取中每秒刷新，平时 30 秒），状态 拉取中 / 需重新授权 / 连接失败（拉取失败）/ 有邮箱出错（v3.4.0，逐个列出是哪个、怎么了）/ 未连接 / 已设置 / 已连接；拉取范围和仅未读存 localStorage `wuliu-mail-pull-v1`；「连接邮箱 / 重新授权 / 检查设置」用 `lib/settingsNav.ts` 打开设置的「数据接入」 |
-| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、哪个邮箱出错、结果） |
+| `MailInbox` · `mail/MailItem` · `mail/MailTools` · `mail/MailGaps` · `mail/MailMoveDrawer` | v3.15.0「收到的邮件」页（侧栏 `mail`，只给管理员）：一行一封、上面一条全选或几封一起标、没拉过的日子和补拉、「认错了」选订单。点的每一下在 `lib/mailActions.ts`，小规则在 `lib/mailInboxView.ts`，接口在 `lib/mailInboxApi.ts`；从别的页带着某次拉的、某一封、某一种打开用 `lib/mailNav.ts` 的 `presetMail` |
+| `MailSenders` | v3.15.0 设置 → 数据接入「记住的发件人」：在「收到的邮件」里点过「以后这个发件人都这样」的，在这里取消 |
+| `DailySyncBar` | 同步工具条，读 `GET /api/sync/status`（`lib/syncStatusApi.ts`）；主界面的紧凑版带「按日期拉邮件」（`HomeMailPull`：`HomeMailPullButton` 放按钮，`HomeMailPullStatus` 放进度、哪个邮箱出错、结果，v3.15.0 旁边多「看这 N 封」） |
 | `MailSettingsCard` | 设置 → 数据接入「邮件接入」（v3.4.0 起一行一个邮箱）：修改、停用、删除、添加；见 [`MAIL.md`](./MAIL.md) |
 | `NotionSyncBar` `ImportCutoverBar` | v3 起没有入口（撤下 Notion），下个大版本删 |
 | `LocalDraftsBar` | v3 录入与运维：早期存在浏览器里的草稿还没入库时才显示，一键补进台账（原「试导入对照」的一半） |

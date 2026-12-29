@@ -209,9 +209,8 @@ describe("回邮箱读的时候，别处也在动这封信", () => {
 
 describe("读过一遍的记号不丢", () => {
   it("转运费点过「不用记」的信，点有用重读以后不再问", async () => {
-    const o = (await createOrder(db, { platform: "Amazon.co.uk", orderNo: no(), items: [{ name: "Acme Mug", quantity: 1 }], package: { trackingNo: "TBA9001002001", carrier: "DEMO" } })).order!;
-    expect(o.id).toBeTruthy();
-    const id = await take({ from: "Buy&Ship <notify@buyandship.example>", subject: "付款通知", body: "运单号 TBA9001002001\n计费重量 1.2 kg\n应付金额 CNY 85\n信用卡还款提醒" });
+    // 没写单号的：写了单号的会直接归到单上或进核实队列，不会停在「付款通知」
+    const id = await take({ from: "Buy&Ship <notify@buyandship.example>", subject: "付款通知", body: "计费重量 1.2 kg\n应付金额 CNY 85\n信用卡还款提醒" });
     expect((await rowOf(id)).state).toBe("payment");
     expect((await forwarderFees(db)).map((f) => f.mailId)).toEqual([id]);
     expect(await resolveForwarderFees(db, { skip: [id] })).toMatchObject({ ok: true });
