@@ -235,8 +235,8 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
     const touched = (u: Unit) => u.saleState !== "unlisted" || soldBefore.has(u.id);
     /** 换包裹、换行时先顾谁不动 */
     const firm = (u: Unit | null) => (u ? (touched(u) ? 2 : 0) + (feesOn.has(u.id) ? 1 : 0) : 0);
-    /** 退回商家了也不能去掉的 */
-    const stuck = (u: Unit) => soldBefore.has(u.id) || u.surplus;
+    /** 退回商家了也不能去掉的：销售记录还指着它，或者本来就标着多出来的 */
+    const stuck = (u: Unit) => touched(u) && (soldBefore.has(u.id) || u.surplus);
     const spare = (u: Unit): Live => ({ n: live.length, unit: u, draft: null, orderId: o.id, packageId: u.packageId, item: toCents(u.itemCostCny), approx: u.costApprox, fees: 0, byCount: false, surplus: true, place: u.place as StockPlace });
     /** 留下的件，按商品行 */
     const staying = new Map<string, Live[]>();
@@ -255,7 +255,7 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
       const kept = keep.slice(0, want);
       for (const u of keep.slice(want)) {
         if (touched(u) && !gone.has(u.id)) live.push(spare(u));
-        // 销售记录还指着它、本来就标着多出来的：件留着，退的钱转走
+        // 件留着，退的钱已经转走了的
         else if (gone.has(u.id) && stuck(u) && !feesOn.has(u.id)) live.push(spare(u));
         else if (feesOn.has(u.id)) leaving.push(u);
         else remove.push(u.id);

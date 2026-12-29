@@ -243,6 +243,18 @@ describe("一笔退款，后来单子变了", () => {
     expect((await settled(o)).filter(([, , surplus]) => !surplus)).toEqual([[a.id, "unlisted", false, 50]]);
   });
 
+  it("只退了钱、多出来的那件下架以后：一遍就收掉，退的钱转给留下的那件", async () => {
+    const o = await make({ items: [{ name: "DEMO 碗", quantity: 2 }] });
+    const [a, b] = await bySeq(o);
+    await call(db, "POST", "/api/stock/list", { unitIds: [a.id, b.id], price: "200" });
+    await refund(o, { amount: "20", unitIds: [b.id], back: false });
+    await quantity(o, 1);
+    expect((await settled(o)).map(([id, , surplus]) => [id, surplus])).toEqual([[a.id, false], [b.id, true]]);
+    await client.query("update stock_units set sale_state = 'unlisted', listed_at = null where id = $1", [b.id]);
+    expect([await reconcileStock(db), await reconcileStock(db)]).toEqual([true, false]);
+    expect(await settled(o)).toEqual([[a.id, "listed", false, 80]]);
+  });
+
   it("两张单都有退款，合并以后各是各的一笔，钱加起来对；拆回来和原来一样", async () => {
     for (const back of [false, true]) {
       const orderNo = `250-97${String(n).padStart(4, "0")}${Number(back)}-1000001`;
