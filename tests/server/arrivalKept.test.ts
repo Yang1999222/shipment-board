@@ -14,7 +14,7 @@ import { dropOtherArrival } from "../../server/services/lastTrack.ts";
 import { setPackageTracking } from "../../server/services/packageLegs.ts";
 import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
 import { trySave } from "../../src/lib/parcelsApi.ts";
-import { bodyOf, formOf, moveAll, type ParcelsForm } from "../../src/lib/parcelsForm.ts";
+import { bodyOf, formOf, moveAll, stayingText, type ParcelsForm } from "../../src/lib/parcelsForm.ts";
 import { call } from "./googleFake.ts";
 
 // 存完会在后台查一次物流：换成查不到的
@@ -336,8 +336,17 @@ describe("改成没选包裹、却留在原处的，存完说一声", () => {
   /** 打开、存、再看：卡片上写什么 */
   const said = async (o: Order, shares: [number, number][][], more: Partial<ParcelsIn> = {}) => {
     const opened = await view(o);
+    const form: ParcelsForm = { ...formOf(opened), put: Object.fromEntries(o.items.map((id, l) => [id, Object.fromEntries(shares.flatMap((list, b) => list.filter(([x]) => x === l).map(([, q]) => [o.boxes[b]!, q])))])) };
+    const before = new Map(opened.items.map((i) => [i.name, stayingText(opened, form, i.id).split("。")[0]!.replaceAll("存了也", "").split("；").filter(Boolean)] as const));
     const r = (await put(o, shares, more)) as { view: ParcelsView };
-    return stayedText(opened, bodyIn(o, shares), r.view);
+    const after = stayedText(opened, bodyIn(o, shares), r.view);
+    // 保存之前编辑框里说的，和存完真留下的一样；说不准在哪个包裹的，件数对得上
+    for (const [name, lines] of before) {
+      const left = after.flatMap((x) => (x.startsWith(`「${name}」`) ? [x.slice(name.length + 2).split("。")[0]!] : []));
+      if (lines[0]?.includes("原来的包裹")) expect(lines).toEqual([`有 ${left.reduce((sum, x) => sum + Number(/\d+/.exec(x)![0]), 0)} 件挪不出来，还留在原来的包裹`]);
+      else expect(lines).toEqual(left);
+    }
+    return after;
   };
   const channel = async () => (await db.select().from(salesChannels))[0]!.id;
   const ids = async (o: Order, item: number) => (await db.select().from(stockUnits).where(eq(stockUnits.orderItemId, o.items[item]!)).orderBy(asc(stockUnits.seq))).map((u) => u.id);
@@ -360,6 +369,22 @@ describe("改成没选包裹、却留在原处的，存完说一声", () => {
     expect((await said(o, [[], []])).sort()).toEqual(want);
     // 说的和卡片上列的一样
     expect((await view(o)).parcels.map((p) => p.items.map((s) => s.quantity).sort())).toEqual([[1, 1, 2], []]);
+  });
+
+  it("三个包裹、有动过的有没动过的：先拿没动过的，留下的说得对", async () => {
+    const o = await order([3, 2], ["delivered", "delivered", "in_transit"], [[0, 0, 2], [0, 1, 1], [1, 0, 1], [1, 1, 1]]);
+    const a = await ids(o, 0);
+    await ok("POST", "/api/stock/list", { channelIds: [await channel()], unitIds: a.slice(0, 1), price: "300" });
+    await ok("POST", "/api/stock/check", { unitIds: await ids(o, 1), state: "done" });
+    // 第一样全拿出来：没动过的两件拿走，上架的留下；第二样一件挪去包裹 3，另一件没定
+    expect(await said(o, [[], [], [[1, 1]]])).toHaveLength(2);
+    expect(await said(o, [[[0, 1]], [], [[0, 2], [1, 2]]])).toEqual([]);
+  });
+
+  it("验过货、可包裹还没到的：拿得出来，保存前后都不说", async () => {
+    const o = await order([2], ["in_transit", "in_transit"], [[0, 0, 2]]);
+    await ok("POST", "/api/stock/check", { unitIds: (await ids(o, 0)).slice(0, 1), state: "done" });
+    expect(await said(o, [[[0, 1]], []])).toEqual([]);
   });
 
   it("照提示直接选另一个包裹：挪得过去，也不再说", async () => {

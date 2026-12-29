@@ -74,6 +74,9 @@ export function ConsolidationPreviewPanel({
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  /** 哪一格没存上、为什么：写在那一格下面 */
+  const [bad, setBad] = useState<Record<string, string>>({});
+  const setBadAt = (at: string, why = "") => setBad((old) => ({ ...old, [at]: why }));
 
   const pkgIds = useMemo(() => rows.map((r) => r.s.serverPackageId).filter((x): x is string => Boolean(x)).sort(), [rows]);
   const inbound = useQuery({
@@ -118,17 +121,12 @@ export function ConsolidationPreviewPanel({
 
   async function save(r: Row, patch: { weightKg?: string | null; inboundAt?: string | null }) {
     if (!r.s.serverPackageId) return;
-    setErr("");
+    const [cell, what] = patch.weightKg !== undefined ? (["weight", "重量"] as const) : (["date", "入仓日期"] as const);
+    const at = `${r.s.id}:${cell}`;
+    setBadAt(at);
     const res = await saveInbound(r.s.serverPackageId, patch);
-    const what = patch.weightKg !== undefined ? "重量" : "入仓日期";
     const name = r.s.item || r.s.name || "这一票";
-    if (!res.ok) {
-      // 清单长的时候，写在页尾看不到
-      const why = `「${name}」的${what}没存上：${res.message || "再试一次"}`;
-      if (notify) notify(why, "error");
-      else setErr(why);
-      return;
-    }
+    if (!res.ok) return setBadAt(at, `没存上：${res.message || "再试一次"}`);
     notify?.(`「${name}」的${what}已保存`);
     await qc.invalidateQueries({ queryKey: INBOUND_KEY });
   }
@@ -306,6 +304,8 @@ export function ConsolidationPreviewPanel({
                         value={i?.weightKg ?? null}
                         disabled={!apiOnline || !inbound.data}
                         label={`${name} 的入仓重量（kg）`}
+                        bad={bad[`${r.s.id}:weight`]}
+                        onEdit={() => setBadAt(`${r.s.id}:weight`)}
                         onSave={(v) => void save(r, { weightKg: v })}
                       />
                     </td>
@@ -315,6 +315,7 @@ export function ConsolidationPreviewPanel({
                           key={`${r.s.id}:${i?.inboundAt ?? ""}`}
                           type="date"
                           aria-label={`${name} 的入仓日期`}
+                          aria-invalid={bad[`${r.s.id}:date`] ? true : undefined}
                           defaultValue={i?.inboundAt ? shDayOf(i.inboundAt) : ""}
                           max={new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 10)}
                           disabled={!apiOnline || !inbound.data}
@@ -330,6 +331,11 @@ export function ConsolidationPreviewPanel({
                           </button>
                         ) : null}
                       </div>
+                      {bad[`${r.s.id}:date`] ? (
+                        <span className="cpv-bad" role="alert">
+                          {bad[`${r.s.id}:date`]}
+                        </span>
+                      ) : null}
                       <span className="cpv-deadline" data-tone={d ? (d.daysLeft < 0 ? "over" : d.daysLeft <= 3 ? "warn" : "ok") : undefined}>
                         {d ? `${shortDay(d.day)}（${leftText(d)}）` : !par.warehouse ? "「转运仓库」里没有这个仓，算不出免费期" : "缺入仓日期"}
                       </span>
@@ -413,11 +419,16 @@ function WeightInput({
   value,
   disabled,
   label,
+  bad,
+  onEdit,
   onSave,
 }: {
   value: number | null;
   disabled: boolean;
   label: string;
+  /** 没存上的原因 */
+  bad?: string;
+  onEdit: () => void;
   onSave: (v: string | null) => void;
 }) {
   const [text, setText] = useState(value == null ? "" : String(value));
@@ -427,23 +438,34 @@ function WeightInput({
     if (!same) onSave(t === "" ? null : t);
   };
   return (
-    <span className="cpv-weight">
-      <input
-        type="number"
-        inputMode="decimal"
-        min={0}
-        step={0.01}
-        placeholder="未填"
-        aria-label={label}
-        value={text}
-        disabled={disabled}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={(e) => commit(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        }}
-      />
-      <span>kg</span>
-    </span>
+    <>
+      <span className="cpv-weight">
+        <input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step={0.01}
+          placeholder="未填"
+          aria-label={label}
+          aria-invalid={bad ? true : undefined}
+          value={text}
+          disabled={disabled}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (bad) onEdit();
+          }}
+          onBlur={(e) => commit(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+        />
+        <span>kg</span>
+      </span>
+      {bad ? (
+        <span className="cpv-bad" role="alert">
+          {bad}
+        </span>
+      ) : null}
+    </>
   );
 }
