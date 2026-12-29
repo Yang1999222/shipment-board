@@ -11,12 +11,14 @@ import {
   siteFromHosts,
   type SiteSource,
 } from "../../shared/domain/amazonSite.ts";
+import { labeledItem } from "../../shared/domain/itemLabel.ts";
 import { mailBody } from "../../shared/domain/mailBody.ts";
 import { GERMAN_STATUS, germanItem, germanKind, germanParcel, isGermanText, tellsGermanParcel } from "../../shared/domain/mailGerman.ts";
 import { cancelSubject, findQuantity, isCancelMail, isOrderConfirmation, isReturnMail, readMailLines, type MailLine } from "../../shared/domain/mailItems.ts";
 import { isDeliveredMail } from "../../shared/domain/mailParcels.ts";
 import { calmSubject, calmText } from "../../shared/domain/mailText.ts";
 import { readMailMoney, type ParsedMoney } from "../../shared/domain/money.ts";
+import { alsoUsual, isExchangeParcel } from "../../shared/domain/returnMail.ts";
 
 export type MailExtractInput = {
   subject?: string | null;
@@ -141,13 +143,18 @@ function amazonBodyBulletProducts(body: string): string[] {
   return out;
 }
 
+/** 正文里写明是商品名的：一句话中间的「商品」「item」不是（itemLabel.ts） */
+const labelled = (body: string): string | undefined => cleanCandidate(labeledItem(body));
+
 /** 标题里引号中间的名字。引号要成对：后面跟着的「和另外 1 件商品」不是名字；「Men’s」里的撇号不是引号 */
 const QUOTED = new RegExp(["“([^”]#)”", "「([^」]#)」", "『([^』]#)』", '"([^"]#)"', "‘((?:[^’]|’(?=\\p{L}))#)’", "(?<!\\p{L})'((?:[^']|'(?=\\p{L}))#)'"].join("|").replaceAll("#", PRODUCT_CAPTURE), "u");
 
+/** 标题里用引号写明的商品名 */
+const quotedName = (subject: string): string | undefined => (germanKind(subject) && germanItem(subject)) || QUOTED.exec(subject)?.slice(1).find(Boolean) || undefined;
+
 function quotedItem(subject: string, body: string): string | undefined {
   const fromSubject =
-    (germanKind(subject) && germanItem(subject)) ||
-    QUOTED.exec(subject)?.slice(1).find(Boolean) ||
+    quotedName(subject) ||
     subject.match(
       new RegExp(`已发货[:：]\\s*[「""'‘]?([^」""'’\\n]${PRODUCT_CAPTURE})`),
     )?.[1] ||
@@ -158,16 +165,9 @@ function quotedItem(subject: string, body: string): string | undefined {
       /(?:delivery attempted|Ordered|Shipped)[:：]?\s*['‘"“]?([^'’"”\n]{2,240})/i,
     )?.[1];
 
-  // Prefer labeled product fields; reject email-body prose that starts mid-sentence
-  const labeled =
-    body.match(
-      // 「和另外 1 件商品」不是在说下一行是商品
-      new RegExp(`(?:(?<!件)商品|(?<!more |other )\\bItem\\b|品名)[:：\\s]*([^\\n×]${PRODUCT_CAPTURE})`, "i"),
-    )?.[1] || body.match(/「([^」]{2,200})」/)?.[1];
-
   const candidates = [
     ...amazonBodyBulletProducts(body),
-    cleanCandidate(labeled),
+    labelled(body) || cleanCandidate(body.match(/「([^」]{2,200})」/)?.[1]),
     cleanCandidate(fromSubject),
   ].filter(Boolean) as string[];
 
@@ -267,7 +267,7 @@ function extractAmazon(input: MailParts): PartialExtract | null {
     itemName:
       quotedItem(input.subject, input.body) ||
       cleanCandidate(input.subject.match(/Ordered:\s*[「"']?([^」"'\n]{2,240})/i)?.[1]) ||
-      cleanCandidate(full.match(/Item[:：\s]*([^\n]{2,240})/i)?.[1]),
+      labelled(input.subject),
     quantity: items[0]?.quantity ?? findQuantity(full),
     items: items.length ? items : undefined,
     amount: money?.amount,
@@ -339,6 +339,26 @@ function prefer<T>(a: T | undefined, b: T | undefined): T | undefined {
 }
 
 /**
+ * 退货、退款、换货的信：说的不是订单走到哪一步，里面的钱是退的，日子多半是退货期限，单号是寄回去的。
+ * 商品只认逐件列出来的和写明的，正文里的半句话不算。换货寄来的、标题里还说了正常发货的，单号和到货日留着；
+ * 信里没有订单号的，单号也留着：能不能对上看板里的包裹全靠它。
+ */
+function settleReturn(e: MailExtract, { subject, body }: Pick<MailParts, "subject" | "body">): MailExtract {
+  const coming = isExchangeParcel(subject) || alsoUsual(subject);
+  const named = cleanCandidate(quotedName(subject)) || labelled(body);
+  const itemName = e.items ? (e.items.length === 1 ? preferFullerProductName(e.items[0]!.name, named) : named) : named;
+  return {
+    ...e,
+    itemName,
+    quantity: itemName ? e.quantity : undefined,
+    amount: undefined,
+    statusHint: undefined,
+    ...(coming ? {} : { eta: undefined }),
+    ...(coming || !e.orderNo ? {} : { trackingNo: undefined, carrier: undefined }),
+  };
+}
+
+/**
  * 状态不能只看正文：取消信里有「发货前」「未发货」，退款信里有「已发货」，确认信里有「発送予定」，别的信里也常有「可以取消」。
  * 取消信的商品只认列出来的和标题里写的，正文里的半句话不算；只说取消了一部分、没说哪样的，不当取消。
  */
@@ -346,7 +366,8 @@ function settle(e: MailExtract, { subject, body }: MailParts): MailExtract {
   if (!subject.trim()) return e;
   if (!isCancelMail(subject)) {
     const moving = e.statusHint === "运输中" || e.statusHint === "已签收";
-    if (isReturnMail(subject) || e.statusHint === "已取消") return { ...e, statusHint: undefined };
+    if (isReturnMail(subject)) return settleReturn(e, { subject, body });
+    if (e.statusHint === "已取消") return { ...e, statusHint: undefined };
     return moving && isOrderConfirmation(subject) ? { ...e, statusHint: "待发货" } : e;
   }
   const said = cancelSubject(subject);

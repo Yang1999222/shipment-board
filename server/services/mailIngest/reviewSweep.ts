@@ -3,13 +3,17 @@
  *
  * 快递公司的信常比发货邮件先到：那时包裹还没建，信只能进核实队列；等包裹建好，没人回头再对。
  * 这里回头对一遍，单号已经在看板里的并进去。每次拉完信、手动粘贴后、启动时都叫。
+ * 退货、退款的信也一样：看板里没有这一单不新建，先留在队列里；后来有了，信归到那一单，单子不动。
  */
 import { and, count, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { orderNoKey } from "../../../shared/domain/orderNo.ts";
+import { RETURN_NO_ORDER } from "../../../shared/domain/returnMail.ts";
 import { normalizeReviewProposed, reviewSaysCancelled } from "../../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, reviewItems, sourceRecords } from "../../db/schema.ts";
-import { trackingOwners, trackingText } from "../orders.ts";
+import { auditLogs, orders, reviewItems, sourceRecords } from "../../db/schema.ts";
+import { sameNumberOrders, trackingOwners, trackingText, type TrackingOwner } from "../orders.ts";
 import { packFromMails } from "../orders/mailParcels.ts";
+import { choiceIds } from "../reviewChoices.ts";
 import { closeReviewItem } from "../reviewItems.ts";
 import { NO_KEYS } from "./deadEnd.ts";
 import { applyKnownTracking } from "./knownTracking.ts";
@@ -17,35 +21,62 @@ import { settleNeeds } from "./needsAction.ts";
 import { needsOfSources } from "./needsRead.ts";
 import { isTrustedSender } from "./senders.ts";
 
-const SETTLE = ["missing_keys", "ambiguous_tracking"];
+const SETTLE = ["missing_keys", "ambiguous_tracking", RETURN_NO_ORDER];
+
+type Waiting = { id: string; reason: string; candidates: unknown; proposed: unknown };
+
+/** 锁住这一条再办；等着的时候可能已经被人处理了，那就不动 */
+const whileOpen = (db: AppDb, id: string, run: (tx: AppDb, rowVersion: number) => Promise<boolean>) =>
+  db.transaction(async (raw) => {
+    const tx = raw as unknown as AppDb;
+    const [still] = await tx.select({ status: reviewItems.status, rowVersion: reviewItems.rowVersion }).from(reviewItems).where(eq(reviewItems.id, id)).for("update");
+    return still?.status === "open" && (await run(tx, still.rowVersion));
+  });
+
+/** 退货、退款的信：后来看板里有了这个订单号，只有一张的归过去，单子不改。同号有几张、有拆开记的，留着让人点 */
+async function fileReturns(db: AppDb, rows: readonly Waiting[]): Promise<number> {
+  if (!rows.length) return 0;
+  // 每次拉完信都叫，多半还是没有：先一次看完有哪些号，对得上的才细看
+  const here = new Set((await db.select({ no: orders.orderNo }).from(orders)).map((o) => orderNoKey(o.no)));
+  let done = 0;
+  for (const r of rows) {
+    const { platform, orderNo } = normalizeReviewProposed(r.proposed);
+    if (!orderNoKey(orderNo) || !here.has(orderNoKey(orderNo))) continue;
+    const ok = await whileOpen(db, r.id, async (tx, rowVersion) => {
+      const [same, ...more] = await sameNumberOrders(tx, { platform, orderNo });
+      if (!same || more.length || (await choiceIds(tx, r)).length !== 1) return false;
+      await closeReviewItem(tx, { id: r.id, rowVersion }, { action: "auto_link", targetOrderId: same.id, note: "看板里有了这个订单号，自动归过去，单子没有改动", sideEffect: { orderId: same.id }, actor: "mail_job", resolvedBy: "mail_job" });
+      return true;
+    });
+    if (ok) done++;
+  }
+  return done;
+}
 
 export async function settleReviews(db: AppDb): Promise<number> {
   await settleNeeds(db);
   const open = await db
-    .select({ id: reviewItems.id, proposed: reviewItems.proposed, sourceId: reviewItems.sourceRecordId, rowVersion: reviewItems.rowVersion, sender: sourceRecords.sender, receivedAt: sourceRecords.receivedAt })
+    .select({ id: reviewItems.id, reason: reviewItems.reason, candidates: reviewItems.candidates, proposed: reviewItems.proposed, sourceId: reviewItems.sourceRecordId, sender: sourceRecords.sender, receivedAt: sourceRecords.receivedAt })
     .from(reviewItems)
     .innerJoin(sourceRecords, eq(sourceRecords.id, reviewItems.sourceRecordId))
     .where(and(eq(reviewItems.status, "open"), inArray(reviewItems.reason, SETTLE)));
   const needs = await needsOfSources(db, open.map((r) => r.sourceId));
   // 取消信不自动收：是哪一单要人点。要人去办事的也不收：并进去了，首页就不提醒了
-  const todo = open.map((r) => ({ ...r, norm: normalizeReviewProposed(r.proposed) })).filter((r) => !needs.has(r.sourceId ?? "") && r.norm.trackingNo && !r.norm.orderNo && !reviewSaysCancelled(r.proposed) && isTrustedSender(r.sender));
-  if (!todo.length) return 0;
-  const owners = await trackingOwners(db);
-  let done = 0;
+  const ready = open.map((r) => ({ ...r, norm: normalizeReviewProposed(r.proposed) })).filter((r) => !needs.has(r.sourceId ?? "") && !reviewSaysCancelled(r.proposed) && isTrustedSender(r.sender));
+  // 写着单号的是换货寄来的新包裹，还要挂上去：让人点
+  let done = await fileReturns(db, ready.filter((r) => r.reason === RETURN_NO_ORDER && r.norm.orderNo && !r.norm.trackingNo));
+  const todo = ready.filter((r) => r.norm.trackingNo && !r.norm.orderNo);
+  const owners = todo.length ? await trackingOwners(db) : new Map<string, TrackingOwner[]>();
   for (const r of todo) {
     const known = owners.get(trackingText(r.norm.trackingNo));
     if (!known?.length) continue;
-    const ok = await db.transaction(async (raw) => {
-      const tx = raw as unknown as AppDb;
-      // 等着的时候可能已经被人处理了
-      const [still] = await tx.select({ status: reviewItems.status, rowVersion: reviewItems.rowVersion }).from(reviewItems).where(eq(reviewItems.id, r.id)).for("update");
-      if (still?.status !== "open") return false;
+    const ok = await whileOpen(db, r.id, async (tx, rowVersion) => {
       // 只带到货日：这封信是包裹建好之前的，物流状态以后来的查件结果为准。没写到货日就不动订单
       if (r.norm.expectedDeliveryDate) {
         const applied = await applyKnownTracking(tx, known, { extracted: { eta: r.norm.expectedDeliveryDate }, receivedAt: r.receivedAt });
         if (!applied.ok) return false;
       }
-      await closeReviewItem(tx, { id: r.id, rowVersion: still.rowVersion }, {
+      await closeReviewItem(tx, { id: r.id, rowVersion }, {
         action: "auto_link", targetOrderId: known[0]!.orderId, note: "单号已经在看板里，自动并进去", sideEffect: { orderId: known[0]!.orderId, packageId: known[0]!.packageId }, actor: "mail_job", resolvedBy: "mail_job",
       });
       await tx.update(sourceRecords).set({ processResult: sql`coalesce(${sourceRecords.processResult}, '{}'::jsonb) || ${JSON.stringify({ arrivalOrderId: known[0]!.orderId })}::jsonb` }).where(eq(sourceRecords.id, r.sourceId!));

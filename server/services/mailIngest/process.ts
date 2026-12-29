@@ -6,6 +6,7 @@ import type { MailClassification, MatchDecision } from "../../../src/domain/type
 import { isOrderConfirmation, isReturnMail, orderLinesFromMails } from "../../../shared/domain/mailItems.ts";
 import { carrierName } from "../../../shared/domain/names.ts";
 import { readNeedsAction } from "../../../shared/domain/needsAction.ts";
+import { RETURN_NO_ORDER } from "../../../shared/domain/returnMail.ts";
 import { findSameOrders } from "../../../shared/domain/sameOrder.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orders, sourceRecords } from "../../db/schema.ts";
@@ -281,6 +282,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const asks = readNeedsAction({ subject: row.subject, body: row.rawText, sender: row.sender }) !== null;
   // 「不交就取消」「交了才能送达」说的是后果，不是真的取消、送到了
   if (asks && (extracted.statusHint === "已取消" || extracted.statusHint === "已签收")) extracted.statusHint = undefined;
+  // 退货、退款、换货的信：看板里没有这一单也不新建，有的只挂上去。真的取消了的照旧，建一张已取消的，晚到的确认信才不会当成新单
+  const returned = isReturnMail(row.subject) && extracted.statusHint !== "已取消";
   // 读出来的到货日记在这封信上：后来的信改了日期要比先后，补读旧信也靠它认哪些读过
   const arrivalDay = extracted.eta ?? "";
   // 是亚马逊邮件但判断不了哪个站：可以更新已有订单，不能新建。
@@ -492,7 +495,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     // 同一个订单的另一张已经记了金额的，整单的数哪张都不写，不然加起来比实付多
     const wholeOrder = confirmed && !split?.paid(decision.targetId) && !(await keptOrders(db, [decision.targetId])).has(decision.targetId);
     const unmatched = split && proposed.items?.length ? await unmatchedItems(db, decision.targetId, split, { subject: row.subject, trackingNo: extracted.trackingNo }) : undefined;
-    const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
+    const updated = known.length ? await applyKnownTracking(db, known, { extracted, receivedAt: row.receivedAt, items: returned ? undefined : proposed.items }) : await applyMailExtractUpdate(db, decision.targetId, {
       status: extracted.statusHint,
       // Only pass itemName as notes — never overwrite with raw subject
       notes: (unmatched !== "skip" && extracted.itemName) || undefined,
@@ -507,7 +510,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
         extracted.itemName ||
         row.subject ||
         undefined,
-      items: proposed.items,
+      items: returned ? undefined : proposed.items,
       amountIfEmpty: !wholeOrder,
       ...(await numbered(decision.targetId)),
       actor: "mail_job",
@@ -542,11 +545,12 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     };
   }
 
-  // 要办的事里写的编号多半是转运商自己的，不是买东西的订单：不新建，留着让人看
-  if (decision.result === "create" && asks) {
-    const review = await createReviewItem(db, { reason: NEEDS_ACTION, candidates: [], proposed, sourceRecordId: row.id, actor: "mail_job" });
-    await finish({ action: "review_enqueued", reviewItemId: review.id, reason: NEEDS_ACTION });
-    return { ok: true as const, action: "review_enqueued" as const, reviewItemId: review.id, matchReason: NEEDS_ACTION };
+  // 要办的事里写的编号多半是转运商自己的，不是买东西的订单；退货、退款的信说的不是新买的：不新建，留着让人看
+  if (decision.result === "create" && (asks || returned)) {
+    const reason = asks ? NEEDS_ACTION : RETURN_NO_ORDER;
+    const review = await createReviewItem(db, { reason, candidates: [], proposed, sourceRecordId: row.id, actor: "mail_job" });
+    await finish({ action: "review_enqueued", reviewItemId: review.id, reason });
+    return { ok: true as const, action: "review_enqueued" as const, reviewItemId: review.id, matchReason: reason };
   }
 
   if (decision.result === "create" && !unknownSite) {
@@ -632,7 +636,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
 
   // decision.result === "review" (missing_keys / ambiguous_*)，或站点待定
   const reviewReason =
-    unknownSite && !decision.reason.startsWith("ambiguous") ? "unknown_site" : asks && decision.reason === "missing_keys" ? NEEDS_ACTION : mapMatchReviewReason(decision.reason);
+    unknownSite && !decision.reason.startsWith("ambiguous") ? "unknown_site" : decision.reason === "missing_keys" && (asks || returned) ? (asks ? NEEDS_ACTION : RETURN_NO_ORDER) : mapMatchReviewReason(decision.reason);
   const review = await createReviewItem(db, {
     reason: reviewReason,
     candidates: (decision.candidateIds || []).map((oid) => ({ id: oid })),

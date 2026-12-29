@@ -66,6 +66,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   tracking_key_missing: "缺运单键 / 待补轨迹",
   extract_fail: "没认出单号",
   needs_action: "要你办的",
+  return_no_order: "退货、退款的信，看板里没有这一单",
   unknown_site: "亚马逊站点待定",
   manual: "手动加的",
   domestic_tracking_candidate: "国内段单号候选",

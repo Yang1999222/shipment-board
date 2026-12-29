@@ -11,6 +11,7 @@
  *
  * 宁可少认：看不出是哪种的是 other，照没认出来处理；「还没发」「没送成」单列，不会当成已发货、已签收。
  */
+import { dropAsides, dropPolicy } from "./mailAsides.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
 
@@ -58,10 +59,13 @@ const NOT = "(?<!\\p{L})(?:nicht|keine?[nmrs]?|nie)(?!\\p{L})";
 const PICKUP = "(?:packstation|paketshop|abholstation|abholpunkt|abholort|abholfach|filiale|locker)";
 /** 「ist angekommen」中间只能隔着这些字；隔着地名的（in Deutschland、beim Zoll）不是到手 */
 const HERE = "(?:(?:heute|gestern|gerade|soeben|eben|jetzt|nun|bereits|schon|sicher|gut|wohlbehalten|pünktlich|erfolgreich|bei (?:ihnen|dir)|an (?:ihrer|deiner) \\p{L}+)\\s){0,3}";
+/** 退货、退款、换货本身的说法 */
+export const GERMAN_RETURN = "rücksend|rückgabe(?:n|recht|frist|antrag|anfrage|bestätigung|code|etikett|label)?(?!-?\\p{L})|retouren?(?:schein|etikett|label|bestätigung|code)?(?!-?\\p{L})|erstatt|gutschrift|umtausch";
 /** 排前面的先认：带「nicht」的在前，免得把没做成的当成做了 */
 const SENTENCES: [GermanKind, RegExp][] = [
   ["noise", /bewert|rezension|feedback|umfrage|zufrieden|gefällt|gefallen|wie war|rechnung|newsletter|\?\s*$/i],
-  ["returned", /rücksend|rückgabe|retoure|erstatt|gutschrift|umtausch|austausch|ersatz|zurückge(?:sendet|schickt|sandt)|zurück an (?:den |unseren )?absender/i],
+  // 「Ersatzfilter」「Austauschakku」「Rückgabebox」是商品名
+  ["returned", new RegExp(`${GERMAN_RETURN}|(?<!\\p{L})(?:ersatz|austausch)-?(?:lieferung|sendung|paket|bestellung|artikel|produkt|gerät)?(?!-?\\p{L})|zurückge(?:sendet|schickt|sandt)|zurück(?:zu)?(?:senden|schicken)|(?:senden|schicken) sie .{0,60} zurück|zurück an (?:den |unseren )?absender`, "iu")],
   ["cancel", /stornier/i],
   ["missed", /zustellversuch|versuchte zustellung|(?:zustellung|lieferung).{0,40}(?:nicht möglich|fehlgeschlagen|gescheitert|nicht erfolgreich)|nicht (?:zugestellt|geliefert|ausgeliefert|übergeben|zustellen|ausliefern|liefern)|versucht.{0,60}zuzustellen|nicht zustellbar|unzustellbar|verpasst|nicht angetroffen/i],
   ["missed", new RegExp(`${NOT}.{0,60}(?:${HANDED}|angekommen|eingetroffen|zustellung)`, "iu")],
@@ -78,7 +82,14 @@ const SENTENCES: [GermanKind, RegExp][] = [
   ["ordered", /bestellbestätigung|dank .{0,20}(?:ihre|deine) .{0,20}bestellung|bestellung (?:ist |wurde )?(?:eingegangen|aufgegeben|bestätigt|erhalten)|(?:ihre|deine) (?:amazon(?:\.de)?[- ])?bestellung\s*(?:$|[(#!.]|\d|(?:von|bei|mit|über|vom|nr|nummer)(?!\p{L}))/iu],
 ];
 
-const frameOf = (subject: string | null | undefined) => subjectFrame(calmSubject(subject).replace(REPLIES, "")).normalize("NFC").replace(/\s+/g, " ").trim();
+const RETURNING = new RegExp(GERMAN_RETURN, "iu");
+/** 退货办到哪一步了；没写的，跟在正常的下单、发货后面，只是顺口一提 */
+const RETURN_DONE = /(?:ihre|deine) (?:rück|retoure|erstattung|umtausch)|bestätigt|eingegangen|erhalten|veranlasst|storniert|gutgeschrieben/iu;
+function frameOf(subject: string | null | undefined): string {
+  const frame = subjectFrame(calmSubject(subject).replace(REPLIES, "")).normalize("NFC");
+  if (!RETURNING.test(frame)) return frame.replace(/\s+/g, " ").trim();
+  return dropAsides(dropPolicy(frame), (p) => RETURNING.test(p), RETURN_DONE).join(" ").replace(/\s+/g, " ").trim();
+}
 const sentenceKind = (frame: string) => SENTENCES.find(([, re]) => re.test(frame))?.[0] ?? "other";
 
 /** 「Zugestellt: Ihre Rücksendung」：冒号后面是一句话，不是商品名。说的是退货、没送成这几种，照那句话认 */
@@ -183,9 +194,12 @@ const CARRIERS = [
 ];
 const SPELLED = ["Amazon Logistics", "DHL", "Deutsche Post", "Hermes", "DPD", "GLS", "UPS", "FedEx", "TNT"];
 
-/** 信里说的包裹：只有这几种信里的单号是发给买家的那个包裹（退货信里的是寄回去的） */
+/** 信里说的包裹：只有这几种信里的单号是发给买家的那个包裹（退货信里的是寄回去的，换货寄来的那个除外） */
 const WITH_PARCEL: ReadonlySet<GermanKind | null> = new Set<GermanKind | null>(["shipped", "out", "delivered", "pickup", "missed", "eta", "other", null]);
-export const tellsGermanParcel = (subject: string): boolean => WITH_PARCEL.has(germanKind(subject));
+const SWAPPED = new RegExp(`(?:ersatz|austausch|umtausch).{0,60}\\s(?:wurden?|ist|sind)\\s.{0,40}(?:${SENT}|${HANDED}|unterwegs|auf dem weg)`, "i");
+/** 换货寄来的新包裹 */
+export const isGermanSwap = (subject: string): boolean => germanKind(subject) === "returned" && SWAPPED.test(frameOf(subject)) && !/rücksend|rückgabe|retoure/i.test(frameOf(subject));
+export const tellsGermanParcel = (subject: string): boolean => WITH_PARCEL.has(germanKind(subject)) || isGermanSwap(subject);
 
 /**
  * 快递单号和承运商。承运商照信里写的名字认：14 位数字的号 Hermes、DPD、GLS 都在用，光看号码分不出。

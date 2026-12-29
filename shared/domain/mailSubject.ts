@@ -21,6 +21,9 @@ function dropGermanName(text: string): string {
   return at < 0 ? m[1]! : `${m[1]}${` ${m[2]}`.slice(at)}`;
 }
 
+/** 只去掉引号里的商品名；「Shipped:」后面的还在 */
+export const unquoted = (subject: string | null | undefined): string => dropGermanName(dropGermanQuotes(String(subject ?? "").slice(0, MAX))).replace(QUOTED, " ");
+
 export function subjectFrame(subject: string | null | undefined): string {
-  return dropGermanName(dropGermanQuotes(String(subject ?? "").slice(0, MAX))).replace(QUOTED, " ").replace(NAMED, "$1");
+  return unquoted(subject).replace(NAMED, "$1");
 }

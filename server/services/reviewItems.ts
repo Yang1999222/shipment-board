@@ -167,6 +167,7 @@ export type ReviewReason =
   | "missing_keys"
   | "extract_fail"
   | "needs_action"
+  | "return_no_order"
   | "unknown_site"
   | "manual";
 

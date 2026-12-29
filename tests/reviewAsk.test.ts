@@ -32,6 +32,30 @@ describe("是哪一单", () => {
     expect(createAgainText(NO, [two[1]!])).toContain(`已经有 ${NO}-2`);
     expect(createAgainText(NO, [two[1]!])).toContain("重复算");
   });
+  it("退货、退款的信，看板里没有这一单：看过收起，也能新建；写清楚以后会自己归过去", () => {
+    const ask = reviewAsk(item("return_no_order", "", []));
+    expect(ask).toMatchObject({ returned: true, picking: false, dismiss: "看过了，收起" });
+    expect(ask.hint).toMatch(/不会自动建单.*会自己归过去.*看板不动/);
+  });
+  it("换货寄来的写着新单号：不自己归过去，写的是要点一下", () => {
+    const more = { proposed: { orderNo: NO, trackingNo: "JD9600000001" } };
+    const ask = reviewAsk(item("return_no_order", "", [], more));
+    expect(ask.hint).toMatch(/点一下就把信里的快递单号记上去/);
+    expect(ask.hint).not.toContain("自己归过去");
+    expect(reviewAsk(item("return_no_order", "", [two[0]!], more)).hint).toContain("快递单号就记到哪一单");
+  });
+  it("退货信后来有了一单、两单：挑是哪一单，不说会改商品和金额", () => {
+    for (const choices of [[two[0]!], two]) {
+      const i = item("return_no_order", "", choices);
+      expect(reviewAsk(i)).toMatchObject({ returned: true, picking: true, dismiss: choices.length > 1 ? "都不是，收起" : "不是这一单，收起" });
+      expect(reviewAsk(i).hint).toMatch(/这封信就归到哪一单，商品、金额和件数不改/);
+      expect(buttons(i)).toHaveLength(choices.length);
+    }
+  });
+  it("别的信不算退货信；单号已经在看板里的照旧并进去", () => {
+    for (const reason of ["missing_keys", "same_order_unclear", "untrusted_sender"]) expect(reviewAsk(item(reason, "运输中", [])).returned, reason).toBe(false);
+    expect(reviewAsk(item("return_no_order", "", two, { sameTracking: true }))).toMatchObject({ returned: false, picking: false, choices: [] });
+  });
   it("没有几张要挑的，照旧", () => {
     expect(reviewAsk(item("missing_keys", "运输中", []))).toMatchObject({ picking: false });
     expect(reviewAsk(item("untrusted_sender", "运输中", [two[0]!]))).toMatchObject({ picking: false });
