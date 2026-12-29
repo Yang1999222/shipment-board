@@ -84,6 +84,16 @@ async function feesOf(...orderIds: string[]): Promise<number[]> {
   const rows = await db.select({ orderId: orderItems.orderId, fees: stockUnits.feesCny }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId));
   return orderIds.map((id) => Number(rows.filter((r) => r.orderId === id).reduce((n, r) => n + Number(r.fees ?? 0), 0).toFixed(2)));
 }
+type Unit = { id: string; cost: { total: string } };
+const unitsOf = async (orderId: string) => (await ok("GET", `/api/stock?status=all&order=${orderId}`)).units as Unit[];
+const total = async (orderId: string) => (await unitsOf(orderId)).reduce((n, u) => n + Number(u.cost.total), 0);
+/** 买几件、退了几件的钱；只退钱的货还在。返回这笔退款分成的几条 */
+async function refunded(o: { quantity?: number; of?: number; day?: string; amount?: string; back?: boolean } = {}) {
+  const made = await order([{ no: T1, fees: [] }], { quantity: o.quantity ?? 2 });
+  const ids = (await unitsOf(made.id)).slice(0, o.of ?? 1).map((u) => u.id);
+  const r = await ok("POST", `/api/stock/refunds/${made.id}`, { amount: o.amount ?? "20", currency: "CNY", paidDay: o.day ?? DAY, unitIds: ids, back: o.back ?? false });
+  return { ...made, units: ids, refund: r.ids as string[] };
+}
 /** 每笔费用记在哪个包裹上：整行都比 */
 const booked = async () => (await rowsOf<{ j: object }>("select to_jsonb(c) as j from cost_entries c")).map((r) => JSON.stringify(r.j)).sort();
 const yearTotal = async () => Number((await db.select().from(costEntries)).reduce((n, c) => n + Number(c.amount), 0));
@@ -381,15 +391,6 @@ describe("说不准是不是同一笔：都算着，说一声", () => {
   });
 
   describe("记在件上的", () => {
-    /** 每张单买两件，退了第一件的 20 */
-    const refunded = async (day = DAY, amount = "20") => {
-      const o = await order([{ no: T1, fees: [] }], { quantity: 2 });
-      const { units } = await ok("GET", `/api/stock?status=all&order=${o.id}`);
-      await ok("POST", `/api/stock/refunds/${o.id}`, { amount, currency: "CNY", paidDay: day, unitIds: [units[0].id], back: false });
-      return o;
-    };
-    const total = async (orderId: string) => (await ok("GET", `/api/stock?status=all&order=${orderId}`)).units.reduce((n: number, u: { cost: { total: string } }) => n + Number(u.cost.total), 0);
-
     it("两张单各记过一笔一样的退款：两件都留着，都算，提醒到「库存和成本」里删", async () => {
       const [a, b] = [await refunded(), await refunded()];
       const said = await merge(a.id, [b.id]);
@@ -401,7 +402,7 @@ describe("说不准是不是同一笔：都算着，说一声", () => {
       for (const [day, amount] of [["2026-12-04", "20"], [DAY, "21"]] as const) {
         await client.exec(clear);
         nth = 0;
-        const [a, b] = [await refunded(), await refunded(day, amount)];
+        const [a, b] = [await refunded(), await refunded({ day, amount })];
         expect(await merge(a.id, [b.id])).toEqual([]);
       }
       await client.exec(clear);
@@ -410,5 +411,75 @@ describe("说不准是不是同一笔：都算着，说一声", () => {
       const b = await order([{ no: T1, fees: [] }], { quantity: 2 });
       expect(await merge(a.id, [b.id])).toEqual([]);
     });
+  });
+});
+
+describe("几张单的件上都记过退款、放不下：说清先删哪张单的退款", () => {
+  const refused = async (keepId: string, dropIds: string[], more: object = {}): Promise<string> => {
+    const before = await booked();
+    const r = await call(db, "POST", "/api/orders/merge", { keepId, dropIds, ...more });
+    expect([r.status, r.json?.ok]).toEqual([409, false]);
+    expect(await booked(), "没合并就什么都不动").toEqual(before);
+    return r.json.message as string;
+  };
+  const drop = async (ids: readonly string[]) => {
+    for (const id of ids) await ok("DELETE", `/api/costs/${id}`);
+  };
+
+  it("各买一件、各退过 20：先删要合掉的那张上的；删了就合得成，另一笔还在", async () => {
+    for (const from of ["keep", "drop"]) {
+      await client.exec(clear);
+      nth = 0;
+      const [a, b] = [await refunded({ quantity: 1 }), await refunded({ quantity: 1 })];
+      const more = { itemsFrom: from === "keep" ? a.id : b.id };
+      const said = await refused(a.id, [b.id], more);
+      expect(said, from).toMatch(new RegExp(`要合掉的那张单上的退款 20 CNY（${DAY}）.*库存和成本`));
+      expect(said).not.toContain("要保留的那张");
+      await drop(b.refund);
+      await merge(a.id, [b.id], more);
+      expect(await total(a.id)).toBe(80);
+    }
+  });
+
+  it("一笔退款分在几件上：合起来写成一笔", async () => {
+    const [a, b] = [await refunded({ of: 2 }), await refunded({ of: 2, amount: "30.01" })];
+    expect(b.refund).toHaveLength(2);
+    expect(await refused(a.id, [b.id])).toContain(`退款 30.01 CNY（${DAY}）`);
+    await drop(b.refund);
+    await merge(a.id, [b.id]);
+    expect(await total(a.id)).toBe(80);
+  });
+
+  it("要合掉的那张已经卖了，保留的那张只是退过钱：删保留的那张上的", async () => {
+    const [a, b] = [await refunded({ quantity: 1 }), await order([{ no: T1, fees: [] }])];
+    const { channel } = await ok("POST", "/api/sales-channels", { name: "DEMO 渠道" });
+    await ok("POST", "/api/sales", { unitIds: (await unitsOf(b.id)).map((u) => u.id), channelId: channel.id, price: "300" });
+    expect(await refused(a.id, [b.id])).toContain(`要保留的那张单上的退款 20 CNY（${DAY}）`);
+    await drop(a.refund);
+    await merge(a.id, [b.id]);
+    expect(await total(a.id)).toBe(100);
+  });
+
+  it("三张都记过：要合掉的几张都要删；只有一张占着位置的，写明是哪天录入的那张", async () => {
+    const [a, b, c] = [await refunded({ quantity: 1 }), await refunded({ quantity: 1 }), await refunded({ quantity: 1, amount: "15" })];
+    const said = await refused(a!.id, [b!.id, c!.id]);
+    expect(said).toMatch(/要合掉的那几张单上的退款 20 CNY（2026-12-03）、15 CNY（2026-12-03）/);
+    await drop(b!.refund);
+    expect(await refused(a!.id, [b!.id, c!.id])).toMatch(/要合掉的、2026-12-01 录入的那张单上的退款 15 CNY/);
+    await drop(c!.refund);
+    await merge(a!.id, [b!.id, c!.id]);
+    expect(await total(a!.id)).toBe(80);
+  });
+
+  it("删了退款也放不下的，不出这个主意：货退回去出了库的、另外还记过费用的", async () => {
+    for (const how of ["back", "cost"]) {
+      await client.exec(clear);
+      nth = 0;
+      const [a, b] = [await refunded({ quantity: 1, back: how === "back" }), await refunded({ quantity: 1, back: how === "back" })];
+      if (how === "cost") for (const o of [a, b]) await ok("POST", `/api/stock/units/${o.units[0]}/costs`, { kind: "other", amount: "3", currency: "CNY", paidAt: DAY });
+      const said = await refused(a.id, [b.id]);
+      expect(said, how).toContain("搬不过去");
+      expect(said, how).not.toContain("退款");
+    }
   });
 });

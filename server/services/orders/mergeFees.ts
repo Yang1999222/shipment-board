@@ -16,6 +16,7 @@ import { isRefund } from "../costs.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import type { Payload } from "../trash.ts";
 import type { MergeUndo, Other, SpareFee } from "./unmerge.ts";
+import type { UnitUse } from "./usedUnits.ts";
 
 type Fee = typeof costEntries.$inferSelect;
 type Rows = Record<string, unknown>[];
@@ -82,6 +83,25 @@ export async function unitDoubts(tx: AppDb, orderOf: ReadonlyMap<string, string>
   const once = [...groupMap(rows, (r) => `${orderOf.get(r.scopeId)}|${isRefund(r) ? refundKey(r) : r.id}`).values()].map((l) => ({ fee: l[0]!, of: [orderOf.get(l[0]!.scopeId)!], amount: Number(l.reduce((n, r) => n + Number(r.amount), 0).toFixed(4)) }));
   return [...groupMap(once, (r) => keyOf(r.fee, r.amount)).values()].flatMap((same) => (same.length > mostOf(same.map((r) => r.of))
     ? [`有 ${same.length} 笔一样的${saying(same[0]!.fee, same[0]!.amount)}，是几张单各自记在件上的，说不准是不是同一笔，都算进了成本。真是重的，到运单详情的「库存和成本」里删掉一笔。`] : []));
+}
+
+/**
+ * 几张单的件都动过、放不下时：有的件只是记过退款，删掉哪张单的退款就放得下，说清是哪张单的哪几笔。先看要合掉的，再看保留的；没有这样的返回空。
+ * fits = 只剩这些动过的件时，放得下吗。
+ */
+export async function refundTip(tx: AppDb, p: { keepId: string; dropIds: readonly string[]; dayOf: (orderId: string) => string; used: readonly UnitUse[]; orderOf: (u: UnitUse) => string; fits: (left: readonly UnitUse[]) => boolean }): Promise<string> {
+  const has = (ids: readonly string[]) => p.used.filter((u) => u.refunded && ids.includes(p.orderOf(u)));
+  const drops = p.dropIds.filter((id) => has([id]).length);
+  const ids = [...drops.map((id) => [id]), [p.keepId], drops].find((l) => has(l).length && p.fits(p.used.filter((u) => !has(l).includes(u))));
+  if (!ids) return "";
+  const off = new Set(has(ids).map((u) => u.unit.id));
+  // 一笔退款分在几件上，卖掉了的那件上也有一份：删是一起删的，按整笔说
+  const mine = new Map(p.used.filter((u) => ids.includes(p.orderOf(u))).map((u) => [u.unit.id, p.orderOf(u)]));
+  const rows = (await tx.select().from(costEntries).where(and(eq(costEntries.scopeType, "unit"), inArray(costEntries.scopeId, [...mine.keys()]))).orderBy(costEntries.createdAt, costEntries.id)).filter(isRefund);
+  const list = [...groupMap(rows, (r) => `${mine.get(r.scopeId)}|${refundKey(r)}`).values()].filter((l) => l.some((r) => off.has(r.scopeId)))
+    .map((l) => `${Number(l.reduce((n, r) => n + Number(r.amount), 0).toFixed(4))} ${l[0]!.currency}（${shanghaiDay(l[0]!.paidAt)}）`);
+  const who = ids.length > 1 ? "要合掉的那几张单" : ids[0] === p.keepId ? "要保留的那张单" : p.dropIds.length > 1 ? `要合掉的、${p.dayOf(ids[0]!)} 录入的那张单` : "要合掉的那张单";
+  return `也可以先删掉${who}上的退款 ${list.slice(0, 3).join("、")}${list.length > 3 ? ` 等 ${list.length} 笔` : ""}，再合并：打开它的详情，在「库存和成本」里删。真是另外退的一笔，合并后再记到留下的单上。`;
 }
 
 /** 一张单刚拆开：还合着的别的单，替它们算数的那笔要是只有拆开的这张记过、跟着走了，换成算它们自己存着的。 */

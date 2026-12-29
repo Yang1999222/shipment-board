@@ -22,6 +22,7 @@ import {
 } from "../../db/schema.ts";
 import { currentActor } from "../../identity.ts";
 import { fail, type StockFail } from "../actionResult.ts";
+import { shanghaiDay } from "../fxRates.ts";
 import { ensureStock, stockedAs, withStockPaused } from "../stock/reconcile.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
 import { isUuid, packRows, titleFor, TRASH_MS, type Payload, type TableKey } from "../trash.ts";
@@ -34,13 +35,13 @@ import { markApart, markSplit, withBoxes } from "./boxes.ts";
 import { markSeparate, sidesOf } from "./duplicates.ts";
 import { isSeparate, sameProduct } from "./mergeDefaults.ts";
 import type { MergeDiff } from "./mergedInto.ts";
-import { unitDoubts } from "./mergeFees.ts";
+import { refundTip, unitDoubts } from "./mergeFees.ts";
 import { mergeFields } from "./mergeFields.ts";
 import { settlePaid } from "./mergeMoney.ts";
 import { mergePackages } from "./mergePackages.ts";
 import { asCounted, matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
 import { emptyUndo, type MergeUndo, plain, type Plain, stillMerged, swapAll, swapIds } from "./unmerge.ts";
-import { unitsOfItems } from "./usedUnits.ts";
+import { type UnitUse, unitsOfItems } from "./usedUnits.ts";
 import { asFieldLocks } from "./writes.ts";
 
 const MAX_DROPS = 10;
@@ -126,9 +127,15 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   let match = matchItems(counted, base);
   let plan: UnitPlan = planUnits(counted, base, used, idle, match);
   if (plan.stuck.length) {
-    const holders = [...new Set(used.map((u) => orderOf.get(u.unit.orderItemId)!))];
-    if (holders.length > 1) refuse(409, stuckMessage(plan, items));
-    if (isDead(holders[0]!) && !isDead(base)) refuse(409, "没有合并：已取消的那张上有上过架、卖过或记过东西的件，另一张单放不下。先把件数或商品名改对，再合并。");
+    const holdersOf = (list: readonly UnitUse[]) => [...new Set(list.map((u) => orderOf.get(u.unit.orderItemId)!))];
+    const holders = holdersOf(used);
+    /** 只有一张单有动过的件，就照那张；不过已取消的不能顶替没取消的 */
+    const alone = (l: string[]) => l.length < 2 && !(l[0] && isDead(l[0]) && !isDead(base));
+    if (!alone(holders)) {
+      const fits = (left: readonly UnitUse[]) => alone(holdersOf(left)) || !planUnits(counted, base, left, [...idle, ...used.filter((u) => !left.includes(u)).map((u) => u.unit)], match).stuck.length;
+      const tip = await refundTip(tx, { keepId, dropIds, dayOf: (id) => shanghaiDay(rows.get(id)!.createdAt), used, orderOf: (u) => orderOf.get(u.unit.orderItemId)!, fits });
+      refuse(409, (holders.length > 1 ? stuckMessage(plan, items) : "没有合并：已取消的那张上有上过架、卖过或记过东西的件，另一张单放不下。先把件数或商品名改对，再合并。") + tip);
+    }
     base = holders[0]!;
     match = matchItems(counted, base);
     plan = planUnits(counted, base, used, idle, match);
