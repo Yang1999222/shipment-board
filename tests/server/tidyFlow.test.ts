@@ -304,7 +304,7 @@ describe("帮手", () => {
   it("每个 /api/tidy 开头的接口都是 403，读写都不行，什么都没改", async () => {
     await mess();
     const mine = ROUTES.map((r) => ({ method: r.method, path: typeof r.pattern === "string" ? r.pattern : r.pattern.source.replace(/\\\//g, "/") })).filter((r) => r.path.includes("/api/tidy"));
-    expect(mine.map((r) => `${r.method} ${r.path}`).sort()).toEqual(["GET /api/tidy", "GET /api/tidy/forwarder-fees", "GET /api/tidy/names", "POST /api/tidy/forwarder-fees", "POST /api/tidy/names"]);
+    expect(mine.map((r) => `${r.method} ${r.path}`).sort()).toEqual(["GET /api/tidy", "GET /api/tidy/forwarder-fees", "GET /api/tidy/names", "GET /api/tidy/refund-mails", "POST /api/tidy/forwarder-fees", "POST /api/tidy/names", "POST /api/tidy/refund-mails"]);
     const bodies: Record<string, unknown> = { "/api/tidy/names": (await STEPS.names())[0]!.body, "/api/tidy/forwarder-fees": (await STEPS.fee())[0]!.body };
     const before = await dump();
     await runAs({ ...LOCAL_IDENTITY, role: "helper" }, async () => {
