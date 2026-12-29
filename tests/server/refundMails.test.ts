@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import type { RefundHint } from "../../shared/contracts/refundMail.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { orders, sourceRecords } from "../../server/db/schema.ts";
+import { deletedShipments, orders, sourceRecords } from "../../server/db/schema.ts";
 import { runAs, type Identity } from "../../server/identity.ts";
 import { call } from "./googleFake.ts";
 
@@ -124,6 +124,25 @@ describe("提示", () => {
     expect((await call(db, "POST", "/api/tidy/refund-mails", { mailIds: [id] })).status).toBe(400);
     expect((await skip(["11111111-1111-4111-8111-111111111111"])).status).toBe(404);
     await skip([id]);
+  });
+
+  it("两张重复的单合并：信跟到留下的那张；恢复合掉的那张，信跟回去，「不用记」也还在", async () => {
+    const orderNo = "250-9609999-1000001";
+    const keep = await make(undefined, { orderNo });
+    const drop = await make();
+    // 旧数据里同一个号写成了两样，后来都统一
+    await db.update(orders).set({ orderNo: `订单编号 ${orderNo}`, mergeKey: `Amazon.co.jp｜订单编号 ${orderNo}` }).where(eq(orders.id, drop.id));
+    const a = await mail(drop.id, done("DEMO 路由器", "310"), { day: 5 });
+    const b = await mail(drop.id, done("DEMO 路由器", "320"), { day: 6 });
+    expect((await call(db, "POST", "/api/orders/merge", { keepId: keep.id, dropIds: [drop.id], itemsFrom: keep.id })).status).toBe(200);
+    expect((await hints(keep)).map((h) => h.mailIds)).toEqual([[b], [a]]);
+    await skip([b]);
+    expect((await hints(keep)).map((h) => h.mailIds)).toEqual([[a]]);
+    const gone = await db.select({ id: deletedShipments.id }).from(deletedShipments).where(eq(deletedShipments.orderId, drop.id));
+    expect((await call(db, "POST", "/api/trash/restore", { ids: gone.map((g) => g.id) })).json.failed).toEqual([]);
+    expect(await hints(keep)).toEqual([]);
+    expect((await hints(drop)).map((h) => h.mailIds)).toEqual([[a]]);
+    await skip([a]);
   });
 
   it("单子取消了、没有货的不提", async () => {
