@@ -551,6 +551,39 @@ describe("信里写着亚马逊的包裹编号，又写着快递单号", () => {
     expect(await seen()).toEqual([BOTH[0], `${T2}｜in_transit｜${LAMP} ×1`]);
   });
 
+  it("人自己分好的两个包裹，信里没列商品：看同一个编号以前的信说装了什么", async () => {
+    const id = await byHand([[CUP, 1], [LAMP, 1]]);
+    const now = await readParcels(db, id);
+    if (!now.ok) throw new Error(now.message);
+    const parcel = (name: string) => ({ trackingNo: "", items: [{ itemId: now.view.items.find((i) => i.name === name)!.id, quantity: 1 }] });
+    expect(await saveParcels(db, id, { parcels: [parcel(CUP), parcel(LAMP)] })).toMatchObject({ ok: true });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4 });
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 3 });
+    await mail("派送", "DEMOb2", [], { ago: 2, ...written(T2) });
+    expect((await seen()).map((x) => x.replace(/｜[a-z_]+｜/, "｜"))).toEqual([`待填｜${CUP} ×1`, `${T2}｜${LAMP} ×1`]);
+  });
+
+  it("人先加好两个空包裹，里面没分东西：单号填进一个，不另建、不丢", async () => {
+    const id = await byHand([[CUP, 1], [LAMP, 1]]);
+    for (const at of [1, 2]) expect((await call(db, "POST", `/api/orders/${id}/packages`, { stage: "in_transit" })).status, String(at)).toBe(201);
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4 });
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 3, ...written(T2) });
+    expect((await seen()).sort()).toEqual([`${T2}｜in_transit｜${LAMP} ×1`, BOTH[0]].sort());
+  });
+
+  it("两个包裹都照编号认过，里面的商品又被人拿出来了：没写编号的信里的单号不随便填，写了编号的照填", async () => {
+    await mail("确认", "", [[CUP, 1], [LAMP, 1]], { ago: 6 });
+    await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 5 });
+    await mail("发货", "DEMOb2", [[LAMP, 1]], { ago: 4 });
+    const parcels = (await boxes()).map(({ id }) => ({ id, items: [] }));
+    expect(await saveParcels(db, (await order()).id, { parcels })).toMatchObject({ ok: true });
+    await mail("派送", "", [], { ago: 3, ...written(T2) });
+    expect(await seen()).toEqual(["待填｜in_transit", "待填｜in_transit"]);
+    expect((await db.select().from(auditLogs)).map((l) => l.summary)).toContain(`信里写着单号 ${T2}，没有填：说不准是哪个包裹的`);
+    await mail("派送", "DEMOb2", [], { ago: 2, ...written(T2) });
+    expect((await seen()).map((x) => x.split("｜")[0])).toEqual(["待填", T2]);
+  });
+
   it("两个装的一模一样，也照编号填", async () => {
     await mail("确认", "", [[CUP, 2]], { ago: 5 });
     await mail("发货", "DEMOa1", [[CUP, 1]], { ago: 4 });

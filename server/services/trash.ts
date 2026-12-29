@@ -209,10 +209,13 @@ async function seatsIn(tx: Exec, orderId: string, packageId: string): Promise<Se
 /** 包裹回来了：件坐回去。这期间件没了、包裹没回来的不管；分配变过的，对账会再排。 */
 async function sitBack(tx: Exec, seats: readonly Seat[]): Promise<void> {
   const boxes = await aliveIds(tx, packages, seats as unknown as Record<string, unknown>[], "packageId");
-  // 这期间放进别的签收了的包裹的，对账还会排回那边去：那边的到手日期先记着
+  // 先记下到手日期：这期间放进别的签收了的包裹的，对账还会排回那边去；件数改少、件没了的，这个包裹是哪天到的只有这里还写着
   const seatOf = new Map(seats.flatMap((s) => (s.packageId && boxes.has(s.packageId) ? [[s.unitId, s.packageId] as const] : [])));
   const now = seatOf.size ? await tx.select({ unitId: stockUnits.id, packageId: stockUnits.packageId, receivedAt: stockUnits.receivedAt }).from(stockUnits).where(inArray(stockUnits.id, [...seatOf.keys()])) : [];
-  await noteLeaving(tx, now.flatMap(({ unitId, packageId, receivedAt }) => (packageId && receivedAt && packageId !== seatOf.get(unitId) ? [{ unitId, packageId, receivedAt }] : [])));
+  await noteLeaving(tx, [
+    ...now.flatMap(({ unitId, packageId, receivedAt }) => (packageId && receivedAt && packageId !== seatOf.get(unitId) ? [{ unitId, packageId, receivedAt }] : [])),
+    ...seats.flatMap(({ unitId, packageId, receivedAt }) => (packageId && receivedAt && seatOf.has(unitId) && !now.some((u) => u.unitId === unitId) ? [{ unitId, packageId, receivedAt: new Date(receivedAt) }] : [])),
+  ]);
   for (const s of seats) if (s.packageId ? boxes.has(s.packageId) : s.only) await tx.update(stockUnits).set({ packageId: s.packageId, receivedAt: s.receivedAt ? new Date(s.receivedAt) : null }).where(and(eq(stockUnits.id, s.unitId), s.only ? eq(stockUnits.packageId, s.only) : undefined));
 }
 

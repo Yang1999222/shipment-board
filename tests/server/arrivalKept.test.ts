@@ -444,6 +444,18 @@ describe("删掉签收了的包裹，里面的放到了别处，又恢复", () =
     await put(o, [[[0, 1]], []]);
     expect(await units(o)).toEqual([`A 包裹1 ${D5}`]);
   });
+
+  it("期间件数改少、里面那一件没了：恢复以后再放进来的，还是包裹原来那天", async () => {
+    const o = await order([2], ["in_transit", "in_transit"], [[0, 0, 1], [0, 1, 1]]);
+    await signed(o, 0, 5);
+    await signed(o, 1, 8);
+    const restore = await remove(o, 0);
+    await put(second(o), [[[0, 1]]], { counts: [{ itemId: o.items[0]!, quantity: 1 }] });
+    expect(await units(o)).toEqual(["A 包裹2 2026-12-08"]);
+    await restore();
+    await put(o, [[[0, 1]], []]);
+    expect(await units(o)).toEqual([`A 包裹1 ${D5}`]);
+  });
 });
 
 describe("同一箱一起标完成", () => {
