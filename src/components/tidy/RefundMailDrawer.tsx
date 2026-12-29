@@ -1,4 +1,4 @@
-/** 退款信里写着、还没记的钱（v3.13.1）：一笔一行，点「照信记」就在这里核对、保存。 */
+/** 退款信里写着、还没记的钱（v3.14.0）：一笔一行，点「照信记」就在这里核对、保存。 */
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { MailRef } from "../../../shared/contracts/mailRef.ts";

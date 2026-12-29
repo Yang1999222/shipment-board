@@ -1,4 +1,4 @@
-/** 退货、退款的信里写着退了多少（v3.13.1）。只读，记不记由人点。 */
+/** 退货、退款的信里写着退了多少（v3.14.0）。只读，记不记由人点。 */
 import { MONEY, moneyIn, type ParsedMoney } from "./money.ts";
 import { isReturnMail } from "./returnMail.ts";
 

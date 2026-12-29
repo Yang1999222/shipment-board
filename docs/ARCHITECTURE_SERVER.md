@@ -89,7 +89,9 @@
 | `orders/wholeParcel.ts` | v3.13.0 一单只有一个包裹时，看不看得出整单都在里面（`allInOne`），`lifecycle.ts` 算订单状态时用 |
 | `stock/arrivals.ts` | v3.13.0 件的到手日期 = 所在的包裹哪天到的，按先后找：挪走时记下的 → 签收轨迹 → 人标的已签收 → 同一包裹里别的件 → 最后一条动态。挪走、跟着整单算到手，各在操作记录里记一笔（`stock.left_parcel`、`stock.whole_order`），撤销时照着退回 |
 | `mailIngest/mailRefs.ts` · `receivedBy` | v3.13.0 哪些信算一单收到过的：处理时算给它的，加上核实队列里归给它的（关联、新建、系统自己收掉的）。分包裹、看整单到齐没有都用这一个条件 |
-| `orders/emptyParcel.ts` | v3.11.0 信里带来新单号时：`emptyParcelFor` 找这一单里「还没有单号」的包裹填进去，不再多建；`parcelOnceNumbered` 认出换过后续单号的那个包裹 |
+| `orders/mergeFees.ts` | v3.14.0 合并时几张单各记过的同一笔费用只算一笔：没算的那笔存在恢复资料的 `undo.fees`（`twin` = 替它算数的那笔），拆开时放回，永久删除一张时由 `settleFees` 改归保留的单；说不准的只提醒；放不下时算出先删哪笔退款（`refundTip`） |
+| `stock/goneUnits.ts` | v3.14.0 随件数改少去掉、改回来还要认得的件：去掉时写操作记录（哪一行第几件，连它一共几件），`reconcile.ts` 照它把费用、「退回商家」放回原来那件 |
+| `orders/emptyParcel.ts` | v3.14.0 选哪个包裹改用 `shared/domain/mailParcels.ts` 的 `seatFor`，核实队列也用它。v3.11.0 信里带来新单号时：`emptyParcelFor` 找这一单里「还没有单号」的包裹填进去，不再多建；`parcelOnceNumbered` 认出换过后续单号的那个包裹 |
 | `orders/boxes.ts` · 分过没有 | v3.11.0 `order_items.raw.split`（里面是订单编号）记「这一单分过包裹」：分配跟着包裹删光以后，没选在哪的货不算进剩下的那个（`shared/domain/parcels.ts` 的 `looseParcel`，库存对账和卡片共用）。`packedOf` 给每个包裹写自己装的那几样（`shared/domain/packed.ts`），清单、首页、合箱、AI、最近删除都用它 |
 | `refunds.ts` | v3.13.0 商家退款：`GET|POST /api/stock/refunds/:orderId`。分到选中的几件上，存成件上的 `deposit_refund`（减成本），同一个事务写的合成一笔读出来；货退回去的同时出库。锁住订单再查有没有超过实付，两边一起点也不会多退 |
 | `refundMails.ts` | v3.14.0 退款信里写着、还没记的钱：`GET /api/tidy/refund-mails`（全部）、`GET /api/stock/refunds/:orderId` 的 `mails`（这一单），`POST /api/tidy/refund-mails {mailIds, skip}` 不用记 / 撤销。读信在 `shared/domain/refundMail.ts`，只给提示，记的那一步仍是 `refunds.ts`。记号在 `source_records.process_result.refundMail`：不用记是 `{did:"skip"}`，照信记的是 `{did:"booked", ids}`（费用的编号，`refunds.ts` 收到 `mailIds` 时写；那几条删掉了就又提示） |

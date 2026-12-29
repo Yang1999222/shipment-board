@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-/** 退款信里写着、还没记的钱（v3.13.1）：给提示，点了才记；记过的、不用记的不再提。单号、商品、金额全是编的。 */
+/** 退款信里写着、还没记的钱（v3.14.0）：给提示，点了才记；记过的、不用记的不再提。单号、商品、金额全是编的。 */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";

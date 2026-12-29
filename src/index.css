@@ -27604,7 +27604,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   margin: 0;
 }
 
-/* v3.13.1 退款信里写着、还没记的 */
+/* v3.14.0 退款信里写着、还没记的 */
 .refund-hint {
   display: grid;
   gap: 4px;

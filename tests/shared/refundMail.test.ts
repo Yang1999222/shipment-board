@@ -1,4 +1,4 @@
-/** 退款信里写了退多少（v3.13.1）：四个站的写法；没到账的分清楚；说的是哪几样。信、单号、商品全是编的。 */
+/** 退款信里写了退多少（v3.14.0）：四个站的写法；没到账的分清楚；说的是哪几样。信、单号、商品全是编的。 */
 import { describe, expect, it } from "vitest";
 import { readRefundMail, refundedGoods } from "../../shared/domain/refundMail.ts";
 
