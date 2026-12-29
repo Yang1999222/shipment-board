@@ -80,7 +80,7 @@ describe("看板里没有这一单", () => {
     const [item, ...more] = await waiting();
     expect(more).toEqual([]);
     expect(item).toMatchObject({ reason: "return_no_order", sourceRecordId: id, deadEnd: false, sourceMail: { subject: letter.subject } });
-    expect(reviewReasonText(item as never)).toBe("退货、退款的信，看板里没有这一单");
+    expect(reviewReasonText(item as never)).toBe("退货、退款的信，没对上单子");
     // 信还在，没有当成没用的收走
     const [row] = await db.select().from(sourceRecords).where(eq(sourceRecords.id, id));
     expect([row!.processStatus, row!.rawText]).toEqual(["processed", letter.body]);
