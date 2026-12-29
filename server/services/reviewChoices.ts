@@ -2,6 +2,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { normalizeReviewProposed, reviewSaysCancelled } from "../../src/lib/reviewProposed.ts";
 import { orderNoKey } from "../../shared/domain/orderNo.ts";
+import { shownNote } from "../../shared/domain/orderNote.ts";
 import { RETURN_NO_ORDER } from "../../shared/domain/returnMail.ts";
 import { findSameOrders } from "../../shared/domain/sameOrder.ts";
 import { foldRepeats } from "../../shared/domain/stock.ts";
@@ -56,7 +57,7 @@ export async function describeChoices(db: AppDb, ids: readonly string[]): Promis
     const own = rows.filter((r) => r.orderId === o.id);
     const live = own.filter((r) => !r.cancelled);
     const goods = foldRepeats(live.length ? live : own.map((r) => ({ ...r, cancelled: false }))).map((i) => `${i.name} ×${i.quantity}`);
-    return [o.id, { orderId: o.id, name: o.no || own[0]?.name || o.notes || "没有名字的单", status: o.status, day: orderDay(o), ...(o.orderedAt ? {} : { dayRecorded: true as const }), goods }];
+    return [o.id, { orderId: o.id, name: o.no || own[0]?.name || shownNote(o.notes) || "没有名字的单", status: o.status, day: orderDay(o), ...(o.orderedAt ? {} : { dayRecorded: true as const }), goods }];
   }));
 }
 

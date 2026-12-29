@@ -13,6 +13,7 @@ import type { OrderLine } from "../../../shared/domain/mailItems.ts";
 import { carrierName, platformKey, platformName } from "../../../shared/domain/names.ts";
 import { type CheckedParcel, newOrderLines } from "../../../shared/domain/newParcels.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
+import { shownNote } from "../../../shared/domain/orderNote.ts";
 import { sameOrderKey } from "../../../shared/domain/sameOrder.ts";
 import { foldRepeats, repeatsOf } from "../../../shared/domain/stock.ts";
 import { enrichOrderProductFromMail } from "../productFromMail.ts";
@@ -305,11 +306,10 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
   const sameAmount = typed && input.amount != null && Number(input.amount) === Number(existing.amount);
   const locks = asFieldLocks(existing.fieldLocks);
   const held: FieldLocks = typed ? { amount: { locked: true, lockedAt: "", lockedBy: "user" }, currency: { locked: true, lockedAt: "", lockedBy: "user" }, ...locks } : locks;
-  const fullerNotes =
-    preferFullerProductName(existing.notes, input.notes) ||
-    input.notes ||
-    existing.notes ||
-    undefined;
+  // 看板自己记的那几句不参加比较；信里的名字不比现在的全，存着的备注就不动
+  const own = shownNote(existing.notes) ?? undefined;
+  const fuller = preferFullerProductName(own, input.notes) || input.notes || own;
+  const sameName = own !== existing.notes && fuller === (preferFullerProductName(own) || own);
   const mergeResult = mergeFieldsWithLocks(
     {
       status: existing.status,
@@ -324,7 +324,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
     },
     {
       status: input.status,
-      notes: fullerNotes,
+      notes: sameName ? undefined : fuller,
       currency: keepAmount ? undefined : input.currency,
       amount:
         input.amount !== undefined && input.amount !== null && !keepAmount && !sameAmount
@@ -333,7 +333,7 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
       expectedDeliveryDate: input.expectedDeliveryDate,
       latestSummary: stillOff
         ? (existing.latestSummary && existing.latestSummary !== "待发货" ? undefined : CANCELLED)
-        : input.latestSummary || (input.notes ? fullerNotes : undefined),
+        : input.latestSummary || (input.notes ? fuller : undefined),
       // 信的正文里写的下单日期只填空着的
       orderedAt: byMail && existing.orderedAt ? undefined : input.orderedAt,
     },

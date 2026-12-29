@@ -3,6 +3,7 @@ import type { MergeDiffers } from "../../../shared/contracts/duplicates.ts";
 import { siteFromPlatform } from "../../../shared/domain/amazonSite.ts";
 import { platformKey, platformName } from "../../../shared/domain/names.ts";
 import { cleanOrderNo } from "../../../shared/domain/orderNo.ts";
+import { shownNote } from "../../../shared/domain/orderNote.ts";
 import { isAmazonPlatform, isStandInPlatform, realAccount } from "../../../shared/domain/sameOrder.ts";
 import type { FieldLocks } from "../../../src/domain/fields.ts";
 import type { orders } from "../../db/schema.ts";
@@ -91,11 +92,11 @@ export function mergeFields(keep: Order, drops: readonly Order[], locksOf: (o: O
     else if (cur.expectedDeliveryDate && d.expectedDeliveryDate && cur.expectedDeliveryDate !== d.expectedDeliveryDate) differ("预计日期", cur.expectedDeliveryDate, d.expectedDeliveryDate);
     if (!cur.systemEta && d.systemEta) put("systemEta", d.systemEta);
 
-    // 收邮件建的单把商品名写在 notes 里，那不是备注，不用接过来
-    if (!locked("notes") && !(d.notes && itemNames.has(d.notes.trim()) && cur.notes)) {
-      const v = joinText(cur.notes, d.notes, "；");
-      if (v !== cur.notes) put("notes", v);
-    } else if (locked("notes") && d.notes && !itemNames.has(d.notes.trim()) && !cur.notes?.includes(d.notes)) differ("备注", cur.notes || "空（锁定了）", d.notes);
+    // 收邮件建的单把商品名写在 notes 里，看板自己也会在后面记几句：那不是备注，不用接过来
+    const said = shownNote(d.notes)?.trim();
+    const wrote = said && !itemNames.has(said);
+    if (said && !locked("notes") && (wrote ? !cur.notes?.includes(said) : !cur.notes)) put("notes", joinText(cur.notes, d.notes, "；"));
+    else if (wrote && locked("notes") && !cur.notes?.includes(said)) differ("备注", shownNote(cur.notes) || "空（锁定了）", said);
     const remark = joinText(cur.remark, d.remark, "\n");
     if (remark !== cur.remark) {
       if ((remark?.length ?? 0) > REMARK_MAX) notes.push("「我的备注」接起来太长，后面的截掉了；原文在最近删除里还能找到。");

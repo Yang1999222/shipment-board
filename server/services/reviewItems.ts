@@ -11,6 +11,7 @@ import type { AppDb } from "../db/client.ts";
 import { carrierKey } from "../../shared/domain/names.ts";
 import { checkNewParcels } from "../../shared/domain/newParcels.ts";
 import { needsText, senderWarning } from "../../shared/domain/needsAction.ts";
+import { shownNote } from "../../shared/domain/orderNote.ts";
 import { isDeadEnd } from "./mailIngest/deadEnd.ts";
 import { needsOfSources } from "./mailIngest/needsRead.ts";
 import {
@@ -301,7 +302,7 @@ async function withHints<T extends { status: string; reason: string; candidates:
   const orderIds = [...new Set([...found.values()].flatMap((f) => f.all.map((o) => o.orderId)))];
   const names = new Map<string, string>();
   if (orderIds.length) {
-    for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, o.notes || o.no || "没有名字的单");
+    for (const o of await db.select({ id: orders.id, notes: orders.notes, no: orders.orderNo }).from(orders).where(inArray(orders.id, orderIds))) names.set(o.id, shownNote(o.notes) || o.no || "没有名字的单");
     for (const i of await db.select({ id: orderItems.orderId, name: orderItems.name }).from(orderItems).where(inArray(orderItems.orderId, orderIds))) names.set(i.id, i.name);
   }
   // 只有拆开记的「号-2」：写出是哪几张，不然人点了新建，两边都算
@@ -714,17 +715,8 @@ export async function resolveReviewItem(
       currency: norm.currency,
       amount: norm.amount,
       status: norm.status || "运输中",
-      notes:
-        [
-          norm.notes,
-          input.note,
-          !norm.orderNo && norm.trackingNo
-            ? `以运单 ${norm.trackingNo} 作为订单键`
-            : undefined,
-          `核实${input.action === "split" ? "拆分" : "确认"}创建 #${id.slice(0, 8)}`,
-        ]
-          .filter(Boolean)
-          .join("；") || undefined,
+      // 从哪条核实建的，记在账号键和处理记录里；备注是给人看的，只写商品名
+      notes: shownNote([norm.notes, input.note].filter(Boolean).join("；")) || undefined,
       expectedDeliveryDate: norm.expectedDeliveryDate,
       ...(parcelsOf(proposed) ? { parcels: parcelsOf(proposed) } : { items: norm.items, package: norm.package }),
       actor,
