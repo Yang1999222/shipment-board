@@ -7,6 +7,7 @@ import { applyMigrations } from "../../server/db/migrate.ts";
 import { runAs, type Identity } from "../../server/identity.ts";
 import { yearFees } from "../../server/services/costs.ts";
 import { exportLedgerBackup } from "../../server/services/ledgerBackup.ts";
+import { reconcileStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
 
 let db: AppDb;
@@ -178,6 +179,120 @@ describe("一笔退款，后来单子变了", () => {
     await call(db, "POST", "/api/stock/write-off", { unitIds: [e.id], reason: "自用" });
     await quantity(s, 1);
     expect((await units(s)).map((u) => [u.id, u.saleState])).toEqual([[e.id, "written_off"]]);
+  });
+
+  /** 每件：编号、状态、是不是多出来的、成本；再对一遍账，什么都不该改 */
+  const settled = async (o: any) => {
+    const now = (await units(o)).sort((a, b) => a.seq - b.seq).map((u) => [u.id, u.saleState, u.surplus, Number(u.cost.total)]);
+    expect(await reconcileStock(db)).toBe(false);
+    return now;
+  };
+  const orderCost = async (o: any) => Number((await call(db, "GET", "/api/stock/order-costs")).json.orders[o.id].cost);
+  const bySeq = async (o: any) => (await units(o)).sort((a, b) => a.seq - b.seq);
+
+  it("退回一件后件数改少：分在两个包裹、同名两行、上架过又退回的，留下的都是手上那件", async () => {
+    for (const back of [0, 1]) {
+      const no = `DEMORF${n}${back}`;
+      const o = await make({ items: undefined, parcels: ["A", "B"].map((x) => ({ trackingNo: no + x, items: [{ name: "DEMO 杯", quantity: 1 }] })) });
+      const us = await bySeq(o);
+      await refund(o, { amount: "50", unitIds: [us[back].id], back: true });
+      await quantity(o, 1);
+      expect(await settled(o)).toEqual([[us[1 - back].id, "unlisted", false, 50]]);
+      expect((await units(o))[0].packageId).toBe(us[1 - back].packageId);
+    }
+    const same = await make({ items: [{ name: "DEMO 杯", quantity: 2 }, { name: "DEMO 杯", quantity: 2 }] });
+    const [a, b] = await bySeq(same);
+    await refund(same, { amount: "50", unitIds: [a.id], back: true });
+    await quantity(same, 1);
+    expect(await settled(same)).toEqual([[b.id, "unlisted", false, 50]]);
+
+    const shown = await make({ items: [{ name: "DEMO 表", quantity: 2 }] });
+    const [c, d] = await bySeq(shown);
+    await call(db, "POST", "/api/stock/list", { unitIds: [c.id, d.id], price: "200" });
+    await refund(shown, { amount: "50", unitIds: [c.id], back: true });
+    await quantity(shown, 1);
+    expect(await settled(shown)).toEqual([[d.id, "listed", false, 50]]);
+  });
+
+  it("卖过、买家退回、又退给商家的那件：件数改少也先让它，记录留着，退的钱算在留下的那件上", async () => {
+    const o = await make({ items: [{ name: "DEMO 灯", quantity: 2 }] });
+    const [a, b] = await bySeq(o);
+    const channelId = (await call(db, "GET", "/api/sales-channels")).json.channels[0].id;
+    const sale = (await call(db, "POST", "/api/sales", { unitIds: [a.id], channelId, price: "150" })).json.sale;
+    await call(db, "POST", `/api/sales/${sale.id}/ship`, { shippingFee: "0" });
+    expect((await call(db, "POST", `/api/sales/${sale.id}/return`, {})).status).toBe(200);
+    await refund(o, { amount: "50", unitIds: [a.id], back: true });
+    await quantity(o, 1);
+    expect((await settled(o)).map(([id, state, surplus]) => [id, state, surplus])).toEqual([[a.id, "written_off", true], [b.id, "unlisted", false]]);
+    expect(await orderCost(o)).toBe(50);
+    expect((await call(db, "GET", `/api/sales/${sale.id}`)).status).toBe(200);
+  });
+
+  it("取消过又恢复、件数也改少了的：上架着的那件下架以后还在，不会换成退回去的那件", async () => {
+    const o = await make({ items: [{ name: "DEMO 盘", quantity: 2 }] });
+    const [a, b] = await bySeq(o);
+    await call(db, "POST", "/api/stock/list", { unitIds: [a.id], price: "200" });
+    await refund(o, { amount: "50", unitIds: [b.id], back: true });
+    await client.query("update orders set status = '已取消' where id = $1", [o.id]);
+    await units(o);
+    await client.query("update orders set status = '待发货' where id = $1", [o.id]);
+    await quantity(o, 1);
+    await settled(o);
+    expect(await orderCost(o)).toBe(50);
+    await call(db, "POST", "/api/stock/unlist", { unitIds: [a.id] });
+    expect((await settled(o)).filter(([, , surplus]) => !surplus)).toEqual([[a.id, "unlisted", false, 50]]);
+  });
+
+  it("只退了钱、多出来的那件下架以后：一遍就收掉，退的钱转给留下的那件", async () => {
+    const o = await make({ items: [{ name: "DEMO 碗", quantity: 2 }] });
+    const [a, b] = await bySeq(o);
+    await call(db, "POST", "/api/stock/list", { unitIds: [a.id, b.id], price: "200" });
+    await refund(o, { amount: "20", unitIds: [b.id], back: false });
+    await quantity(o, 1);
+    expect((await settled(o)).map(([id, , surplus]) => [id, surplus])).toEqual([[a.id, false], [b.id, true]]);
+    await client.query("update stock_units set sale_state = 'unlisted', listed_at = null where id = $1", [b.id]);
+    expect([await reconcileStock(db), await reconcileStock(db)]).toEqual([true, false]);
+    expect(await settled(o)).toEqual([[a.id, "listed", false, 80]]);
+  });
+
+  it("两张单都有退款，合并以后各是各的一笔，钱加起来对；拆回来和原来一样", async () => {
+    for (const back of [false, true]) {
+      const orderNo = `250-97${String(n).padStart(4, "0")}${Number(back)}-1000001`;
+      const body = { platform: "Amazon.co.jp", amount: "90", orderNo, items: [{ name: "DEMO 杯", quantity: 3 }] };
+      const a = await make(body);
+      const twin = await call(db, "POST", "/api/orders", { currency: "CNY", ...body });
+      await call(db, "POST", `/api/review-items/${twin.json.reviewItemId}/resolve`, { action: "split" });
+      const b = (await call(db, "GET", "/api/orders")).json.orders.find((x: any) => x.orderNo === orderNo && x.id !== a.id);
+      await refund(a, { amount: "30", note: "DEMO 甲", unitIds: [(await bySeq(a))[0].id], back });
+      await refund(b, { amount: "20", note: "DEMO 乙", unitIds: [(await bySeq(b))[0].id], back });
+      const was = [await settled(a), await settled(b)];
+      expect((await call(db, "POST", "/api/orders/merge", { keepId: a.id, dropIds: [b.id] })).status).toBe(200);
+      expect((await list(a)).map((x) => [x.amount, x.note, x.units.length, x.units[0].sentBack])).toEqual([["30", "DEMO 甲", 1, back], ["20", "DEMO 乙", 1, back]]);
+      expect((await settled(a)).map(([, state]) => state).sort()).toEqual(back ? ["unlisted", "written_off", "written_off"] : ["unlisted", "unlisted", "unlisted"]);
+      expect(await orderCost(a)).toBe(40);
+      const trash = (await call(db, "GET", "/api/trash")).json.items.map((x: any) => x.id);
+      expect((await call(db, "POST", "/api/trash/restore", { ids: trash })).status).toBe(200);
+      expect([await settled(a), await settled(b)]).toEqual(was);
+      expect([await list(a), await list(b)].map((l) => l.map((x) => [x.amount, x.note]))).toEqual([[["30", "DEMO 甲"]], [["20", "DEMO 乙"]]]);
+    }
+  });
+
+  it("带退款的整单：有退回去的先不让删；撤销出库以后删掉再恢复，两笔退款和成本都回来", async () => {
+    const o = await make();
+    const [a, b] = await bySeq(o);
+    await refund(o, { amount: "50", note: "DEMO 退一件", unitIds: [b.id], back: true });
+    await refund(o, { amount: "5", unitIds: [a.id], back: false });
+    const remove = () => call(db, "POST", "/api/shipments/delete", { items: [{ orderId: o.id, packageId: null }], withBill: false });
+    const no = await remove();
+    expect([no.status, no.json.message]).toEqual([409, expect.stringContaining("已出库的先撤销出库")]);
+    expect(await settled(o)).toEqual([[a.id, "unlisted", false, 45], [b.id, "written_off", false, 0]]);
+    await call(db, "POST", "/api/stock/restore", { unitIds: [b.id] });
+    const gone = await remove();
+    expect(gone.status).toBe(200);
+    expect(await units(o)).toEqual([]);
+    expect((await call(db, "POST", "/api/trash/restore", { ids: (await call(db, "GET", "/api/trash")).json.items.map((x: any) => x.id) })).status).toBe(200);
+    expect(await settled(o)).toEqual([[a.id, "unlisted", false, 45], [b.id, "unlisted", false, 0]]);
+    expect((await list(o)).map((x) => [x.amount, x.note])).toEqual([["50", "DEMO 退一件"], ["5", null]]);
   });
 
   it("账单里说的笔数：一笔退三件是一笔", async () => {

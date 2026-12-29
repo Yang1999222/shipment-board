@@ -439,6 +439,8 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           statusToStage(input.status) ||
           "in_transit",
         linkSource: "auto",
+        items: input.fillEmpty,
+        arrived: input.status === "已签收",
         fillEmpty: input.fillEmpty && input.package.trackingNo ? await emptyParcelFor(db, orderId, { trackingNo: input.package.trackingNo, carrier: input.package.carrier, items: input.fillEmpty }) : undefined,
       });
       linkedPackageId = pkg?.id;

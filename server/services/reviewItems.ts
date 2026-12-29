@@ -634,6 +634,8 @@ export async function resolveReviewItem(
           | undefined) || "in_transit",
         linkSource: "review",
         fillEmpty: into.fillEmpty,
+        items: (normalizeReviewProposed(proposed).items ?? []).map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 })),
+        arrived: normalizeReviewProposed(proposed).status === "已签收",
       });
       if (linked?.id && !into.known) {
         await seedLinkedPackageFromReview(db, linked.id, proposed);
