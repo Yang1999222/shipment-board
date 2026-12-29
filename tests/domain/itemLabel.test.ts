@@ -1,6 +1,7 @@
 /** 正文里的「商品」「item」：写成标签的才是商品名，一句话中间的不是。单号、商品、句子全是编的。 */
 import { describe, expect, it } from "vitest";
 import { extractMail } from "../../src/domain/extract.ts";
+import { subjectFrame } from "../../shared/domain/mailSubject.ts";
 import { parsePasteHeuristic } from "../../src/lib/pasteParse.ts";
 
 const name = (body: string, from = "order-update@amazon.com") => extractMail({ subject: "DEMO", from, bodyText: `Amazon.com\nOrder #112-9600001-1000001\n${body}\n` }).itemName;
@@ -90,5 +91,18 @@ describe("真的标签照旧认", () => {
   ])("%s", (line, want) => {
     expect(name(line)).toBe(want);
     expect(parsePasteHeuristic(`订单号: 250-9600001-1000001\n${line}`).candidates[0]?.itemName).toBe(want);
+  });
+});
+
+describe("标题写「Ordered 1 item: 商品名」", () => {
+  const subject = (s: string) => extractMail({ subject: s, from: "auto-confirm@amazon.com", bodyText: "Amazon.com\nOrder #112-9600001-1000001\n" }).itemName;
+  it("件数不带进名字里；名字里的 Return 不当成退货信", () => {
+    expect(subject("Ordered 1 item: DEMO Cards")).toBe("DEMO Cards");
+    expect(subject("Shipped 2 items: DEMO Cup 480ml")).toBe("DEMO Cup 480ml");
+    expect(subject("Ordered: DEMO Cup 480ml")).toBe("DEMO Cup 480ml");
+    expect(subjectFrame("Ordered 1 item: DEMO Return Label Refund Kit")).toBe("Ordered");
+  });
+  it("只写了几件、没写名字的，没有名字", () => {
+    expect(subject("Ordered 3 items")).toBeUndefined();
   });
 });

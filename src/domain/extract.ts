@@ -162,7 +162,7 @@ function quotedItem(subject: string, body: string): string | undefined {
       new RegExp(`已订购[:：]\\s*[「""'‘]?([^」""'’\\n]${PRODUCT_CAPTURE})`),
     )?.[1] ||
     subject.match(
-      /(?:delivery attempted|Ordered|Shipped)[:：]?\s*['‘"“]?([^'’"”\n]{2,240})/i,
+      /(?:delivery attempted|Ordered|Shipped)(?:\s\d{1,3}\sitems?)?[:：]?\s*['‘"“]?([^'’"”\n]{2,240})/i,
     )?.[1];
 
   const candidates = [

@@ -258,6 +258,7 @@ shipment-status/
 | 文件 | 职责 |
 |------|------|
 | `classify.ts` | 邮件是否物流相关、分类；v3.9.0 要人办事的信（`shared/domain/needsAction.ts`）算 `action_required` |
+| `shared/domain/returnMail.ts` · `mailAsides.ts` · `itemLabel.ts` | v3.13.0 收信多三个判断：是不是退货退款信（只看标题）；标题里顺口提到的退货、取消政策，先拿掉再判断；正文里写明的商品名，写成标签的才算，一句话中间的「item(s) below…」「以下の商品を…」不算 |
 | `shared/domain/mailBody.ts` | v3.9.0 整页网页的信去掉样式、脚本、标签变成文字，纯文字的不动。**先 `mailBody` 再截长度**：认信、`amounts`、`forwarderMail`、`extract`、`classify`、脱敏样本、存信都用它，别处不要再先截后认 |
 | `shared/domain/needsTrack.ts` | v3.9.0 轨迹在不在等证件 `waitingPapers`、来信以后办好没有 `doneByTrack`（哪种事看哪几种轨迹）；首页、核实队列、运单详情共用 |
 | `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空；v3.5.0 到货日由 `mailArrival.ts` 的 `readArrivalDay` 读（四种语言，拿不准不给） |

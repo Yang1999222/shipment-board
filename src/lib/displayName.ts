@@ -13,6 +13,8 @@ export function isPlausibleItemName(name: string): boolean {
   ) {
     return false;
   }
+  // 「Ordered 3 items」：只写了几件
+  if (/^\d{1,3} items?$/i.test(n)) return false;
   // 退货、退款信里「商品」「item(s)」后面的半句话，以前当成商品名存下来过：不认，来了真的名字就能换掉
   if (/^(?:\(s\)\s*|s\s+)?(?:(?:listed )?(?:below|above)\s*(?:[,.;:]|$)|within \d+ days)|\b(?:issue|process) (?:you )?(?:a|an|the|your) (?:full |partial )?refund\b|^を|^の到着後|^(?:签收|收到|退回)后/i.test(n)) return false;
   // Common Amazon notification subjects mistaken for item names.

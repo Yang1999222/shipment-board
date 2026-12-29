@@ -6,7 +6,7 @@ const QUOTED = /[“"「『‘][^”"」』’\n]*(?:[”"」』’]|$)|(?<![A-Z
  */
 const GERMAN_QUOTED = /"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|‘[^’\n]*’|„(?:[^“\n]*“|[^”"\n]*(?:[”"]|$))|»[^«\n]*«/g;
 const dropGermanQuotes = (text: string): string => text.replace(GERMAN_QUOTED, (q) => (/^[„»]/.test(q) ? " " : q));
-const NAMED = /(Ordered|Shipped|Dispatched|Delivered|Bestellt|Versandt|Versendet|Verschickt|In Zustellung|Zugestellt|Geliefert|Abholbereit|Versuchte Zustellung|Zustellversuch|已订购|已发货|已送达|注文済み|発送済み|配達済み)\s*[:：].*$/i;
+const NAMED = /(Ordered|Shipped|Dispatched|Delivered|Bestellt|Versandt|Versendet|Verschickt|In Zustellung|Zugestellt|Geliefert|Abholbereit|Versuchte Zustellung|Zustellversuch|已订购|已发货|已送达|注文済み|発送済み|配達済み)(?:\s\d{1,3}\sitems?)?\s*[:：].*$/i;
 
 /** 标题没有这么长的，再长只看前面 */
 const MAX = 2000;
