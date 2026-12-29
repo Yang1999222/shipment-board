@@ -4,6 +4,7 @@
  * 选哪个见 shared/domain/mailParcels.ts 的 emptyBoxFor；这里只管读出来。人分好的商品不动。
  */
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
 import type { MailLine } from "../../../shared/domain/mailItems.ts";
 import { emptyBoxFor } from "../../../shared/domain/mailParcels.ts";
 import { carrierKey } from "../../../shared/domain/names.ts";
@@ -51,4 +52,27 @@ export async function emptyParcelFor(db: AppDb, orderId: string, mail: { trackin
     fits: !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier,
     has: (list) => list.flatMap((r) => [r.id, ...r.repeats]).flatMap((id) => boxesOf.get(id) ?? []).reduce((n, b) => n + (b.packageId === p.id ? b.quantity : 0), 0),
   })), mail.items);
+}
+
+/**
+ * 信里只写了哪家在送、没写单号：说的可能是这一单的哪几个包裹，最像的在前。都不像的返回空的，另建。
+ * - 取消了的不算。这家在送的（前几段是这家也算）先，再是还不知道哪家的。
+ * - 还没到的先，签收了的后。
+ * - 信写了里面是哪几样、那个包裹里分好的商品一样都不是：是另一个。
+ */
+export async function parcelsByCarrier(db: AppDb, orderId: string, mail: { carrier: string; items: readonly MailLine[] }): Promise<{ id: string; stage: string }[]> {
+  const live = await db.select({ id: packages.id, no: packages.trackingNo, carrier: packages.carrier, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId))
+    .where(and(eq(orderPackages.orderId, orderId), ne(packages.stage, "cancelled"))).orderBy(asc(orderPackages.createdAt), asc(packages.id));
+  if (!live.length) return [];
+  const legs = await db.select({ packageId: packageLegs.packageId, carrier: packageLegs.carrier }).from(packageLegs).where(inArray(packageLegs.packageId, live.map((p) => p.id)));
+  const key = carrierKey(mail.carrier);
+  const same = live.filter((p) => carrierKey(p.carrier) === key || legs.some((l) => l.packageId === p.id && carrierKey(l.carrier) === key));
+  const bare = live.filter((p) => !p.carrier?.trim() && !p.no?.trim() && !same.includes(p));
+  const rows = mail.items.length ? await withBoxes(db, await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id))) : [];
+  // 有一样认不准是哪行的，就不拿商品去分
+  const hits = [...countLines(foldRepeats(rows), mail.items).values()];
+  const said = new Set(hits.includes(null) ? [] : hits.flatMap((c) => rowIds(c!.rows)));
+  const inside = (id: string) => rows.filter((r) => r.boxes.some((b) => b.packageId === id));
+  const other = (id: string) => said.size > 0 && inside(id).length > 0 && !inside(id).some((r) => said.has(r.id));
+  return [...same, ...bare].filter((p) => !other(p.id)).sort((a, b) => Number(a.stage === "delivered") - Number(b.stage === "delivered"));
 }

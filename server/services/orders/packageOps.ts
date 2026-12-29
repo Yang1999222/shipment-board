@@ -5,6 +5,7 @@ import { buildTrackingKey } from "../../../src/domain/mergeKey.ts";
 import { stageGoesBack } from "../../../src/domain/status.ts";
 import type { PackageStage } from "../../../src/domain/types.ts";
 import { eventFingerprint } from "../../../src/lib/eventDedupe.ts";
+import type { MailLine } from "../../../shared/domain/mailItems.ts";
 import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
 import { carrierForNumber, savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
@@ -14,6 +15,7 @@ import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTr
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { ensureStock } from "../stock/reconcile.ts";
 import { dropShares, keepApart } from "./boxes.ts";
+import { parcelsByCarrier } from "./emptyParcel.ts";
 import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
@@ -30,6 +32,10 @@ type LinkInput = {
    * which would leave the empty one under 「缺运单号」. A package id fills that one only.
    */
   fillEmpty?: boolean | string;
+  /** 信里写的商品：没写单号时，靠它看说的是不是已有的那个包裹 */
+  items?: readonly MailLine[];
+  /** 信说已经送到了 */
+  arrived?: boolean;
 };
 
 export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
@@ -94,9 +100,19 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
 
   // 信里只写了哪家在送、没写单号的：说的就是这家（或者还不知道哪家）的那个包裹。每来一封都新建，会多出一串空的
   if (auto && newCarrier && !pkgInput.trackingNo) {
-    const same = linked.filter((row) => carrierKey(row.pkg.carrier) === carrierKey(newCarrier));
-    const said = same.find((row) => row.pkg.stage !== "delivered") ?? same[0] ?? linked.find((row) => !row.pkg.carrier?.trim() && !row.pkg.trackingNo?.trim());
-    if (said) return said.pkg;
+    const may = await parcelsByCarrier(db, orderId, { carrier: newCarrier, items: pkgInput.items ?? [] });
+    const said = linked.find((row) => row.pkg.id === may[0]?.id)?.pkg;
+    // 只剩签收了的，单子却还有货没到、信也没说送到了：是又发了一个
+    if (said && (said.stage !== "delivered" || pkgInput.arrived || (await refreshOrderStatus(db, orderId)) === "已签收")) {
+      // 就这一个、还写着待发货的：信说发货了，改成运输中。送没送到不照它改
+      if (may.length === 1 && said.stage === "pending_ship" && pkgInput.stage === "in_transit") {
+        await db.update(packages).set({ stage: "in_transit", updatedAt: new Date() }).where(eq(packages.id, said.id));
+        await mirrorPackageOntoOpenLeg(db, said.id, { stage: "in_transit" });
+        said.stage = "in_transit";
+        await refreshOrderStatus(db, orderId);
+      }
+      return said;
+    }
   }
 
   if (pkgInput.fillEmpty && pkgInput.trackingNo) {
