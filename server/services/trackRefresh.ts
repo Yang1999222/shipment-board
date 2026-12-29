@@ -72,6 +72,10 @@ async function newestSummary(db: AppDb, packageId: string, ordered: ProviderTrac
   return future ? undefined : eventSummary(last) || undefined;
 }
 
+/** 查件补上的承运商，记在操作记录的 diff.carrier 里：「包裹和商品」靠它分清是后台补的、还是人改的（orders/parcels.ts） */
+export type FilledCarrier = { from: string | null; to: string };
+
+/** 返回这次查件认出来、补上的承运商；没补是 undefined。 */
 async function applyStageAndSummary(
   db: AppDb,
   packageId: string,
@@ -81,7 +85,7 @@ async function applyStageAndSummary(
     carrier?: string;
     latestSummary?: string;
   },
-) {
+): Promise<FilledCarrier | undefined> {
   const stage = mapProviderStatusToStage(opts.status);
   const patch: {
     updatedAt: Date;
@@ -124,6 +128,7 @@ async function applyStageAndSummary(
   for (const link of links) {
     await refreshOrderStatus(db, link.orderId);
   }
+  return patch.carrier ? { from: pkg.carrier, to: patch.carrier } : undefined;
 }
 
 export async function refreshPackageTrack(
@@ -310,8 +315,9 @@ async function writeProviderResult(
     else skipped += 1;
   }
 
+  let filled: FilledCarrier | undefined;
   if (target) {
-    await applyStageAndSummary(db, packageId, target, {
+    filled = await applyStageAndSummary(db, packageId, target, {
       status: result.status,
       carrier: result.carrier,
       latestSummary: await newestSummary(db, packageId, ordered),
@@ -332,6 +338,7 @@ async function writeProviderResult(
       status: result.status,
       inserted,
       skipped,
+      ...(filled ? { carrier: filled } : {}),
     },
   });
   return { inserted, skipped };

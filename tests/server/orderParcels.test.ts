@@ -9,7 +9,9 @@ import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, pac
 import { createOrder } from "../../server/services/orders.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { readParcels, saveParcels } from "../../server/services/orders/parcels.ts";
+import { setPackageTracking } from "../../server/services/packageLegs.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
+import { refreshPackageTrack } from "../../server/services/trackRefresh.ts";
 import { call } from "./googleFake.ts";
 
 const query = vi.hoisted(() => vi.fn());
@@ -183,6 +185,76 @@ describe("一单几个包裹", () => {
     expect(await why("00000000-0000-4000-8000-000000000000", { parcels: [] })).toBe("404 订单不存在");
     expect((await call(db, "PUT", "/api/orders/nope/parcels", { parcels: [] })).status).toBe(404);
     expect((await call(db, "GET", "/api/orders/nope/parcels")).status).toBe(404);
+  });
+
+  describe("编辑框开着的时候，后台查件补上了承运商", () => {
+    /** 没写承运商的一单；再打开编辑框 */
+    const bare = async () => {
+      const o = await order();
+      await db.update(packages).set({ carrier: null }).where(eq(packages.id, o.first));
+      return o;
+    };
+    const track = async (id: string, carrier: string) => {
+      query.mockResolvedValue({ ok: true, status: "in_transit", provider: "fake", carrier, events: [] });
+      await refreshPackageTrack(db, id, { force: true });
+    };
+    const carriers = async (id: string) => (await view(id)).parcels.map((p) => p.carrier);
+    /** 打开时的样子原样存回去，再加上人改的 */
+    const from = (v: ParcelsView, change: Partial<ParcelsIn["parcels"][number]> = {}): ParcelsIn => ({ expectedVersion: v.rowVersion, expectedStamp: v.stamp!, amount: "410", parcels: v.parcels.map((p, i) => ({ id: p.id, items: p.items, ...(i ? {} : change) })) });
+    beforeEach(() => db.update(packages).set({ stage: "in_transit" }));
+
+    it("人没动过承运商：照样存上，补的也在；打开之前就补过的不影响", async () => {
+      const o = await bare();
+      const [second] = (await save(o.id, { parcels: [{ trackingNo: `DEMOB${n}`, items: [] }] })).added;
+      await db.update(packages).set({ carrier: null }).where(eq(packages.id, second!));
+      await track(o.first, "佐川急便");
+      const opened = await view(o.id);
+      expect(opened.parcels.map((p) => p.carrier)).toEqual(["佐川急便", null]);
+      await track(second!, "顺丰速运");
+      expect((await view(o.id)).stamp).not.toBe(opened.stamp);
+      expect(await why(o.id, from(opened))).toBe("存上了");
+      expect(await carriers(o.id)).toEqual(["佐川急便", "顺丰速运"]);
+      expect((await view(o.id)).amount).toBe("410.0000");
+    });
+
+    it("两个包裹都是打开以后补的：也存得上；人写的承运商算人的", async () => {
+      const o = await bare();
+      const [second] = (await save(o.id, { parcels: [{ trackingNo: `DEMOB${n}`, items: [] }] })).added;
+      await db.update(packages).set({ carrier: null }).where(eq(packages.id, second!));
+      const opened = await view(o.id);
+      await track(o.first, "佐川急便");
+      await track(second!, "顺丰速运");
+      expect(await why(o.id, from(opened, { carrier: "DHL" }))).toBe("存上了");
+      expect(await carriers(o.id)).toEqual(["DHL", "顺丰速运"]);
+    });
+
+    it("人在别处写了承运商、补上以后又改过、同时还改了别的：照旧拦下", async () => {
+      const o = await bare();
+      const opened = await view(o.id);
+      await setPackageTracking(db, o.first, { trackingNo: o.no, carrier: "佐川急便" });
+      expect(await why(o.id, from(opened))).toContain("409 这一单刚在别处改过");
+
+      const b = await bare();
+      const was = await view(b.id);
+      await track(b.first, "佐川急便");
+      await setPackageTracking(db, b.first, { trackingNo: b.no, carrier: "DHL" });
+      expect(await why(b.id, from(was))).toContain("409 这一单刚在别处改过");
+
+      const c = await bare();
+      const then = await view(c.id);
+      await track(c.first, "佐川急便");
+      await db.update(orderItems).set({ quantity: 3 }).where(eq(orderItems.id, then.items[0]!.id));
+      expect(await why(c.id, from(then))).toContain("409 这一单刚在别处改过");
+      expect((await view(c.id)).amount).toBe("400.0000");
+    });
+
+    it("人把单号改了、承运商没写：按新单号认，不沿用给旧单号补的", async () => {
+      const o = await bare();
+      const opened = await view(o.id);
+      await track(o.first, "佐川急便");
+      expect(await why(o.id, from(opened, { trackingNo: `DEMONEW${n}` }))).toBe("存上了");
+      expect((await view(o.id)).parcels.map((p) => [p.trackingNo, p.carrier])).toEqual([[`DEMONEW${n}`, null]]);
+    });
   });
 
   it("两个包裹的单号填反了，对调一下就行", async () => {
