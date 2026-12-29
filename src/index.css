@@ -30386,6 +30386,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   gap: 8px;
   margin: 0 -14px -12px;
   padding: 10px 14px 12px;
+.parcel-staying {
+  color: var(--warning);
+  font-size: 0.8125rem;
+}
+
   border-top: 1px solid var(--line);
   border-radius: 0 0 8px 8px;
   background: var(--surface);

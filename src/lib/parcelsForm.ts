@@ -1,6 +1,6 @@
 /** 「包裹和商品」编辑框里的状态（v3.11.0）：字都是人打的原样，存的时候才变成 ParcelsIn。 */
 import { carrierKey } from "../../shared/domain/names.ts";
-import { checkParcels, linesTotal, looseShares, priceText, trackingText, type ParcelIn, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { checkParcels, HELD_WHY, linesTotal, looseShares, priceText, trackingText, type ParcelIn, type ParcelsIn, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { nameKey } from "../../shared/domain/stock.ts";
 import { guessCarrier } from "./tracking.ts";
 
@@ -238,6 +238,38 @@ export function setCount(view: ParcelsView, form: ParcelsForm, itemId: string, k
 
 /** 放好了几件（取消了的包裹里的不算） */
 export const placed = (form: ParcelsForm, itemId: string): number => usable(form).reduce((n, k) => n + (form.put[itemId]?.[k] ?? 0), 0);
+
+/**
+ * 保存之前就说：照现在填的存，这样商品有几件挪不出来，还会留在原来的包裹。没有是空字。
+ * 和存的时候一个算法（server/services/orders/boxes.ts 的 letGo）：先拿没动过的，上架、卖出、出库、验过货的不动。
+ */
+export function stayingText(view: ParcelsView, form: ParcelsForm, itemId: string): string {
+  const put = form.put[itemId] ?? {};
+  const boxes = view.parcels.flatMap((p, i) => {
+    const had = p.items.find((s) => s.itemId === itemId)?.quantity ?? 0;
+    const held = (p.held ?? []).filter((h) => h.itemId === itemId).map((h) => ({ ...h }));
+    return p.stage === "cancelled" ? [] : [{ nth: i + 1, had, out: Math.max(0, had - (put[p.id] ?? 0)), held, free: Math.max(0, had - held.reduce((n, h) => n + h.quantity, 0)) }];
+  });
+  let loose = Math.max(0, boxes.reduce((n, b) => n + b.had, 0) - placed(form, itemId));
+  for (const b of boxes) {
+    const n = Math.min(loose, b.out, b.free);
+    b.out -= n;
+    loose -= n;
+  }
+  loose = Math.min(loose, countOf(form.counts[itemId]) - placed(form, itemId));
+  const held = boxes.flatMap((b) =>
+    b.held.flatMap((h) => {
+      const n = Math.min(b.out, h.quantity);
+      b.out -= n;
+      return n ? [{ n, nth: b.nth, why: HELD_WHY[h.why] }] : [];
+    }),
+  );
+  if (loose <= 0 || !held.length) return "";
+  // 几个包裹里都有挪不动的、又挪走了其中几件：留下的是哪个包裹里的，存的时候才定
+  const unsure = held.length > 1 && held.reduce((n, h) => n + h.n, 0) > loose;
+  const text = unsure ? `有 ${loose} 件挪不出来，存了也还留在原来的包裹` : held.map((h) => `有 ${Math.min(h.n, loose)} 件${h.why}，存了也还留在包裹 ${h.nth}`).join("；");
+  return `${text}。${usable(form).length > 1 ? "要挪走就直接选另一个包裹。" : ""}`;
+}
 
 /** 要存的内容：只带改了的；不对的说哪里不对。`changed` 是 false 就不用存。 */
 export function bodyOf(view: ParcelsView, form: ParcelsForm): { ok: true; body: ParcelsIn; changed: boolean } | { ok: false; message: string } {

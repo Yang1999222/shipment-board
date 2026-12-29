@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { overShares, type ParcelsView } from "../shared/domain/parcels.ts";
 import { trySave } from "../src/lib/parcelsApi.ts";
-import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, rebase, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, takeMailed, takeTotal, type ParcelsForm } from "../src/lib/parcelsForm.ts";
+import { addItem, addParcel, amountGap, bodyOf, canPick, dropItem, dropParcel, formOf, moveAll, placed, pricesMixed, rebase, setCarrier, setCount, setNumber, setPrice, setQuantity, shown, stayingText, takeMailed, takeTotal, type ParcelsForm } from "../src/lib/parcelsForm.ts";
 
 const view = (over: Partial<ParcelsView> = {}): ParcelsView => ({
   orderId: "o",
@@ -396,6 +396,20 @@ describe("只剩一个包裹、还有货没选在哪", () => {
     expect(placed(addItem(f, "n"), "b")).toBe(0);
     expect(setQuantity(f, "b", "5").put.b).toEqual({});
     expect(setQuantity(f, "a", "3").put.a).toEqual({ p1: 3 });
+  });
+
+  const place = (f: ParcelsForm, id: string, put: Record<string, number>): ParcelsForm => ({ ...f, put: { ...f.put, [id]: put } });
+  it("上架、卖出的改成没选包裹：保存之前就说会留在哪；挪去别的包裹、没动过的不说", () => {
+    const v = view({ parcels: [{ ...view().parcels[0]!, held: [{ itemId: "a", quantity: 1, why: "listed" }, { itemId: "b", quantity: 1, why: "sold" }] }, { ...one().parcels[0]!, id: "p2", trackingNo: "DEMO2", items: [] }] });
+    const f = formOf(v);
+    const say = (form: typeof f, id: string) => stayingText(v, form, id);
+    expect([say(f, "a"), say(f, "b")]).toEqual(["", ""]);
+    expect(say(moveAll(v, f, "a", ""), "a")).toBe("有 1 件已经上架，存了也还留在包裹 1。要挪走就直接选另一个包裹。");
+    expect(say(moveAll(v, f, "a", "p2"), "a")).toBe("");
+    // 两件里拿出一件：先拿没卖的
+    expect(say(place(f, "b", { p1: 1 }), "b")).toBe("");
+    expect(say(place(f, "b", {}), "b")).toContain("有 1 件已经卖出，存了也还留在包裹 1");
+    expect(say(place(f, "b", { p2: 1 }), "b")).toBe("");
   });
 
   it("别处改过：选进去的、改的件数、补的商品都留着", () => {

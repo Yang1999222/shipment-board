@@ -143,7 +143,7 @@ function heldOf(all: Pick<All, "lines" | "units">, packageId: string): HeldShare
   return all.lines.flatMap((l) => {
     const mine = here.filter((u) => rowIds(l).includes(u.itemId));
     return (["sold", "written_off", "listed", "checked"] as const).flatMap((why) => {
-      const quantity = mine.filter((u) => (u.saleState === "unlisted" ? why === "checked" && u.checkedAt != null : u.saleState === why)).length;
+      const quantity = mine.filter((u) => (u.saleState === "unlisted" ? why === "checked" && u.checkedAt != null && staysPut(u) : u.saleState === why)).length;
       return quantity ? [{ itemId: l.id, quantity, why }] : [];
     });
   });
