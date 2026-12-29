@@ -68,7 +68,7 @@
 | `mailCheckpoint.ts` | IMAP 断点：`UIDVALIDITY` + 最大 UID，规划本次要拉的 UID；按服务器 + 账号 + 文件夹分开记，几个邮箱互不影响 |
 | `shared/mailProviders.ts` | v3.4.0 邮箱服务商名单，前后端共用；依据见 [`MAIL.md`](./MAIL.md)。分组、来源名在 `shared/domain/mailSources.ts` |
 | `notionSync.ts` / `notionClient.ts` | v3 起不再使用（没有页面入口、没有定时），下个大版本连表一起删 |
-| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过；v3.8.0 最新动态取 `newestTrackEvent`，不照查回来的最后一条写；v3.9.0 写进了新轨迹就调 `settleNeeds`，出错只记日志，不算查件失败 |
+| `trackRefresh.ts` | 调供应商、写事件、冷却与审计；查件定时器（间隔取设置页，其次 `TRACK_POLL_MINUTES`，改设置即时生效）；v3 一轮最多 `TRACK_POLL_BATCH`（50）个，按上次查件时间从早到晚取，没查过的最先；v3.4.1 没联网的审计记 `package.track_offline`，不算查过；v3.8.0 最新动态取 `newestTrackEvent`，不照查回来的最后一条写；v3.9.0 写进了新轨迹就调 `settleNeeds`，出错只记日志，不算查件失败；v3.13.1 查件补上承运商的，审计 `diff.carrier` 记补之前、之后写的什么 |
 | `packageLegs.ts` | 运输段：第一段 `ensurePackageLeg`（补建的从建包裹时算起）、开新段 `openPackageLeg`、改当前单号 `setPackageTracking`、删最后一段。v3.8.0：改成另一个单号时，段的 `created_at` 改成现在，`received_at` 比它早的轨迹算错单号的；`newestTrackEvent` 取现在这个单号最新的一条（时间写在将来的、看板自己记的不算）；`claimTrackEvents` 把这次查回来、以前已经收过的轨迹认回现在这一段（同一个单号重新填的） |
 | `upgradeGuard.ts` | 升级前自动备份：`data-version.json` + 迁移前快照到 `safety/pglite-upgrade-<旧>-to-<新>-…`；备份失败且有迁移 → 拒绝迁移 |
 | `dbCheck.ts` | 启动自检：schema 里每张表完整 count 一遍（`checkDatabase`）。v3.9.1 起平时启动先 `quickCheck`（每张表都在、订单和包裹这 4 张读得出来）就打开页面，3 秒后在后台做完整的；刚恢复过备份、刚换过版本时照旧做完才打开。后台查出坏的：停下后台活、关库、换到恢复模式，开着的页面收到 503 `recovery` 自己换成恢复页。自动备份、异地备份、回收站清理等查完没问题才开始 |
@@ -82,7 +82,7 @@
 | `addPackage.ts` | v2.16.0 添加包裹：`findPackageByTracking`（包裹或任一段单号）→ 已在追踪返回 exists；有 orderId 用 `linkPackage`，否则 `createOrder`（平台默认「本地录入」）；选了转运商 `setPackageForwarding`。复用的图和预设走 `productReuse`；`mediaImages.mainThumbsFor` 给列表一批订单各一张商品主图。v3.13.0 收 `items`（几样商品，旧的 `productName` 照样能用），回 `orderItemIds`，和填的先后一致 |
 | `orderPoints.ts` | v2.17.0 订单积分：`checkPoints`、`setOrderPoints`（写 `orders.points_used / points_earned / points_status / pre_discount_amount` + 审计 `order.points_set`）。`orders.amount` 始终是实付 |
 | `mediaImages.ts` | v2.13.0 图片：`sniffImage`（看文件头，只认 JPEG/PNG/WEBP）、`isPdf`（v3.10.0：只有 `DOC_KINDS` 面单 / 订单截图 / 其他 / 发票收 PDF，原样存，没有缩略图和宽高）、`decodeBase64`、`setImageKind`（v3.11.0：商品图、单据、发票之间改类别，主图让出来时换下一张顶上）、`addImage`（校验订单 / 商品行 / 包裹归属，第一张商品图自动成主图）、`setMainImage`、`removeImage`（删主图时同一行最早的接替）、`readImageBytes` |
-| `orders/parcels.ts` | v3.11.0 一单几个包裹：`readParcels` 给「包裹和商品」卡片要的全部，`saveParcels` 在 `withOrder` 里一次存单号（`setPackageTracking` / `linkPackage`）、分配、每件价格、实付（`patchOrderFields`），半路不对抛 `Stop` 整个退回；操作记录 `order.parcels`，`diff.assigned` 是 true 的才算人分过。存完由路由在后台各查一次新单号 |
+| `orders/parcels.ts` | v3.11.0 一单几个包裹：`readParcels` 给「包裹和商品」卡片要的全部，`saveParcels` 在 `withOrder` 里一次存单号（`setPackageTracking` / `linkPackage`）、分配、每件价格、实付（`patchOrderFields`），半路不对抛 `Stop` 整个退回；操作记录 `order.parcels`，`diff.assigned` 是 true 的才算人分过。存完由路由在后台各查一次新单号。v3.13.1 编辑时后台补了承运商的（`filledSince` 看审计），退回去再比，一样就照存 |
 | `orders/mailParcels.ts` | v3.11.0 发货、派送、签收信里写的商品分到各自的包裹：`packFromMails` 每次把这一单收到过的信合起来重算，重读、先后颠倒结果一样；怎么分在 `shared/domain/mailParcels.ts`，只在说得清时分。人分过的、还并着别的单的不动。v3.13.0 起亚马逊的信照它自己的包裹编号认（`shared/domain/shopParcel.ts` 从链接里读），信里的包裹是看板里哪一个由 `shared/domain/pairParcels.ts` 对：对上的、新的、说不准的、人删掉过的分开；新的先建一个没有单号的（`addBare`），每封信对上了哪个包裹记在它的 `process_result.packageId`。说不准的由 `mailedBoxes` 交给页面列出来 |
 | `orders/addByHand.ts` | v3.13.0 人填一个单号（运单详情、录入、粘贴、我的转运）：这一单只有一个包裹在等单号的，填进它；有几个的回 409 说到哪里填；没有的照旧新建 |
 | `orders/itemIds.ts` | v3.13.0 商品行的编号：各处按编号列，编号从小到大就是填的先后。一次填几样用 `idsInOrder`，往已有的单里加用 `idsAfter`（比现有的都大）。加商品行的地方都从这里取编号，不用数据库自带的随机编号 |
