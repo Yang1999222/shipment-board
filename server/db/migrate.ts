@@ -580,6 +580,21 @@ export const MIGRATIONS: Migration[] = [
       await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_units_brand_idx ON stock_units (brand_id)`);
     },
   },
+  {
+    id: "0050_mail_list",
+    description: "收到的邮件：哪次拉的、哪个邮箱，信上的标记、记住的发件人、哪几天读过（v3.15）",
+    transactional: true,
+    up: async (db) => {
+      await db.execute(sql`ALTER TABLE source_records ADD COLUMN IF NOT EXISTS sync_run_id uuid`);
+      await db.execute(sql`ALTER TABLE source_records ADD COLUMN IF NOT EXISTS mailbox_id text`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS source_records_run_idx ON source_records (sync_run_id)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS source_records_at_idx ON source_records (received_at)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS mail_marks (source_record_id uuid PRIMARY KEY REFERENCES source_records(id) ON DELETE CASCADE, mark text, note text NOT NULL DEFAULT '', task_id uuid, marked_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS mail_sender_rules (address text PRIMARY KEY, rule text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS mail_coverage (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), mailbox_id text NOT NULL, kind text NOT NULL, from_at timestamptz NOT NULL, to_at timestamptz NOT NULL, read_at timestamptz NOT NULL DEFAULT now())`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS mail_coverage_box_idx ON mail_coverage (mailbox_id)`);
+    },
+  },
 ];
 
 /**
