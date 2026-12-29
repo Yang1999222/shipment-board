@@ -14,6 +14,7 @@ import { useNow } from "../lib/useNow.ts";
 import { StatusLight } from "./StatusLight.tsx";
 import { newerMail, useMailRefs } from "../lib/mailRefs.ts";
 import { MailLinks } from "./MailLinks.tsx";
+import { TrackZh } from "./TrackZh.tsx";
 
 function iconTone(item: RecentUpdateItem, stale: boolean): "accent" | "amber" | "red" | "muted" {
   if (stale) return "red";
@@ -177,6 +178,7 @@ export function RecentUpdates({
                               </span>
                             ) : null}
                           </div>
+                          <TrackZh text={item.title || item.latest} />
                           <p className="recent-event-copy">
                             <span className="recent-event-state" data-stale={stale || undefined}>
                               {light.text}

@@ -10,7 +10,7 @@ import { needsText } from "../../shared/domain/needsAction.ts";
 import { customsWindow, detailFocus, type FocusEvent } from "../domain/detailFocus.ts";
 import { eventPlace } from "../domain/places.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
-import { etaCountdown, mdTime, toMs, weekdayOfDay } from "../lib/detailTimes.ts";
+import { etaCountdown, mdTime, toMs, weekdayOfDay, sameWords } from "../lib/detailTimes.ts";
 import { CUSTOMS_PORTS_KEY, dayZh, etaKey, fetchCustomsPorts, fetchPackageEta, shanghaiToday, warehouseText } from "../lib/etaApi.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import { FUTURE_GRACE_MS, quietSince, type PackagePhase } from "../../shared/domain/packageLight.ts";
@@ -20,6 +20,7 @@ import { fetchPackageTrackMeta } from "../lib/ordersApi.ts";
 import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import type { Shipment } from "../types.ts";
+import { TrackZh } from "./TrackZh.tsx";
 
 export function DetailFocusCard({
   shipment,
@@ -178,7 +179,8 @@ export function DetailFocusCard({
             {lastPlace ? <span className="dfc-place">{lastPlace.label}</span> : null}
             <span>{last.summary || "（没有摘要）"}</span>
           </p>
-          {last.raw && last.raw.trim() && last.raw.trim() !== last.summary.trim() ? <p className="dfc-raw">{last.raw}</p> : null}
+          <TrackZh text={last.summary} />
+          {last.raw?.trim() && !sameWords(last.raw, last.summary) ? <p className="dfc-raw">{last.raw}</p> : null}
         </div>
       </div>
     </section>

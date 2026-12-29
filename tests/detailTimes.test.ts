@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { etaCountdown, gapText, groupTimeline, mdTime, weekdayOfDay } from "../src/lib/detailTimes.ts";
+import { etaCountdown, gapText, groupTimeline, mdTime, weekdayOfDay, sameWords } from "../src/lib/detailTimes.ts";
 
 const H = 3_600_000;
 // 2026-12-15 周二 10:00 北京时间
@@ -52,5 +52,14 @@ describe("detailTimes", () => {
     expect(days[1]!.rows[0]!.gapToOlder).toBe("");
     expect(days[2]!.rows[0]!.time).toBe("--:--");
     expect(groupTimeline([], NOW)).toEqual([]);
+  });
+});
+
+describe("sameWords（v3.14.0）", () => {
+  it("标题只比原文多了个地方，就不用再写一遍原文", () => {
+    expect(sameWords("Handed over to the carrier", "Handed over to the carrier（Shanghai City）")).toBe(true);
+    expect(sameWords("Handed over to the carrier", "Handed over to the carrier")).toBe(true);
+    expect(sameWords("Handed over to the carrier · Shanghai · 备注", "Handed over to the carrier（Shanghai City）")).toBe(false);
+    expect(sameWords("Handed over", "Handed over to the carrier（Shanghai City）")).toBe(false);
   });
 });

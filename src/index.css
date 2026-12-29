@@ -7479,6 +7479,27 @@ button.track-watch-thumb:focus-visible {
   font-weight: 650;
 }
 
+/* v3.14.0 轨迹的中文：在原文下面另起一行 */
+.track-zh {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* 宽的时候「最新」「几天前」在右边，窄的时候在中文下面 */
+.detail-tl-say {
+  min-width: 0;
+}
+
+.detail-tl-say > .track-zh,
+.dfc-event > .track-zh {
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
 .track-watch-event {
   display: -webkit-box;
   -webkit-line-clamp: 2;
