@@ -14,6 +14,7 @@ import { costLabel } from "../../../shared/domain/costs.ts";
 import { overdueDays } from "../../../shared/domain/arrival.ts";
 import { carrierKey, nameLabels, platformKey, realCarrier } from "../../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS, staleHours, staleText } from "../../../shared/domain/packageLight.ts";
+import { refundNote } from "../../../shared/domain/refund.ts";
 import { dayDiff, holdsMoney, nameKey, STOCK_STATUS_LABEL, stockStatus, type SaleState, type StockPlace, type StockStatus, type TodoKind } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
@@ -21,6 +22,7 @@ import {
   aiSummaries, brands, categories, events, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderPackages, orders, saleLines, sales, salesChannels, stockMoves, stockSettings,
 } from "../../db/schema.ts";
 import { actorName } from "../../identity.ts";
+import { isRefund } from "../costs.ts";
 import { trackTimesByPackageIds } from "../lastTrack.ts";
 import { asFieldLocks } from "../orders/writes.ts";
 import { transitStats } from "../eta.ts";
@@ -29,6 +31,7 @@ import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
 import { inboundDays } from "../inboundDay.ts";
 import { needsTodos } from "../mailIngest/needsAction.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
+import { movedFrom } from "./goneUnits.ts";
 import { ensureStock } from "./reconcile.ts";
 import { itemRows, linkRows, orderRows, packageRows, unitRows } from "./rows.ts";
 
@@ -509,7 +512,8 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
   ]);
   const lines: CostLine[] = [];
   const conv = order?.amount != null ? amountToCny(fx, order.amount, order.currency, unit.orderedDay, order.fxRate) : null;
-  const siblings = data.units.filter((u) => u.orderId === unit.orderId && !u.surplus).length;
+  const mates = data.units.filter((u) => u.orderId === unit.orderId);
+  const siblings = mates.filter((u) => !u.surplus).length;
   lines.push({
     label: "商品价",
     detail: order?.amount == null ? (unit.cost?.item ? "按这件的标价折算" : "这单没登记金额") : `订单实付 ${Number(order.amount)} ${order.currency ?? ""}${conv && order.currency !== "CNY" ? ` × ${conv.rate}（${conv.rateSource === "manual" ? "锁定的汇率" : `${conv.rateDay} 汇率${unit.dayRecorded ? "，没有下单日期，按录入那天" : ""}`}）` : ""}${unit.surplus ? "，以前摊到这一件的那份" : siblings > 1 ? `，全单 ${siblings} 件里摊到这一件` : ""}`,
@@ -517,11 +521,17 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
   });
   const scopes = [id, unit.packageId, ...boxes.map((b) => b.id)].filter((x): x is string => Boolean(x));
   const orderPkgs = unit.packageId ? [] : (await db.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, unit.orderId))).map((r) => r.id);
-  const costs = await db.select().from(costEntries).where(inArray(costEntries.scopeId, [...scopes, ...orderPkgs])).orderBy(asc(costEntries.paidAt));
+  // 退款：那件不算在单子里了的，整单一起减（reconcile.ts）；没填实付的不减
+  const gone = new Set(mates.filter((u) => u.surplus).map((u) => u.id));
+  const whole = (c: typeof costEntries.$inferSelect) => !unit.surplus && isRefund(c) && (gone.has(c.scopeId) || movedFrom(c.note).length > 0);
+  const costs = (await db.select().from(costEntries).where(inArray(costEntries.scopeId, [...scopes, ...orderPkgs, ...mates.map((u) => u.id)])).orderBy(asc(costEntries.paidAt)))
+    .filter((c) => c.scopeType !== "unit" || c.scopeId === id || (whole(c) && order?.amount != null));
   for (const c of costs) {
     const v = amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate);
-    const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? "整个包裹" : "这一件";
-    lines.push({ label: costLabel(c.kind, c.scopeType), detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${c.note ? ` · ${c.note}` : ""}`, cny: null });
+    const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? "整个包裹" : whole(c) ? "整单" : "这一件";
+    const why = where !== "整单" ? "" : order?.amount != null ? "，退的那件不在单子里了，从整单里减" : "，退的那件不在单子里了，这单没填实付，不用减";
+    const note = why ? refundNote(c.note) : c.note;
+    lines.push({ label: costLabel(c.kind, c.scopeType), detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${why}${note ? ` · ${note}` : ""}`, cny: null });
   }
   if (costs.length) lines.push({ label: "分摊到这一件", detail: unit.cost?.feesByCount ? "同箱有件没登记价格，按件数平分" : "按商品价比例分", cny: unit.cost?.fees ?? null });
   return {
