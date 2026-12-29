@@ -12,6 +12,7 @@ import { costEntries, orderItems, orders, stockMoves, stockUnits } from "../db/s
 import { fail, type StockFail } from "./actionResult.ts";
 import { costView, insertCost, isRefund, readCostInput, removeCost, restoreCost } from "./costs.ts";
 import { loadFxIndex, normalizeCurrency } from "./fxRates.ts";
+import { markBooked, refundMailsToBook } from "./refundMails.ts";
 import { withOrder } from "./orders/lock.ts";
 import { BATCH_MAX, restoreAsBefore, writeOffUnits } from "./stock/actions.ts";
 import { ensureStock } from "./stock/reconcile.ts";
@@ -82,7 +83,7 @@ export async function orderRefunds(db: AppDb, orderId: string): Promise<RefundVi
   });
 }
 
-/** 记一笔退款。body：amount、currency、paidDay、note、unitIds（退的是哪几件）、back（货退回去了，从库存去掉）。 */
+/** 记一笔退款。body：amount、currency、paidDay、note、unitIds（退的是哪几件）、back（货退回去了，从库存去掉）、mailIds（照着哪几封退款信记的，可不给）。 */
 export async function addRefund(db: AppDb, orderId: string, body: Record<string, unknown>, now = new Date()): Promise<{ ok: true; ids: string[]; out: string[] } | StockFail> {
   const input = readCostInput({ ...body, kind: KIND }, now);
   if (!input.ok) return input;
@@ -90,6 +91,9 @@ export async function addRefund(db: AppDb, orderId: string, body: Record<string,
   const want = [...new Set(Array.isArray(body.unitIds) ? body.unitIds : [])];
   if (!want.length) return fail(400, "选一下退的是哪几件");
   if (typeof body.back !== "boolean") return fail(400, "选一下货有没有退回去");
+  await ensureStock(db);
+  const mails = Array.isArray(body.mailIds) && body.mailIds.length ? await refundMailsToBook(db, orderId, body.mailIds) : [];
+  if (!Array.isArray(mails)) return mails;
   return inOrder(db, orderId, async (tx) => {
     const all = await unitsOf(tx, orderId);
     const picked = all.filter((u) => want.includes(u.id) && !u.surplus);
@@ -103,6 +107,7 @@ export async function addRefund(db: AppDb, orderId: string, body: Record<string,
     const shares = splitRefund(c.amount, c.currency, picked.map((u) => toCents(u.item)));
     const ids: string[] = [];
     for (const [i, u] of picked.entries()) if (Number(shares[i]) > 0) ids.push((await insertCost(tx, "unit", u.id, { ...c, amount: shares[i]! })).id);
+    if (mails.length) await markBooked(tx, mails, ids);
     const out = body.back ? picked.filter((u) => u.state !== "written_off").map((u) => u.id) : [];
     if (out.length) {
       const r = await writeOffUnits(tx, out, SENT_BACK, c.note, now);

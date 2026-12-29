@@ -57,7 +57,7 @@ export const REFUND_MAILS_KEY = [...TRADE_KEY, "refund-mails"] as const;
 export const fetchRefundMails = () => call<{ items: RefundHint[] }>("/api/tidy/refund-mails").then((r) => r.items);
 /** 退款信里的钱不用记（skip），或者撤销 */
 export const skipRefundMails = (mailIds: string[], skip: boolean) => call<{ ok: true }>("/api/tidy/refund-mails", "POST", { mailIds, skip });
-export const addRefund = (orderId: string, body: { amount: string; currency: string; paidDay: string; note: string; unitIds: string[]; back: boolean }) =>
+export const addRefund = (orderId: string, body: { amount: string; currency: string; paidDay: string; note: string; unitIds: string[]; back: boolean; /** 照着哪几封退款信记的 */ mailIds?: string[] }) =>
   call<{ ids: string[]; /** 一起出库的几件 */ out: string[] }>(`/api/stock/refunds/${enc(orderId)}`, "POST", body);
 /** 删掉一笔退款；刚记完就撤销的带上 out，那几件一起放回库存。一次请求做完，断网也不会只删一半。 */
 export const removeRefund = (orderId: string, ids: string[], out: string[] = []) => call<{ ok: true }>(`/api/stock/refunds/${enc(orderId)}/remove`, "POST", { ids, out });

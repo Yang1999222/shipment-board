@@ -1,5 +1,5 @@
 /** 运单详情 · 退款（v3.13.0）：商家退了多少、哪种币、退的是哪几件，货退没退回去。成本跟着减。 */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { StockUnitView } from "../../../shared/contracts/stock.ts";
 import type { RefundHint } from "../../../shared/contracts/refundMail.ts";
@@ -8,7 +8,7 @@ import { parseAmountText } from "../../domain/orderInput.ts";
 import { costText, todayBeijing } from "../../lib/costText.ts";
 import { useMailRefs } from "../../lib/mailRefs.ts";
 import { fullRefund, hintMoney, hintSaid, refundable, refundCurrency, startFromMail } from "../../lib/refundForm.ts";
-import { addRefund, fetchRefunds, refundsKey, removeRefund, restoreRefund, skipRefundMails } from "../../lib/stockApi.ts";
+import { addRefund, fetchRefunds, refundsKey, removeRefund, restoreRefund, skipRefundMails, TRADE_KEY } from "../../lib/stockApi.ts";
 import { AmountCurrencyInput } from "../AmountCurrencyInput.tsx";
 import { MailLinks } from "../MailLinks.tsx";
 import type { TradeActions } from "./useTrade.tsx";
@@ -73,10 +73,13 @@ export function RefundForm({ orderId, units, refunds, hint, trade, onClose }: { 
   const [currency, setCurrency] = useState(start.currency);
   const [day, setDay] = useState(start.day);
   const [note, setNote] = useState(start.note);
-  const [picked, setPicked] = useState<string[]>(start.picked);
+  const [ticked, setPicked] = useState<string[]>(start.picked);
+  // 填到一半件数改少了：没有了的那件不算
+  const picked = ticked.filter((id) => units.some((u) => u.id === id));
   const [back, setBack] = useState<boolean | null>(start.back);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const client = useQueryClient();
   const full = fullRefund(units, picked, currency, refunds);
 
   async function submit() {
@@ -87,13 +90,15 @@ export function RefundForm({ orderId, units, refunds, hint, trade, onClose }: { 
     setError("");
     let why = "";
     const ok = await trade.act(
-      () => addRefund(orderId, { amount: typed, currency, paidDay: day, note: note.trim(), unitIds: picked, back: back! }).catch((e: Error) => { why = e.message; throw e; }),
+      () => addRefund(orderId, { amount: typed, currency, paidDay: day, note: note.trim(), unitIds: picked, back: back!, mailIds: hint?.mailIds }).catch((e: Error) => { why = e.message; throw e; }),
       back ? "已记下退款，退回去的货从库存去掉了" : "已记下退款，成本跟着减了",
       (r) => ({ run: () => removeRefund(orderId, r.ids, r.out), done: "已撤销这笔退款" }),
     );
     if (ok) return onClose();
     setError(why);
     setBusy(false);
+    // 多半是别处改过这一单：重新读，填的都留着
+    void client.invalidateQueries({ queryKey: TRADE_KEY });
   }
 
   return (
