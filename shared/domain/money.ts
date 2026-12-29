@@ -34,7 +34,8 @@ export function parseMoneyNumber(raw: string): number | null {
 
 const CUR = "(?:JP¥|US\\$|HK\\$|JPY|EUR|GBP|USD|CNY|RMB|HKD|[€£$¥￥])";
 const NUM = "(\\d[\\d.,]*\\d|\\d)";
-const MONEY = `(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))`;
+/** 一个金额。四个组：前面的币种、数、数、后面的币种，交给 moneyIn 读 */
+export const MONEY = `(?:(${CUR})\\s*${NUM}|${NUM}\\s*(${CUR}|円|元))`;
 
 /**
  * 金额前面的字说的是什么钱。同一个位置排前面的先认：「Total estimated refund」是退款，不是合计。
@@ -60,6 +61,16 @@ const PART = /(?:sub|before|items?|shipping|postage|savings|tax|vat|points)[ \t]
 /** 标题说这封是退款、退货、取消的，里面的钱都不是付款。 */
 const NOT_PAID_MAIL = /\brefund|\breturns?\b|\bcancell?(?:ed|ation)|erstattung|gutschrift|rücksend|rückgabe|retoure|storn|返金|返品|キャンセル|退款|退货|取消/i;
 
+/** MONEY 抓到的四个组 → 金额；看不懂的、日元写了小数的不算。loose：只写了 ¥ 或 $ */
+export function moneyIn(groups: readonly (string | undefined)[]): (ParsedMoney & { loose: boolean }) | null {
+  const [c1, n1, n2, c2] = groups;
+  const sign = (c1 ?? c2)!.toUpperCase();
+  const amount = parseMoneyNumber((n1 ?? n2)!);
+  const currency = SYMBOL_CURRENCY[sign];
+  if (amount === null || !currency || (currency === "JPY" && !Number.isInteger(amount))) return null;
+  return { amount, currency, loose: sign === "¥" || sign === "$" };
+}
+
 type Mark = ParsedMoney & { kind: Kind; at: number; /** 只写了 ¥ 或 $，看不出是哪国的 */ loose: boolean };
 /** 可能是实付、但说不准的金额，给人看着选。 */
 export type MoneyHint = ParsedMoney & { what: string };
@@ -80,17 +91,15 @@ function marksOf(text: string): Mark[] {
   const out: Mark[] = [];
   for (const m of text.matchAll(MARKS)) {
     const kind = LABELS.find(([k]) => m.groups![k])![0];
-    const [minus, c1, n1, n2, c2] = m.slice(-5);
-    const sign = (c1 ?? c2)!.toUpperCase();
-    const amount = parseMoneyNumber((n1 ?? n2)!);
-    const currency = SYMBOL_CURRENCY[sign];
-    if (amount === null || !currency || (currency === "JPY" && !Number.isInteger(amount))) continue;
+    const [minus, ...sum] = m.slice(-5);
+    const money = moneyIn(sum);
+    if (!money) continue;
     if (minus && kind !== "gift") continue;
     // 名目排一列、金额排一列的表，分不清哪个金额是哪一项的
     if (NEXT_MONEY.test(text.slice(m.index + m[0].length))) continue;
     const before = text.slice(Math.max(0, m.index - 60), m.index);
     if (RANKS.includes(kind) && (PART.test(before) || NOT_PAID.test(before))) continue;
-    out.push({ kind, at: m.index, amount, currency, loose: sign === "¥" || sign === "$" });
+    out.push({ kind, at: m.index, ...money });
   }
   return out;
 }

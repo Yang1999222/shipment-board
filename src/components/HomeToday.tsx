@@ -16,6 +16,7 @@ import { undoToast, type Notify } from "./Toast.tsx";
 import { CapitalBar } from "./stock/CapitalBar.tsx";
 import { Profit, yuan } from "./stock/parts.tsx";
 import { StockTable } from "./stock/StockTable.tsx";
+import { RefundMailDrawer } from "./tidy/RefundMailDrawer.tsx";
 import { TidyPanel } from "./TidyPanel.tsx";
 import { TodoPanel } from "./stock/TodoPanel.tsx";
 import { useTrade } from "./stock/useTrade.tsx";
@@ -38,6 +39,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   const today = useQuery({ queryKey: TODAY_KEY, queryFn: fetchToday, enabled: apiOnline, refetchInterval: 300_000 });
   const trade = useTrade({ notify, onOrdersChanged, onOpenShipment });
   const [page, setPage] = useState(1);
+  const [refunds, setRefunds] = useState(false);
   const ask: StockQuery = { ...HOME_STOCK, page };
   const stock = useQuery({ queryKey: stockKey(ask), queryFn: () => fetchStock(ask), placeholderData: keepPreviousData, enabled: apiOnline });
   const d = today.data;
@@ -62,6 +64,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
     else if (kind === "price") trade.open({ kind: "prices" });
     else if (kind === "names") trade.open({ kind: "names" });
     else if (kind === "fee") trade.open({ kind: "fees" });
+    else if (kind === "refund") setRefunds(true);
   };
 
   if (today.error) return <p className="form-msg form-msg-error">{(today.error as Error).message}</p>;
@@ -111,6 +114,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
         ) : null}
       </section>
       {trade.panel}
+      {refunds ? <RefundMailDrawer trade={trade} onClose={() => setRefunds(false)} onOpenShipment={(id) => { setRefunds(false); onOpenShipment(id); }} /> : null}
     </div>
   );
 }

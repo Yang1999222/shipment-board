@@ -2,13 +2,13 @@
  * v3.7 数据整理：主界面把数据里不准、缺的地方列成一张单子，按顺序一项项点。
  * 先后有讲究：先改件数，合并重复的单时才不会挑错；名字统一了再补价格、归类。
  */
-export const TIDY_KINDS = ["mail", "dup", "names", "price", "fee", "category", "review"] as const;
+export const TIDY_KINDS = ["mail", "dup", "names", "price", "fee", "refund", "category", "review"] as const;
 export type TidyKind = (typeof TIDY_KINDS)[number];
 /** extra：mail = 多记（正）或少记（负）了几件；dup = 多出来几张单（分开买的不算） */
 export type TidyItem = { kind: TidyKind; total: number; extra?: number };
 
 /** 没数出来的时候，拿什么称呼这一项；和点开的窗口同名 */
-export const TIDY_NAME: Record<TidyKind, string> = { mail: "按邮件核对", dup: "重复的订单", names: "统一写法", price: "补价格", fee: "转运商邮件里的费用", category: "没有分类的单", review: "核实队列" };
+export const TIDY_NAME: Record<TidyKind, string> = { mail: "按邮件核对", dup: "重复的订单", names: "统一写法", price: "补价格", fee: "转运商邮件里的费用", refund: "退款信里的钱", category: "没有分类的单", review: "核实队列" };
 
 export type TidyText = { title: string; why: string; action: string };
 
@@ -28,6 +28,8 @@ export function tidyText({ kind, total, extra = 0 }: TidyItem): TidyText {
       return { title: `${total} 单没填价格`, why: "成本、占用资金和利润里没算它们", action: "去补价格" };
     case "fee":
       return { title: `${total} 封转运商的信里有费用没记`, why: "记上以后，转运的货成本才完整", action: "去看看" };
+    case "refund":
+      return { title: `${total} 笔退款信里写了，还没记`, why: "记上以后，成本才会跟着减", action: "去看看" };
     case "category":
       return { title: `${total} 单没有分类`, why: "分好以后，能看哪类货赚钱、哪类压货", action: "去分类" };
     case "review":

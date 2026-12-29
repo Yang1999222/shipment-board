@@ -27566,6 +27566,57 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   margin: 0;
 }
 
+/* v3.13.1 退款信里写着、还没记的 */
+.refund-hint {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.refund-hint p {
+  margin: 0;
+}
+
+.refund-hint b {
+  font-family: var(--font-mono);
+}
+
+.refund-hint small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.refund-hint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.trade-picked > .refund-mail-row {
+  flex-wrap: wrap;
+}
+
+.trade-picked > .refund-mail-row > :is(.refund-form, .form-msg, .field-hint) {
+  flex: 1 0 100%;
+}
+
+.refund-mail-row .refund-mail-name {
+  padding-inline: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.refund-mail-row .fee-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .refund-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -28241,6 +28292,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-chip {
   padding: 2px 8px;
+  font-style: normal;
   border-radius: 4px;
   background: var(--surface-2);
   color: var(--muted);

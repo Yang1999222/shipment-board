@@ -14,6 +14,7 @@ import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/d
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
 import { mailBody } from "../shared/domain/mailBody.ts";
 import { germanAmazonMail, germanItem, germanKind, germanParcel, isGermanText } from "../shared/domain/mailGerman.ts";
+import { readRefundMail, refundedGoods } from "../shared/domain/refundMail.ts";
 import { isDeliveredMail, isShippedMail } from "../shared/domain/mailParcels.ts";
 import { buildMailSample } from "../shared/domain/mailSample.ts";
 import { listsAll } from "../shared/domain/mailItems.ts";
@@ -90,6 +91,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "德文信（标题）": (s) => ["", "Versandt: „", "Ihre Amazon.de Bestellung von ", "Ihre Bestellung "].map((p) => [germanKind(p + s), germanItem(p + s), germanAmazonMail({ subject: p + s, body: "", sender: "a@amazon.de" })]),
   "德文信（正文）": (s) => ["", "Sendungsnummer: ", "Versand durch "].map((p) => [germanParcel("Versandt: „DEMO“", p + s), isGermanText("", p + s), readArrivalDay({ subject: "", body: `Ihr Paket wird ${s} am 2. Januar ${s} zugestellt`, receivedAt: at, site: "de" })]),
   要人处理吗: (s) => [subjectNeedsAction(s), isDeadEnd({ subject: s })],
+  退款信: (s) => [readRefundMail({ subject: "退款通知", body: s }), readRefundMail({ subject: "Refund issued", body: `refund ${s} €5` }), refundedGoods(s, ["DEMO 杯子", s.slice(0, 300)])],
   "要人去办的信（标题）": (s) => readNeedsAction({ subject: s, body: "", sender: s }),
   "要人去办的信（正文）": (s) => [readNeedsAction({ subject: "", body: s }), readNeedsAction({ subject: "回复：请上传清关资料", body: s })],
   发件域名: (s) => senderDomains(s),

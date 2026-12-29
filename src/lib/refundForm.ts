@@ -1,5 +1,6 @@
 /** 记退款的表单（v3.13.0）：先选好哪种币、一键填全额。 */
 import type { StockUnitView } from "../../shared/contracts/stock.ts";
+import type { RefundHint } from "../../shared/contracts/refundMail.ts";
 import type { RefundView } from "../../shared/domain/refund.ts";
 import { startCurrency } from "./orderPoints.ts";
 
@@ -20,3 +21,15 @@ export function fullRefund(units: readonly StockUnitView[], picked: readonly str
   const sum = list.reduce((n, u) => n + Number(u.paid!.amount), 0);
   return sum > 0 ? String(Number(sum.toFixed(digits))) : "";
 }
+
+export type RefundStart = { amount: string; currency: string; day: string; note: string; picked: string[]; back: boolean | null };
+
+/** 照退款信先填好：信里没说是哪几件的，只有一件就选它，几件的留给人选。退税费、差价的货还在手上。 */
+export function startFromMail(hint: RefundHint, units: readonly StockUnitView[]): RefundStart {
+  const said = units.filter((u) => hint.unitIds.includes(u.id)).map((u) => u.id);
+  return { amount: hint.amount, currency: hint.currency, day: hint.day, note: hint.reason ?? "", picked: said.length ? said : units.length === 1 ? [units[0]!.id] : [], back: hint.kept ? false : null };
+}
+
+export const hintMoney = (hint: Pick<RefundHint, "amount" | "currency">) => `${Number(hint.amount).toLocaleString("zh-CN")} ${hint.currency}`;
+/** 信里怎么说的；还没到账的写明白 */
+export const hintSaid = (hint: Pick<RefundHint, "done">) => (hint.done ? "信里说已经退了" : "信里说收到货以后会退，还没到账");

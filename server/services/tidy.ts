@@ -12,6 +12,7 @@ import { needsCount } from "./mailIngest/needsAction.ts";
 import { unpricedOrders } from "./orders/fillAmounts.ts";
 import { duplicateGroups } from "./orders/duplicates.ts";
 import { mailFixes } from "./orders/mailCheck.ts";
+import { refundHints } from "./refundMails.ts";
 import { loadStock } from "./stock/view.ts";
 import { previewTidyNames } from "./tidyNames.ts";
 
@@ -36,6 +37,8 @@ const PARTS: [TidyKind, (db: AppDb) => Promise<Count>][] = [
   }],
   ["price", async (db) => ({ total: (await unpricedOrders(db, await loadStock(db))).orders.length })],
   ["fee", async (db) => ({ total: (await forwarderFees(db)).length })],
+  // 说会退、还没到账的不催
+  ["refund", async (db) => ({ total: (await refundHints(db)).filter((h) => h.done).length })],
   ["category", async (db) => ({ total: await keep(db, "uncategorized", CATEGORY_TABLES, async () => (await listCategories(db)).uncategorized) })],
   ["review", async (db) => {
     const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(reviewItems).where(eq(reviewItems.status, "open"));

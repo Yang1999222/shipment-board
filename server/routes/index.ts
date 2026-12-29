@@ -36,6 +36,7 @@ import { salesChannelRoutes } from "./salesChannels.ts";
 import { salesImportRoutes } from "./salesImport.ts";
 import { brandRoutes } from "./brands.ts";
 import { forwarderFeeRoutes } from "./forwarderFees.ts";
+import { refundMailRoutes } from "./refundMails.ts";
 import { tidyRoutes } from "./tidy.ts";
 import { tidyNamesRoutes } from "./tidyNames.ts";
 
@@ -46,6 +47,7 @@ import { tidyNamesRoutes } from "./tidyNames.ts";
 export const ROUTES: readonly Route[] = [
   ...opsRoutes,
   ...tidyRoutes,
+  ...refundMailRoutes,
   ...mailRoutes,
   ...trackRoutes,
   ...providerRoutes,
