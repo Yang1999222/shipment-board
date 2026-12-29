@@ -116,14 +116,14 @@ describe("时间线画出来", () => {
     expect(timeline.match(/data-future="true"/g)).toHaveLength(1);
     expect(timeline).not.toContain("detail-tl-now");
     // 「最新」跟着灯，不在以后的那条上
-    expect(timeline).toMatch(/离开转运中心<\/strong><span class="detail-tl-new">最新/);
+    expect(timeline).toMatch(/离开转运中心<\/strong><\/div><span class="detail-tl-new">最新/);
     expect(timeline).toContain("2 天后");
   });
 
   it("上一个单号有更晚的：灯和「最新」都在现在这个单号那条上", () => {
     const { timeline } = body(card(), { events: [{ occurredAt: ago(2), summary: "旧单号：派送中" }, { occurredAt: ago(5), summary: "新单号：已揽收", latest: true }] });
     expect(lights(timeline)).toEqual(["blue"]);
-    expect(timeline).toMatch(/新单号：已揽收<\/strong><span class="detail-tl-new">最新/);
+    expect(timeline).toMatch(/新单号：已揽收<\/strong><\/div><span class="detail-tl-new">最新/);
     expect(timeline.match(/detail-tl-old/g)).toHaveLength(1);
   });
 
