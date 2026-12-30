@@ -145,8 +145,19 @@ describe("轨迹写着要去申报、去缴税", () => {
     }
   });
 
-  it("没说谁去办的，只亮灯，不列；已经到取件点的也不列", async () => {
-    for (const [i, s] of ["税费未付", "申报有误，请联系处理", "Awaiting tax payment"].entries()) {
+  it("税没说谁去缴的也列，缴了、放行了自己消失", async () => {
+    const no = "JD9000000977";
+    await parcel(no);
+    for (const [i, [wait, done]] of [["等待缴税", "税款已缴清"], ["税费未付", "海关已放行"], ["Awaiting tax payment", "正在派送"]].entries()) {
+      await track(no, [60 - i * 10, wait!]);
+      expect(await rows(), wait).toEqual([["补缴税费", `ECMS · 运单 ${no} · 从 ${day(60 - i * 10)} 开始等`]]);
+      await track(no, [55 - i * 10, done!]);
+      expect(await rows(), done).toEqual([]);
+    }
+  });
+
+  it("申报没说谁去办的、税写明别人缴的，只亮灯，不列；已经到取件点的也不列", async () => {
+    for (const [i, s] of ["邮件需申报", "申报有误，请联系处理", "税费未付，由承运商代缴"].entries()) {
       await parcel(`JD900000097${i + 3}`);
       await track(`JD900000097${i + 3}`, [60, s]);
     }

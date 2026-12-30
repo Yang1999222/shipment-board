@@ -136,6 +136,7 @@ describe("detailFocus", () => {
       ["docs", "正在等待收货人提供补充资料（身份证信息等）", "已成功上传收货人信息"],
       ["declare", "邮件需申报，请前往办理后领取", "已完成申报"],
       ["tax", "请补缴税款后领取", "税款已缴清"],
+      ["tax", "等待缴税", "税款已缴清"],
     ])("%s：下一步是去办，不是等放行；办好了、换了单号、到了取件点就不再说", (need, asks, done) => {
       const wait = [...inCustoms, at(45, asks)];
       expect(next(wait)).toEqual({ action: "needs", needs: [need], hint: NEEDS_BY_TRACK });
@@ -144,9 +145,9 @@ describe("detailFocus", () => {
       expect(next(wait, { phase: "awaiting_pickup" }).action).toBe("none");
     });
 
-    it("没说谁去办的：照旧等放行，写明拿不准问承运商；停更久了照旧叫人联系承运商", () => {
-      const wait = [...inCustoms, at(45, "税费未付")];
-      expect(next(wait)).toEqual({ action: "wait", hint: "轨迹提到申报或税费，没说要你去办，拿不准就问承运商" });
+    it("申报没说谁去办的、税写明别人缴的：照旧等放行，写明拿不准问承运商；停更久了照旧叫人联系承运商", () => {
+      const wait = [...inCustoms, at(45, "申报有误")];
+      for (const s of ["申报有误", "税费未付，由承运商代缴"]) expect(next([...inCustoms, at(45, s)]), s).toEqual({ action: "wait", hint: "轨迹提到申报或税费，没说要你去办，拿不准就问承运商" });
       expect(detailFocus({ phase: "customs", quietSince: T0 + 45 * H, events: wait, nowMs: T0 + 120 * H, portStats: null })!.next.action).toBe("contact");
       expect(next(inCustoms).hint).toBe("放行后会转国内派送");
     });
