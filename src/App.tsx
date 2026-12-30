@@ -35,7 +35,7 @@ import type { TrackWatchKindFilter } from "./components/TrackWatchBoard.tsx";
 import { useBoardNav } from "./app/useBoardNav.ts";
 import { useLedgerView } from "./app/useLedgerView.ts";
 import { useOrderActions } from "./app/useOrderActions.ts";
-import { BOARD_VIEW_LABEL, type BoardViewId } from "./lib/boardNav.ts";
+import { BOARD_VIEW_LABEL, canOpenView, type BoardViewId } from "./lib/boardNav.ts";
 import { PinnedAnalyses } from "./components/PinnedAnalyses.tsx";
 import { SalesImportButton } from "./components/SalesImportButton.tsx";
 import { pickRecentUpdates } from "./lib/recentUpdates.ts";
@@ -46,6 +46,7 @@ import { attachTags, useTags } from "./lib/tagsApi.ts";
 import { attachCategories, CATEGORY_FILTER_TODO, useCategories } from "./lib/categoriesApi.ts";
 import { withStaleWatch } from "./lib/staleWatch.ts";
 import { useStaleCount } from "./lib/useTrackWatch.ts";
+import { useMe } from "./lib/useMe.ts";
 import { fetchSettings, type BoardSettings } from "./lib/settingsApi.ts";
 import { useBoardData } from "./queries/boardData.ts";
 import type { Shipment } from "./types.ts";
@@ -116,6 +117,7 @@ export default function App() {
   const { apiOnline, serverOrders, ordersLoaded, tasks, reviewItems, loadError, actions: data } =
     useBoardData();
   const nav = useBoardNav();
+  const me = useMe(apiOnline);
   const [toolsOrderId, setToolsOrderId] = useState<string | null>(null);
   const [focusReviewId, setFocusReviewId] = useState<string | null>(null);
   const [settings, setSettings] = useState<BoardSettings | null>(null);
@@ -264,6 +266,8 @@ export default function App() {
     presetMail(target);
     nav.selectBoardView("mail");
   }
+  /** 看不了那一页的人，通过去的按键都不给 */
+  const toMail = canOpenView("mail", me?.role) ? openMail : undefined;
 
   /** 到清单里看待分类的：别的筛选都放开，不然会看不全 */
   function openUncategorized() {
@@ -356,6 +360,7 @@ export default function App() {
         counts={navCounts}
         sourceName={apiOnline ? "服务端正式台账" : "服务端离线"}
         apiOnline={apiOnline}
+        me={me}
         onCheckStatus={async () => {
           if (await data.recheckHealth()) await data.refreshAll().catch(() => {});
         }}
@@ -414,7 +419,7 @@ export default function App() {
                 presetSettingsSection("backup");
                 nav.selectBoardView("settings");
               }}
-              onOpenMail={openMail}
+              onOpenMail={toMail}
             />
           ))}
         </header>
@@ -484,7 +489,7 @@ export default function App() {
               notify={actions.notify}
               onOpenView={nav.selectBoardView}
               onOpenShipment={openOrder}
-              onOpenMail={openMail}
+              onOpenMail={toMail}
               onOpenUncategorized={openUncategorized}
               onOrdersChanged={refreshOrders}
               onTasksChanged={data.refreshTasks}
@@ -557,7 +562,7 @@ export default function App() {
               }}
               onOpenView={nav.selectBoardView}
               onOpenShipment={(pageId) => openShipment(pageId)}
-              onOpenMail={openMail}
+              onOpenMail={toMail}
             />
           ))}
 
@@ -594,7 +599,7 @@ export default function App() {
                   : shipments.find((s) => s.serverOrderId === orderId)?.pageId;
                 if (pageId) openShipment(pageId);
               }}
-              onOpenMail={openMail}
+              onOpenMail={toMail}
             />
           ))}
 

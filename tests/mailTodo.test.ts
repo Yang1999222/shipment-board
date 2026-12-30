@@ -23,14 +23,20 @@ describe("主界面的工作待办", () => {
   beforeEach(() => void vi.stubGlobal("localStorage", { getItem: () => null, setItem: none }));
   afterEach(() => void vi.unstubAllGlobals());
 
+  const work = (tasks: ApiTask[], over = {}) => draw(h(HomeToday, { apiOnline: true, tasks, notify: none, onOpenView: none, onOpenShipment: none, onOpenMail: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none, ...over })).match(/<ul class="home-work">.*?<\/ul>/)![0];
+
   it("信上来的也列出来，后面有「看信」；别的货物的事不列，工作的事没有「看信」", () => {
-    const tasks = [letter, task("t2", { kind: "work", title: "DEMO 交房租" }), task("t3", { kind: "goods", objectType: "package", objectId: "p1", title: "DEMO 催转运商" })];
-    const html = draw(h(HomeToday, { apiOnline: true, tasks, notify: none, onOpenView: none, onOpenShipment: none, onOpenMail: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none }));
-    const list = html.match(/<ul class="home-work">.*?<\/ul>/)![0];
+    const list = work([letter, task("t2", { kind: "work", title: "DEMO 交房租" }), task("t3", { kind: "goods", objectType: "package", objectId: "p1", title: "DEMO 催转运商" })]);
     expect(list).toContain("处理这封信：DEMO 包裹要补资料");
     expect(list).toContain("DEMO 交房租");
     expect(list).not.toContain("DEMO 催转运商");
     expect([...list.matchAll(/<button[^>]*aria-label="([^"]*)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[1], m[2]])).toEqual([["看信：处理这封信：DEMO 包裹要补资料", "看信"]]);
+  });
+
+  it("看不了信的人：待办照列，不给「看信」", () => {
+    const list = work([letter], { onOpenMail: undefined });
+    expect(list).toContain("处理这封信：DEMO 包裹要补资料");
+    expect(list).not.toContain("<button");
   });
 });
 
@@ -55,10 +61,10 @@ describe("待办清单", () => {
 });
 
 describe("核实队列里自动收好的", () => {
-  const panel = (over: Partial<ReviewAuto>) => {
+  const panel = (over: Partial<ReviewAuto>, props = {}) => {
     const client = new QueryClient();
     client.setQueryData(["review-auto", 1], { days: 30, linked: { total: 0, items: [] }, settled: { total: 0, items: [] }, skipped: { total: 0, items: [] }, ...over } satisfies ReviewAuto);
-    return draw(h(ReviewAutoPanel, { stamp: 1, onOpenMail: none }), client);
+    return draw(h(ReviewAutoPanel, { stamp: 1, onOpenMail: none, ...props }), client);
   };
 
   it("没单号没放进来的只写几封，点了去「收到的邮件」看，不在这里再列一遍", () => {
@@ -66,6 +72,11 @@ describe("核实队列里自动收好的", () => {
     expect(html).toContain("最近 30 天自动收好 19 封");
     expect(html).toMatch(/<button[^>]*>最近 30 天有 19 封信里没有单号，没放进来。去「收到的邮件」里看没认出来的<\/button>/);
     expect(html).not.toContain("DEMO 没写单号的");
+  });
+
+  it("看不了信的人只写几封，不给点", () => {
+    const html = panel({ skipped: { total: 19, items: [] } }, { onOpenMail: undefined });
+    expect(html).toContain("<p>最近 30 天有 19 封信里没有单号，没放进来。</p>");
   });
 
   it("没有这种信就不写这一行；什么都没收好的整块不画", () => {

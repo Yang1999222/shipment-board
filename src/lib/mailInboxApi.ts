@@ -2,10 +2,11 @@
 import type { MailCoverage, MailInbox, MailInboxQuery, MailMarkDone, MailMarkInput, MailMarkUndo, MailMoved, MailSenderRule, MailSenders, MailUseful } from "../../shared/contracts/mailInbox.ts";
 import { call, TRADE_KEY } from "./stockApi.ts";
 
-const KEY = [...TRADE_KEY, "mail-inbox"] as const;
-export const mailInboxKey = (q: MailInboxQuery) => [...KEY, "list", q] as const;
-export const MAIL_COVERAGE_KEY = [...KEY, "coverage"] as const;
-export const MAIL_SENDERS_KEY = [...KEY, "senders"] as const;
+/** 「收到的邮件」读过的都在这下面：让它作废，回到那一页就重读 */
+export const MAIL_LIST_KEY = [...TRADE_KEY, "mail-inbox"] as const;
+export const mailInboxKey = (q: MailInboxQuery) => [...MAIL_LIST_KEY, "list", q] as const;
+export const MAIL_COVERAGE_KEY = [...MAIL_LIST_KEY, "coverage"] as const;
+export const MAIL_SENDERS_KEY = [...MAIL_LIST_KEY, "senders"] as const;
 
 /** said = 做完给人看的一句 */
 type Said = { ok: true; said: string };

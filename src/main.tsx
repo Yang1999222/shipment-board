@@ -20,6 +20,7 @@ import { fetchHealth } from "./lib/backupsApi.ts";
 import { HELPER_ONLY_EVENT, LOGIN_REQUIRED_EVENT, RECOVERY_EVENT } from "./lib/boardFetch.ts";
 import { fetchSession } from "./lib/sessionApi.ts";
 import { applyTheme, readThemePreference } from "./lib/theme.ts";
+import { ME_KEY } from "./lib/useMe.ts";
 import { createBoardQueryClient, primeBoardData } from "./queries/boardData.ts";
 
 applyTheme(readThemePreference());
@@ -118,6 +119,7 @@ async function start() {
   if (openedBoardLastTime()) void loadBoard().catch(() => {});
   const health = await fetchHealth(AbortSignal.timeout(3000));
   const session = health?.authRequired ? await fetchSession(AbortSignal.timeout(3000)) : null;
+  if (session?.user) queryClient.setQueryData(ME_KEY, session.user);
   const screen = pickScreen(health, session);
   if (screen === "board" && health?.ok) primeBoardData(queryClient, opensHome());
   await open(screen);
