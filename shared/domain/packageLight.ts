@@ -200,14 +200,55 @@ export function papersState(text: string | null | undefined): "wait" | "done" | 
 }
 
 /**
+ * 要收件人先去申报、补税，还没办的：和等证件一样卡在清关这一关，哪怕没写「清关」两个字。
+ * 办过的、不用办的不算；上门收、签收以后才来收的不算，那时候东西已经过了清关。
+ * 转运仓叫人填申报的（「未申报货件通知」）也不算：信归到单上，标题会当成包裹的最新一条，那时候货还没出仓。
+ */
+const MAY_OWE = /申[报報]|[税稅]|\bdut(?:y|ies)\b|\btax|\bVAT\b|\bGST\b|declaration/i;
+const ASKED = "(?<![无不毋免])[需须]要?|要求|请(?!勿)|待|未|等候|通知|重新";
+const BIT = (n: number) => `[^，。；,;已]{0,${n}}`;
+const TAX = "(?<![免包含退完])税(?![务局关関])";
+const TAX_EN = "(?:dut(?:y|ies)|tax(?:es)?|VAT|GST)";
+const PAID_NOT_YET = "not (?:yet )?(?:been )?(?:paid|received|submitted)";
+const OWES = any(
+  "i",
+  // 邮件需申报、请前往办理申报、未申报；申报有误
+  `(?:${ASKED})${BIT(10)}(?<!如实)申报(?!已)`,
+  `申报${BIT(6)}(?:有误|不符|异常|失败|退回|驳回|[不未]通过|不合格|不全|缺)`,
+  // 请补缴税款、待缴税、税费未付、请完税；税单已生成，请尽快缴纳
+  `(?:${ASKED})${BIT(10)}[补缴交付]${BIT(6)}${TAX}`,
+  `(?:${ASKED})${BIT(6)}完税`,
+  `${TAX}${BIT(6)}(?:${ASKED})${BIT(6)}[补缴交付]`,
+  `(?:税单(?!已[缴交付])[^。；;]{0,16}|${TAX}[^。；;已]{0,16})(?:${ASKED}|尽快|及时)${BIT(6)}[缴付]`,
+  // Awaiting payment of duties、Duties and taxes due、until duties are paid
+  `\\b(?:await\\w{0,3}|waiting (?:for|on)|pending|requires?|needs?|unpaid|outstanding|overdue|please pay|to pay|must pay)\\b[^.,;]{0,30}\\b${TAX_EN}\\b(?! (?:ha(?:ve|s) been |are |were |is |was )?(?:already )?paid\\b)`,
+  `\\b${TAX_EN}\\b(?:(?! paid\\b)[^.,;]){0,30}\\b(?:pending|required|needed|unpaid|outstanding|overdue|payable|due(?! to)|${PAID_NOT_YET}|(?:must|to) be paid)\\b`,
+  `\\b(?:until|once|after|when)\\b[^.,;]{0,20}\\b${TAX_EN}\\b[^.,;]{0,12}\\bpaid\\b`,
+  // Waiting for the recipient to submit declaration materials
+  "\\b(?:await\\w{0,3}|waiting for|requires?|needs?|missing|pending)\\b[^.,;]{0,40}\\bdeclaration\\b",
+  `\\bdeclaration\\b[^.,;]{0,30}\\b(?:required|needed|pending|missing|incomplete|${PAID_NOT_YET})\\b`,
+);
+const OWES_NOT = any(
+  "i",
+  "正在[派配投]|[派配投][送递]中|派件中|[派配]送[员时]|派件员|快递员|上门|到付|签收时|已(?:签收|妥投|投递|送达)|妥投",
+  "仓库|海外仓|转运仓|[入到]仓|入库|未申报货件|认领|预报|集运|\\bwarehouse\\b",
+  "\\bout for delivery\\b|\\b(?:up)?on delivery\\b|(?<!\\b(?:be|not) )\\bdelivered\\b|\\bno (?:dut|tax|VAT|GST|declaration)|\\bincluded\\b|\\b(?:duty|tax)[- ]free\\b|\\b(?:heavy|off|on)[- ]duty\\b",
+);
+const owes = (raw: string): boolean => {
+  if (!MAY_OWE.test(raw)) return false;
+  const t = foldHan(raw).replace(/\s+/g, " ").replace(ELSEWHERE, " ");
+  return OWES.test(t) && !OWES_NOT.test(t) && !PAPERS_OTHER.test(t);
+};
+
+/**
  * 这句话说清关到了哪：in 正在清关，done 已经过了，null 没提清关（出口那头的也是）。
  * 灯、详情的清关时间、地图、送达估算都用它。拿不准的算还在清关：黄灯只是提醒，漏掉更糟。
  * begun：前面的轨迹已经提过清关。那以后只写「Released」「Cleared」的也算过了。
  */
 export function customsState(text: string | null | undefined, begun = false): "in" | "done" | null {
   const raw = String(text || "");
-  // 等收件人交证件，就是卡在清关这一关，哪怕没写「清关」两个字
-  if (papersState(raw) === "wait") return "in";
+  // 等收件人交证件、去申报、去补税，就是卡在清关这一关，哪怕没写「清关」两个字
+  if (papersState(raw) === "wait" || owes(raw)) return "in";
   if (!begun && !CUSTOMS.test(raw)) return null;
   const t = raw.replace(/\s+/g, " ").replace(ELSEWHERE, " ").replace(OWN_CHECK, " ");
   const said = CUSTOMS.test(t);

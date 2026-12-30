@@ -57,6 +57,8 @@ describe("来信之后办好了吗", () => {
     expect(done(["docs"], ["已揽收", "快件已签收"], { delivered: true })).toBe("快件已签收");
     expect(done(["docs"], [DONE[0]!, "航班已起飞"], { after: 1 })).toBeNull();
     expect(done(["docs"], ["已揽收", "航班已起飞", "清关中"])).toBeNull();
+    // 写着「后派送」「后放行」，可是还要先去缴税
+    expect(done(["docs"], ["已揽收", "请补缴税款后安排派送", "请补缴税款后放行"])).toBeNull();
   });
   it("付款凭证：交了身份证不算，放行了才算", () => {
     expect(done(["docs", "proof"], ["已揽收", DONE[0]!])).toBeNull();
