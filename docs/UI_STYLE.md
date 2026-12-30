@@ -30,6 +30,9 @@
 | 一单几个包裹 | 一个包裹一个小框：「包裹 N」、状态灯、承运商和单号、分隔线、里面的商品一行一样（名字太长省略，件数和价格靠右）；正在看的那个边框用主色。编辑时先列包裹、再列商品和金额，保存在最下面，出错写在保存上面（v3.11.0） | `src/components/OrderParcelsCard.tsx` |
 | 能加能减的几行 | 一行一样：名称占得宽，数量窄，每件多少钱在后，「删掉」在行尾；下面是「＋ 再加一样物品」。删掉不先问，下面写「删掉了」带「撤销」。手机上名称独占一行（v3.11.0） | `src/components/NewItemRows.tsx` |
 | 汇率计算器 | 照用户给的手机计算器：黑底、圆键、橙色运算符，**不跟配色变**，只有这一处例外。上面白字是输入的，下面灰字是换算出来的，右边是币种和国家。橙色用 `#dd7900`，白字才看得清（v3.12.0） | `src/components/FxCalculator.tsx` |
+| 币种 + 金额 | 同一行，币种在前；一行放不下就分两行，字不能被切（v3.18.0） | `src/components/AmountCurrencyInput.tsx` |
+| 整页的提醒 | 顶栏最上面一条，浅黄底，通到两边：一句话 + 次按钮（v3.18.0） | `src/components/StalePageBar.tsx` |
+| 主界面的快捷入口 | 「工作待办」下面一张卡，按钮一行两个，第一个用主按钮，右上角「打开整页」（v3.18.0） | `src/components/HomeQuickEntry.tsx` |
 | 没存上的原因 | 抽屉写在底部按钮上面，清单写在那一条里，整页的用底部提示条；保存中的按钮写「保存中…」并点不了（v3.10.0） | `src/components/stock/parts.tsx` 的 `Drawer` |
 | 系统自己收好的 | 默认收着的一行，写明几天内几条，点开能翻看（v3.6.0） | `src/components/ReviewAutoPanel.tsx` |
 | 详情与表单 | 点一行从右侧滑出抽屉；电脑上不盖侧栏（v3.4.2） | `src/components/OrderDrawer.tsx` |

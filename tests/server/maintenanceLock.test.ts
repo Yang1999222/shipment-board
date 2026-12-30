@@ -81,7 +81,7 @@ describe("v3.11.0 关机时留下的旧锁，编号给了别的程序", () => {
     ["什么都查不出来，当它还在", true, () => null],
   ])("%s", (_, alive, look) => expect(ownerAlive(lock, look)).toBe(alive));
 
-  // v3.17.3 起标记里还记着看板自己是什么时候启动的
+  // v3.18.0 起标记里还记着看板自己是什么时候启动的
   const own = { ...lock, startedAt: at - 3_000 };
   it.each<[string, boolean, () => LockOwner | null]>([
     ["同一个程序", true, is("node", at - 3_200)],
