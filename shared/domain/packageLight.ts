@@ -207,20 +207,25 @@ const BIT = (n: number) => `[^，。；,;已]{0,${n}}`;
 const TAX = "(?<![免包含退完])税(?![务局关関])";
 const TAX_EN = "(?:dut(?:y|ies)|tax(?:es)?|VAT|GST)";
 const PAID_NOT_YET = "not (?:yet )?(?:been )?(?:paid|received|submitted)";
+// 请补缴税款、待缴税、税费未付、请完税；税单已生成，请尽快缴纳
+const TAX_DUE = [
+  `(?:${ASKED})${BIT(10)}[补缴交付]${BIT(6)}${TAX}`,
+  `(?:${ASKED})${BIT(6)}完税`,
+  `${TAX}${BIT(6)}(?:${ASKED})${BIT(6)}[补缴交付]`,
+  `(?:税单(?!已[缴交付])[^。；;]{0,16}|${TAX}[^。；;已]{0,16})(?:${ASKED}|尽快|及时)${BIT(6)}[缴付]`,
+];
+// until duties are paid
+const TAX_PAID_FIRST = `\\b(?:until|once|after|when)\\b[^.,;]{0,20}\\b${TAX_EN}\\b[^.,;]{0,12}\\bpaid\\b`;
 const OWES = any(
   "i",
   // 邮件需申报、请前往办理申报、未申报；申报有误
   `(?:${ASKED})${BIT(10)}(?<!如实)申报(?!已)`,
   `申报${BIT(6)}(?:有误|不符|异常|失败|退回|驳回|[不未]通过|不合格|不全|缺)`,
-  // 请补缴税款、待缴税、税费未付、请完税；税单已生成，请尽快缴纳
-  `(?:${ASKED})${BIT(10)}[补缴交付]${BIT(6)}${TAX}`,
-  `(?:${ASKED})${BIT(6)}完税`,
-  `${TAX}${BIT(6)}(?:${ASKED})${BIT(6)}[补缴交付]`,
-  `(?:税单(?!已[缴交付])[^。；;]{0,16}|${TAX}[^。；;已]{0,16})(?:${ASKED}|尽快|及时)${BIT(6)}[缴付]`,
+  ...TAX_DUE,
   // Awaiting payment of duties、Duties and taxes due、until duties are paid
   `\\b(?:await\\w{0,3}|waiting (?:for|on)|pending|requires?|needs?|unpaid|outstanding|overdue|please pay|to pay|must pay)\\b[^.,;]{0,30}\\b${TAX_EN}\\b(?! (?:ha(?:ve|s) been |are |were |is |was )?(?:already )?paid\\b)`,
   `\\b${TAX_EN}\\b(?:(?! paid\\b)[^.,;]){0,30}\\b(?:pending|required|needed|unpaid|outstanding|overdue|payable|due(?! to)|${PAID_NOT_YET}|(?:must|to) be paid)\\b`,
-  `\\b(?:until|once|after|when)\\b[^.,;]{0,20}\\b${TAX_EN}\\b[^.,;]{0,12}\\bpaid\\b`,
+  TAX_PAID_FIRST,
   // Waiting for the recipient to submit declaration materials
   "\\b(?:await\\w{0,3}|waiting for|requires?|needs?|missing|pending)\\b[^.,;]{0,40}\\bdeclaration\\b",
   `\\bdeclaration\\b[^.,;]{0,30}\\b(?:required|needed|pending|missing|incomplete|${PAID_NOT_YET})\\b`,
@@ -231,6 +236,8 @@ const OWES_NOT = any(
   "仓库|海外仓|转运仓|[入到]仓|入库|未申报货件|认领|预报|集运|\\bwarehouse\\b",
   "\\bout for delivery\\b|\\b(?:up)?on delivery\\b|(?<!\\b(?:be|not) )\\bdelivered\\b|\\bno (?:dut|tax|VAT|GST|declaration)|\\bincluded\\b|\\b(?:duty|tax)[- ]free\\b|\\b(?:heavy|off|on)[- ]duty\\b",
 );
+/** 「逾期将退回寄件人」是在催，不是寄件人的事 */
+const RETURN_LATER = /(?:逾期|否则|将|会)[^，。；;]{0,6}退[回还运](?:给|至|到)?(?:[寄发][件货]人|卖家|商家)|\bwill be returned to (?:the )?(?:sender|shipper)\b/gi;
 const plain = (raw: string) => foldHan(raw).replace(/\s+/g, " ").replace(ELSEWHERE, " ");
 /**
  * 要先去申报、补税，还没办的：和等证件一样卡在清关这一关，哪怕没写「清关」两个字。没说谁去办的（「申报有误」「税费未付」）也算。
@@ -241,10 +248,10 @@ export const owes = (text: string | null | undefined): boolean => {
   const raw = String(text || "");
   if (!MAY_OWE.test(raw)) return false;
   const t = plain(raw);
-  return OWES.test(t) && !OWES_NOT.test(t) && !PAPERS_OTHER.test(t);
+  return OWES.test(t) && !OWES_NOT.test(t) && !PAPERS_OTHER.test(t.replace(RETURN_LATER, " "));
 };
 
-/** 轨迹里会明说要收件人办的：docs 交证件、资料，declare 去申报，tax 去缴税 */
+/** 轨迹里要收件人办的：docs 交证件、资料，declare 去申报，tax 去缴税 */
 export type TrackNeed = "docs" | "declare" | "tax";
 const YOU = "(?<![为替帮代给])(?:收[件货][人方]|买家|顾客|客户|用户|本人|[您你](?!的))";
 const YOU_EN = "(?:recipient|consignee|receiver|addressee|customer|importer|buyer|you)";
@@ -267,6 +274,29 @@ const PAY_IT = any(
   `\\b${YOU_EN}\\b[^.;]{0,40}\\b${TAX_EN}\\b[^.;]{0,20}\\bpay(?:ment)?\\b`,
   `\\b${TAX_EN}\\b[^.;]{0,50}\\b(?:by|from) (?:the )?${YOU_EN}\\b`,
 );
+/** 只写着税还没缴、没说谁去缴的：用户说都是自己去缴（v3.17.1）。英文要写明是付款，「Pending tax assessment」还在算，不是叫人付 */
+const UNPAID = any(
+  "i",
+  ...TAX_DUE,
+  TAX_PAID_FIRST,
+  `\\b(?:unpaid|outstanding|overdue|(?:to|must) pay)\\b[^.,;]{0,30}\\b${TAX_EN}\\b`,
+  `\\b(?:await\\w{0,3}|waiting (?:for|on)|pending|requires?|needs?)\\b[^.,;]{0,30}\\bpayment\\b[^.,;]{0,30}\\b${TAX_EN}\\b`,
+  `\\b(?:await\\w{0,3}|waiting (?:for|on)|pending|requires?|needs?)\\b[^.,;]{0,30}\\b${TAX_EN}\\b[^.,;]{0,15}\\bpayment\\b`,
+  `\\b${TAX_EN}\\b[^.,;]{0,12}\\bpayment\\b[^.,;]{0,20}\\b(?:required|needed|pending|due)\\b`,
+  `\\b${TAX_EN}\\b[^.,;]{0,30}\\b(?:unpaid|outstanding|overdue|payable|due(?! to)|${PAID_NOT_YET}|(?:must|to) be paid)\\b`,
+);
+/** 写明别人缴的（寄件人、卖家的在 PAPERS_OTHER）、「若需缴税」还说不准的、已经退走或放行的 */
+const NOT_MINE = any(
+  "i",
+  "代[^，。；;]{0,6}[缴付]|垫[付缴]|[为替帮](?:[您你]|客户|买家|收[件货][人方])[^，。；;]{0,6}[补缴付交]",
+  "[如若]果?[需须有]|是否",
+  "(?<!联系|咨询|向)(?:平台|承运[商人]|(?:快递|物流|货代|转运)(?:公司|商)|我司|报关行|清关行)[^，。；;]{0,8}[补缴付交]",
+  "(?<!(?:将|会|逾期|否则|可能)[^，。；;]{0,4})(?:退回(?:给|至|到)?(?:寄|发|原|卖|商|始)|退运|销毁)",
+  "\\b(?:by|from) (?:the )?(?:seller|merchant|broker|carrier|courier|platform|fedex|dhl|ups)\\b|\\b(?:seller|merchant|broker|carrier|courier|platform) (?:to|will|must) pay\\b|\\bbehalf\\b|\\bbilled to\\b",
+  "(?<!\\b(?:be|not) )\\breleased\\b",
+);
+/** 「请提交税号」「需提供完税证明」要的是号码、单据，不是钱 */
+const TAX_PAPER = /税号|完税(?:证明|凭证|单)|\b(?:tax|VAT|GST) (?:id|number|identification|code|invoice)\b/gi;
 /** 请前往办理申报；邮件需申报，请前往办理；收件人尚未申报 */
 const DECLARE_IT = any("", `${PLEASE}${BIT(16)}${DECLARING}`, `申报[^。；;]{0,12}${PLEASE}${BIT(10)}(?:办理|补办)`, `${YOU}${BIT(12)}${DECLARING}`);
 /** 换个说法，也是去申报：请收件人前往海关办理通关手续、等待收件人报关。「客户指定报关行报关」「您包裹正在报关」不是 */
@@ -299,8 +329,8 @@ const DECLARED = any(
 const NOT_DONE_EN = /\b(?:not|await\w*|waiting|pending|until|once|if|when|unpaid|to be|required|needed|due)\b/i;
 
 /**
- * 这句话里，wait：明说了要收件人办的；done：已经办好、不用再办的。首页「要你办的」和运单详情的下一步照它写。
- * 宁可少认：「申报有误」「税费未付」没说谁去办的，只亮黄灯。
+ * 这句话里，wait：要收件人办的；done：已经办好、不用再办的。首页「要你办的」和运单详情的下一步照它写。
+ * 税没说谁去缴的，算收件人自己去缴；「申报有误」这种没说谁去办的申报，只亮黄灯。
  */
 export function trackNeeds(text: string | null | undefined): { wait: TrackNeed[]; done: TrackNeed[] } {
   const raw = String(text || "");
@@ -309,7 +339,8 @@ export function trackNeeds(text: string | null | undefined): { wait: TrackNeed[]
   const done = new Set<TrackNeed>();
   if (papers === "wait" || (owing && DECLARE_FORMS.test(t))) wait.add("docs");
   else if (owing ? DECLARE_IT.test(t) : CLEAR_IT.test(t) && inCustoms(raw) && !OWES_NOT.test(t) && !PAPERS_OTHER.test(t)) wait.add("declare");
-  if (owing && PAY_IT.test(t)) wait.add("tax");
+  const bill = t.replace(TAX_PAPER, " ");
+  if (owing && (PAY_IT.test(bill) || (UNPAID.test(bill) && !NOT_MINE.test(t)))) wait.add("tax");
   const over = !owing && papers !== "wait" && !NOT_DONE_EN.test(t);
   if (over && PAID.test(t)) done.add("tax");
   if (papers === "done" || (over && DECLARED.test(t))) done.add("docs").add("declare");

@@ -52,8 +52,10 @@ describe("还在等吗", () => {
     expect(waitingFor(track("航班已起飞", TAX, "请收件人尽快缴纳税款"))).toEqual([{ need: "tax", since: 2, last: 3 }]);
     for (const s of ["税款已缴清", "Tax paid", "Payment received", "海关已放行", "正在派送"]) expect(waitingFor(track(TAX, s)), s).toEqual([]);
     for (const s of ["已完成申报", "申报成功", "无需申报", "清关资料已提交，等待海关审核", "海关已放行"]) expect(waitingFor(track(DECLARE, s)), s).toEqual([]);
-    // 只写着还没办好、没写谁办的，不算办好，也不从那条算起
-    expect(waitingFor(track("税费未付", TAX, "等待缴税", "航班已起飞"))).toEqual([{ need: "tax", since: 2, last: 2 }]);
+    // 税没说谁去缴的也是收件人自己去缴，从那条算起；申报没说谁去办的不算
+    expect(waitingFor(track("航班已起飞", "税费未付", TAX, "等待缴税", "航班已起飞"))).toEqual([{ need: "tax", since: 2, last: 4 }]);
+    expect(waitingFor(track("邮件需申报", DECLARE))).toEqual([{ need: "declare", since: 2, last: 2 }]);
+    for (const s of ["税款已缴清", "Tax paid", "海关已放行", "正在派送"]) expect(waitingFor(track("等待缴税", s)), s).toEqual([]);
   });
   it("各算各的：交了证件，税还要缴；到了缴税这一步，申报已经过了", () => {
     expect(waitingFor(track(WAIT[0]!, TAX))).toEqual([{ need: "docs", since: 1, last: 1 }, { need: "tax", since: 2, last: 2 }]);
@@ -69,13 +71,16 @@ describe("还在等吗", () => {
   });
 });
 
-describe("首页只列明说了要收件人办的", () => {
+describe("首页列哪些：明说了要收件人办的，和还没缴的税", () => {
   const needs = (s: string) => trackNeeds(s).wait.join("+");
   it.each([
     ["declare", ["【上海市】邮件需申报，请前往办理后领取", "郵件需申報，請前往辦理後領取", "等待收件人申报", "收件人尚未申报", "请重新申报", "申报有误，请重新申报", "等待收件人报关", "请收件人前往海关办理通关手续"]],
     ["tax", [
       "请补缴税款后领取", "請補繳稅款後領取", "请补缴税款后安排派送", "请完税后领取", "税单已生成，请尽快缴纳", "税单已生成，待收件人缴纳", "等待收件人缴税", "收件人税费未付", "需缴税，请前往办理", "海关已放行，请收件人缴纳税款",
       "Please pay duties and taxes", "Duties and taxes due. Please pay online", "Waiting for recipient to pay duties and taxes", "Awaiting payment of duties and taxes from the consignee", "Duties must be paid by the receiver",
+      // 没说谁去缴：用户说都是自己去缴（v3.17.1）
+      "等待缴税", "等待繳稅", "需补税", "税费未付", "税费待支付", "关税未付，请联系客服", "关税未付，请联系承运商", "税单已出，待缴纳", "您的包裹需缴税", "待缴税后派送", "因税费未付，包裹暂扣", "待完税", "税费待缴，逾期将退回寄件人", "如未缴税将退运",
+      "Awaiting tax payment", "Waiting for tax payment", "Pending tax payment", "Duties and taxes due", "Duty payment required", "Import duties unpaid", "Customs duties outstanding", "Your package cannot be delivered until duties are paid", "Package will be released once duties are paid",
     ]],
     ["docs", ["等待收件人提交申报材料", "请提交申报资料", "Waiting for the recipient to submit declaration materials", ...WAIT]],
     ["declare+tax", ["请尽快申报并缴纳税款"]],
@@ -86,14 +91,21 @@ describe("首页只列明说了要收件人办的", () => {
       expect(inCustoms(s), s).toBe(true);
     }
   });
-  it("没说谁去办的：只亮灯，不列", () => {
-    for (const s of ["邮件需申报", "申报有误，请联系处理", "申报资料不全", "收件人申报有误", "等待缴税", "需补税", "税费未付", "关税未付，请联系客服", "税单已出，待缴纳", "您的包裹需缴税", "Awaiting tax payment", "Duties and taxes due", "Tax ID required", "Your package cannot be delivered until duties are paid"]) {
+  it("申报没说谁去办的、税还在算的：只亮灯，不列", () => {
+    for (const s of ["邮件需申报", "申报有误，请联系处理", "申报资料不全", "收件人申报有误", "Tax ID required", "VAT number required", "Pending tax assessment", "Awaiting duty calculation"]) {
       expect(needs(s), s).toBe("");
       expect(inCustoms(s) && owes(s), s).toBe(true);
     }
   });
   it("别人替办的、寄件人的事、说的是别的：不列", () => {
     for (const s of ["正在为您报关", "您包裹正在报关中", "客户包裹正在办理清关手续", "已交由客户指定报关行报关", "需代收件人缴税", "因收件人未缴税，退回寄件人", "请寄件人办理报关手续", "出口需申报，请前往办理", "报关中，请您耐心等待", "客户已授权报关", "请如实申报", "如需申报，请联系客服", "派送时请支付税费", "Duties payable on delivery", "请支付运费", "未申报货件通知"]) expect(needs(s), s).toBe("");
+  });
+  it("税写明是别人缴的、已经退走的、说不准的：不列", () => {
+    for (const s of [
+      "等待寄件人缴税", "待发件人补缴税款", "待卖家缴税", "待平台缴纳税款", "待快递公司缴税", "待报关行缴税", "待缴税，将由承运商代缴", "税费未付，已由我司垫付", "需为客户缴税", "因未缴税，退回寄件人", "因税费未付退运",
+      "Waiting for shipper to pay duties", "Awaiting payment of duties from the sender", "Duties and taxes due, billed to shipper", "Duties to be paid by FedEx on your behalf", "Returned to sender, duties unpaid", "Released after duties were paid",
+      "请提交税号", "需提供完税证明", "如需缴税，请联系客服", "若需缴税，会通知您", "可能需要缴税",
+    ]) expect(needs(s), s).toBe("");
   });
 });
 
