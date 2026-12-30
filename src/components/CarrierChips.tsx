@@ -10,6 +10,8 @@ export const COMMON_CARRIERS = [
   "DHL",
   "USPS",
   "顺丰速运",
+  "顺丰国际",
+  "DPD 中国",
   "中国邮政 EMS",
   "日本邮政",
   "黑猫（Yamato）",

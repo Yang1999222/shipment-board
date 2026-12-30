@@ -8,6 +8,7 @@ describe("承运商写法统一", () => {
       ["ecms", "ECMS"], [" ECMS ", "ECMS"], ["ECMS Express", "ECMS"], ["fedex", "FedEx"], ["联邦快递", "FedEx"], ["DHL Express", "DHL"],
       ["顺丰", "顺丰速运"], ["顺丰快递", "顺丰速运"], ["SF Express", "顺丰速运"], ["ヤマト運輸", "黑猫（Yamato）"], ["黑猫(Yamato)", "黑猫（Yamato）"],
       ["中国邮政 / EMS", "中国邮政 EMS"], ["UPS（USPS 派送）", "UPS（USPS 派送）"], ["ups", "UPS"], ["中通", "中通快递"],
+      ["DPD China", "DPD 中国"], ["dpd中国", "DPD 中国"], ["dpd-china", "DPD 中国"], ["SF International", "顺丰国际"], ["sfb2c", "顺丰国际"], ["DPD", "DPD"],
     ]) expect(carrierName(raw), raw).toBe(want);
     expect(carrierKey("ecms")).toBe(carrierKey("ECMS"));
   });

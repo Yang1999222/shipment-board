@@ -1,4 +1,5 @@
 import { UPS_USPS_CARRIER, isUspsImpb } from "../../src/domain/uspsImpb.ts";
+import { CARRIER_NAMES, carrierName } from "./names.ts";
 
 /** 承运商识别与官方 / 聚合查询链接（不伪造官方进度）。页面和服务端共用这一份（v3 合并，原来各有一份）。 */
 
@@ -124,6 +125,9 @@ export function guessCarrier(trackingNo: string): CarrierGuess | null {
   return null;
 }
 
+/** 只有数字、几家都在用的单号 */
+const DIGITS_ONLY = new Set(["dhl", "fedex", "yamato"]);
+
 export function carrierOfficialUrl(
   trackingNo: string,
   carrierHint?: string,
@@ -143,6 +147,8 @@ export function carrierOfficialUrl(
   }
   const guessed = guessCarrier(n);
   if (!guessed) return null;
+  // v3.18.1 已经写明是哪家（DPD 中国、佐川）、只是没有它的官网：光看位数猜的会给成 DHL、FedEx 的，不给
+  if (DIGITS_ONLY.has(guessed.id) && CARRIER_NAMES.includes(carrierName(carrierHint))) return null;
   const c = CARRIERS.find((x) => x.id === guessed.id);
   return c ? c.trackUrl(n) : null;
 }

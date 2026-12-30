@@ -23,6 +23,21 @@ export function splitDetail(
   return { display: { ...next, steps: shipment.steps, latest: shipment.latest }, events, orderEvents: detail?.timeline ?? [] };
 }
 
+/** 详情接口不带、只有清单那一行才有的 */
+const FROM_ROW = ["eta", "etaAt", "carrier", "carrierName", "trackingNo", "tagIds", "tags", "categoryId", "category"] as const;
+
+/**
+ * 详情页显示的单：读到的详情 + 清单里最新的那一行。
+ * 详情只在状态、轨迹、版本号变了才重读；单改承运商、标签、分类时不重读，这几项照清单的，不停在打开时的样子（v3.18.1）。
+ * 预计日期是到手还是到仓，要等转运信息读到才知道，可能比详情晚：也用清单里的。
+ */
+export function withNewestRow(loaded: Shipment | null, row: Shipment | null): Shipment | null {
+  if (!loaded || !row || loaded.pageId !== row.pageId) return loaded;
+  const out: Shipment = { ...loaded };
+  for (const key of FROM_ROW) Object.assign(out, { [key]: row[key] });
+  return out;
+}
+
 /**
  * latest = 最新那条（服务端标的：只认现在这个单号的，比现在晚的不算）；lit = 灯挂在哪条上。
  * 没有轨迹、或者新单号还没查到（最新那条还是上一个单号的），lit 是 null：灯放顶上「现在」一行。

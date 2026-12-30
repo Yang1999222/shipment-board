@@ -1,6 +1,6 @@
 /**
  * Normalize logistics provider failures into stable error classes.
- * Classes: auth | quota | not_found | invalid | network | upstream | empty | carrier_mismatch | unknown
+ * Classes: auth | quota | not_found | invalid | network | upstream | empty | carrier_mismatch | needs_info | unknown
  */
 
 export const PROVIDER_ERROR_LABELS = {
@@ -13,6 +13,8 @@ export const PROVIDER_ERROR_LABELS = {
   empty: "已连通但暂无轨迹",
   // v2.61.1 查件服务里这个单号登记成了别的承运商
   carrier_mismatch: "承运商对不上",
+  // v3.18.1 这家要邮编、手机号后四位才给查
+  needs_info: "还差一项资料",
   unknown: "未知错误",
 };
 

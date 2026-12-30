@@ -23,6 +23,7 @@ export const isPlaceholderPlatform = (raw: string | null | undefined): boolean =
 /** 常见承运商的统一写法（选择标签、输入联想也用这一份）和别的叫法。 */
 const CARRIER_ALIASES: Record<string, string[]> = {
   顺丰速运: ["顺丰", "順豐", "sf"],
+  顺丰国际: ["SF International", "SF Express International", "SF Intl", "sfb2c"],
   中通快递: ["中通", "zto"],
   圆通速递: ["圆通", "yto"],
   韵达快递: ["韵达", "yunda"],
@@ -37,6 +38,7 @@ const CARRIER_ALIASES: Record<string, string[]> = {
   FedEx: ["federal express", "fedex international", "fedex 国际", "联邦快递", "联邦", "フェデックス"],
   DHL: ["dhl 国际", "敦豪"],
   USPS: ["美国邮政"],
+  "DPD 中国": ["DPD China", "DPD CN", "DPD（中国）"],
   "UPS（USPS 派送）": [],
   ECMS: ["易客满", "易客滿", "ECMS（易客满）", "ecms global"],
   中国邮政: ["China Post"],
