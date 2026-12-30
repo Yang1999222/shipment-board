@@ -20,7 +20,7 @@ import {
   readDisplayName,
   writeDisplayName,
 } from "../lib/boardProfile.ts";
-import { fetchMe, renameMe } from "../lib/membersApi.ts";
+import { renameMe, type Me } from "../lib/membersApi.ts";
 import { version as appVersion } from "../../package.json";
 
 function NavIcon({ id }: { id: BoardViewId }) {
@@ -224,6 +224,7 @@ export function BoardSidebar({
   counts,
   sourceName,
   apiOnline = false,
+  me,
   onCheckStatus,
   mobileOpen,
   onCloseMobile,
@@ -235,6 +236,8 @@ export function BoardSidebar({
   counts: Partial<Record<BoardViewId, number>>;
   sourceName: string;
   apiOnline?: boolean;
+  /** 登录的是谁；null = 还没问到 */
+  me: Me | null;
   onCheckStatus?: () => void | Promise<void>;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -261,24 +264,17 @@ export function BoardSidebar({
   const [nameDraft, setNameDraft] = useState(() => readDisplayName());
   // Who is signed in (v1.7.0/v1.7.1): a 成员's name lives on the server; the shared
   // access password is 「管理员」, the same name the audit log shows.
-  const [who, setWho] = useState<"local" | "admin" | "member">("local");
+  const who = me?.kind ?? "local";
   const isMember = who === "member";
+  const role = me?.role;
   const [nameError, setNameError] = useState("");
   const glyph = avatarGlyph(displayName);
 
   useEffect(() => {
-    if (!apiOnline) return;
-    let live = true;
-    void fetchMe().then((me) => {
-      if (!live || !me || me.kind === "local") return;
-      setWho(me.kind);
-      setDisplayName(me.name);
-      setNameDraft(me.name);
-    });
-    return () => {
-      live = false;
-    };
-  }, [apiOnline]);
+    if (!me || me.kind === "local") return;
+    setDisplayName(me.name);
+    setNameDraft(me.name);
+  }, [me]);
 
   const saveName = () => {
     if (who === "admin") return;
@@ -306,8 +302,8 @@ export function BoardSidebar({
   };
 
   const pinnedItems = useMemo(
-    () => pins.filter((id) => canOpenView(id, isMember)).map((id) => getNavItem(id)),
-    [pins, isMember],
+    () => pins.filter((id) => canOpenView(id, role)).map((id) => getNavItem(id)),
+    [pins, role],
   );
 
   function toggleSection(id: string, openNow: boolean) {
@@ -498,7 +494,7 @@ export function BoardSidebar({
         })}
 
         {SIDEBAR_GROUPS.map((group) => {
-          const ids = groupItemsWithoutPinned(group.items, pins).filter((id) => canOpenView(id, isMember));
+          const ids = groupItemsWithoutPinned(group.items, pins).filter((id) => canOpenView(id, role));
           if (!ids.length) return null;
           return renderSection({
             id: group.id,

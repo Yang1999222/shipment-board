@@ -1,3 +1,5 @@
+import type { MemberRole } from "./membersApi.ts";
+
 export type BoardViewId =
   | "home"
   | "stock"
@@ -168,8 +170,8 @@ export const SIDEBAR_GROUPS: { id: SidebarGroupId; label: string; defaultOpen: b
   { id: "admin", label: "管理", defaultOpen: false, items: ["tools", "settings"] },
 ];
 
-/** 只有管理员能看的页面：用成员账号登录时侧栏里不列。 */
-export const canOpenView = (id: BoardViewId, member: boolean): boolean => !(member && id === "mail");
+/** 「收到的邮件」只有管理员能看：别的角色，侧栏里不列、通到那儿的按键也不给。看角色，不看是不是成员账号——成员也能设成管理员。 */
+export const canOpenView = (id: BoardViewId, role?: MemberRole): boolean => id !== "mail" || !role || role === "admin";
 
 /** 分组里实际显示的入口：去掉已经置顶的。 */
 export function groupItemsWithoutPinned(items: BoardViewId[], pins: BoardViewId[]): BoardViewId[] {
