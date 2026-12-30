@@ -153,7 +153,7 @@ export function repeatsOf(rows: readonly Omit<RepeatRow, "boxes" | "apart">[], i
   return one ? [one.id, ...one.repeats] : [id];
 }
 
-/** needs = 转运商、快递来信要你办的事（资料、凭证、税费），不是库存里的货；number = 发货了、还没填单号的包裹 */
+/** needs = 转运商、快递来信或包裹轨迹要你办的事（资料、凭证、申报、税费），不是库存里的货；number = 发货了、还没填单号的包裹 */
 export type TodoKind = "needs" | "number" | "stale" | "arriving" | "place" | "check" | "unlisted" | "unsold" | "toship";
 export const TODO_LABEL: Record<TodoKind, string> = {
   needs: "要你办的",

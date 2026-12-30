@@ -1,7 +1,7 @@
 /**
  * 「要你办的」（首页第一组）：
  * - 核实队列里还开着的信，哪些是要人去办事的（上传资料、补凭证、补税）；
- * - 包裹轨迹直接写着在等收件人证件的。
+ * - 包裹轨迹明说了在等收件人办的：交证件、去申报、去缴税。
  *
  * 看的时候现认，不加表、不加列，所以以前就在队列里的旧信也认得出。同一个编号、同一个包裹的并成一行。
  * 信对得上包裹、来信之后轨迹写着办好了的，不列，核实项由 settleNeeds 收掉。
@@ -10,9 +10,9 @@
 import { and, asc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { TodoItem } from "../../../shared/contracts/stock.ts";
 import { carrierName } from "../../../shared/domain/names.ts";
-import { hideLinks, needsText, ownRef, senderWarning, type MailRef } from "../../../shared/domain/needsAction.ts";
-import { PAPERS_HINT } from "../../../shared/domain/packageLight.ts";
-import { doneByTrack, waitingPapers, type TrackLine } from "../../../shared/domain/needsTrack.ts";
+import { hideLinks, needsText, ownRef, senderWarning, type Errand, type MailRef } from "../../../shared/domain/needsAction.ts";
+import { OWES_HINT, PAPERS_HINT } from "../../../shared/domain/packageLight.ts";
+import { doneByTrack, waitingFor, type TrackLine, type Waiting } from "../../../shared/domain/needsTrack.ts";
 import { normalizeReviewProposed } from "../../../src/lib/reviewProposed.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, orderPackages, orders, packages, reviewItems, sourceRecords, tasks } from "../../db/schema.ts";
@@ -79,27 +79,35 @@ async function place(db: AppDb, letters: Letter[]): Promise<Placed[]> {
   });
 }
 
-type Waiting = OwnTrack & { shipment: string; since: number; last: number };
-/** 轨迹写着在等收件人证件的包裹；一票只列一个。库里先粗筛，是不是在等由 waitingPapers 定 */
-async function waitingPackages(db: AppDb): Promise<Map<string, Waiting>> {
-  const some = await ownTracks(db, sql`p.stage NOT IN ('awaiting_pickup', 'delivered', 'cancelled') AND EXISTS (SELECT 1 FROM events h WHERE h.object_type = 'package' AND h.object_id = p.id AND h.summary ~* ${PAPERS_HINT})`);
-  const out = new Map<string, Waiting>();
+type Stuck = OwnTrack & { shipment: string; waits: Waiting[] };
+const sinceOf = (waits: readonly Waiting[]) => shanghaiDay(new Date(Math.min(...waits.map((w) => w.since))));
+/** 轨迹写着在等收件人办事的包裹；一票只列一个。库里先粗筛，是不是在等、等什么由 waitingFor 定 */
+async function stuckPackages(db: AppDb): Promise<Map<string, Stuck>> {
+  const some = await ownTracks(db, sql`p.stage NOT IN ('awaiting_pickup', 'delivered', 'cancelled') AND EXISTS (SELECT 1 FROM events h WHERE h.object_type = 'package' AND h.object_id = p.id AND h.summary ~* ${`${PAPERS_HINT}|${OWES_HINT}`})`);
+  const out = new Map<string, Stuck>();
   for (const p of some) {
-    const wait = waitingPapers(p.track);
     const shipment = shipmentOf(p);
-    if (wait && !out.has(shipment)) out.set(shipment, { ...p, shipment, ...wait });
+    const waits = out.has(shipment) ? [] : waitingFor(p.track);
+    if (waits.length) out.set(shipment, { ...p, shipment, waits });
   }
   if (!out.size) return out;
-  // 人已经说办好了的（在首页点了「办好了」，或者在核实队列里处理了），快递还没更新，也不再列；轨迹再催一次才列
-  const from = new Date(Math.min(...[...out.values()].map((w) => w.last)));
+  // 人已经说办好了的（在首页点了「办好了」，或者在核实队列里处理了），快递还没更新，也不再列；轨迹再催一次才列。
+  // 只收同一种事：信要的是证件，轨迹催的税照样列
+  const from = new Date(Math.min(...[...out.values()].flatMap((s) => s.waits.map((w) => w.last))));
   const closed = await place(db, await lettersOf(db, and(ne(reviewItems.status, "open"), gte(reviewItems.resolvedAt, from), sql`coalesce(${reviewItems.resolution}->>'action', '') NOT LIKE 'auto%'`)));
-  for (const l of closed) for (const s of l.shipments) if ((out.get(s)?.last ?? Infinity) <= l.closedAt!.getTime()) out.delete(s);
+  for (const l of closed) {
+    for (const id of l.shipments) {
+      const waits = out.get(id)?.waits.filter((w) => w.last > l.closedAt!.getTime() || !(l.needs.needs as Errand[]).includes(w.need));
+      if (waits?.length) out.get(id)!.waits = waits;
+      else out.delete(id);
+    }
+  }
   return out;
 }
 
 /** 首页的一组：一个编号、一个包裹一行，最近的在前。没写编号的信一封一行，附上标题好认。 */
 export async function needsTodos(db: AppDb): Promise<TodoItem[]> {
-  const [letters, waiting] = await Promise.all([openLetters(db).then((l) => place(db, l)), waitingPackages(db)]);
+  const [letters, stuck] = await Promise.all([openLetters(db).then((l) => place(db, l)), stuckPackages(db)]);
   const groups = new Map<string, Placed[]>();
   for (const l of letters) {
     if (l.done) continue;
@@ -110,21 +118,34 @@ export async function needsTodos(db: AppDb): Promise<TodoItem[]> {
     const [last] = list as [Placed];
     const company = list.find((l) => l.needs.from.kind === "forwarder")?.needs.from.company ?? list.find((l) => l.needs.from.company)?.needs.from.company;
     const subject = hideLinks(last.subject).replaceAll("（网址）", "").trim().slice(0, 60);
-    const wait = list.flatMap((l) => l.shipments).flatMap((s) => waiting.get(s) ?? [])[0];
+    const asked: Errand[] = list.flatMap((l) => l.needs.needs);
+    const boxes = [...new Set(list.flatMap((l) => l.shipments))].flatMap((s) => stuck.get(s) ?? []);
+    const same = boxes.flatMap((b) => b.waits.filter((w) => asked.includes(w.need)));
+    // 信里没说、轨迹另外写着要办的：写明是哪一样；一封信说了几个包裹、信里写的是别的号，还要写明是哪个
+    const more = boxes.map((b) => ({ ...b, waits: b.waits.filter((w) => !asked.includes(w.need)) })).filter((b) => b.waits.length);
+    const what = (b: Stuck) => needsText(b.waits.map((w) => w.need));
     const item: TodoItem = {
       kind: "needs",
-      title: needsText([...list.flatMap((l) => l.needs.needs), ...(wait ? ["docs" as const] : [])]),
-      detail: [company ?? "没认出是哪家", last.ref ? `${last.ref.label} ${last.ref.no}` : `没写编号${subject ? `：${subject}` : ""}`, `最近一封 ${shanghaiDay(last.at)}`, `来过 ${list.length} 封`, ...(wait ? [`轨迹也写着在等，从 ${shanghaiDay(new Date(wait.since))} 开始`] : [])].join(" · "),
+      title: needsText([...asked, ...more.flatMap((b) => b.waits.map((w) => w.need))]),
+      detail: [
+        company ?? "没认出是哪家",
+        last.ref ? `${last.ref.label} ${last.ref.no}` : `没写编号${subject ? `：${subject}` : ""}`,
+        `最近一封 ${shanghaiDay(last.at)}`,
+        `来过 ${list.length} 封`,
+        ...(same.length ? [`轨迹也写着在等，从 ${sinceOf(same)} 开始`] : []),
+        ...more.map((b) => `${trackingText(last.ref?.no) === b.shipment || !b.trackingNo ? "" : `运单 ${b.trackingNo} `}轨迹写着还要${what(b)}，从 ${sinceOf(b.waits)} 开始等`),
+      ].join(" · "),
       thumb: null,
-      mail: { reviewIds: list.map((l) => l.id), mailId: last.mailId, warning: senderWarning(list.map((l) => l.needs)) },
+      mail: { reviewIds: list.map((l) => l.id), mailId: last.mailId, warning: senderWarning(list.map((l) => l.needs)), ...(more.length ? { left: needsText(more.flatMap((b) => b.waits.map((w) => w.need))) } : {}) },
+      ...(more.length ? { orderId: more[0]!.orderId, packageId: more[0]!.packageId } : {}),
     };
     return { at: last.at.getTime(), item };
   });
   const told = new Set([...groups.values()].flat().flatMap((l) => l.shipments));
-  for (const w of waiting.values()) {
-    if (told.has(w.shipment)) continue;
-    const detail = [carrierName(w.carrier) || "没记是哪家快递", w.trackingNo ? `运单 ${w.trackingNo}` : "", `从 ${shanghaiDay(new Date(w.since))} 开始等`].filter(Boolean).join(" · ");
-    rows.push({ at: w.last, item: { kind: "needs", title: needsText(["docs"]), detail, thumb: null, orderId: w.orderId, packageId: w.packageId } });
+  for (const s of stuck.values()) {
+    if (told.has(s.shipment)) continue;
+    const detail = [carrierName(s.carrier) || "没记是哪家快递", s.trackingNo ? `运单 ${s.trackingNo}` : "", `从 ${sinceOf(s.waits)} 开始等`].filter(Boolean).join(" · ");
+    rows.push({ at: Math.max(...s.waits.map((w) => w.last)), item: { kind: "needs", title: needsText(s.waits.map((w) => w.need)), detail, thumb: null, orderId: s.orderId, packageId: s.packageId } });
   }
   return rows.sort((a, b) => b.at - a.at).map((r) => r.item);
 }

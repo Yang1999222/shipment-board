@@ -9,15 +9,21 @@ import { mailBody } from "./mailBody.ts";
 import { carrierOfDomain, mailFrom, type MailFrom } from "./mailCompanies.ts";
 import { subjectFrame } from "./mailSubject.ts";
 import { calmSubject } from "./mailText.ts";
+import type { TrackNeed } from "./packageLight.ts";
 
 /** docs 清关资料、身份信息；proof 付款、购买凭证；tax 税费 */
 export type NeedKind = "docs" | "proof" | "tax";
 const KINDS: readonly NeedKind[] = ["docs", "proof", "tax"];
-export const NEED_TEXT: Record<NeedKind, string> = { docs: "上传清关资料或身份信息", proof: "补付款或购买凭证", tax: "补缴税费" };
-export const needsText = (needs: readonly NeedKind[]): string => KINDS.filter((k) => needs.includes(k)).map((k) => NEED_TEXT[k]).join("、");
+/** 首页、运单详情、核实队列都从这里取，说法一样。declare 只有轨迹里有：信里要申报资料的算 docs */
+export type Errand = NeedKind | TrackNeed;
+const ERRANDS: readonly Errand[] = ["docs", "proof", "declare", "tax"];
+export const NEED_TEXT: Record<Errand, string> = { docs: "上传清关资料或身份信息", proof: "补付款或购买凭证", declare: "办理清关申报", tax: "补缴税费" };
+export const needsText = (needs: readonly Errand[]): string => ERRANDS.filter((k) => needs.includes(k)).map((k) => NEED_TEXT[k]).join("、");
 
 /** 固定写的一句：资料很敏感，看板里不放信里的链接，也不给去上传的按钮 */
 export const NEEDS_SAFETY = "从转运商官网或 App 进去办，别直接点信里的链接";
+/** 轨迹说的那几件：没有「办好了」，办没办好等轨迹说 */
+export const NEEDS_BY_TRACK = "从快递官网或 App 进去办，办好以后等快递更新";
 
 /** 首页、列表里的标题不带信里的网址，换成这几个字；没写 http 的（「xx.com/upload」）也换 */
 const LINK = /(?:\bhttps?:\/\/|\bwww\.)[^\s/<>"'，。、；：！？（）()【】「」]+(?:\/[!-~]*)?|(?<![\w@.-])[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}\.[a-z]{2,20}\/[!-~]*/gi;

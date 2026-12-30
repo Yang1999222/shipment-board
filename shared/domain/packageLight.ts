@@ -199,12 +199,9 @@ export function papersState(text: string | null | undefined): "wait" | "done" | 
   return PAPERS_WAIT.test(t) ? "wait" : PAPERS_DONE.test(t) ? "done" : null;
 }
 
-/**
- * 要收件人先去申报、补税，还没办的：和等证件一样卡在清关这一关，哪怕没写「清关」两个字。
- * 办过的、不用办的不算；上门收、签收以后才来收的不算，那时候东西已经过了清关。
- * 转运仓叫人填申报的（「未申报货件通知」）也不算：信归到单上，标题会当成包裹的最新一条，那时候货还没出仓。
- */
-const MAY_OWE = /申[报報]|[税稅]|\bdut(?:y|ies)\b|\btax|\bVAT\b|\bGST\b|declaration/i;
+/** 和 PAPERS_HINT 一样，库里先粗筛也用它 */
+export const OWES_HINT = "申[报報]|[税稅]|dut(y|ies)|tax|(^|[^a-z])(vat|gst)([^a-z]|$)|declaration";
+const MAY_OWE = new RegExp(OWES_HINT, "i");
 const ASKED = "(?<![无不毋免])[需须]要?|要求|请(?!勿)|待|未|等候|通知|重新";
 const BIT = (n: number) => `[^，。；,;已]{0,${n}}`;
 const TAX = "(?<![免包含退完])税(?![务局关関])";
@@ -234,11 +231,92 @@ const OWES_NOT = any(
   "仓库|海外仓|转运仓|[入到]仓|入库|未申报货件|认领|预报|集运|\\bwarehouse\\b",
   "\\bout for delivery\\b|\\b(?:up)?on delivery\\b|(?<!\\b(?:be|not) )\\bdelivered\\b|\\bno (?:dut|tax|VAT|GST|declaration)|\\bincluded\\b|\\b(?:duty|tax)[- ]free\\b|\\b(?:heavy|off|on)[- ]duty\\b",
 );
-const owes = (raw: string): boolean => {
+const plain = (raw: string) => foldHan(raw).replace(/\s+/g, " ").replace(ELSEWHERE, " ");
+/**
+ * 要先去申报、补税，还没办的：和等证件一样卡在清关这一关，哪怕没写「清关」两个字。没说谁去办的（「申报有误」「税费未付」）也算。
+ * 办过的、不用办的不算；上门收、签收以后才来收的不算，那时候东西已经过了清关。
+ * 转运仓叫人填申报的（「未申报货件通知」）也不算：信归到单上，标题会当成包裹的最新一条，那时候货还没出仓。
+ */
+export const owes = (text: string | null | undefined): boolean => {
+  const raw = String(text || "");
   if (!MAY_OWE.test(raw)) return false;
-  const t = foldHan(raw).replace(/\s+/g, " ").replace(ELSEWHERE, " ");
+  const t = plain(raw);
   return OWES.test(t) && !OWES_NOT.test(t) && !PAPERS_OTHER.test(t);
 };
+
+/** 轨迹里会明说要收件人办的：docs 交证件、资料，declare 去申报，tax 去缴税 */
+export type TrackNeed = "docs" | "declare" | "tax";
+const YOU = "(?<![为替帮代给])(?:收[件货][人方]|买家|顾客|客户|用户|本人|[您你](?!的))";
+const YOU_EN = "(?:recipient|consignee|receiver|addressee|customer|importer|buyer|you)";
+/** 「请联系客服」「请等待」不是叫人去缴、去申报；「请准备」是派送时再付 */
+const PLEASE = `请(?!勿|${BIT(10)}(?:联系|咨询|查看|等|准备))`;
+const PAY = "(?:缴|支付|付[清款费]|补交|交[清税])";
+const FORMS = "的?(?:资料|材料|信息|文件|表)";
+const DECLARING = `(?<!如实)申报(?!已|单|要素|${FORMS}|[^，。；;]{0,6}(?:有误|不符|异常|失败|退回|驳回|[不未]通过|不合格|不全|缺))`;
+/** 请补缴税款；税单已生成，请尽快缴纳；等待收件人缴税；税款需由收件人缴纳 */
+const PAY_IT = any(
+  "i",
+  `${PLEASE}${BIT(16)}(?:[补缴交付]${BIT(6)}${TAX}|完税)`,
+  `${TAX}[^。；;]{0,20}${PLEASE}${BIT(14)}(?:${PAY}|办理|处理)`,
+  `${YOU}${BIT(12)}(?:[补缴交付]${BIT(6)}${TAX}|完税)`,
+  `${TAX}[^。；;]{0,20}${YOU}${BIT(8)}${PAY}`,
+  `${YOU}${BIT(10)}${TAX}${BIT(8)}(?:${PAY}|付)`,
+  `\\b(?:please|kindly)\\b[^.;]{0,40}\\bpay(?:ment)?\\b[^.;]{0,40}\\b${TAX_EN}\\b`,
+  `\\b${TAX_EN}\\b[^;]{0,60}\\b(?:please|kindly)\\b[^.;]{0,30}\\bpay(?:ment)?\\b`,
+  `\\b${YOU_EN}\\b[^.;]{0,40}\\bpay(?:ment)?\\b[^.;]{0,40}\\b${TAX_EN}\\b`,
+  `\\b${YOU_EN}\\b[^.;]{0,40}\\b${TAX_EN}\\b[^.;]{0,20}\\bpay(?:ment)?\\b`,
+  `\\b${TAX_EN}\\b[^.;]{0,50}\\b(?:by|from) (?:the )?${YOU_EN}\\b`,
+);
+/** 请前往办理申报；邮件需申报，请前往办理；收件人尚未申报 */
+const DECLARE_IT = any("", `${PLEASE}${BIT(16)}${DECLARING}`, `申报[^。；;]{0,12}${PLEASE}${BIT(10)}(?:办理|补办)`, `${YOU}${BIT(12)}${DECLARING}`);
+/** 换个说法，也是去申报：请收件人前往海关办理通关手续、等待收件人报关。「客户指定报关行报关」「您包裹正在报关」不是 */
+const GO = `(?:${YOU}|尚?未|还没|[需须]要?|应|尽快|及时|自行|亲自|前往|前来|[到去来]|海关|现场|补?办理?|完成|进行|进口)`;
+const CLEAR_IT = any("", `(?:${PLEASE}|${YOU})${GO}{0,8}(?:报关(?![单行员中]|${FORMS})|(?:清关|通关|验关|海关)的?(?:相关)?手续)`);
+/** 要交申报资料的，和来信一样算交资料：等收件人提交申报材料 */
+const DECLARE_FORMS = any(
+  "i",
+  `(?:${PLEASE}|${YOU})${BIT(16)}申报${FORMS}`,
+  `\\b(?:please|kindly|${YOU_EN})\\b[^.;]{0,40}\\bdeclaration\\b`,
+  `\\bdeclaration\\b[^.;]{0,40}\\b(?:by|from) (?:the )?${YOU_EN}\\b`,
+);
+const NO_NEED = "(?:[无不][需须用]|免)[^，。；,;]{0,4}";
+const PAID = any(
+  "i",
+  `已[^，。；,;未]{0,8}(?:[补缴交付][^，。；,;未]{0,6}税|完税)`,
+  `税[^，。；,;未待]{0,6}(?:已[^，。；,;未]{0,4}(?:[缴交付]|结清)|(?:缴纳|支付|缴费|付款)(?:成功|完成|完毕))`,
+  `(?:缴税|补税|缴费|缴款|付款|支付)已?(?:成功|完成|完毕)`,
+  `${NO_NEED}(?:[补缴交付][^，。；,;]{0,4})?税`,
+  `\\b${TAX_EN}\\b[^.;]{0,30}\\b(?:paid|settled|collected)\\b|\\bpaid\\b[^.;]{0,20}\\b${TAX_EN}\\b`,
+  "\\bpayment\\b[^.;]{0,30}\\b(?:received|confirmed|completed?|successful|accepted|processed)\\b",
+);
+const DECLARED = any(
+  "i",
+  `已[^，。；,;未]{0,8}申报(?![^，。；;]{0,6}(?:有误|不符|异常|失败|退回|驳回|[不未]通过|不合格|不全|缺))`,
+  "申报[^，。；,;未不]{0,6}(?:已(?:完成|通过|提交|受理|接受)|成功|完成|通过|受理)",
+  `${NO_NEED}申报`,
+  "\\bdeclaration\\b[^.;]{0,30}\\b(?:received|submitted|accepted|completed?|approved|registered|lodged)\\b",
+);
+const NOT_DONE_EN = /\b(?:not|await\w*|waiting|pending|until|once|if|when|unpaid|to be|required|needed|due)\b/i;
+
+/**
+ * 这句话里，wait：明说了要收件人办的；done：已经办好、不用再办的。首页「要你办的」和运单详情的下一步照它写。
+ * 宁可少认：「申报有误」「税费未付」没说谁去办的，只亮黄灯。
+ */
+export function trackNeeds(text: string | null | undefined): { wait: TrackNeed[]; done: TrackNeed[] } {
+  const raw = String(text || "");
+  const [papers, owing, t] = [papersState(raw), owes(raw), plain(raw)];
+  const wait = new Set<TrackNeed>();
+  const done = new Set<TrackNeed>();
+  if (papers === "wait" || (owing && DECLARE_FORMS.test(t))) wait.add("docs");
+  else if (owing ? DECLARE_IT.test(t) : CLEAR_IT.test(t) && inCustoms(raw) && !OWES_NOT.test(t) && !PAPERS_OTHER.test(t)) wait.add("declare");
+  if (owing && PAY_IT.test(t)) wait.add("tax");
+  const over = !owing && papers !== "wait" && !NOT_DONE_EN.test(t);
+  if (over && PAID.test(t)) done.add("tax");
+  if (papers === "done" || (over && DECLARED.test(t))) done.add("docs").add("declare");
+  // 到了缴税这一步，申报已经过了
+  if (wait.has("tax") || done.has("tax")) done.add("declare");
+  return { wait: [...wait], done: [...done].filter((k) => !wait.has(k)) };
+}
 
 /**
  * 这句话说清关到了哪：in 正在清关，done 已经过了，null 没提清关（出口那头的也是）。

@@ -4,8 +4,9 @@
  */
 import { findMilestones } from "./segments.ts";
 import { eventPlace, type Place } from "./places.ts";
-import { waitingPapers } from "../../shared/domain/needsTrack.ts";
-import { FUTURE_GRACE_MS, PHASE_LABEL, STALE_AFTER_MS, type PackagePhase } from "../../shared/domain/packageLight.ts";
+import { NEEDS_BY_TRACK } from "../../shared/domain/needsAction.ts";
+import { waitingFor } from "../../shared/domain/needsTrack.ts";
+import { FUTURE_GRACE_MS, owes, PHASE_LABEL, STALE_AFTER_MS, type PackagePhase, type TrackNeed } from "../../shared/domain/packageLight.ts";
 
 const HOUR = 3_600_000;
 /** 停更这么久就建议联系承运商（和看板的「停更」高亮 48 小时分开：再多等一天） */
@@ -100,8 +101,8 @@ export type Focus = {
   detail: string;
   /** stale = 停更（红，和状态灯一样）；warn = 没停更，但清关比平常久 */
   tone: "stale" | "warn" | "normal";
-  /** papers = 快递在等收件人的证件；contact = 建议联系承运商；wait = 再等等（hint 说通常多久） */
-  next: { action: "papers" | "contact" | "wait" | "none"; hint: string };
+  /** needs = 轨迹明说了在等收件人办（交证件、去申报、去缴税）；contact = 建议联系承运商；wait = 再等等（hint 说通常多久） */
+  next: { action: "needs"; needs: TrackNeed[]; hint: string } | { action: "contact" | "wait" | "none"; hint: string };
   /** 最新一条在哪 */
   place: Place | null;
   port: PortStat | null;
@@ -117,15 +118,19 @@ type FocusInput = {
   portStats: Record<string, PortStat> | null | undefined;
 };
 
-/** 现在卡在哪、下一步做什么。轨迹写着在等收件人的证件，下一步就是去交，和首页「要你办的」一样。 */
+/** 现在卡在哪、下一步做什么。轨迹写着在等收件人办的，下一步就是去办，和首页「要你办的」一样。 */
 export function detailFocus(input: FocusInput): Focus | null {
   const focus = focusOf(input);
   if (!focus) return null;
   const track = sorted(input.events).filter((e) => e.at <= input.nowMs + FUTURE_GRACE_MS).map((e) => ({ at: e.at, text: e.summary }));
   // 换了新单号、还没查到它的轨迹：前一个单号说的不算了
   const renumbered = (input.quietSince ?? 0) > track.at(-1)!.at;
-  if (renumbered || !waitingPapers(track)) return focus;
-  return { ...focus, next: { action: "papers", hint: "从快递官网或 App 进去办，交好以后等快递更新" } };
+  if (renumbered || input.phase === "awaiting_pickup") return focus;
+  const needs = waitingFor(track).map((w) => w.need);
+  if (needs.length) return { ...focus, next: { action: "needs", needs, hint: NEEDS_BY_TRACK } };
+  // 没说谁去办的不催，也不叫人干等
+  if (focus.next.action === "wait" && owes(track.at(-1)!.text)) return { ...focus, next: { action: "wait", hint: "轨迹提到申报或税费，没说要你去办，拿不准就问承运商" } };
+  return focus;
 }
 
 /**
