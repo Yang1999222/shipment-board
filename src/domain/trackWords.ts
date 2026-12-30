@@ -144,7 +144,7 @@ const BRANDS = new Map(
 /** 整句对照。左边已经去掉开头的「The shipment has been」这类主语 */
 const PHRASES = table(`
 order created | order information received | information received | shipment information received | electronic information received | shipping information received | parcel information received | parcel data received | pre shipment | pre advice | data received | info received | we're expecting it = 已收到寄件信息，还没收到货
-shipping label created | label created | shipment created | label printed | shipping label has been created = 已打面单，还没交给承运商
+shipping label created | label created | shipment created | label printed | order printed | shipping label has been created = 已打面单，还没交给承运商
 shipping label created, usps awaiting item | pre shipment info sent to usps, usps awaiting item | pre shipment info sent to usps | pre shipment, usps awaiting item = 已打面单，USPS 还没收到货
 shipper created a label, ups has not received the package yet | order processed: ready for ups | shipment ready for ups = 发件人已打面单，UPS 还没收到货
 shipment information sent to fedex | information sent to fedex = 寄件信息已发给 FedEx，还没收到货

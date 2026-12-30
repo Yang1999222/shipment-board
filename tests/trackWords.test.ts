@@ -332,3 +332,7 @@ describe("trackZh", () => {
     ]);
   });
 });
+
+it("v3.18.1 DPD 中国的「Order Printed」", () => {
+  expect(trackZh("Order Printed")).toBe("已打面单，还没交给承运商");
+});
