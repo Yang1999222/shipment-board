@@ -366,7 +366,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 - **凭证来源**：每个字段先看设置页，空的再看 `.env`。目录接口只返回「是否已配置 / 来源」，密钥字段永远不返回值；非密钥字段（如快递100 customer、快递鸟用户ID）会显示当前值。
 - **测试连接**：有「只验密钥」接口的用它（TrackingMore / AfterShip 列承运商，17TRACK 查额度，Ship24 列承运商，快递鸟单号识别 2002，顺丰用一次签名请求），不扣查询次数；快递100 没有，用示例单号查一次，查不到也算密钥有效。填了单号则真查一次。
 - **签名**：快递鸟 `DataSign = Base64(md5十六进制小写(RequestData + AppKey))`；顺丰 `msgDigest = Base64(MD5原始字节(URLEncoder(msgData + timestamp + checkWord)))`；快递100 `sign = MD5大写(param + key + customer)`。快递鸟和顺丰的签名细节各方资料不一，按最常见写法实现，**尚未用真实密钥验证**，以「测试连接」结果为准。
-- **TrackingMore 按承运商查**（v2.61.1）：包裹承运商认得出时只取该 `courier_code` 的记录，没有就按它登记（被认成别家也是）；查询成功但 `data` 为空也登记；登记被拒 / 「已存在」却取不到时返回 `carrier_mismatch`。界面上的常用承运商标签在 `src/components/CarrierChips.tsx`。
+- **TrackingMore 按承运商查**（v2.61.1）：包裹承运商认得出时只取该 `courier_code` 的记录，没有就按它登记（被认成别家也是）；查询成功但 `data` 为空也登记；登记被拒 / 「已存在」却取不到时返回 `carrier_mismatch`。界面上的常用承运商标签在 `src/components/CarrierChips.tsx`。 v3.18.1：`trackingMoreFamily` 把 `sf-express`、`sfb2c` 算同一家，有轨迹的先用；`sf-express` 登记时把手机号后四位放进 `tracking_postal_code`（官方文档 Additional tracking fields），被退回（4122）就改登记 `sfb2c`；别家的 4122 归为 `needs_info`。
 - 设置变更写审计（`provider.select` / `provider.credentials`），只记字段名不记值。
 
 ---

@@ -436,7 +436,7 @@ docker compose logs -f  # 看日志（含每日备份、日同步）
 
 | 分类 | 供应商 | 要填的 | `.env` 变量（设置页没填时用） |
 | --- | --- | --- | --- |
-| 国际聚合 | TrackingMore | API Key | `TRACKINGMORE_API_KEY` |
+| 国际聚合 | TrackingMore | API Key（手机号后四位可选，查国内顺丰要用） | `TRACKINGMORE_API_KEY` `TRACKINGMORE_PHONE_TAIL` |
 | 国际聚合 | 17TRACK | Security Key | 见 `.env.example` |
 | 国际聚合 | Ship24 | API Key（`apik_…`） | `SHIP24_API_KEY` |
 | 国际聚合 | AfterShip | API Key | `AFTERSHIP_API_KEY` |
