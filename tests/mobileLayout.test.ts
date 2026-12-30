@@ -1,6 +1,7 @@
 /** v2.24.0 手机 / 窄屏：几张宽表在手机上改成卡片，窄屏规则不能被后面的默认规则盖掉。 */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { trackPageTop } from "../src/lib/pageTop.ts";
 
 const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const src = (f: string) => readFileSync(new URL(`../src/pages/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -146,6 +147,29 @@ describe("手机上点得到、看得全", () => {
     }
   });
 
+  it("帮手的页头多一排标签，窄了还会换行：勾选条照量出来的高度停在它下面", () => {
+    let grow = () => {};
+    let stopped = false;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(fn: () => void) { grow = fn; }
+      observe() {}
+      disconnect() { stopped = true; }
+    });
+    const vars: Record<string, string> = {};
+    const shell = { style: { setProperty: (k: string, v: string) => { vars[k] = v; } } } as unknown as HTMLElement;
+    const head = { offsetHeight: 107 };
+    const stop = trackPageTop(shell, head as HTMLElement);
+    expect(vars["--page-top"]).toBe("107px");
+    head.offsetHeight = 155;
+    grow();
+    expect(vars["--page-top"]).toBe("155px");
+    stop();
+    expect(stopped).toBe(true);
+    vi.unstubAllGlobals();
+    expect(base(".helper-shell .trade-bulk")).toBe("top: calc(var(--page-top, 107px) + 8px);");
+    expect(src("../helper/HelperShell.tsx")).toContain("trackPageTop(");
+  });
+
   it("世界时间打开后，页头那排按键还点得到", () => {
     expect(px(inMedia("(max-width: 640px)", ".world-clock-panel"), "top")).toBe(64);
     const phone = inMedia("(max-width: 560px)", ".world-clock-panel");
@@ -169,6 +193,17 @@ describe("手机上点得到、看得全", () => {
     expect(base(panel)).toMatch(/top: auto;\s*bottom: calc\(100% \+ 6px\);/);
     expect(inMedia("(max-width: 640px)", '.fwd-selbar[data-floating="true"] .fwd-tagmenu')).toBe("position: static;");
     expect(inMedia("(max-width: 640px)", panel)).toMatch(/left: 0;\s*width: auto;\s*max-width: none;/);
+  });
+
+  it("「复制」「执行」这类短字的按键，不被旁边的长文字挤成竖着的两行", () => {
+    for (const s of [".track-watch-copy", ".tm-words-row .tm-link", ".tools-ops-quick li > button", ".aia-head-actions .btn-ghost", ".wh-segs .wh-seg button"]) {
+      expect(base(s), s).toMatch(/flex: none;\s*white-space: nowrap;/);
+    }
+    // 单号长，一行放不下「复制」：单号不折断，「复制」换到下一行
+    expect(base(".track-watch-track-row")).toContain("flex-wrap: wrap;");
+    // 两组筛选一行放不下就分两行，不把字挤断
+    expect(base(".wh-segs")).toContain("flex-wrap: wrap;");
+    expect(inMedia("(max-width: 380px)", ".wh-seg-gap")).toBe("display: none;");
   });
 
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
