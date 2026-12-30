@@ -74,6 +74,31 @@ const ELSEWHERE = any(
 );
 
 /**
+ * 判断前先去掉的：收件人自己看货的「查验」，像「签收前请当面查验」「支持开箱查验」。说得清是收件人在看才去掉。
+ * 同一小句里提到海关、口岸的，叫人去配合、去办的，光写「开箱查验」「现场查验」的，照旧算清关。
+ */
+const AT_CUSTOMS = "海关|[清通报]关|口岸|进口|监管|关员";
+const OWN = (n: number) =>
+  `(?:(?!${AT_CUSTOMS}|[等待被]|放行|方可|才|[派配]送(?!员)|配合|协助|前往|安排|预约|申请|携带|提[供交]|(?<!收)到(?!货|手|门|店|驿站))[^，。；,;]){0,${n}}`;
+const TAKING = "签收|收货|取件(?!码)|取货|领取|自提|验收";
+const OWN_CHECK = new RegExp(
+  `(?<!(?:${AT_CUSTOMS})[^，。；,;]{0,12})(?:${[
+    // 请当面查验、当着快递员的面开箱查验
+    `当(?:着[^，。；,;]{0,8})?面${OWN(6)}查验`,
+    // 签收前请查验、取件时请仔细查验；已签收，请及时查验、派送中，请查验
+    `(?:${TAKING})${OWN(8)}查验`,
+    `(?:${TAKING}|送达|妥投|[派配]送|派件)${OWN(6)}[，,] ?请${OWN(6)}查验`,
+    // 请查验后签收、请查验，确认无误后签收；没写「请」的只认签收、收货：「需查验后领取」是海关的说法
+    `请${OWN(8)}查验${OWN(8)}(?:[，,]${OWN(8)})?(?:${TAKING})`,
+    `(?<![等待被])查验${OWN(6)}(?:签收|收货)`,
+    // 请现场查验、支持开箱查验、客户开箱查验后拒收
+    `(?:请|支持|允许|可以?(?!能)|(?:收件人|客户|顾客|用户|买家|本人|您)(?!的))${OWN(8)}(?:开箱|拆[箱包封]|开包|现场|当场)${OWN(4)}查验`,
+    `请${OWN(6)}查验${OWN(6)}(?:包装|外观|完好)`,
+  ].join("|")})(?!中)`,
+  "g",
+);
+
+/**
  * 清关这一关「过了」和「还没过」的说法，中、英、德、日各一份。
  * DONE 是过了；前面有 WAIT 那些词（等待放行、not released），或者后面跟着「…后将」「once…」「待ち」，就是还没过。
  * 中间隔几个字都有上限，字再长也不慢。
@@ -184,7 +209,7 @@ export function customsState(text: string | null | undefined, begun = false): "i
   // 等收件人交证件，就是卡在清关这一关，哪怕没写「清关」两个字
   if (papersState(raw) === "wait") return "in";
   if (!begun && !CUSTOMS.test(raw)) return null;
-  const t = raw.replace(/\s+/g, " ").replace(ELSEWHERE, " ");
+  const t = raw.replace(/\s+/g, " ").replace(ELSEWHERE, " ").replace(OWN_CHECK, " ");
   const said = CUSTOMS.test(t);
   if ((said || begun) && CUSTOMS_DONE.test(t) && !CUSTOMS_WAIT.test(t)) return "done";
   return said && (CUSTOMS_WORD.test(t) || !ORIGIN_PORT.test(t)) ? "in" : null;
