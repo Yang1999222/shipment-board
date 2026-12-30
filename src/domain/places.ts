@@ -133,6 +133,27 @@ export const PLACES: Place[] = [
   P("us", "美国", "US", 39.5, -98.35, ["USA", "United States"], 2),
 ];
 
+/** 国家 / 地区代码的中文名 */
+export const COUNTRY_LABEL: Record<string, string> = {
+  CN: "中国大陆",
+  HK: "香港",
+  MO: "澳门",
+  TW: "台湾",
+  JP: "日本",
+  KR: "韩国",
+  US: "美国",
+  CA: "加拿大",
+  SG: "新加坡",
+  TH: "泰国",
+  MY: "马来西亚",
+  AU: "澳大利亚",
+  NZ: "新西兰",
+  GB: "英国",
+  DE: "德国",
+  FR: "法国",
+  NL: "荷兰",
+};
+
 const BY_KEY = new Map(PLACES.map((p) => [p.key, p]));
 
 export function placeByKey(key: string | null | undefined): Place | null {
@@ -241,6 +262,13 @@ export function placeIn(text: string | null | undefined): Place | null {
     if (!best || m.place.tier < best.place.tier || (m.place.tier === best.place.tier && pos < best.pos)) best = { place: m.place, pos };
   }
   return best?.place || null;
+}
+
+/** 这段文字说的是哪个国家 / 地区（代码）：「日本」「中国香港」「US」「大阪仓」。认不出 null。 */
+export function countryIn(text: string | null | undefined): string | null {
+  const t = String(text || "").trim();
+  if (COUNTRY_LABEL[t.toUpperCase()]) return t.toUpperCase();
+  return Object.keys(COUNTRY_LABEL).find((code) => t.includes(COUNTRY_LABEL[code]!)) ?? placeIn(t)?.country ?? null;
 }
 
 /** 「发往 / 运往 / to …」后面是下一站，不是现在在哪。 */

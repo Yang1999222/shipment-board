@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NEEDS_BY_TRACK } from "../shared/domain/needsAction.ts";
 import type { PackagePhase } from "../shared/domain/packageLight.ts";
-import { customsWindow, detailFocus, durationZh, portStatsFrom, type FocusEvent, type PortSample } from "../src/domain/detailFocus.ts";
+import { customsWindow, detailFocus, durationZh, portStatsFrom, type FocusEvent, type PortSample, type WarehouseTrip } from "../src/domain/detailFocus.ts";
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 11, 1, 0, 0);
@@ -38,6 +38,38 @@ describe("customsWindow", () => {
   it("falls back to the last known place before clearance when the customs events name none", () => {
     const w = customsWindow([ev(0, "Tokyo 转运中心已入库"), ev(10, "Narita 航班起飞"), ev(20, "上海 浦东 到达"), ev(22, "进口清关中")], { delivered: false })!;
     expect(w.port?.key).toBe("shanghai");
+  });
+
+  describe("清关的地方只认目的地那头", () => {
+    /** 一天一条，写成「清关在哪」 */
+    const port = (lines: string[], trip?: WarehouseTrip) => customsWindow(lines.map((s, i) => ev(i * 24, s)), { delivered: false, trip })!.port?.label ?? null;
+
+    it.each([
+      ["起飞的机场", ["已揽收（东京）", "航班已起飞（名古屋）", "进口清关处理中"], null],
+      ["国外中转一次", ["已揽收（纽约）", "到达（名古屋）", "航班已起飞（名古屋）", "进口清关处理中"], null],
+      ["国外中转，后来到了上海", ["已揽收（纽约）", "航班已起飞（名古屋）", "到达（上海）", "进口清关处理中"], "上海"],
+      ["中转那头也写了清关", ["已揽收（纽约）", "Clearance processing（NAGOYA）"], null],
+      ["中转那头也写了清关，后来到了上海", ["已揽收（纽约）", "Clearance processing（NAGOYA）", "Clearance processing（SHANGHAI）"], "上海"],
+      ["香港中转", ["已揽收（洛杉矶）", "到达（香港）", "进口清关处理中"], null],
+      ["清关那条写着国内的口岸", ["航班已起飞（名古屋）", "进口清关处理中（上海）"], "上海"],
+      ["到了国内的口岸", ["航班已起飞（名古屋）", "已到达口岸（宁波）", "进口清关处理中"], "宁波"],
+      ["派送的城市不是口岸", ["航班已起飞（名古屋）", "进口清关处理中", "派送中（杭州）"], null],
+      ["派送的城市不是口岸，前面写过的才是", ["到达（上海）", "进口清关处理中", "派送中（杭州）"], "上海"],
+      ["放行那条顺带提到派送，写的是口岸", ["航班已起飞（名古屋）", "进口清关处理中", "海关放行，即将安排派送（上海）"], "上海"],
+    ])("%s", (_, lines, want) => expect(port(lines as string[])).toBe(want));
+
+    const toJapan = { country: "JP", until: null };
+    it.each([
+      ["从别国寄去日本仓", ["已揽收（法兰克福）", "到达（成田）", "进口清关处理中"], toJapan, "成田"],
+      ["从国内寄去日本仓", ["已揽收（深圳）", "航班已起飞（深圳）", "进口清关处理中（成田）"], toJapan, "成田"],
+      ["从日本仓寄回来", ["已揽收（东京）", "航班已起飞（名古屋）", "进口清关处理中"], toJapan, null],
+      ["从日本仓寄回来，到了上海", ["已揽收（东京）", "航班已起飞（名古屋）", "进口清关处理中（上海）"], toJapan, "上海"],
+      ["从美国仓寄回来，在日本中转", ["已揽收（纽约）", "到达（名古屋）", "进口清关处理中"], { country: "US", until: null }, null],
+      ["看不出从哪寄来的，不猜", ["已揽收", "进口清关处理中（成田）"], toJapan, null],
+      ["轨迹写了到仓，后面的清关在国内", ["已揽收（法兰克福）", "到达（成田）", "转运仓已入库", "进口清关处理中"], toJapan, null],
+      ["手填了到仓那天，后面的清关在国内", ["已揽收（法兰克福）", "到达（成田）", "已发往中国", "进口清关处理中"], { country: "JP", until: T0 + 40 * H }, null],
+      ["到仓那天以前的清关在仓库那头", ["已揽收（法兰克福）", "到达（成田）", "进口清关处理中"], { country: "JP", until: T0 + 80 * H }, "成田"],
+    ])("寄去国外转运仓：%s", (_, lines, trip, want) => expect(port(lines as string[], trip as WarehouseTrip)).toBe(want));
   });
 
   it("returns null when the package never reached customs", () => {
@@ -124,6 +156,19 @@ describe("detailFocus", () => {
     const f = detailFocus({ ...base, events: inCustoms, nowMs: T0 + 50 * H, portStats: {} })!;
     expect(f.detail).toContain("宁波口岸清关样本还不够");
     expect(f.next.action).toBe("wait");
+  });
+
+  it("认不出口岸：只写「进口清关处理中」，不写起飞的机场；寄去日本转运仓的照旧写", () => {
+    const events = [ev(0, "已揽收（法兰克福）"), ev(20, "到达（成田）"), ev(44, "进口清关处理中")];
+    const portStats = { narita: { key: "narita", label: "成田", n: 9, p50Hours: 1, p75Hours: 2 } };
+    const f = detailFocus({ ...base, events, nowMs: T0 + 50 * H, portStats })!;
+    expect(f.headline).toBe("进口清关处理中");
+    expect(f.detail).toBe("清关已 6 小时，认不出清关口岸，暂时没法和别的包裹比。");
+    expect(f.next).toEqual({ action: "wait", hint: "放行后会转国内派送" });
+    const g = detailFocus({ ...base, events, nowMs: T0 + 50 * H, portStats, trip: { country: "JP", until: null } })!;
+    expect(g.headline).toBe("成田进口清关处理中");
+    expect(g.detail).toContain("高于成田口岸近 9 票清关中位数");
+    expect(detailFocus({ ...base, events, nowMs: T0 + 50 * H, portStats: null, trip: { country: "JP", until: null } })!.next).toEqual({ action: "wait", hint: "放行后会送去转运仓" });
   });
 
   it("not in customs and quiet for 3+ days → contact", () => {
