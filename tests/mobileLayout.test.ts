@@ -65,6 +65,10 @@ describe("手机 / 窄屏排版", () => {
     expect(src("../App.tsx")).toContain('className="board-topbar-theme-chip ai-chat-open" title="AI 助手（Ctrl+J）" aria-label="AI 助手（Ctrl+J）"');
   });
 
+  it("侧栏开着、窗口不宽时，搜索结果往右挪，不藏到侧栏底下", () => {
+    expect(inMedia("(min-width: 901px)", ".stitch-topbar .gs-panel")).toBe("right: clamp(-319px, 100vw - 1270px, 0px);");
+  });
+
   it("enlarges touch targets only for coarse pointers", () => {
     expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.tm-link,/);
   });
