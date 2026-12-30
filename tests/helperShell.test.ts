@@ -73,6 +73,12 @@ describe("帮手不下载老板的页面", () => {
     expect(files.filter((f) => /OrderParcelsCard|DeleteShipmentsDialog|FulfillmentAsk|PackageCostsCard|RefundBox|StockDelete\.|DetailStitchBody|parcelsApi|trashApi/.test(f))).toEqual([]);
   });
 
+  it("「收到的邮件」只有管理员能看：帮手能打开的几页里没有它，也没有它的接口", () => {
+    const files = names("src/helper/HelperShell.tsx", true);
+    expect(files.filter((f) => /MailInbox|MailSenders|components\/mail\/|mailInboxApi|mailActions/.test(f))).toEqual([]);
+    expect(HELPER_PAGES.map((p) => p.id)).not.toContain("mail");
+  });
+
   it("入口文件不直接带上 App 和外壳，两个都是用到才下载", () => {
     const files = names("src/main.tsx");
     expect(files).toContain("src/app/shells.ts");

@@ -24,6 +24,7 @@ describe("boardNav", () => {
       "aiAssistant",
       "aiAnalysis",
       "tasks",
+      "mail",
       "review",
       "trackWatch",
       "calendar",
@@ -36,6 +37,12 @@ describe("boardNav", () => {
     expect(BOARD_VIEW_LABEL.trackWatch).toBe("物流动态检测");
     expect(BOARD_VIEW_LABEL.aiAnalysis).toBe("AI 分析");
     expect(BOARD_VIEW_LABEL.aiAssistant).toBe("AI 助手");
+    expect(BOARD_VIEW_LABEL.mail).toBe("收到的邮件");
+  });
+
+  it("v3.15 收到的邮件排在核实队列前面，两处侧栏都是", () => {
+    const logistics = SIDEBAR_GROUPS.find((g) => g.id === "logistics")!.items;
+    expect(logistics.indexOf("mail")).toBe(logistics.indexOf("review") - 1);
   });
 
   it("exposes a fixed sidebar template with pinned/work/more slots", () => {

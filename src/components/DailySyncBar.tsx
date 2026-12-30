@@ -9,6 +9,9 @@ import {
   trackTrouble,
   formatSyncClock,
 } from "../lib/syncHealth.ts";
+import { mailCountsText } from "../../shared/domain/mailInbox.ts";
+import { pulledMails } from "../lib/mailApi.ts";
+import type { MailTarget } from "../lib/mailNav.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { useMailPull } from "../lib/useMailPull.ts";
 import { boardKeys } from "../queries/boardData.ts";
@@ -25,6 +28,7 @@ export function DailySyncBar({
   compact = false,
   onOpenMailSettings,
   onOpenBackupSettings,
+  onOpenMail,
 }: {
   apiOnline: boolean;
   onSynced?: () => void | Promise<void>;
@@ -34,9 +38,12 @@ export function DailySyncBar({
   onOpenMailSettings?: () => void;
   /** 打开「设置 → 备份」（异地备份停了时用）。 */
   onOpenBackupSettings?: () => void;
+  /** 打开「收到的邮件」，只看刚拉进来的那几封（v3.15.0）。 */
+  onOpenMail?: (target: MailTarget) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [pulled, setPulled] = useState<ReturnType<typeof pulledMails>>(null);
   // The server runs the daily sync on its schedule (方案 14); the page only
   // watches: every 2 min while the tab is visible, and when it becomes
   // visible again (refetchOnWindowFocus listens to visibilitychange).
@@ -93,14 +100,17 @@ export function DailySyncBar({
     if (busy || !apiOnline) return;
     setBusy(true);
     setMsg("");
+    setPulled(null);
     try {
       const result = await runDailySync();
       if (result.runId) ownRuns.current.add(result.runId);
+      const mails = result.mail ? mailCountsText(result.mail.counts) : "";
       setMsg(
-        result.ok
+        (result.ok
           ? `同步完成：${result.summary}`
-          : `同步部分失败：${result.summary}`,
+          : `同步部分失败：${result.summary}`) + (mails && `。新来的信：${mails}`),
       );
+      setPulled(pulledMails(result.mail ? [{ ok: true, ...result.mail }] : []));
       await refreshStatus();
       await onSynced?.();
     } catch (err) {
@@ -164,10 +174,15 @@ export function DailySyncBar({
             ) : null}
           </div>
         ) : null}
-        <HomeMailPullStatus mail={mail} onOpenSettings={onOpenMailSettings} />
+        <HomeMailPullStatus mail={mail} onOpenSettings={onOpenMailSettings} onOpenMail={onOpenMail} />
         {msg ? (
           <p className="form-msg" role="status">
             {msg}
+            {pulled && onOpenMail ? (
+              <button type="button" className="fwd-link" onClick={() => onOpenMail({ run: pulled.runId })}>
+                {pulled.label}
+              </button>
+            ) : null}
           </p>
         ) : null}
       </section>

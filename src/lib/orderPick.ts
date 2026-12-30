@@ -50,7 +50,7 @@ export function buildOrderPickIndex(orders: ApiOrder[]): OrderPickEntry[] {
   return out;
 }
 
-function orderTime(o: ApiOrder): number {
+export function orderTime(o: ApiOrder): number {
   const t = Date.parse(o.orderedAt || o.createdAt || "");
   return Number.isFinite(t) ? t : 0;
 }

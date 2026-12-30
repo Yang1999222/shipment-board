@@ -32,6 +32,7 @@ import { TASK_KIND_LABEL, taskKind, type TaskKind } from "../../shared/domain/ta
 import { useNow } from "../lib/useNow.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import { StatusLight } from "./StatusLight.tsx";
+import { taskMailId, type MailTarget } from "../lib/mailNav.ts";
 import { useMailRefs } from "../lib/mailRefs.ts";
 import { MailLinks } from "./MailLinks.tsx";
 
@@ -84,6 +85,7 @@ export function TodayTasks({
   onOpenReview,
   onOpenView,
   onOpenShipment,
+  onOpenMail,
 }: {
   tasks: ApiTask[];
   /** Open review items used to resolve 核实：missing_keys titles. */
@@ -94,6 +96,8 @@ export function TodayTasks({
   onOpenReview?: (reviewItemId: string) => void;
   onOpenView?: (view: BoardViewId) => void;
   onOpenShipment?: (pageId: string) => void;
+  /** 在信上标「要处理」来的：打开「收到的邮件」里那一封 */
+  onOpenMail?: (target: MailTarget) => void;
 }) {
   const [view, setView] = useState<TaskView>("all");
   const [query, setQuery] = useState("");
@@ -234,7 +238,7 @@ export function TodayTasks({
 
   const shown = groups.open.slice(0, visible);
   /** 这条待办说的是哪封信 */
-  const mailIdOf = (task: ApiTask) => task.sourceRecordId ?? (task.review ?? reviewById.get(task.objectId ?? ""))?.sourceRecordId;
+  const mailIdOf = (task: ApiTask) => taskMailId(task) ?? task.sourceRecordId ?? (task.review ?? reviewById.get(task.objectId ?? ""))?.sourceRecordId;
   const { mails } = useMailRefs({ mails: shown.map((x) => mailIdOf(x.task)) }, apiOnline);
 
   function linkedShipment(task: ApiTask, card: TaskCardView): Shipment | undefined {
@@ -243,6 +247,8 @@ export function TodayTasks({
   }
 
   function resolveCta(task: ApiTask, card: TaskCardView, ship: Shipment | undefined): TaskCta | null {
+    const mailId = taskMailId(task);
+    if (mailId && onOpenMail) return { label: "看这封信", run: () => onOpenMail({ id: mailId }) };
     if (card.reviewId && onOpenReview) {
       return { label: "前往核实", run: () => onOpenReview(card.reviewId!) };
     }
@@ -560,7 +566,8 @@ export function TodayTasks({
                                 · {note}
                               </span>
                             ) : null}
-                            <MailLinks mail={mail} />
+                            {/* 信上来的待办，原信在「看这封信」里看 */}
+                            <MailLinks mail={mail} read={!taskMailId(task)} />
                           </div>
                           {failed?.id === task.id ? <RowFailed text={failed.text} /> : null}
                         </div>

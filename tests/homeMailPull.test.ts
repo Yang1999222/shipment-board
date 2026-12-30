@@ -4,8 +4,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { DailySyncBar } from "../src/components/DailySyncBar.tsx";
+import { HomeMailPullStatus } from "../src/components/HomeMailPull.tsx";
 import { MailIntakeCard } from "../src/components/MailIntakeCard.tsx";
 import { mailStateKey, type MailStateView } from "../src/lib/mailApi.ts";
+import type { MailPull } from "../src/lib/useMailPull.ts";
 
 const ok: MailStateView = {
   mail: { configured: true, provider: "qq", userMasked: "***@example.com", host: "imap.example.com", syncLimit: 30, hasAuthCode: true, source: "settings" },
@@ -48,6 +50,14 @@ describe("主界面 · 按日期拉邮件", () => {
     const out = home({ ...ok, state: "auth_failed", autoPaused: { since: "2026-12-22T00:00:00Z" } });
     expect(out).toContain("自动拉取已暂停");
     expect(out).toContain("重新授权");
+  });
+
+  it("v3.15 拉完那一行旁边有「看这 N 封」；没有新信、正在拉的时候没有", () => {
+    const line = (over: Partial<MailPull>) =>
+      renderToStaticMarkup(createElement(HomeMailPullStatus, { mail: { view: ok, running: null, pulling: false, busy: false, msg: "拉取完成：拉取 5 封，新增 5，认出 5 封", pulled: { runId: "r1", label: "看这 5 封" }, ...over } as MailPull, onOpenMail: () => {} }));
+    expect(line({})).toMatch(/认出 5 封<button[^>]*>看这 5 封<\/button>/);
+    expect(line({ pulled: null })).not.toContain("看这");
+    expect(line({ pulling: true, busy: true })).not.toContain("看这");
   });
 
   it("录入与运维的卡片照旧：先选范围，再点拉取", () => {

@@ -8616,7 +8616,8 @@ button.track-watch-thumb:focus-visible {
   margin-top: 16px;
 }
 
-.review-auto h3 {
+.review-auto h3,
+.review-auto > p {
   margin: 14px 0 0;
   font-size: 0.875rem;
 }
@@ -30704,5 +30705,356 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .gs-one code ~ strong {
     flex: 1 0 100%;
     order: -1;
+  }
+}
+
+/* ---- v3.15.0 收到的邮件：一封一块，最后一行是能点的 ---- */
+.mail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mail-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  list-style: none;
+}
+
+/* 换了条件，新的还没到 */
+.mail-list[data-stale] {
+  opacity: 0.6;
+}
+
+.mail-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.mail-item + .mail-item {
+  border-top: 1px solid var(--line);
+}
+
+.mail-item > .pick-hit {
+  align-self: start;
+  padding-top: 3px;
+}
+
+.mail-item-main {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.mail-item p {
+  margin: 0;
+}
+
+.mail-item small,
+.mail-item time {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.mail-item .trade-chip {
+  margin-right: 8px;
+}
+
+.trade-chip[data-tone="ok"] {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.mail-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.mail-item-head b {
+  min-width: 0;
+  font-size: 0.92rem;
+}
+
+.mail-item-head time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-item p > .od-link {
+  padding: 0;
+  margin-left: 10px;
+  text-align: left;
+}
+
+.mail-item-note {
+  color: var(--muted);
+}
+
+.mail-item-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 3px;
+}
+
+.mail-item-acts > .od-link {
+  padding: 0;
+}
+
+.mail-item-acts .btn-sm,
+.mail-ask .btn-sm,
+.mail-note .btn-sm,
+.mail-tools .btn-sm,
+.mail-gaps .btn-sm {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 0.8rem;
+}
+
+.mail-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+
+.mail-note .field {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.mail-note input {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+/* 全选那一条：勾了信就地换成按钮，高度不变，下面的信不跳；往下翻时贴在页头下面 */
+.mail-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 48px;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.mail-tools[data-on] {
+  position: sticky;
+  top: 65px;
+  z-index: 4;
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.mail-tools > .mail-note {
+  flex: 1 0 100%;
+}
+
+/* 以后这个发件人都这样 */
+.mail-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.mail-item .mail-ask {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-bg);
+}
+
+/* 跟买货无关的收成一行 */
+.mail-other {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mail-other > span {
+  flex: none;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.mail-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.mail-older {
+  align-self: center;
+}
+
+/* 没拉过的日子 */
+.mail-gaps ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-gaps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.85rem;
+}
+
+.mail-gaps .btn-sm {
+  flex: none;
+}
+
+.mail-gaps div > .od-link {
+  margin-top: 4px;
+  padding: 0;
+}
+
+/* 首页待办里从信上来的：后面跟着「看信」 */
+.home-work > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.home-work .trade-check {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.home-work .od-link {
+  flex: none;
+  padding: 0;
+}
+
+/* 认错了：选订单、原来那单被改过什么 */
+.mail-move p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mail-move .search-pick-list {
+  max-height: none;
+}
+
+.mail-left {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.mail-left > .od-link {
+  padding: 0;
+  text-align: left;
+}
+
+.mail-left ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+@media (max-width: 640px) {
+  .mail-item {
+    gap: 4px;
+    padding: 10px 12px 12px 4px;
+  }
+
+  .mail-item > .pick-hit {
+    margin-top: -8px;
+    padding: 0;
+  }
+
+  .mail-item-head {
+    flex-wrap: wrap;
+  }
+
+  .mail-item-acts .btn-sm,
+  .mail-item-acts > .od-link,
+  .mail-item-acts .mail-link,
+  .mail-ask .btn-sm,
+  .mail-ask .od-link,
+  .home-work .od-link,
+  .form-msg > .fwd-link,
+  .mail-note .btn-sm,
+  .mail-note input,
+  .mail-tools .btn-sm,
+  .mail-tools .od-link,
+  .mail-gaps .btn-sm,
+  .mail-gaps .od-link,
+  .mail-other,
+  .mail-all {
+    min-height: 40px;
+  }
+
+  .mail-item p > .od-link {
+    min-height: 40px;
+  }
+
+  .mail-gaps li {
+    justify-content: space-between;
+  }
+
+  /* 三个标记自己占一行，一样宽 */
+  .mail-marks {
+    display: flex;
+    flex: 1 0 100%;
+  }
+
+  .mail-marks button {
+    flex: 1;
+  }
+
+  .mail-note input {
+    font-size: 16px;
+  }
+}
+
+/* 六种状态放不下就换行：横着滑的话，后面的「没读成功」看不出来 */
+@media (max-width: 720px) {
+  .trade-tabs.mail-states {
+    flex-wrap: wrap;
+  }
+}
+
+/* 手机上页头是两行 */
+@media (max-width: 560px) {
+  .mail-tools[data-on] {
+    top: 101px;
   }
 }

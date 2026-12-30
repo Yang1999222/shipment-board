@@ -5,6 +5,7 @@ import { fetchMailState, mailPullSummary, mailStateKey, pullMail } from "../lib/
 import { mailboxesText, saveMailAuto, type BoardSettings } from "../lib/settingsApi.ts";
 import { intakeExamples } from "../lib/dataIntake.ts";
 import { MailSampleCard } from "./MailSampleCard.tsx";
+import { MailSenders } from "./MailSenders.tsx";
 import { MailSettingsCard } from "./MailSettingsCard.tsx";
 
 /**
@@ -177,6 +178,7 @@ export function DataIntake({
       </ul>
 
       <MailSettingsCard onChanged={onMailChanged} />
+      <MailSenders />
 
       <p className="field-hint">认得出的直接建单或更新，拿不准的进「核实队列」等你确认；同一封内容只收一次。</p>
 

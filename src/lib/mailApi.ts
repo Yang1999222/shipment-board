@@ -1,4 +1,6 @@
 import { boardFetch } from "./boardFetch.ts";
+import type { MailState } from "../../shared/contracts/mailInbox.ts";
+import { MAIL_STATES, mailCountsText } from "../../shared/domain/mailInbox.ts";
 import { MAIL_PRESETS, presetWindow, shMs, windowShort, type MailPreset, type MailWindow } from "../domain/mailWindow.ts";
 export type MailStatus = {
   configured: boolean;
@@ -110,7 +112,25 @@ export type MailPullResult = MailSyncResult & {
   review?: number;
   stopped?: boolean;
   deferred?: boolean;
+  /** v3.15.0 这一次新进来的信，每种几封；旧的服务端没有 */
+  counts?: Record<MailState, number>;
 };
+
+export const mailCount = (c: Record<MailState, number>): number => MAIL_STATES.reduce((n, s) => n + c[s], 0);
+
+/** 分几次拉的加在一起；都没说就不写 */
+export function sumMailCounts(pulls: readonly MailPullResult[]): MailPullResult["counts"] {
+  const told = pulls.flatMap((p) => p.counts ?? []);
+  return told.length ? (Object.fromEntries(MAIL_STATES.map((s) => [s, told.reduce((n, c) => n + c[s], 0)])) as Record<MailState, number>) : undefined;
+}
+
+/** 「看这 N 封」打开哪一次。分几次拉的只能打开一次：最后有新信的那次，写明是第几次。没有新信是 null。 */
+export function pulledMails(pulls: readonly MailPullResult[]): { runId: string; label: string } | null {
+  const at = pulls.findLastIndex((p) => p.runId && p.counts && mailCount(p.counts));
+  if (at < 0) return null;
+  const n = mailCount(pulls[at]!.counts!);
+  return { runId: pulls[at]!.runId!, label: pulls.length > 1 ? `看第 ${at + 1} 次拉的 ${n} 封` : `看这 ${n} 封` };
+}
 
 /** v2.34.0 拉取范围: a quick range (recomputed at pull time) or a fixed custom window. */
 export type MailPullPrefs = {
@@ -306,8 +326,12 @@ export function mailPullSummary(r: MailPullResult): string {
   if (r.message && !r.fetched && !bad.length) return r.message;
   const bits = [`拉取 ${r.fetched ?? 0} 封`, `新增 ${r.inserted ?? 0}`];
   if (r.duplicates) bits.push(`${r.duplicates} 封以前拉过`);
-  if (r.recognized) bits.push(`认出 ${r.recognized} 封`);
-  if (r.review) bits.push(`${r.review} 封待核实`);
+  const told = r.counts ? mailCountsText(r.counts) : "";
+  if (told) bits.push(told);
+  else {
+    if (r.recognized) bits.push(`认出 ${r.recognized} 封`);
+    if (r.review) bits.push(`${r.review} 封待核实`);
+  }
   const tail = bad.length ? `。${bad.map((m) => m.label).join("、")} 没读成` : "";
   return (r.stopped ? "已停止：" : "拉取完成：") + bits.join("，") + tail;
 }

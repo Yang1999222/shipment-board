@@ -4,6 +4,7 @@ import { markFreshPage, takeFreshPage } from "../src/lib/freshPage.ts";
 import { presetStock, takeStockPreset } from "../src/lib/stockApi.ts";
 import { presetMapPackage, takeMapPackage } from "../src/lib/mapNav.ts";
 import { presetCalendarDay, takeCalendarDay } from "../src/lib/calendarNav.ts";
+import { presetMail, takeMail, taskMailId } from "../src/lib/mailNav.ts";
 import { presetSettingsSection, takeSettingsSection } from "../src/lib/settingsNav.ts";
 import type { BoardViewId } from "../src/lib/boardNav.ts";
 
@@ -86,6 +87,20 @@ describe("带着目标跳过去", () => {
   it("只生效一次", () => {
     markFreshPage("fx");
     expect([takeFreshPage("fx"), takeFreshPage("fx")]).toEqual([true, false]);
+  });
+
+  it("收到的邮件：打开某一次拉的、某一封；取一次就清掉", () => {
+    presetMail({ run: "r1" });
+    expect(takeFreshPage("mail")).toBe(true);
+    expect([takeMail(), takeMail()]).toEqual([{ run: "r1" }, {}]);
+    presetMail({ id: "m1" });
+    expect([takeFreshPage("mail"), takeMail()]).toEqual([true, { id: "m1" }]);
+  });
+
+  it("信上来的待办，点开就是那封信；别的待办不是", () => {
+    expect(taskMailId({ objectType: "source_record", objectId: "m1" })).toBe("m1");
+    expect(taskMailId({ objectType: "source_record", objectId: null })).toBeNull();
+    expect(taskMailId({ objectType: "package", objectId: "p1" })).toBeNull();
   });
 
   it("库存、地图、日历、设置都会重新打开", () => {

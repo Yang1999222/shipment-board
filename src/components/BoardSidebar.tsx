@@ -51,6 +51,13 @@ function NavIcon({ id }: { id: BoardViewId }) {
           <path d="M4 5.5h12M4 10h12M4 14.5h8" />
         </svg>
       );
+    case "mail":
+      return (
+        <svg {...common}>
+          <rect x="2.8" y="4.6" width="14.4" height="10.8" rx="2" />
+          <path d="M3.4 6.2 10 11l6.6-4.8" />
+        </svg>
+      );
     case "review":
       return (
         <svg {...common}>
