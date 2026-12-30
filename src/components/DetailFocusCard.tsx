@@ -58,8 +58,8 @@ export function DetailFocusCard({
     [events, ports.data],
   );
   const focus = useMemo(
-    () => detailFocus({ events: evs, phase, quietSince: quietSince(lightPackageOf(shipment), nowMs), nowMs, portStats: ports.data?.ports }),
-    [evs, phase, shipment, nowMs, ports.data],
+    () => detailFocus({ events: evs, phase, quietSince: quietSince(lightPackageOf(shipment), nowMs), nowMs, portStats: ports.data?.ports, trip: ports.data?.trips?.[packageId] }),
+    [evs, phase, shipment, packageId, nowMs, ports.data],
   );
   if (!focus) return null;
 

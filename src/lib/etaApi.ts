@@ -1,6 +1,6 @@
 import { boardFetch, boardSend } from "./boardFetch.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
-import type { PortStat } from "../domain/detailFocus.ts";
+import type { PortStat, WarehouseTrip } from "../domain/detailFocus.ts";
 import { setCustomPlaces, type CustomPlace } from "../domain/places.ts";
 
 /** 预计送达（v2.19.0）。和 server/services/eta.ts 的 EtaView 对应。 */
@@ -148,7 +148,7 @@ export function shanghaiToday(nowMs = Date.now()): string {
 }
 
 /** v2.46.0 各口岸清关用时（运单详情「当前焦点状态」）；顺带装上自定义地名，好认出口岸。 */
-export type CustomsPortsView = { ok: true; ports: Record<string, PortStat>; samples: number; customPlaces: CustomPlace[] };
+export type CustomsPortsView = { ok: true; ports: Record<string, PortStat>; samples: number; customPlaces: CustomPlace[]; trips?: Record<string, WarehouseTrip> };
 export const CUSTOMS_PORTS_KEY = ["customs-ports"] as const;
 export async function fetchCustomsPorts(): Promise<CustomsPortsView> {
   const res = await boardFetch("/api/customs/ports", { cache: "no-store" });

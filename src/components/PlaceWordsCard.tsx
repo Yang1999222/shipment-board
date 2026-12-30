@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
-import { PLACES } from "../domain/places.ts";
+import { COUNTRY_LABEL, PLACES } from "../domain/places.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import {
   customPlaceText,
@@ -14,26 +14,6 @@ import {
   type CustomPlaceForm,
   type PlaceWord,
 } from "../lib/transitMapApi.ts";
-
-const COUNTRY_LABEL: Record<string, string> = {
-  CN: "中国大陆",
-  HK: "香港",
-  MO: "澳门",
-  TW: "台湾",
-  JP: "日本",
-  KR: "韩国",
-  US: "美国",
-  CA: "加拿大",
-  SG: "新加坡",
-  TH: "泰国",
-  MY: "马来西亚",
-  AU: "澳大利亚",
-  NZ: "新西兰",
-  GB: "英国",
-  DE: "德国",
-  FR: "法国",
-  NL: "荷兰",
-};
 
 /** 自带地名按国家分组（下拉用）。 */
 const GROUPS = Object.keys(COUNTRY_LABEL)

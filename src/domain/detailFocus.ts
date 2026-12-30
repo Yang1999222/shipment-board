@@ -2,11 +2,11 @@
  * v2.46.0 运单详情「当前焦点状态」卡（Stitch v1.7.1 `_74`）的判断：现在卡在哪、和同口岸比快慢、下一步做什么。
  * 纯函数：服务端用 `customsWindow` 攒口岸清关样本，前端用 `detailFocus` 写那一句话。
  */
-import { findMilestones } from "./segments.ts";
+import { delivering, findMilestones } from "./segments.ts";
 import { eventPlace, type Place } from "./places.ts";
 import { NEEDS_BY_TRACK } from "../../shared/domain/needsAction.ts";
 import { waitingFor } from "../../shared/domain/needsTrack.ts";
-import { FUTURE_GRACE_MS, owes, PHASE_LABEL, STALE_AFTER_MS, type PackagePhase, type TrackNeed } from "../../shared/domain/packageLight.ts";
+import { customsState, FUTURE_GRACE_MS, owes, PHASE_LABEL, STALE_AFTER_MS, type PackagePhase, type TrackNeed } from "../../shared/domain/packageLight.ts";
 
 const HOUR = 3_600_000;
 /** 停更这么久就建议联系承运商（和看板的「停更」高亮 48 小时分开：再多等一天） */
@@ -17,6 +17,9 @@ export const PORT_RECENT = 30;
 export const PORT_MIN_SAMPLES = 5;
 
 export type FocusEvent = { at: number; summary: string; raw?: string | null; legSeq?: number | null };
+
+/** 寄去国外转运仓的：仓库在哪个国家（代码），哪天到的（那天最后一刻，毫秒；没到 null）。到仓以前的清关在那边，以后的在国内。 */
+export type WarehouseTrip = { country: string; until: number | null };
 
 export type CustomsWindow = {
   start: number;
@@ -29,31 +32,39 @@ export type CustomsWindow = {
 const sorted = (evs: FocusEvent[]) => [...evs].filter((e) => Number.isFinite(e.at)).sort((a, b) => a.at - b.at);
 
 /**
- * 清关从哪条开始、哪条放行、在哪个口岸。口岸取清关期间第一条认得出地名的物流；
- * 都认不出就取清关前最后一条认得出的（通常是到港那条）。没进过清关 null。
+ * 清关从哪条开始、哪条放行、在哪个口岸。没进过清关 null。
+ *
+ * 口岸取清关期间第一条认得出地名的物流，没有就取清关前最后一条（通常是到港那条）。
+ * 进口清关在目的地那头，所以只认内地的地名，起飞、中转的地方都不算。
+ * 寄去国外转运仓的（trip）也认仓库所在的国家，但要看得出是从别国寄过去的；从那个国家寄出来的，是从仓库往国内走。
+ * 派送那条写的是收件的城市，不是口岸。
  */
-export function customsWindow(input: FocusEvent[], opts: { delivered: boolean }): CustomsWindow | null {
+export function customsWindow(input: FocusEvent[], opts: { delivered: boolean; trip?: WarehouseTrip | null }): CustomsWindow | null {
   const evs = sorted(input);
   const m = findMilestones(evs, opts);
-  if (m.customsStart == null) return null;
+  const start = m.customsStart;
+  if (start == null) return null;
   // 放行 = 明确的放行字样，没有就拿清关后第一条派送（findMilestones 的规则）
   const done = m.customsDone;
-  const until = done ?? Infinity;
-  let port: Place | null = null;
-  for (const e of evs) {
-    if (e.at < m.customsStart || e.at > until) continue;
-    port = eventPlace(e.summary, e.raw);
-    if (port) break;
+  const before = evs.filter((e) => e.at < start);
+  const during = evs.filter((e) => e.at >= start && e.at <= (done ?? Infinity));
+  const placeOf = (e: FocusEvent) => eventPlace(e.summary, e.raw);
+  const { trip } = opts;
+  let warehouse: string | null = null;
+  if (trip && m.warehouseIn == null && start <= (trip.until ?? Infinity)) {
+    const from = before.map(placeOf).find((p) => p != null)?.country;
+    if (from && from !== trip.country) warehouse = trip.country;
   }
-  if (!port) {
-    for (let i = evs.length - 1; i >= 0; i--) {
-      const e = evs[i]!;
-      if (e.at >= m.customsStart) continue;
-      port = eventPlace(e.summary, e.raw);
-      if (port) break;
-    }
+  const portAt = (e: FocusEvent) => {
+    const place = placeOf(e);
+    if (place?.country !== "CN" && place?.country !== warehouse) return null;
+    return delivering(e.summary) && customsState(e.summary, true) !== "done" ? null : place;
+  };
+  for (const e of [...during, ...before.reverse()]) {
+    const port = portAt(e);
+    if (port) return { start, done, port };
   }
-  return { start: m.customsStart, done, port };
+  return { start, done, port: null };
 }
 
 export type PortSample = { port: string; label: string; doneAt: number; hours: number };
@@ -116,6 +127,8 @@ type FocusInput = {
   quietSince: number | null;
   nowMs: number;
   portStats: Record<string, PortStat> | null | undefined;
+  /** 寄去国外转运仓的才有 */
+  trip?: WarehouseTrip | null;
 };
 
 /** 现在卡在哪、下一步做什么。轨迹写着在等收件人办的，下一步就是去办，和首页「要你办的」一样。 */
@@ -154,7 +167,7 @@ function focusOf(input: FocusInput): Focus | null {
   for (let i = evs.length - 1; i >= 0 && !place; i--) place = eventPlace(evs[i]!.summary, evs[i]!.raw);
   const quietText = `已停更 ${durationZh(quietH)}`;
   // 灯说在清关才说清关：以前的轨迹提过清关、后来没写「放行」就换了国内快递的，不算还在清关
-  const cw = phase === "customs" ? customsWindow(evs, { delivered: false }) : null;
+  const cw = phase === "customs" ? customsWindow(evs, { delivered: false, trip: input.trip }) : null;
 
   if (cw && cw.done == null) {
     const usedH = Math.max(0, (input.nowMs - cw.start) / HOUR);
@@ -172,7 +185,9 @@ function focusOf(input: FocusInput): Focus | null {
       ? "清关比平常久，可以问承运商是不是要补资料或交税"
       : stat
         ? `通常 ${durationZh(stat.p75Hours)} 内放行，再等等`
-        : "放行后会转国内派送";
+        : cw.port && cw.port.country !== "CN"
+          ? "放行后会送去转运仓"
+          : "放行后会转国内派送";
     return {
       kind: "customs",
       headline: `${where}进口清关处理中`,
