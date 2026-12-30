@@ -77,7 +77,7 @@ it("首页：「今天要处理」在「数据整理」前面", () => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: none });
   const client = new QueryClient();
   client.setQueryData(TIDY_KEY, { items: [{ kind: "price", total: 3 }], missed: [] });
-  const html = show(createElement(HomeToday, { apiOnline: true, tasks: [], notify: none, onOpenView: none, onOpenShipment: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none }), client);
+  const html = show(createElement(HomeToday, { apiOnline: true, tasks: [], shipments: [], receive: {}, notify: none, onOpenView: none, onOpenShipment: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none }), client);
   vi.stubGlobal("localStorage", undefined);
   const [todo, tidy] = [html.indexOf('id="home-todo"'), html.indexOf('id="tidy-title"')];
   expect(todo).toBeGreaterThan(0);

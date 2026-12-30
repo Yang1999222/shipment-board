@@ -210,7 +210,8 @@ describe("标题和菜单", () => {
   // 页面用的是真的「现在」
   const now = Date.now();
   const page = (s: Shipment, siblings: Shipment[] = []) =>
-    render(h(ShipmentDetailPage, { shipment: s, siblingPackages: siblings, onBack: () => {}, onSelectSibling: () => {}, onMarkDelivered: () => {} }));
+    render(h(ShipmentDetailPage, { shipment: s, siblingPackages: siblings, onBack: () => {}, onSelectSibling: () => {}, receive: { onReceived: () => {} }, onUndoReceived: () => {} }));
+  const signs = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*签收)<\/button>/g)].map((m) => m[1]);
 
   it("灯和「阶段 · 停更」是一个标签", () => {
     const html = page(card({ eventAt: ago(72, now), packageLatest: "进口清关处理中" }));
@@ -218,11 +219,15 @@ describe("标题和菜单", () => {
     expect(html).not.toContain("home-kanban-stale-badge");
   });
 
-  it("订单「部分签收」时，没签收的包裹照样能标为已签收", () => {
-    page(card({ status: "部分签收", eventAt: ago(5, now) }));
-    expect(menu.items.find((i) => i.icon === "check")).toMatchObject({ label: "标为已签收", disabled: false });
-    page(card({ status: "部分签收", packageStage: "delivered", eventAt: ago(5, now) }));
-    expect(menu.items.find((i) => i.icon === "check")).toMatchObject({ label: "已签收", disabled: true });
+  it("「已签收」直接放在外面，不藏在「⋯」里；订单「部分签收」时，没签收的包裹照样能点", () => {
+    expect(signs(page(card({ status: "部分签收", eventAt: ago(5, now) })))).toEqual(["已签收"]);
+    expect(menu.items.some((i) => i.label.includes("签收"))).toBe(false);
+  });
+
+  it("自己标的、到了自提点自动算的能「撤销签收」；快递签收的没有", () => {
+    const signed = { status: "部分签收", packageStage: "delivered", eventAt: ago(5, now) } as const;
+    expect(signs(page(card({ ...signed, doneByHand: true })))).toEqual(["撤销签收"]);
+    expect(signs(page(card(signed)))).toEqual([]);
   });
 
   it("同订单包裹：每行自己的灯和阶段，不写订单状态", () => {

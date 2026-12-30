@@ -23,7 +23,7 @@ describe("主界面的工作待办", () => {
   beforeEach(() => void vi.stubGlobal("localStorage", { getItem: () => null, setItem: none }));
   afterEach(() => void vi.unstubAllGlobals());
 
-  const work = (tasks: ApiTask[], over = {}) => draw(h(HomeToday, { apiOnline: true, tasks, notify: none, onOpenView: none, onOpenShipment: none, onOpenMail: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none, ...over })).match(/<ul class="home-work">.*?<\/ul>/)![0];
+  const work = (tasks: ApiTask[], over = {}) => draw(h(HomeToday, { apiOnline: true, tasks, shipments: [], receive: {}, notify: none, onOpenView: none, onOpenShipment: none, onOpenMail: none, onOpenUncategorized: none, onOrdersChanged: none, onTasksChanged: none, ...over })).match(/<ul class="home-work">.*?<\/ul>/)![0];
 
   it("信上来的也列出来，后面有「看信」；别的货物的事不列，工作的事没有「看信」", () => {
     const list = work([letter, task("t2", { kind: "work", title: "DEMO 交房租" }), task("t3", { kind: "goods", objectType: "package", objectId: "p1", title: "DEMO 催转运商" })]);

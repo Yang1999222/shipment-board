@@ -1,5 +1,5 @@
 /**
- * Row and order actions with their busy keys and toasts: complete / undo a
+ * Row and order actions with their busy keys and toasts: 「已签收」 / undo a
  * package, confirm / undo fulfillment, create an order from the add form.
  */
 import { useCallback, useRef, useState } from "react";
@@ -12,8 +12,10 @@ import {
   undoCompleteServerPackage,
   undoConfirmServerOrderFulfillment,
 } from "../lib/ordersApi.ts";
+import type { ForwardingData } from "../lib/forwardingApi.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
 import { deleteShipments as apiDelete, deleteTargets, restoreText, restoreTrash as apiRestore } from "../lib/trashApi.ts";
+import { askFirst, canReceive, parcelName } from "../lib/received.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import type { Shipment } from "../types.ts";
 
@@ -24,10 +26,13 @@ function errText(err: unknown): string {
 export function useOrderActions({
   apiOnline,
   data,
+  forwarding,
   onCreated,
 }: {
   apiOnline: boolean;
   data: BoardDataActions;
+  /** 哪些包裹走转运、到没到过仓：点「已签收」时用 */
+  forwarding?: ForwardingData;
   /** After an order is created (the ledger resets its filter to 全部). */
   onCreated?: () => void;
 }) {
@@ -108,23 +113,47 @@ export function useOrderActions({
     }
   }
 
-  /** v2.31.0 批量「标为已签收」：逐个标记，结束给一条汇总。 */
-  async function markDelivered(list: Shipment[]): Promise<void> {
-    const todo = list.filter((s) => s.source === "server" && s.serverPackageId);
-    let done = 0;
+  /** 还没从转运仓发出来的先问一句（lib/received.ts） */
+  function sureReceived(list: readonly Shipment[]): boolean {
+    const ask = askFirst(list, forwarding);
+    return !ask || window.confirm(ask);
+  }
+
+  /**
+   * 几个一起标、一起撤销：逐个来，最后说一句。撤销只撤这次标上的，本来就签收了的不动；
+   * before 是前一步刚标上的（同一箱的那一个），一起撤。
+   */
+  async function markMany(ids: readonly string[], say: (n: number) => string, { undo = false, before = [] as readonly string[] } = {}): Promise<void> {
+    const key = `box:${ids[0]}`;
+    if (!ids.length || !claimBusy(key)) return;
+    const done = [...before];
     const fails: string[] = [];
-    for (const s of todo) {
+    for (const id of ids) {
       try {
-        const r = await completeServerPackage(s.serverPackageId!);
-        if (r.ok) done += 1;
-        else fails.push(r.message || s.name);
+        const r = undo ? await undoCompleteServerPackage(id) : await completeServerPackage(id);
+        if (!r.ok) fails.push(r.message || "没说原因");
+        else if (undo || !("already" in r && r.already)) done.push(id);
       } catch (err) {
         fails.push(errText(err));
       }
     }
-    await data.refreshAll();
-    if (fails.length) notify(`已标为已签收 ${done} 个；${fails.length} 个没成功：${fails[0]}`, "error");
-    else notify(`已标为已签收 ${done} 个运单`);
+    try {
+      await data.refreshAll();
+    } finally {
+      setBusy(key, false);
+    }
+    const text = done.length || fails.length ? say(done.length) : "本来就是「已签收」了";
+    const back = undo || !done.length ? null : undoToast(() => void markMany(done, (n) => `已撤销 ${n} 个，改回原来的状态`, { undo: true }));
+    notify(fails.length ? `${text}；${fails.length} 个没成功：${fails[0]}` : text, fails.length ? "error" : "ok", back?.[0], back?.[1]);
+  }
+
+  /** 我的转运里勾选几个一起标、整箱一起标。问了一句、点了「取消」的返回 false。 */
+  async function markDelivered(list: readonly Shipment[], say = (n: number) => `${n} 个包裹已签收`): Promise<boolean> {
+    const todo = list.filter(canReceive);
+    if (!todo.length) notify("选中的本来就签收了");
+    else if (!sureReceived(todo)) return false;
+    else await markMany(todo.map((s) => s.serverPackageId!), say);
+    return true;
   }
 
   function setBusy(key: string, on: boolean) {
@@ -147,27 +176,24 @@ export function useOrderActions({
 
   async function completeShipment(shipment: Shipment) {
     const anchor = shipment.pageId || shipment.id;
-    if (!claimBusy(anchor)) return;
+    if (!shipment.serverPackageId || busyRef.current.has(anchor) || !sureReceived([shipment]) || !claimBusy(anchor)) return;
     try {
-      if (shipment.source !== "server" || !shipment.serverPackageId) {
-        notify("仅服务端台账可标记完成。", "error");
-        return;
-      }
       const result = await completeServerPackage(shipment.serverPackageId);
       if (!result.ok) {
-        notify(result.message || "标记完成失败", "error");
+        notify(result.message || "没标上，再点一次试试", "error");
         return;
       }
       await data.patchOrdersForPackage(shipment.serverPackageId, shipment.serverOrderId);
       const mates = result.boxmates ?? [];
-      notify(
-        result.already ? `已是签收状态：${shipment.name}` : `已标记完成：${shipment.name}${mates.length ? `。同一箱还有 ${mates.length} 个没标` : ""}`,
-        "ok",
-        result.already
-          ? undefined
-          : { label: "撤销", run: () => void undoCompleteShipment(shipment) },
-        mates.length ? { durationMs: 10_000, also: { label: "一起标完成", run: () => void completeBoxmates(mates) } } : undefined,
-      );
+      if (result.already) {
+        notify(`本来就是「已签收」了：${parcelName(shipment)}`);
+        return;
+      }
+      // 标完的从主界面、物流动态检测上消失：撤销要给够时间
+      const [undo, extra] = undoToast(() => void undoCompleteShipment(shipment));
+      const own = [shipment.serverPackageId];
+      const also = mates.length ? { label: "一起标上", run: () => void markMany(mates, (n) => `这一箱的 ${n} 个包裹已签收`, { before: own }) } : undefined;
+      notify(`已签收：${parcelName(shipment)}${mates.length ? `。同一箱还有 ${mates.length} 个没标` : ""}`, "ok", undo, { ...extra, hint: "10 秒内可撤销，之后在「清单」里也能撤销", also });
     } catch (err) {
       notify(errText(err), "error");
     } finally {
@@ -175,51 +201,18 @@ export function useOrderActions({
     }
   }
 
-  /** 「一起标完成」：同一箱里剩下的几个逐个标；撤销也只撤这几个。 */
-  async function completeBoxmates(ids: string[], undo = false): Promise<void> {
-    const key = `box:${ids[0]}`;
-    if (!claimBusy(key)) return;
-    const done: string[] = [];
-    const fails: string[] = [];
-    for (const id of ids) {
-      try {
-        const r = undo ? await undoCompleteServerPackage(id) : await completeServerPackage(id);
-        if (r.ok) done.push(id);
-        else fails.push(r.message || "没说原因");
-      } catch (err) {
-        fails.push(errText(err));
-      }
-    }
-    try {
-      await data.refreshAll();
-    } finally {
-      setBusy(key, false);
-    }
-    const text = undo ? `已撤回同一箱的 ${done.length} 个` : `同一箱的另外 ${done.length} 个也标记完成了`;
-    if (fails.length) notify(`${text}；${fails.length} 个没成功：${fails[0]}`, "error");
-    else if (undo) notify(text);
-    else notify(text, "ok", ...undoToast(() => void completeBoxmates(done, true)));
-  }
-
   async function undoCompleteShipment(shipment: Shipment) {
     const anchor = shipment.pageId || shipment.id;
     if (!claimBusy(anchor)) return;
     try {
-      if (shipment.source !== "server" || !shipment.serverPackageId) {
-        notify("仅服务端人工完成可撤销。", "error");
-        return;
-      }
+      if (!shipment.serverPackageId) return;
       const result = await undoCompleteServerPackage(shipment.serverPackageId);
       if (!result.ok) {
-        notify(result.message || "撤销完成失败", "error");
+        notify(result.message || "没撤销成，再点一次试试", "error");
         return;
       }
       await data.patchOrdersForPackage(shipment.serverPackageId, shipment.serverOrderId);
-      notify(
-        result.restoredStage
-          ? `已撤销完成：${shipment.name}（恢复成「${packageStageLabel(result.restoredStage)}」）`
-          : `已撤销完成：${shipment.name}`,
-      );
+      notify(`已撤销「已签收」：${parcelName(shipment)}${result.restoredStage ? `，改回「${packageStageLabel(result.restoredStage)}」` : ""}`);
     } catch (err) {
       notify(errText(err), "error");
     } finally {

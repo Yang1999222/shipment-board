@@ -4,6 +4,8 @@ import type { BoardToday, StockQuery, TodoItem } from "../../../shared/contracts
 import { TODO_LABEL, type TodoKind } from "../../../shared/domain/stock.ts";
 import { PARCELS_CARD } from "../../lib/goToCard.ts";
 import { checkUnits, receivePackages } from "../../lib/stockApi.ts";
+import type { Shipment } from "../../types.ts";
+import { ReceivedButton, type Receive } from "../ReceivedButton.tsx";
 import { NeedsList } from "./NeedsList.tsx";
 import { Thumb } from "./parts.tsx";
 import type { useTrade } from "./useTrade.tsx";
@@ -14,14 +16,17 @@ const PER_PACKAGE: readonly TodoKind[] = ["number", "stale", "arriving", "place"
 type Trade = ReturnType<typeof useTrade>;
 /** `card`：打开后直接滚到哪张卡片 */
 type OpenShipment = (orderId: string, packageId?: string, card?: string) => void;
+/** 「轨迹停更」「今明到货」说的是包裹：和别处同一个「已签收」。没给（帮手的页面）、在看板上找不到的，还是原来的「已到手」 */
+export type TodoParcels = { receive: Receive; of: (packageId: string) => Shipment | undefined };
 
-export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }: {
+export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales, parcels }: {
   today: BoardToday | undefined;
   trade: Trade;
   /** 不给 = 打不开运单详情（帮手） */
   onOpenShipment?: OpenShipment;
   goStock: (q: StockQuery) => void;
   goSales: (status: string) => void;
+  parcels?: TodoParcels;
 }) {
   const [tab, setTab] = useState<TodoKind | null>(null);
   const [all, setAll] = useState(false);
@@ -37,7 +42,7 @@ export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }:
       </div>
       {group && !group.total ? <p className="trade-empty">{TODO_LABEL[kind]}：没有要处理的。</p> : null}
       {kind === "needs" ? <NeedsList items={(group?.items ?? []).slice(0, all ? undefined : FIRST)} trade={trade} onOpenShipment={onOpenShipment} /> : <ul className="home-todos">
-        {(group?.items ?? []).slice(0, all ? undefined : FIRST).map((t) => <TodoRow key={t.saleId ?? (PER_PACKAGE.includes(kind) ? t.packageId : t.unitId)} item={t} trade={trade} onOpenShipment={onOpenShipment} />)}
+        {(group?.items ?? []).slice(0, all ? undefined : FIRST).map((t) => <TodoRow key={t.saleId ?? (PER_PACKAGE.includes(kind) ? t.packageId : t.unitId)} item={t} trade={trade} onOpenShipment={onOpenShipment} parcels={parcels} />)}
       </ul>}
       {group && group.items.length > FIRST ? (
         <p className="home-todo-more">
@@ -50,7 +55,7 @@ export function TodoPanel({ today: d, trade, onOpenShipment, goStock, goSales }:
   );
 }
 
-function TodoRow({ item: t, trade, onOpenShipment }: { item: TodoItem; trade: Trade; onOpenShipment?: OpenShipment }) {
+function TodoRow({ item: t, trade, onOpenShipment, parcels }: { item: TodoItem; trade: Trade; onOpenShipment?: OpenShipment; parcels?: TodoParcels }) {
   const [busy, setBusy] = useState(false);
   const act = async (run: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -58,6 +63,7 @@ function TodoRow({ item: t, trade, onOpenShipment }: { item: TodoItem; trade: Tr
     setBusy(false);
   };
   const onPackage = PER_PACKAGE.includes(t.kind);
+  const parcel = t.kind === "stale" || t.kind === "arriving" ? parcels?.of(t.packageId ?? "") : undefined;
   const open = () => {
     if (onPackage) onOpenShipment?.(t.orderId!, t.packageId, t.kind === "place" || t.kind === "number" ? PARCELS_CARD : undefined);
     else if (t.saleId) trade.openSale(t.saleId);
@@ -71,7 +77,8 @@ function TodoRow({ item: t, trade, onOpenShipment }: { item: TodoItem; trade: Tr
       <button type="button" className="trade-item" disabled={onPackage && !onOpenShipment} onClick={open}><Thumb src={t.thumb} name={t.title} /><span><strong>{t.title}</strong><small>{t.detail}</small></span></button>
       {t.kind === "stale" && onOpenShipment ? <button type="button" className="btn-secondary btn-sm" onClick={open}>去看看</button> : null}
       {(t.kind === "place" || t.kind === "number") && onOpenShipment ? <button type="button" className="btn-secondary btn-sm" onClick={open}>{t.kind === "place" ? "去选" : "去填"}</button> : null}
-      {t.kind === "arriving" ? <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void act(() => receivePackages([t.packageId!]), "整个包裹已记成到手")}>已到手</button> : null}
+      {parcel ? <ReceivedButton shipment={parcel} receive={parcels!.receive} /> : null}
+      {t.kind === "arriving" && !parcel ? <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void act(() => receivePackages([t.packageId!]), "整个包裹已记成到手")}>已到手</button> : null}
       {t.kind === "check" ? <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void act(() => checkUnits([t.unitId!], "done"), "验好了")}>验好了</button> : null}
       {t.kind === "unlisted" ? <button type="button" className="btn-secondary btn-sm" onClick={list}>上架{many}</button> : null}
       {t.kind === "unsold" ? <button type="button" className="btn-secondary btn-sm" onClick={list}>改价{many}</button> : null}

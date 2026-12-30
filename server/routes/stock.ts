@@ -11,7 +11,7 @@
  *   GET  /api/board/today                首页三个数 + 今天要处理
  *   POST /api/stock/list                 {unitIds, price?, channelIds?} 上架 / 改价
  *   POST /api/stock/unlist | /check | /write-off | /restore
- *   POST /api/stock/receive              {packageIds} 这些包裹全部到手（走原来的「完成」）
+ *   POST /api/stock/receive              {packageIds} 这些包裹全部到手（走原来的「已签收」）
  *   POST /api/stock/order-cost           {items: [{orderId, amount, currency}]} 补填没登记的金额
  *   GET  /api/stock/unpriced             没登记金额的订单（补价格窗口用；帮手没有）
  *   GET  /api/stock/mail-check           件数、商品、金额和邮件对不上的订单

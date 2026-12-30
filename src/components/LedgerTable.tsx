@@ -8,6 +8,7 @@ import { staleText } from "../../shared/domain/packageLight.ts";
 import { mdTime } from "../lib/detailTimes.ts";
 import { arrivalLabel } from "../lib/arrivalKind.ts";
 import { LEDGER_COLUMNS, anchorOf, pageSelectionState, trackLegs, type LedgerColumnId } from "../lib/ledgerTable.ts";
+import { ReceivedButton } from "./ReceivedButton.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { packedText } from "../lib/ticketTitle.ts";
 import { TagChips } from "./TagChips.tsx";
@@ -108,7 +109,7 @@ function EtaCell({ shipment, nowMs }: { shipment: Shipment; nowMs: number }) {
 
 /**
  * v2.42.0 清单表格：表头和「复选框 + 商品」列固定，其余列在容器里横向滚动。
- * 点一行打开订单抽屉；点复选框、复制按钮、「查看详情」「完成」不会再触发行点击。
+ * 点一行打开订单抽屉；点复选框、复制按钮、「查看详情」「已签收」不会再触发行点击。
  */
 export function LedgerTable({
   shipments,
@@ -186,7 +187,6 @@ export function LedgerTable({
           {shipments.map((shipment) => {
             const anchor = anchorOf(shipment);
             const done = isShipmentDone(shipment);
-            const canComplete = !done && shipment.source === "server" && Boolean(onComplete);
             const canUndo = done && Boolean(shipment.doneByHand) && Boolean(shipment.serverPackageId) && Boolean(onUndoComplete);
             const busy = busyKeys?.has(anchor) ?? false;
             const legs = trackLegs(shipment);
@@ -281,16 +281,19 @@ export function LedgerTable({
                     <button type="button" className="summary-detail-link" onClick={() => onSelect?.(shipment)}>
                       查看详情
                     </button>
-                    {canComplete || canUndo ? (
+                    <ReceivedButton shipment={shipment} receive={{ onReceived: onComplete, busyKeys }} />
+                    {canUndo ? (
                       <button
                         type="button"
-                        className="btn-complete"
+                        className="btn-complete btn-received"
+                        data-undo="true"
                         disabled={busy}
                         aria-busy={busy || undefined}
-                        title={canComplete ? "手动标记已签收" : "撤销人工完成"}
-                        onClick={() => void (canComplete ? onComplete?.(shipment) : onUndoComplete?.(shipment))}
+                        aria-label={`撤销「已签收」：${title}`}
+                        title="还没到你手里：撤销「已签收」，改回原来的状态"
+                        onClick={() => void onUndoComplete?.(shipment)}
                       >
-                        {busy ? <span className="btn-spinner" aria-label="处理中" /> : canComplete ? "完成" : "撤销"}
+                        {busy ? <span className="btn-spinner" aria-hidden="true" /> : "撤销"}
                       </button>
                     ) : null}
                   </div>

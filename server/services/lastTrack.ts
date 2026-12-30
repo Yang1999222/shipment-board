@@ -11,8 +11,15 @@ import { sql, type SQL } from "drizzle-orm";
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 
+/** 到了自提点自动算签收的，时间线里记的那一条（pickupSigned.ts） */
+export const PICKUP_EVENT = "pickup_signed";
+/** 能撤销的签收：人点的、到了自提点自动算的 */
+export const UNDOABLE = ["user_complete", PICKUP_EVENT];
+
 /** 查件、推送、手动加的轨迹；看板自己记的（改阶段、签收、关联单号）不算 */
 const TRACK = sql`(e.event_type IS NULL OR e.event_type LIKE 'track%')`;
+/** 撤销了的「已签收」、撤销那一条：当没点过。算进去的话，点错一下又撤销，「停更」的提醒就没了 */
+const UNDONE = sql`(e.event_type = 'user_complete_undo' OR (e.event_type = 'user_complete' AND p.stage <> 'delivered'))`;
 const OWN = sql`((e.package_leg_id = leg.id OR (leg.seq = 1 AND e.package_leg_id IS NULL)) AND e.received_at >= leg.created_at)`;
 /** 比现在晚 1 小时以上的（承运商时区写错了、预告）不算最新：不然一直压着停更 */
 const past = (nowMs: number) => sql`e.occurred_at <= ${new Date(nowMs + FUTURE_GRACE_MS)}`;
@@ -35,13 +42,13 @@ export const trackTimes = (nowMs = Date.now()) => sql`
     SELECT
       CASE WHEN bool_or(${OWN} AND ${TRACK}) THEN max(e.occurred_at) FILTER (WHERE ${OWN}) ELSE max(e.occurred_at) FILTER (WHERE ${DROPPED} IS NOT TRUE) END AS last_at,
       CASE WHEN bool_or(${OWN} AND ${TRACK}) THEN NULL WHEN leg.seq > 1 OR bool_or(${EARLY} AND ${TRACK}) THEN leg.created_at END AS since
-    FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id AND ${past(nowMs)}
+    FROM events e WHERE e.object_type = 'package' AND e.object_id = p.id AND ${past(nowMs)} AND ${UNDONE} IS NOT TRUE
   ) tt ON true`;
 
 /** 最后轨迹那一条的某一列；和 trackTimes 一起用。同一时刻有几条的，先取现在这个单号的。 */
 export const lastTrack = (column: "id" | "summary") => sql`(
   SELECT ${sql.raw(`e.${column}`)} FROM events e
-  WHERE e.object_type = 'package' AND e.object_id = p.id AND e.occurred_at = tt.last_at
+  WHERE e.object_type = 'package' AND e.object_id = p.id AND e.occurred_at = tt.last_at AND ${UNDONE} IS NOT TRUE
   ORDER BY ${OWN} DESC NULLS LAST, e.received_at DESC LIMIT 1)`;
 
 export type TrackTimes = { lastEventAt: string | null; trackingSince: string | null; /** 最后轨迹是哪一条（事件 id），withId 才有 */ lastEventId?: string | null };
@@ -78,6 +85,17 @@ export async function newestOwnTrack(db: AppDb, packageId: string) {
   return r ? { id: String(r.id), summary: String(r.summary), occurredAt: new Date(r.occurred_at!) } : null;
 }
 
+/** 现在这个单号最近的几条轨迹，新的在前；saved 是什么时候收到的。 */
+export async function recentOwnLines(db: AppDb, packageId: string, limit = 20) {
+  const rows = await rowsOf(
+    db,
+    sql`SELECT e.summary, e.occurred_at, e.received_at FROM events e JOIN ${lastLeg(sql`e.object_id`)}
+        WHERE e.object_type = 'package' AND e.object_id = ${packageId} AND ${TRACK} AND ${OWN} AND ${past(Date.now())}
+        ORDER BY e.occurred_at DESC, e.received_at DESC LIMIT ${limit}`,
+  );
+  return rows.map((r) => ({ text: String(r.summary), at: new Date(r.occurred_at!), saved: new Date(r.received_at!).getTime() }));
+}
+
 export type OwnTrack = { packageId: string; orderId: string; stage: string; carrier: string | null; trackingNo: string | null; /** 早的在前 */ track: { at: number; text: string }[] };
 
 /** 这些包裹现在这个单号的全部轨迹，没有轨迹的也列。签收了的，手动点「已到手」那一条也算。where 里包裹叫 p。 */
@@ -106,7 +124,7 @@ export async function ownTracks(db: AppDb, where: SQL): Promise<OwnTrack[]> {
 export type ArrivalEvents = {
   /** 现在这个单号的轨迹里，像是写着签收的 */
   track: { at: number; text: string }[];
-  /** 人标已签收（done）、撤销、改成别的阶段；saved 是什么时候点的 */
+  /** 人标已签收（done）、撤销、改成别的阶段；到了自提点自动算签收的也在里面。saved 是什么时候点的 */
   hand: { at: number; saved: number; done: boolean }[];
   /** 现在这个单号查到了轨迹时：只有别的单号写过的那些时刻 */
   foreign: Set<number>;
@@ -125,7 +143,7 @@ export async function arrivalEvents(db: AppDb, packageIds: readonly string[]): P
   const [pkgs, said, other] = await Promise.all([
     rowsOf(db, sql`SELECT p.id, p.updated_at, leg.created_at AS numbered_at FROM packages p LEFT JOIN ${lastLeg(sql`p.id`)} ${some}`),
     rowsOf(db, sql`SELECT p.id, e.event_type, e.summary, e.occurred_at, e.received_at FROM packages p LEFT JOIN ${lastLeg(sql`p.id`)}
-      ${seen} AND ((${TRACK} AND ${OWN} AND e.summary ~* '签收|妥投|派送成功|deliver') OR e.event_type IN ('user_complete', 'user_complete_undo', 'user_stage_correct'))
+      ${seen} AND ((${TRACK} AND ${OWN} AND e.summary ~* '签收|妥投|派送成功|deliver') OR e.event_type IN ('user_complete', 'user_complete_undo', 'user_stage_correct') OR (e.event_type = ${PICKUP_EVENT} AND ${OWN}))
       ${some} ORDER BY p.id, e.occurred_at, e.received_at`),
     rowsOf(db, sql`SELECT * FROM (SELECT p.id, e.occurred_at, bool_or(${OWN}) AS own, bool_or(bool_or(${OWN} AND ${TRACK})) OVER (PARTITION BY p.id) AS checked FROM packages p JOIN ${lastLeg(sql`p.id`)} ${seen} ${some} GROUP BY p.id, e.occurred_at) x
       WHERE x.checked AND x.own IS NOT TRUE`),
@@ -135,7 +153,7 @@ export async function arrivalEvents(db: AppDb, packageIds: readonly string[]): P
     const at = new Date(r.occurred_at!).getTime();
     const type = String(r.event_type ?? "");
     const p = out.get(String(r.id));
-    if (type.startsWith("user_")) p?.hand.push({ at, saved: new Date(r.received_at!).getTime(), done: type === "user_complete" || (type === "user_stage_correct" && /→ 已签收（/.test(String(r.summary))) });
+    if (type.startsWith("user_") || type === PICKUP_EVENT) p?.hand.push({ at, saved: new Date(r.received_at!).getTime(), done: UNDOABLE.includes(type) || (type === "user_stage_correct" && /→ 已签收（/.test(String(r.summary))) });
     else p?.track.push({ at, text: String(r.summary) });
   }
   for (const r of other) out.get(String(r.id))?.foreign.add(new Date(r.occurred_at!).getTime());

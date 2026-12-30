@@ -8,6 +8,7 @@ import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import type { Shipment } from "../types.ts";
 import { DetailStitchBody } from "./DetailStitchBody.tsx";
+import { ReceivedButton, type Receive } from "./ReceivedButton.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { DetailTimeOverview } from "./DetailTimeOverview.tsx";
@@ -49,13 +50,15 @@ export function ShipmentDetailPage({
   onOpenSettingsSection,
   embedded = false,
   onDelete,
-  onMarkDelivered,
+  receive,
+  onUndoReceived,
   onNotify,
 }: {
   /** v2.31.0 「⋯」菜单：删除运单（确认框在外面）。 */
   onDelete?: () => void;
-  /** v2.31.0 「⋯」菜单：标为已签收。 */
-  onMarkDelivered?: () => void;
+  /** 右上角的「已签收」；人点的、到了自提点自动算的，还能撤销 */
+  receive?: Receive;
+  onUndoReceived?: (shipment: Shipment) => void | Promise<void>;
   /** 复制 / 导出的结果提示（页面底部提示条）。 */
   onNotify?: Notify;
   shipment: Shipment | null;
@@ -273,8 +276,6 @@ export function ShipmentDetailPage({
 
   const canEdit = Boolean(display?.source === "server" && display.serverOrderId);
   const light = display ? shipmentLight(display, nowMs) : null;
-  // 只看这个包裹：订单「部分签收」时，还没签收的那个照样能标
-  const delivered = display?.packageStage === "delivered";
   // 包裹还没轨迹时，导出整张订单的记录
   const exported = events.length ? events : orderEvents;
   const menuItems: MoreMenuItem[] = display
@@ -291,9 +292,6 @@ export function ShipmentDetailPage({
             );
           },
         },
-        ...(onMarkDelivered && display.serverPackageId
-          ? [{ label: delivered ? "已签收" : "标为已签收", icon: "check" as const, disabled: delivered, onSelect: onMarkDelivered }]
-          : []),
         {
           label: "导出轨迹",
           icon: "download",
@@ -347,6 +345,18 @@ export function ShipmentDetailPage({
                 onClick={() => void syncNow()}
               >
                 {syncing ? "同步中…" : "↻ 立即同步"}
+              </button>
+            ) : null}
+            <ReceivedButton shipment={display} receive={receive} />
+            {onUndoReceived && display.doneByHand && display.packageStage === "delivered" ? (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={receive?.busyKeys?.has(display.pageId || display.id)}
+                title="还没到你手里：撤销「已签收」，改回原来的状态"
+                onClick={() => void onUndoReceived(display)}
+              >
+                撤销签收
               </button>
             ) : null}
             {site ? (

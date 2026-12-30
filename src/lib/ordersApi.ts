@@ -379,10 +379,10 @@ export async function completeServerPackage(
   try {
     data = (await res.json()) as CompletePackageResult;
   } catch {
-    return { ok: false, message: `标记完成失败（HTTP ${res.status}）` };
+    return { ok: false, message: `没标成「已签收」（HTTP ${res.status}）` };
   }
   if (!res.ok && !data.message) {
-    return { ok: false, message: `标记完成失败（HTTP ${res.status}）` };
+    return { ok: false, message: `没标成「已签收」（HTTP ${res.status}）` };
   }
   return data;
 }
@@ -449,10 +449,10 @@ export async function undoCompleteServerPackage(
       restoredStage?: string;
     };
   } catch {
-    return { ok: false, message: `撤销完成失败（HTTP ${res.status}）` };
+    return { ok: false, message: `没撤销成「已签收」（HTTP ${res.status}）` };
   }
   if (!res.ok && !data.message) {
-    return { ok: false, message: `撤销完成失败（HTTP ${res.status}）` };
+    return { ok: false, message: `没撤销成「已签收」（HTTP ${res.status}）` };
   }
   return data;
 }

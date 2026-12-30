@@ -96,7 +96,8 @@ export function DetailView({
     ) : null}
     <ShipmentDetailPage
       onDelete={shipment?.serverOrderId ? () => setConfirmDel(true) : undefined}
-      onMarkDelivered={shipment?.serverPackageId ? () => void actions.completeShipment(shipment) : undefined}
+      receive={{ onReceived: actions.completeShipment, busyKeys: actions.busyKeys }}
+      onUndoReceived={actions.undoCompleteShipment}
       onNotify={actions.notify}
       shipment={shipment}
       onBack={onBack}

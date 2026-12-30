@@ -3323,6 +3323,119 @@ h1 {
   cursor: progress;
 }
 
+/* 「已签收」（components/ReceivedButton.tsx）：五处同一个样子。绿的、圆的像状态标签，还在路上的也像签收了，所以做成白底深边的按键 */
+.btn-received {
+  border-color: var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.btn-received:not(:disabled):hover {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+/* 旁边是大按钮的，和它们一样高 */
+.home-todos .btn-received,
+.home-qd-foot .btn-received,
+.box-actions .btn-received {
+  flex: none;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 1rem;
+}
+
+/* 主界面的卡片整张是一个大按钮，不能再套一个：放在卡片上面，占右下角，和时间同一行 */
+.home-kanban-list > li {
+  position: relative;
+}
+
+.home-kanban-received {
+  position: absolute;
+  right: 11px;
+  bottom: 10px;
+}
+
+.home-focus-kanban li:has(> .home-kanban-received) .home-kanban-card-foot {
+  min-height: 36px;
+  padding-right: 64px;
+}
+
+.home-focus-kanban li:has(> .home-kanban-received) .home-kanban-eta {
+  margin-left: 0;
+}
+
+.track-watch-table .track-watch-act {
+  width: 1%;
+  text-align: right;
+}
+
+/* 我的转运的表格：放在「查看物流」下面，并排会把商品名那一列挤窄 */
+@media (min-width: 641px) {
+  .fwd-act-row:has(> .btn-received) {
+    display: inline-grid;
+    grid-template-columns: auto auto;
+    justify-items: start;
+  }
+
+  .fwd-act-row > .btn-received {
+    grid-area: 2 / 1;
+  }
+
+  .fwd-act-row > .more-menu {
+    grid-area: 1 / 2;
+  }
+}
+
+/* 窗口窄、表格要左右拖的时候：「操作」列贴在右边，不用拖过去才点得到「已签收」 */
+@media (min-width: 641px) and (max-width: 1400px) {
+  .track-watch-table .track-watch-act,
+  .fwd-table:not(.wh-table) th:last-child,
+  .fwd-act:has(> .fwd-act-row) {
+    position: sticky;
+    right: -1px;
+    box-shadow: -1px 0 0 var(--line);
+  }
+
+  .track-watch-table td.track-watch-act,
+  .fwd-act:has(> .fwd-act-row) {
+    background: var(--surface);
+  }
+
+  .track-watch-tr:hover td.track-watch-act {
+    background: color-mix(in srgb, var(--accent-bg) 45%, var(--surface));
+  }
+
+  /* 贴边的格子各成一层，打开的菜单会被下一行盖住 */
+  .fwd-act:has(.more-menu-list) {
+    z-index: 3;
+  }
+}
+
+@media (max-width: 1100px) {
+  /* 「国际运输 ·」「停更 78 小时」两行，不在词中间断开 */
+  .track-watch-table .track-watch-stage {
+    min-width: 7.4em;
+    white-space: normal;
+    word-break: keep-all;
+  }
+}
+
+.home-qd-foot {
+  align-items: center;
+}
+
+.detail-page-actions > .btn-complete {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 0.875rem;
+}
+
 .btn-spinner {
   display: inline-block;
   width: 0.9em;
@@ -7347,7 +7460,8 @@ h3,
 /* v3.3.0 每行最前面的商品图 */
 .track-watch-item {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  /* 12rem 写在这里，表格算列宽才知道，不会叠到旁边那一列 */
+  grid-template-columns: 48px minmax(12rem, 1fr);
   gap: 10px;
   align-items: start;
 }
@@ -7396,7 +7510,7 @@ button.track-watch-thumb:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 12rem;
+  min-width: 0;
 }
 
 .track-watch-platform {
@@ -7873,6 +7987,23 @@ button.track-watch-thumb:focus-visible {
   .track-watch-table td {
     padding: 4px 12px;
     border-bottom: 0;
+  }
+
+  /* 和最后一行「距上次轨迹」并排，不单占一行 */
+  .track-watch-table tr {
+    position: relative;
+  }
+
+  .track-watch-table .track-watch-act {
+    position: absolute;
+    right: 0;
+    bottom: 10px;
+    width: auto;
+    background: none;
+  }
+
+  .track-watch-table .track-watch-act::before {
+    content: none;
   }
 
   .track-watch-table td::before {
@@ -30631,6 +30762,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 @media (max-width: 640px) {
+  .home-kanban-received,
+  .home-qd-foot .btn-complete,
+  .track-watch-act .btn-complete,
+  .fwd-act-row .btn-complete,
+  .box-actions .btn-complete,
   .detail-sibling-chip,
   .add-section .tab,
   .oi-drop-btns .btn-secondary,
@@ -30648,6 +30784,30 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .ledger-stitch .ledger-table .btn-complete,
   .ledger-stitch .ledger-table .summary-detail-link {
     min-height: 40px;
+  }
+
+  .home-focus-kanban li:has(> .home-kanban-received) .home-kanban-card-foot {
+    min-height: 46px;
+  }
+
+  /* 两个按键另起一行，商品名才看得全 */
+  .home-todos > li:has(> .btn-received) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .home-todos > li:has(> .btn-received) > .trade-item {
+    flex: 1 0 100%;
+  }
+
+  .box-actions {
+    column-gap: 2px;
+  }
+
+  .home-qd-foot > button,
+  .box-actions .btn-received {
+    padding: 0 10px;
+    white-space: nowrap;
   }
 
   .oi-rules summary {
