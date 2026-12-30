@@ -116,7 +116,7 @@ export function checkRateLimit(
     return {
       ok: false,
       retryAfterSec,
-      message: `操作过于频繁（${kind}），请 ${retryAfterSec}s 后再试`,
+      message: `太频繁了，${retryAfterSec} 秒后再试`,
     };
   }
   bucket.times.push(now);
@@ -145,7 +145,7 @@ export function peekRateLimit(kind: string, key = "global"): RateLimitResult {
   if (bucket.times.length < maxHits(kind)) return { ok: true };
   const oldest = bucket.times[0] || now;
   const retryAfterSec = Math.max(1, Math.ceil((win - (now - oldest)) / 1000));
-  return { ok: false, retryAfterSec, message: `操作过于频繁（${kind}），请 ${retryAfterSec}s 后再试` };
+  return { ok: false, retryAfterSec, message: `太频繁了，${retryAfterSec} 秒后再试` };
 }
 
 /** Count one wrong guess (after a secret did not match). */

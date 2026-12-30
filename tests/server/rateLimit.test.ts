@@ -15,7 +15,8 @@ describe("checkRateLimit", () => {
     expect(blocked.ok).toBe(false);
     if (!blocked.ok) {
       expect(blocked.retryAfterSec).toBeGreaterThan(0);
-      expect(blocked.message).toMatch(/频繁/);
+      // 给人看的：几秒以后再试，不带程序里的名字
+      expect(blocked.message).toMatch(/^太频繁了，\d+ 秒后再试$/);
     }
   });
 
