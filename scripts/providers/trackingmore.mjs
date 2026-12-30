@@ -6,8 +6,10 @@
  * Flow: get → if missing → detect courier → create → get again.
  * v2.61.1：包裹上填了承运商时，只认 TrackingMore 里这家的记录；
  * 没有（比如之前被自动识别成别家）就按这家再登记一次。查询成功但没数据也去登记。
+ * v3.18.1：国内顺丰和顺丰国际算同一家，哪条有轨迹用哪条。国内顺丰登记要手机号后四位
+ * （官方文档 Additional tracking fields：放在 tracking_postal_code 里），没填就按顺丰国际登记。
  */
-import { trackingMoreCourier } from "./carrierCodes.mjs";
+import { trackingMoreCourier, trackingMoreFamily } from "./carrierCodes.mjs";
 
 const BASE = "https://api.trackingmore.com/v4";
 
@@ -89,10 +91,13 @@ function rowsOf(json) {
   return Array.isArray(json?.data) ? json.data.filter(Boolean) : [];
 }
 
-/** 有想要的承运商就只取那家的记录；没指定就取第一条。 */
-function pickRow(rows, want) {
-  if (!want) return rows[0];
-  return rows.find((r) => String(r?.courier_code || "").toLowerCase() === want);
+const codeOf = (row) => String(row?.courier_code || "").toLowerCase();
+
+/** 有想要的承运商就只取那家的记录（同家的几个代码都算，有轨迹的先）；没指定就取第一条。 */
+function pickRow(rows, family) {
+  if (!family.length) return rows[0];
+  const mine = family.map((code) => rows.find((r) => codeOf(r) === code)).filter(Boolean);
+  return mine.find((r) => mapRow(r).ok) ?? mine[0];
 }
 
 async function detectCourierCode(trackingNo, apiKey) {
@@ -107,9 +112,10 @@ async function detectCourierCode(trackingNo, apiKey) {
   return typeof code === "string" && code.trim() ? code.trim() : undefined;
 }
 
-async function createTracking(trackingNo, courierCode, apiKey) {
+async function createTracking(trackingNo, courierCode, apiKey, phoneTail) {
   const body = { tracking_number: String(trackingNo).trim() };
   if (courierCode) body.courier_code = courierCode;
+  if (courierCode === "sf-express" && phoneTail) body.tracking_postal_code = phoneTail;
   const res = await fetch(`${BASE}/trackings/create`, {
     method: "POST",
     headers: headers(apiKey),
@@ -136,10 +142,19 @@ function createAccepted(created) {
   );
 }
 
+/** 这家要多填一项（邮编、手机号后四位）才给登记 */
+const needsField = (created) => metaCode(created.json) === 4122;
+
+/** 按顺丰国际查着、还没有轨迹：也可能是国内件，说明要填什么。 */
+function sfNote(result, family, phoneTail) {
+  if (result.ok || family[0] !== "sf-express" || result.carrier !== "sfb2c" || phoneTail) return result;
+  return { ...result, message: `${result.message || ""}如果是国内顺丰，要先在「物流供应商」里填收件人手机号后四位。` };
+}
+
 export const trackingMoreProvider = {
   id: "trackingmore",
   name: "TrackingMore",
-  async query(trackingNo, carrierHint, apiKey) {
+  async query(trackingNo, carrierHint, apiKey, creds = {}) {
     const n = String(trackingNo || "").trim();
     if (!n) {
       return {
@@ -159,11 +174,16 @@ export const trackingMoreProvider = {
     }
 
     const want = trackingMoreCourier(carrierHint);
+    const family = trackingMoreFamily(want);
+    // 只送后四位：填了整个号码也不多送
+    const phoneTail = String(creds?.phoneTail || "").replace(/\D/g, "").slice(-4);
     let first = await getTracking(n, apiKey);
     const firstRows = first.res.ok ? rowsOf(first.json) : [];
     if (first.res.ok) {
-      const row = pickRow(firstRows, want);
-      if (row) return mapRow(row, first.json);
+      const row = pickRow(firstRows, family);
+      const found = row && sfNote(mapRow(row, first.json), family, phoneTail);
+      // 国际那条空着、手机号后四位也填了：国内的也登记一次
+      if (found && (found.ok || want !== "sf-express" || codeOf(row) === want || !phoneTail)) return found;
       // 没有记录，或记录是别家的 → 往下登记
     } else if (!needsCreate(first.json)) {
       const msg =
@@ -171,9 +191,9 @@ export const trackingMoreProvider = {
       throw new Error(`TrackingMore ${first.res.status}: ${msg}`);
     }
 
-    const wrong = want ? firstRows.map((r) => r?.courier_code).filter(Boolean) : [];
+    const wrong = want ? firstRows.map((r) => r?.courier_code).filter((c) => c && !family.includes(c)) : [];
     let courier = want || courierCodeOrOmit(carrierHint) || (await detectCourierCode(n, apiKey));
-    let created = await createTracking(n, courier, apiKey);
+    let created = await createTracking(n, courier, apiKey, phoneTail);
 
     // If hint/detect code rejected, retry once with a fresh detect (or omit)
     // 包裹上指定了承运商时不换成别家（换了就又查错了）
@@ -185,6 +205,25 @@ export const trackingMoreProvider = {
       } else if (courier) {
         created = await createTracking(n, undefined, apiKey);
       }
+    }
+
+    // 国内顺丰没有手机号后四位登记不了：按顺丰国际登记（已经有那条就直接用）
+    if (needsField(created) && family[1]) {
+      const has = firstRows.find((r) => codeOf(r) === family[1]);
+      if (has) return sfNote(mapRow(has, first.json), family, "");
+      courier = family[1];
+      created = await createTracking(n, courier, apiKey);
+    }
+    if (needsField(created)) {
+      return {
+        ok: false,
+        events: [],
+        carrier: undefined,
+        message: `TrackingMore 按 ${courier || "它认的那家"} 查，要多给一项（收件邮编或手机号后四位），看板里没有。把承运商写具体再查，比如「DPD 中国」「顺丰国际」。`,
+        provider: "trackingmore",
+        errorClass: "needs_info",
+        raw: { create: created.json },
+      };
     }
 
     if (!createAccepted(created)) {
@@ -224,7 +263,7 @@ export const trackingMoreProvider = {
       };
     }
     const secondRows = rowsOf(second.json);
-    const row = pickRow(secondRows, want) || (want ? undefined : secondRows[0]);
+    const row = pickRow(secondRows, family);
     if (!row && wrong.length && metaCode(created.json) === 4016) {
       // TrackingMore 说「已存在」却拿不到这家的记录：它只按单号认，没登记成
       return {
@@ -254,6 +293,6 @@ export const trackingMoreProvider = {
         : "已建单，轨迹稍后可用。";
       mapped.carrier = mapped.carrier || courier;
     }
-    return mapped;
+    return sfNote(mapped, family, phoneTail);
   },
 };
