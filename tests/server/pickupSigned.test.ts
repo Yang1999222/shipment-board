@@ -11,6 +11,7 @@ import { addFollowupLeg } from "../../server/services/packageLegs.ts";
 import { loadStock } from "../../server/services/stock/view.ts";
 import { completeTask, createTask, listTasks } from "../../server/services/tasks.ts";
 import { ingestTrackWebhook, pollActivePackages, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
+import { packagePhase } from "../../shared/domain/packageLight.ts";
 
 const fake = vi.hoisted(() => ({ status: "transit" as string | undefined, ok: true, events: [] as { time: string; description: string; location?: string }[] }));
 vi.mock("../../scripts/providers/index.mjs", async (importOriginal) => ({
@@ -89,6 +90,18 @@ describe("查件查到到了国内自提点", () => {
     await query(out, [5, "Out for delivery", "CHINA"]);
     expect([await stage(de), await stage(moving), await stage(out)]).toEqual(["in_transit", "in_transit", "awaiting_pickup"]);
     expect([await marks(de), await marks(moving), await marks(out)]).toEqual([0, 0, 0]);
+  });
+
+  it("被海关扣着、写着请来领取的：还是清关中，不留「去取件」；放行以后到了驿站才算", async () => {
+    const p = await fresh();
+    const held: Line = [30, "邮件被海关扣留，请收件人凭通知单前往领取", "上海"];
+    await query(p, held);
+    const pkg = await pkgOf(p);
+    expect([pkg.stage, packagePhase({ stage: pkg.stage, latest: pkg.latestSummary })]).toEqual(["in_transit", "customs"]);
+    expect([await marks(p), (await db.select().from(tasks).where(eq(tasks.objectId, p.id))).length]).toEqual([0, 0]);
+    await query(p, held, [5, "海关已放行，快件已到达菜鸟驿站，请凭取件码取件", "上海"]);
+    expect(await stage(p)).toBe("delivered");
+    expect(await receivedAt(p)).toBe(ago(5));
   });
 
   it("以前就停在自提点的，下一次自动查件就改过来：供应商这次没给轨迹、说没查到，也一样", async () => {
