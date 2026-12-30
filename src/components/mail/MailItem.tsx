@@ -42,7 +42,7 @@ export function MailItem({ mail: m, picked, busy, act, onPick, onMove, onOpenOrd
         <small>{[mailFrom(m), m.mailbox].filter(Boolean).join(" · ")}</small>
         <p><i className="trade-chip" data-tone={TONE[m.state]}>{MAIL_STATE_TEXT[m.state]}</i>{m.why}</p>
         {m.orders.length ? (
-          <p>归到
+          <p>{m.state === "known" && !m.can.move ? "提到" : "归到"}
             {m.orders.map((o) => {
               const name = [o.name, o.no].filter(Boolean).join(" · ");
               return o.gone ? <span key={o.id}>{name}</span> : <button key={o.id} type="button" className="od-link" title="打开这一单" onClick={() => onOpenOrder(o.id)}>{name}</button>;
