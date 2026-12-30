@@ -3,14 +3,14 @@
  * 不用看板的 App：它一打开就会读订单、待办、设置，帮手读这些都会被拒绝。
  * 标签记在地址后面（#/helper/sales），刷新后还在那一页，手机的返回键能回到上一个标签。
  */
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary.tsx";
 import { MyAccount } from "../components/MyAccount.tsx";
 import { StalePageBar } from "../components/StalePageBar.tsx";
 import { ThemePicker } from "../components/ThemePicker.tsx";
 import { Toast, type ToastMessage } from "../components/Toast.tsx";
 import { fetchMe, type Me } from "../lib/membersApi.ts";
-import { trackPageTop } from "../lib/pageTop.ts";
+import { usePageTop } from "../lib/pageTop.ts";
 import { logout } from "../lib/sessionApi.ts";
 import { HELPER_PAGES, type HelperPage } from "./helperPages.tsx";
 import { HelperContext } from "./role.ts";
@@ -44,11 +44,7 @@ export function HelperShell({ pages = HELPER_PAGES }: { pages?: HelperPage[] }) 
   const dismiss = useCallback(() => setToast(null), []);
 
   // 勾选条要停在页头下面，页头多高得量：窄屏上标签会换行
-  const shell = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const head = shell.current?.querySelector<HTMLElement>(".helper-top");
-    return shell.current && head ? trackPageTop(shell.current, head) : undefined;
-  }, []);
+  const shell = usePageTop(".helper-top");
 
   const signOut = async () => {
     setLeaving(true);

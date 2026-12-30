@@ -28300,7 +28300,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   padding: 16px 16px 56px;
 }
 
-/* 库存、卖出的勾选条停在帮手的页头下面；页头多高由 HelperShell 量 */
+/* 库存、卖出的勾选条停在帮手的页头下面（手机上也照量出来的） */
 .helper-shell .trade-bulk {
   top: calc(var(--page-top, 107px) + 8px);
 }
@@ -28489,7 +28489,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-bulk {
   position: sticky;
-  top: 65px; /* 页头下面 */
+  top: calc(var(--page-top, 57px) + 8px); /* 页头下面；页头多高由外壳量（usePageTop） */
   z-index: 4;
   display: flex;
   flex-wrap: wrap;
@@ -31149,7 +31149,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .mail-tools[data-on] {
   position: sticky;
-  top: 65px;
+  top: calc(var(--page-top, 57px) + 8px);
   z-index: 4;
   border-color: var(--accent);
   background: var(--accent-bg);

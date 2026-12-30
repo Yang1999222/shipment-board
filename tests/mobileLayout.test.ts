@@ -141,13 +141,14 @@ describe("手机上点得到、看得全", () => {
     const top = px(base(".app-main-top.stitch-main-top"), "z-index");
     expect(top).toBe(5);
     for (const s of [".trade-bulk", ".mail-tools[data-on]"]) {
-      expect(px(base(s), "top"), s).toBe(65);
+      // 页头平常 57px，多出一条提示（「看板升级了」）就更高：照量出来的停
+      expect(base(s), s).toContain("top: calc(var(--page-top, 57px) + 8px);");
       expect(px(base(s), "z-index"), s).toBeLessThan(top);
       expect(px(inMedia("(max-width: 560px)", s), "top"), s).toBe(101);
     }
   });
 
-  it("帮手的页头多一排标签，窄了还会换行：勾选条照量出来的高度停在它下面", () => {
+  it("页头会变高（帮手的标签换行、多出一条提示）：勾选条照量出来的高度停在它下面", () => {
     let grow = () => {};
     let stopped = false;
     vi.stubGlobal("ResizeObserver", class {
@@ -167,7 +168,8 @@ describe("手机上点得到、看得全", () => {
     expect(stopped).toBe(true);
     vi.unstubAllGlobals();
     expect(base(".helper-shell .trade-bulk")).toBe("top: calc(var(--page-top, 107px) + 8px);");
-    expect(src("../helper/HelperShell.tsx")).toContain("trackPageTop(");
+    expect(src("../helper/HelperShell.tsx")).toContain('usePageTop(".helper-top")');
+    expect(src("../App.tsx")).toContain('usePageTop(".app-main-top")');
   });
 
   it("世界时间打开后，页头那排按键还点得到", () => {
