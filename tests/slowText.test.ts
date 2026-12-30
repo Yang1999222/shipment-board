@@ -13,6 +13,7 @@ import { cleanTitle } from "../server/services/taskSync/types.ts";
 import { detectAmazonSite, looksAmazon, mentionsSiteCurrency } from "../shared/domain/amazonSite.ts";
 import { brandIndex, brandNameProblem, guessBrand } from "../shared/domain/brand.ts";
 import { mailBody } from "../shared/domain/mailBody.ts";
+import { mailNoise } from "../shared/domain/mailNoise.ts";
 import { germanAmazonMail, germanItem, germanKind, germanParcel, isGermanText } from "../shared/domain/mailGerman.ts";
 import { trackZh } from "../src/domain/trackWords.ts";
 import { readRefundMail, refundedGoods } from "../shared/domain/refundMail.ts";
@@ -91,6 +92,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   "邮件分类（正文）": (s) => classifyMail({ subject: "", from: s, bodyText: s }),
   "德文信（标题）": (s) => ["", "Versandt: „", "Ihre Amazon.de Bestellung von ", "Ihre Bestellung "].map((p) => [germanKind(p + s), germanItem(p + s), germanAmazonMail({ subject: p + s, body: "", sender: "a@amazon.de" })]),
   "德文信（正文）": (s) => ["", "Sendungsnummer: ", "Versand durch "].map((p) => [germanParcel("Versandt: „DEMO“", p + s), isGermanText("", p + s), readArrivalDay({ subject: "", body: `Ihr Paket wird ${s} am 2. Januar ${s} zugestellt`, receivedAt: at, site: "de" })]),
+  像不像广告: (s) => ["", "your ", "order #", "thanks for your "].map((p) => [mailNoise({ subject: p + s, text: "" }), mailNoise({ subject: "Your receipt", text: `${p + s} unsubscribe` })]),
   要人处理吗: (s) => [subjectNeedsAction(s), isDeadEnd({ subject: s })],
   轨迹的中文: (s) => ["", "Arrived at ", "The shipment has departed from 【", "Shipment loaded at "].map((p) => trackZh(p + s.slice(0, 380))),
   退款信: (s) => [readRefundMail({ subject: "退款通知", body: s }), readRefundMail({ subject: "Refund issued", body: `refund ${s} €5` }), refundedGoods(s, ["DEMO 杯子", s.slice(0, 300)])],

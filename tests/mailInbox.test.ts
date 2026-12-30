@@ -42,6 +42,12 @@ describe("一封信", () => {
     expect(buttons(item(row("c", { state: "failed", can: { useful: true, move: false } })))).toContain("再读一次");
     const known = row("d", { can: { useful: false, move: true }, orders: [{ id: "o1", name: "DEMO 杯", no: null }] });
     expect(buttons(item(known))).toContain("认错了");
+    // 只是提到看板里已有的单，没有归过：不说「归到」，也没有「认错了」
+    const text = (m: MailRow) => item(m).replace(/<[^>]+>/g, "");
+    expect(text(known)).toContain("归到DEMO 杯");
+    const about = { ...known, can: { useful: true, move: false } };
+    expect(text(about)).toContain("提到DEMO 杯");
+    expect(buttons(item(about)).join()).not.toMatch(/认错了|选是哪一单/);
     // 办好了、但没归到哪一单的，说不上「认错」
     expect(buttons(item({ ...known, orders: [] }))).toContain("选是哪一单");
   });
