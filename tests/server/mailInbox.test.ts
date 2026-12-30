@@ -38,7 +38,7 @@ vi.mock("imapflow", () => ({
         const m = this.box.find((x) => x.uid === uid)!;
         if (q.source) fake.fetched.push(uid);
         const head = [`Message-ID: <${m.id}>`, `From: ${m.from}`, `Subject: ${m.subject}`, "Content-Type: text/plain; charset=utf-8", `Date: ${m.date.toUTCString()}`];
-        yield { uid, envelope: { messageId: `<${m.id}>`, subject: m.subject }, ...(q.source ? { source: Buffer.from(`${head.join("\r\n")}\r\n\r\n${m.body}\r\n`) } : {}) };
+        yield { uid, internalDate: m.date, envelope: { messageId: `<${m.id}>`, subject: m.subject }, ...(q.source ? { source: Buffer.from(`${head.join("\r\n")}\r\n\r\n${m.body}\r\n`) } : {}) };
       }
     }
     async logout() {}
@@ -180,6 +180,15 @@ describe("每封信是什么状态", () => {
 });
 
 describe("这一次拉的", () => {
+  it("第一次只读最新几封：没读的里面最新那封以后才算拉过，挪进来的旧信不算数", async () => {
+    const at = (days: number) => new Date(Math.floor(Date.now() / 1000) * 1000 - days * DAY);
+    fake.mails = [5, 3, 1, 60].map((days) => ({ ...(fakeMail() as FakeMail), date: at(days) }));
+    await syncMailInbox(db, { mode: "manual", limit: 2 });
+    const [row] = (await db.execute(sql`SELECT kind, from_at FROM mail_coverage`)).rows as { kind: string; from_at: string }[];
+    expect(row!.kind).toBe("chain");
+    expect(new Date(row!.from_at).toISOString()).toBe(at(3).toISOString());
+  });
+
   it("拉完带回各种状态几封；只看最近一次、只看哪个邮箱", async () => {
     const old = await take(DEAD);
     fake.mails = [confirm(no()), fakeMail(DEAD), fakeMail(), fakeMail()];

@@ -214,7 +214,6 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
         // 按日期、按天数拉只是补读一段：不动「读到哪」，不然更早没读的信就被跳过了
         const moves = !win && (range === "since_last" || !checkpoint);
         const began = new Date();
-        let oldest = began;
         /** 这次把哪一段读全了；没读全的是 null */
         let whole: { from: Date; to: Date; kind: "window" | "chain"; restart?: boolean } | null = null;
 
@@ -235,7 +234,6 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           }
           const mail = await readMail(msg);
           const receivedAt = mail.sentAt ?? new Date();
-          if (receivedAt < oldest) oldest = receivedAt;
           // A chosen window leaves 「自上次拉取以来」 where it was: mails between
           // the last pull and this window must still come next time.
           if (win) {
@@ -350,9 +348,13 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           } else if (total) {
             // First run (or mailbox recreated): backfill the newest `limit`.
             const uids = (await searchUids({ all: true })).sort((a, b) => a - b);
+            // 收件箱比这一批多的：没读的里面最新那封以后的，才算读全了。
+            // 不看读到的最早那封：从别的文件夹挪进来的旧信也在这一批里，照它算会多说几个月
+            const left = uids.slice(0, -limit).slice(-50);
+            let from = new Date(0);
+            if (left.length) for await (const m of client.fetch(left, { uid: true, internalDate: true }, { uid: true })) from = new Date(Math.max(from.getTime(), new Date(m.internalDate ?? began).getTime()));
             await fetchUids(uids.slice(-limit));
-            // 收件箱比这一批多的，只读全了最早那封以后的
-            whole = { kind: "chain", restart: true, from: uids.length > limit ? oldest : new Date(0), to: began };
+            whole = { kind: "chain", restart: true, from, to: began };
           } else {
             setMailLiveTotal(0);
             whole = { kind: "chain", restart: true, from: new Date(0), to: began };
