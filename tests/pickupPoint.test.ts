@@ -50,6 +50,14 @@ Customs clearance completed, item available for pickup
 快件已到达菜鸟驿站，请凭有效证件领取
 快件已到达菜鸟驿站，请到店领取 凭证件或取件码
 快件已到达【兴旺百货站点代收点】，请及时取件
+请凭身份证办理取件
+快件已到达菜鸟驿站，请凭身份证办理取件
+快件已到達菜鳥驛站，請憑身份證辦理取件
+快件已到达菜鸟驿站，请到前台办理取件手续
+邮件已到达【朝阳邮政自提点】，请携带身份证前往办理领取
+驿站已办理入库，请及时取件
+已完成申报，快件已到达菜鸟驿站，请取件
+手续已办理完毕，快件已到达菜鸟驿站，请取件
 重新派送，快件已放入丰巢快递柜，请取件
 快件已放入丰巢柜，超时需付费取件，请尽快取件
 快件已放入快递柜，超时将被收回，请尽快取件
@@ -102,6 +110,18 @@ Please collect the documents for customs
 Please collect signature from consignee
 Please collect from sender
 Shipping documents ready for collection`))("被扣着、要补税交证件、收的是钱和文件：%s", (text) => expect(atPickupPoint(text)).toBe(false));
+
+  it.each(lines(`
+【上海市】邮件需申报，请前往办理后领取
+郵件需申報，請前往辦理後領取
+邮件未申报，请收件人领取
+请填写申报单后到驿站领取
+请办理手续后领取
+请先办理相关手续，再到驿站领取
+请先办手续再领取
+手续办完后请到驿站领取
+快件异常，请联系客服处理后领取
+Available for collection, declaration required`))("要先去申报、办完手续才能领：%s", (text) => expect(atPickupPoint(text)).toBe(false));
 
   it.each(lines(`
 已到达菜鸟驿站中转场

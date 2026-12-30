@@ -40,6 +40,10 @@ const ASIDE_ZH = new RegExp(
 const STUCK_ZH = any(
   "(?<!百)货站(?!点)|监管[仓库场]|保税[仓库]|[互交]换局|检疫|扣[留押]|[暂查]扣",
   "(?<![国地完含免包]|已[^，。；,;]{0,5})税(?!务|局|[^，。；,;]{0,3}已)|(?<!已[^，。；,;]{0,3})缴|审核(?!已?(?:通过|完成))",
+  // 要先去申报、办完手续、等处理好才能领。「办理取件」「办理入库」不是
+  "(?<!已[^，。；,;]{0,3}|免|[无不][需用必])申报(?!已?(?:完成|通过))",
+  "(?<!已[^，。；,;]{0,3})(?:补办|办(?:理|完|好|妥|手续))(?!(?:快件|包裹|邮件|本人|自助)?(?:取件|取货|提货|自提|自取|领取|取走|签收|收货|代收|代存|寄存|暂存|入库|入柜|出库))",
+  "(?:处理|解决)[^，。；,;]{0,4}后[^，。；,;]{0,4}(?:取件|取货|提货|自提|自取|领取)",
   "拒收|拒签|柜满|满柜|已满(?!足| ?\\d)|(?:已|(?<![将会])被)[^，。；,;请]{0,6}(?:取出|取回|取走|收回)|已(?:失效|作废)",
   "(?:快件|包裹|邮件|货物|物品)[^，。；,;]{0,4}(?:丢失|遗失|破损|损坏)(?![^，。；,;]{0,4}[不自])|(?<!不[^，。；,;]{0,6})赔[偿付]|理赔",
 );
@@ -60,7 +64,7 @@ const THERE_ZH = any(
 const SPOT_EN = "pickup (?:point|location|station|shop|store|locker|counter)|collection (?:point|shop|store|locker)|lockers?|parcel ?shop|access point|cainiao (?:post |pickup )?station|hive ?box";
 const NOT_YET_EN = /\b(?:pending (?!(?:[a-z]+ )?(?:pickup|collection))|upon (?!present|show|produc)|after (?=customs|clearance|payment|paying|inspection|\d))|\b(?:not|no longer|unable|cannot|can't|couldn't|will|shall|if|once|when|expected|scheduled|arranged|en route|in transit|on (?:its|the) way|heading|out for|fail(?:ed|ure|s)?|refused|return(?:ed|ing|s)?|sorting|distribution|transfer|hub|expired|unclaimed|overdue|to be (?:delivered|placed|sent))\b/i;
 /** 和 STUCK_ZH 一样，整条都看 */
-const STUCK_EN = /\b(?:dut(?:y|ies)|tax(?:es)?|unpaid|payment|documents|paperwork|detained|seized|confiscated|quarantine|inspection|airport|cargo|bonded|warehouse|terminal|exchange office|office of exchange|lost|damaged|compensation|refused|rejected|re ?deliver(?:y|ed)|removed)\b/i;
+const STUCK_EN = /\b(?:dut(?:y|ies)|tax(?:es)?|unpaid|payment|documents|paperwork|declaration|formalit(?:y|ies)|detained|seized|confiscated|quarantine|inspection|airport|cargo|bonded|warehouse|terminal|exchange office|office of exchange|lost|damaged|compensation|refused|rejected|re ?deliver(?:y|ed)|removed)\b/i;
 const RECIPIENT = "(?:recipient|addressee|consignee|customer|receiver|you)";
 /** 等着来取的是快递员、清关行、航空公司，不是收件人。by 后面是日子的不算 */
 const BY_OTHERS = new RegExp(`\\bby (?:the |a |an |our |local )?(?!(?:the|an?|our|local)\\b|${RECIPIENT}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|today|tomorrow|end)[a-z]*\\b)[a-z]`, "i");
