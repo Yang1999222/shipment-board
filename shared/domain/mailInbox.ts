@@ -3,7 +3,7 @@ import type { MailMark, MailState } from "../contracts/mailInbox.ts";
 
 export const MAIL_STATE_TEXT: Record<MailState, string> = {
   known: "已识别",
-  review: "等您核实",
+  review: "等你核实",
   missed: "没认出来",
   payment: "付款通知",
   failed: "没读成功",
@@ -24,8 +24,8 @@ export const MAIL_MARK_BATCH = 200;
 /** 「没拉过的日子」往回看几天 */
 export const COVERAGE_DAYS = 90;
 
-/** 拉完那一行：「认出 3 封，2 封等您看，13 封跟买货无关」 */
+/** 拉完那一行：「认出 3 封，2 封等你看，13 封跟买货无关」 */
 export function mailCountsText(c: Record<MailState, number>): string {
   const look = c.review + c.missed + c.failed;
-  return [c.known && `认出 ${c.known} 封`, look && `${look} 封要您看`, c.payment && `${c.payment} 封付款通知`, c.other && `${c.other} 封跟买货无关`].filter(Boolean).join("，");
+  return [c.known && `认出 ${c.known} 封`, look && `${look} 封要你看`, c.payment && `${c.payment} 封付款通知`, c.other && `${c.other} 封跟买货无关`].filter(Boolean).join("，");
 }

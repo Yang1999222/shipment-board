@@ -1,7 +1,7 @@
 /** v3.15 「收到的邮件」：GET /api/mail/inbox、/coverage、/senders，和信上那几个动作的收发格式。只有管理员能用。 */
 import type { MailRef } from "./mailRef.ts";
 
-/** known 已识别 · review 等您核实 · missed 没认出来 · payment 付款通知 · failed 没读成功 · other 跟买货无关 */
+/** known 已识别 · review 等你核实 · missed 没认出来 · payment 付款通知 · failed 没读成功 · other 跟买货无关 */
 export type MailState = "known" | "review" | "missed" | "payment" | "failed" | "other";
 /** todo 要处理 · done 已处理 · useless 没用 */
 export type MailMark = "todo" | "done" | "useless";

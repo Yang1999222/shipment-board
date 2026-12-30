@@ -38,7 +38,7 @@ export function ReviewAutoPanel({ stamp, onOpenOrder, onOpenMail }: { /** 队列
         </section>
       ) : null}
       {d.skipped.total ? (
-        <p><button type="button" className="od-link" onClick={() => onOpenMail?.({ state: "missed" })}>信里没有单号，没放进来的 {d.skipped.total} 封，去「收到的邮件」里看</button></p>
+        <p><button type="button" className="od-link" onClick={() => onOpenMail?.({ state: "missed" })}>最近 {d.days} 天有 {d.skipped.total} 封信里没有单号，没放进来。去「收到的邮件」里看没认出来的</button></p>
       ) : null}
     </details>
   );

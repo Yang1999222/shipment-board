@@ -134,7 +134,7 @@ export function MailInbox({ apiOnline, orders, notify, onOpenOrder, onOpenReview
           {coverage.data ? <MailGaps boxes={coverage.data} mail={pull} /> : coverage.error ? <p className="form-msg form-msg-error" role="alert">没读到哪几天没拉过：{coverage.error.message}</p> : null}
           <HomeMailPullStatus mail={pull} onOpenSettings={onOpenSettings} onOpenMail={(target) => set({ state: undefined, mark: undefined, mailbox: undefined, ...target })} />
 
-          <div className="wh-filters trade-filters">
+          <div className="wh-filters trade-filters mail-filters">
             <div className="wh-seg trade-tabs mail-states" role="group" aria-label="按认没认出来看">
               {[undefined, ...TABS].map((s) => {
                 const n = head && (s ? head.counts[s] : mailCount(head.counts) - head.counts.other);

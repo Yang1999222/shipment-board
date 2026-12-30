@@ -6,6 +6,7 @@ import {
   DEFAULT_PINNED,
   SIDEBAR_GROUPS,
   SIDEBAR_TEMPLATE,
+  canOpenView,
   groupItemsWithoutPinned,
   isGroupOpen,
   WORKSPACE_NAV_ITEMS,
@@ -92,6 +93,12 @@ describe("boardNav", () => {
     const work = SIDEBAR_GROUPS.find((g) => g.id === "work")!;
     expect(groupItemsWithoutPinned(work.items, DEFAULT_PINNED)).toEqual(["tasks", "calendar", "aiAnalysis"]);
     expect(groupItemsWithoutPinned(work.items, [])).toContain("aiAssistant");
+  });
+
+  it("「收到的邮件」不给成员列出来，别的照旧", () => {
+    expect(canOpenView("mail", true)).toBe(false);
+    expect(canOpenView("mail", false)).toBe(true);
+    expect(canOpenView("review", true)).toBe(true);
   });
 
   it("v2.66.0 adds AI 助手 to saved pins right after 物流动态检测, or at the end", () => {

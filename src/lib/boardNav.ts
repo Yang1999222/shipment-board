@@ -168,6 +168,9 @@ export const SIDEBAR_GROUPS: { id: SidebarGroupId; label: string; defaultOpen: b
   { id: "admin", label: "管理", defaultOpen: false, items: ["tools", "settings"] },
 ];
 
+/** 只有管理员能看的页面：用成员账号登录时侧栏里不列。 */
+export const canOpenView = (id: BoardViewId, member: boolean): boolean => !(member && id === "mail");
+
 /** 分组里实际显示的入口：去掉已经置顶的。 */
 export function groupItemsWithoutPinned(items: BoardViewId[], pins: BoardViewId[]): BoardViewId[] {
   return items.filter((id) => !pins.includes(id));

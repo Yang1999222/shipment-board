@@ -84,7 +84,7 @@ describe("邮件接入状态卡片", () => {
     const none = { known: 0, review: 0, missed: 0, payment: 0, failed: 0, other: 0 };
     const counts = { ...none, known: 3, review: 1, missed: 1, other: 13 };
     expect(mailPullSummary({ ok: true, fetched: 20, inserted: 18, duplicates: 2, recognized: 3, review: 1, counts })).toBe(
-      "拉取完成：拉取 20 封，新增 18，2 封以前拉过，认出 3 封，2 封要您看，13 封跟买货无关",
+      "拉取完成：拉取 20 封，新增 18，2 封以前拉过，认出 3 封，2 封要你看，13 封跟买货无关",
     );
     expect(mailPullSummary({ ok: true, fetched: 2, inserted: 0, duplicates: 2, recognized: 1, counts: none })).toBe("拉取完成：拉取 2 封，新增 0，2 封以前拉过，认出 1 封");
   });

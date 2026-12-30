@@ -28209,6 +28209,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   color: var(--faint);
 }
 
+/* 两排按键、邮箱、搜索放在一行里 */
+.mail-filters > .trade-search {
+  flex-basis: 130px;
+}
+
 .trade-search {
   flex: 1 1 180px;
   min-width: 0;

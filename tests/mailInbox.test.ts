@@ -124,7 +124,7 @@ describe("整页", () => {
   it("状态带个数；「全部」不算跟买货无关的，那些收成一行，点开才列", () => {
     const html = page(ALL, inbox([row("m1"), row("m2", { state: "missed" })], { counts: { ...none, known: 1, missed: 1, other: 13 }, marks: { todo: 2, done: 0, useless: 5 } }));
     const seg = buttons(html);
-    for (const s of ["全部2", "已识别1", "没认出来1", "等您核实0", "付款通知0", "没读成功0", "要处理2", "没用5"]) expect(seg).toContain(s);
+    for (const s of ["全部2", "已识别1", "没认出来1", "等你核实0", "付款通知0", "没读成功0", "要处理2", "没用5"]) expect(seg).toContain(s);
     expect(seg).toContain("跟买货无关的 13 封点开看");
     expect(html).toMatch(/class="mail-other" aria-expanded="false"/);
     expect(html).toContain("全选这 2 封");

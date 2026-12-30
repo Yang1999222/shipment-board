@@ -59,7 +59,7 @@ export async function fetchMailAgain(want: Wanted): Promise<FetchedMail> {
   if (mailLive()) return { ok: false, code: "mailbox", message: "正在拉取邮件，等拉完再点" };
   const ready = mailAccounts().filter(isReadyMailAccount);
   const own = want.mailboxId ? ready.filter((a) => mailBoxId(a) === want.mailboxId) : ready.filter((a) => mailSourceOf(a.provider) === want.source);
-  if (!own.length) return { ok: false, code: "mailbox", message: "收这封信的邮箱停用了或者删掉了，看板读不到它。您直接选是哪一单" };
+  if (!own.length) return { ok: false, code: "mailbox", message: "收这封信的邮箱停用了或者删掉了，看板读不到它。你直接选是哪一单" };
   let trouble = "";
   for (const a of own as ReadyMailAccount[]) {
     const pause = mailAuthPause(a.id);
@@ -89,5 +89,5 @@ export async function fetchMailAgain(want: Wanted): Promise<FetchedMail> {
       trouble ||= explainMailError(err, a.authCode, a.user, a.host);
     }
   }
-  return trouble ? { ok: false, code: "mailbox", message: trouble } : { ok: false, code: "gone", message: "邮箱的收件箱里找不到这封信了，可能删了或者挪到别的文件夹了。您直接选是哪一单" };
+  return trouble ? { ok: false, code: "mailbox", message: trouble } : { ok: false, code: "gone", message: "邮箱的收件箱里找不到这封信了，可能删了或者挪到别的文件夹了。你直接选是哪一单" };
 }

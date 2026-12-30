@@ -64,14 +64,14 @@ describe("核实队列里自动收好的", () => {
   it("没单号没放进来的只写几封，点了去「收到的邮件」看，不在这里再列一遍", () => {
     const html = panel({ skipped: { total: 19, items: [{ subject: "DEMO 没写单号的", at: "2026-12-20T03:00:00Z", source: "qq_mail" }] } });
     expect(html).toContain("最近 30 天自动收好 19 封");
-    expect(html).toMatch(/<button[^>]*>信里没有单号，没放进来的 19 封，去「收到的邮件」里看<\/button>/);
+    expect(html).toMatch(/<button[^>]*>最近 30 天有 19 封信里没有单号，没放进来。去「收到的邮件」里看没认出来的<\/button>/);
     expect(html).not.toContain("DEMO 没写单号的");
   });
 
   it("没有这种信就不写这一行；什么都没收好的整块不画", () => {
     const html = panel({ linked: { total: 1, items: [{ subject: "DEMO 发货了", at: "2026-12-20T03:00:00Z", orderId: "o1", packageId: "p1" }] } });
     expect(html).toContain("DEMO 发货了");
-    expect(html).not.toContain("没放进来的");
+    expect(html).not.toContain("没放进来");
     expect(panel({})).toBe("");
   });
 });

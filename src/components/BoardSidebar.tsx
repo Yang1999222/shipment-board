@@ -4,6 +4,7 @@ import {
   SIDEBAR_GROUPS,
   SIDEBAR_TEMPLATE,
   getNavItem,
+  canOpenView,
   groupItemsWithoutPinned,
   isGroupOpen,
   readPinnedViews,
@@ -305,8 +306,8 @@ export function BoardSidebar({
   };
 
   const pinnedItems = useMemo(
-    () => pins.map((id) => getNavItem(id)),
-    [pins],
+    () => pins.filter((id) => canOpenView(id, isMember)).map((id) => getNavItem(id)),
+    [pins, isMember],
   );
 
   function toggleSection(id: string, openNow: boolean) {
@@ -497,7 +498,7 @@ export function BoardSidebar({
         })}
 
         {SIDEBAR_GROUPS.map((group) => {
-          const ids = groupItemsWithoutPinned(group.items, pins);
+          const ids = groupItemsWithoutPinned(group.items, pins).filter((id) => canOpenView(id, isMember));
           if (!ids.length) return null;
           return renderSection({
             id: group.id,

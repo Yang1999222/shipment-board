@@ -181,7 +181,8 @@ describe("每封信是什么状态", () => {
 
 describe("这一次拉的", () => {
   it("第一次只读最新几封：没读的里面最新那封以后才算拉过，挪进来的旧信不算数", async () => {
-    const at = (days: number) => new Date(Math.floor(Date.now() / 1000) * 1000 - days * DAY);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const at = (days: number) => new Date(now - days * DAY);
     fake.mails = [5, 3, 1, 60].map((days) => ({ ...(fakeMail() as FakeMail), date: at(days) }));
     await syncMailInbox(db, { mode: "manual", limit: 2 });
     const [row] = (await db.execute(sql`SELECT kind, from_at FROM mail_coverage`)).rows as { kind: string; from_at: string }[];
@@ -304,7 +305,7 @@ describe("认错了", () => {
     if (!done.ok) throw new Error();
     expect(done.left[0]!.lines.join()).toContain("包裹");
     expect(await getOrder(db, wrong.id)).toEqual(was);
-    expect(await rowOf(ship)).toMatchObject({ state: "known", moved: true, why: "您改过归属", orders: [{ id: right.order!.id }] });
+    expect(await rowOf(ship)).toMatchObject({ state: "known", moved: true, why: "你改过归属", orders: [{ id: right.order!.id }] });
     // 两张单底下列的信跟着变，信里写着旧单号也不再列回去
     const mails = await mailsOfOrders(db, [wrong.id, right.order!.id]);
     expect(mails.get(wrong.id)!.map((m) => m.id)).not.toContain(ship);
@@ -409,7 +410,7 @@ describe("记住发件人", () => {
     expect(await saveSender(db, { mailId: id, rule: "useless" }, "u")).toMatchObject({ ok: true });
     expect((await listSenders(db)).senders).toMatchObject([{ address: "hello@acme.example", rule: "useless" }]);
     const next = await take(DEAD);
-    expect(await rowOf(next)).toMatchObject({ state: "other", rule: "useless", why: expect.stringContaining("您说过") });
+    expect(await rowOf(next)).toMatchObject({ state: "other", rule: "useless", why: expect.stringContaining("你说过") });
     // 没见过的单：收起来，不建单
     const a = no();
     const fresh = await take({ from, subject: `Your order ${a} has shipped`, body: `Order #${a} has shipped.\nAcme Lamp` });

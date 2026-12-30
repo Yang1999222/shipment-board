@@ -87,26 +87,26 @@ export function ordersOf(result: Record<string, unknown> | null, answer?: Raw["a
 }
 
 const ANSWERED: Record<string, string> = {
-  link_existing: "您核实时归过去的",
-  confirm_create: "您核实时新建的单",
-  split: "您核实时另外建的单",
+  link_existing: "你核实时归过去的",
+  confirm_create: "你核实时新建的单",
+  split: "你核实时另外建的单",
   auto_link: "单号后来对上了，自动归过去的",
-  handled: "要您办的，您点了「办好了」",
-  auto_done: "要您办的，轨迹写着已经办好",
+  handled: "要你办的，你点了「办好了」",
+  auto_done: "要你办的，轨迹写着已经办好",
 };
 
 function whyOf(r: Raw): string {
   const v = r.process_result ?? {};
-  if (r.state === "review") return REVIEW_REASON_LABEL[r.open_reason ?? ""] || "拿不准，等您看";
+  if (r.state === "review") return REVIEW_REASON_LABEL[r.open_reason ?? ""] || "拿不准，等你看";
   if (r.state === "failed") return r.process_status === "failed" ? "看板读这封信时出错了，可以再读一次" : "还没读完，可以再读一次";
   if (r.state === "payment") return "付款通知，只留底，不记账";
   if (r.state === "missed") return r.amazon ? "写着亚马逊订单号，看不出说的是什么事" : v.reason === NO_KEYS ? "信里没有订单号，也没有快递单号" : "没认出来";
   if (r.state === "other") {
-    if (r.mark === "useless") return "您标了没用";
-    if (v.reason === SENDER_USELESS) return "您说过这个发件人的信没用";
-    return r.dropped ? "您在核实队列里收起了" : "看不出跟买货有关";
+    if (r.mark === "useless") return "你标了没用";
+    if (v.reason === SENDER_USELESS) return "你说过这个发件人的信没用";
+    return r.dropped ? "你在核实队列里收起了" : "看不出跟买货有关";
   }
-  if (v.movedAt) return "您改过归属";
+  if (v.movedAt) return "你改过归属";
   if (v.action === "order_created") return "照这封信建的单";
   if (v.action === "order_updated") return "照这封信更新了这一单";
   if (v.action === "order_known") return "看板里已经有这一单";
