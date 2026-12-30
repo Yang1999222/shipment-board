@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { barsInView, toastLift } from "../lib/toastLift.ts";
 
 export type ToastMessage = {
   /** Increments per message so the same text twice still restarts the timer. */
@@ -26,6 +27,7 @@ export const undoToast = (run: () => void): [ToastMessage["action"], ToastExtra]
  * so it is visible whether the click happened in the list, a detail page or a
  * side panel. Successes fade after 3.5 s, errors after 7 s; hovering does not
  * matter because the close button and the action are always reachable.
+ * On a phone it floats above whatever row of buttons sits at the bottom.
  */
 export function Toast({
   message,
@@ -43,8 +45,23 @@ export function Toast({
     return () => window.clearTimeout(timer);
   }, [message, onDismiss]);
 
+  // 底下有按键条就浮在它上面（只有手机宽度的样式用这个数）。提示开着的几秒里，抽屉可能刚打开、
+  // 列表可能在滚，所以隔一会儿再量一次。
+  const region = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = region.current;
+    if (!message || !el) return;
+    const place = () => {
+      const screen = el.getBoundingClientRect().bottom + parseFloat(getComputedStyle(el).bottom);
+      el.style.setProperty("--toast-lift", `${toastLift(barsInView(el), el.offsetHeight, screen)}px`);
+    };
+    place();
+    const timer = window.setInterval(place, 200);
+    return () => window.clearInterval(timer);
+  }, [message]);
+
   return (
-    <div className="toast-region" aria-live="polite" aria-atomic="true">
+    <div ref={region} className="toast-region" aria-live="polite" aria-atomic="true">
       {message ? (
         <div className="toast" data-tone={message.tone} key={message.id}>
           <span className="toast-icon" aria-hidden="true">

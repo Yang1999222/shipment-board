@@ -35,7 +35,7 @@ function inMedia(media: string, selector: string): string {
   for (const m of css.matchAll(/(@media[^{]+)\{|([^{}]+)\{([^{}]*)\}|\}/g)) {
     if (m[1]) now = m[1].trim();
     else if (m[2] === undefined) now = null;
-    else if (now === `@media ${media}` && m[2].split(",").some((s) => s.trim() === selector)) out += m[3]!.trim();
+    else if (now === `@media ${media}` && m[2].replace(/\/\*[\s\S]*?\*\//g, "").split(",").some((s) => s.trim() === selector)) out += m[3]!.trim();
   }
   return out;
 }
@@ -91,5 +91,88 @@ describe("手机 / 窄屏排版", () => {
     const themes = [...css.matchAll(/\{([^{}]*--faint:[^{}]*)\}/g)].map((m) => Object.fromEntries([...m[1]!.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/g)].map((v) => [v[1]!, v[2]!])));
     expect(themes.length).toBeGreaterThanOrEqual(4);
     for (const t of themes) for (const bg of ["bg", "surface-2"]) expect(ratio(t.faint!, t[bg]!), `${t.faint} 在 ${t[bg]} 上`).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("手机上点得到、看得全", () => {
+  /** 不在任何 @media 里的那条 */
+  const base = (selector: string) => {
+    let depth = 0;
+    let out = "";
+    for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(@[^{;]+)\{|([^{}]+)\{([^{}]*)\}|\}/g)) {
+      if (m[1]) depth = 1;
+      else if (m[2] === undefined) depth = 0;
+      else if (!depth && m[2].split(",").some((s) => s.trim() === selector)) out += m[3]!.trim();
+    }
+    return out;
+  };
+  const px = (body: string, prop: string) => Number(new RegExp(`(?:^|[;\\s])${prop}:\\s*(-?[\\d.]+)(?:px)?;`).exec(body)?.[1] ?? NaN);
+
+  it("提示条让开底下的按键条；电脑上还在原来的地方", () => {
+    expect(base(".toast-region")).toContain("bottom: max(20px, env(safe-area-inset-bottom));");
+    expect(inMedia("(max-width: 900px)", ".toast-region")).toBe("bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));");
+  });
+
+  it("「撤销」和 × 在手机上有 40px", () => {
+    expect(inMedia("(max-width: 640px)", ".toast-action")).toContain("min-height: 40px;");
+    expect(inMedia("(max-width: 640px)", ".toast-close")).toMatch(/width: 40px;\s*height: 40px;/);
+  });
+
+  it("点输入框不放大整页：手机上字都是 16px，本来更大的不动", () => {
+    const touch = "(max-width: 720px), (pointer: coarse)";
+    const small = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"])';
+    // 汇率页的两种大数字：一个写在样式里，一个按位数现算（最小 1.05rem）
+    for (const s of [`${small}:not(.fx-cell-amount input):not(.fx-calc input)`, "select", "textarea"]) expect(inMedia(touch, s), s).toBe("font-size: 16px !important;");
+    expect(base(".fx-cell-amount input")).toContain("font-size: 1.125rem;");
+    const fit = /return n <= 6 \?[^;]+;/.exec(src("../components/FxCalculator.tsx"))?.[0] ?? "";
+    const sizes = [...fit.matchAll(/"([\d.]+)rem"/g)].map((m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(3);
+    expect(Math.min(...sizes)).toBeGreaterThan(1);
+  });
+
+  it("「⋯」菜单按屏幕放，按键在左边时不伸到屏幕外", () => {
+    const menu = src("../components/MoreMenu.tsx");
+    expect(menu).toContain("popLeft(");
+    expect(menu).toContain('style={left == null ? undefined : { left, right: "auto" }}');
+  });
+
+  it("往下滚时，勾选条停在页头下面，不盖住页头；页头里打开的面板在它上面", () => {
+    const top = px(base(".app-main-top.stitch-main-top"), "z-index");
+    expect(top).toBe(5);
+    for (const s of [".trade-bulk", ".mail-tools[data-on]"]) {
+      expect(px(base(s), "top"), s).toBe(65);
+      expect(px(base(s), "z-index"), s).toBeLessThan(top);
+      expect(px(inMedia("(max-width: 560px)", s), "top"), s).toBe(101);
+    }
+  });
+
+  it("世界时间打开后，页头那排按键还点得到", () => {
+    expect(px(inMedia("(max-width: 640px)", ".world-clock-panel"), "top")).toBe(64);
+    const phone = inMedia("(max-width: 560px)", ".world-clock-panel");
+    expect(px(phone, "top")).toBe(101);
+    expect(phone).toContain("max-height: min(640px, calc(100dvh - 113px));");
+  });
+
+  it("屏幕矮的手机上，选日期的面板不伸到页头底下（最上面一排是「今天」「最近 3 天」）", () => {
+    // 底下留 12px，上面让开页头和 8px 空
+    expect(inMedia("(max-width: 720px)", ".mrp-direct .mrp-pop")).toContain("max-height: calc(100dvh - 77px);");
+    expect(inMedia("(max-width: 560px)", ".mrp-direct .mrp-pop")).toBe("max-height: calc(100dvh - 113px);");
+  });
+
+  it("转运勾选条的按键放不下就换行，字不竖着排", () => {
+    expect(inMedia("(max-width: 640px)", ".fwd-selbar-actions")).toContain("flex-wrap: wrap;");
+    expect(inMedia("(max-width: 640px)", ".fwd-selbar-actions button")).toContain("white-space: nowrap;");
+  });
+
+  it("转运勾选条贴在屏幕底下，「打标签」往上开；手机上和条一样宽", () => {
+    const panel = '.fwd-selbar[data-floating="true"] .fwd-tagmenu-panel';
+    expect(base(panel)).toMatch(/top: auto;\s*bottom: calc\(100% \+ 6px\);/);
+    expect(inMedia("(max-width: 640px)", '.fwd-selbar[data-floating="true"] .fwd-tagmenu')).toBe("position: static;");
+    expect(inMedia("(max-width: 640px)", panel)).toMatch(/left: 0;\s*width: auto;\s*max-width: none;/);
+  });
+
+  it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
+    expect(base(".confirm-dialog")).toMatch(/max-height: calc\(100dvh - 32px\);\s*overflow-y: auto;/);
+    expect(base(".img-dialog")).toContain("max-height: calc(100dvh - 32px);");
   });
 });

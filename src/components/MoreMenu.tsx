@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { popLeft } from "../lib/popLeft.ts";
 
 export type MoreMenuItem = {
   label: string;
@@ -13,12 +14,21 @@ export type MoreMenuItem = {
 /**
  * v2.31.0 「⋯」更多菜单（我的转运每行、运单详情右上角）。
  * 点外面 / Esc 关闭；↑↓ 在项之间移动；打开时焦点到第一项。
+ * 右边和按钮对齐；按钮在屏幕左边、这样放会伸到屏幕外时，往里挪。
  */
 export function MoreMenu({ label, items, className }: { label: string; items: MoreMenuItem[]; className?: string }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [left, setLeft] = useState<number | null>(null);
   const menuId = useId();
+  useLayoutEffect(() => {
+    const box = wrap.current;
+    if (!open || !box || !list.current) return;
+    const area = { left: box.closest("main")?.getBoundingClientRect().left ?? 0, right: document.documentElement.clientWidth };
+    setLeft(popLeft(box.getBoundingClientRect(), list.current.offsetWidth, area));
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const first = wrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
@@ -64,7 +74,7 @@ export function MoreMenu({ label, items, className }: { label: string; items: Mo
         <span aria-hidden="true">⋯</span>
       </button>
       {open ? (
-        <div className="more-menu-list" role="menu" id={menuId} aria-label={label} onKeyDown={move}>
+        <div ref={list} className="more-menu-list" role="menu" id={menuId} aria-label={label} onKeyDown={move} style={left == null ? undefined : { left, right: "auto" }}>
           {items.map((it) => (
             <button
               key={it.label}
