@@ -71,7 +71,7 @@ describe("§5.4 undo manual complete / fulfillment", () => {
     const result = await undoCompletePackage(db, pkgId);
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.message).toMatch(/人工完成/);
+    expect(result.message).toMatch(/快递签收的/);
   });
 
   it("undoConfirmOrderFulfillment clears gate and reopens partial", async () => {

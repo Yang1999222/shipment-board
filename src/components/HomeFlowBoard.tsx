@@ -28,6 +28,7 @@ import { shipmentLight } from "../lib/shipmentLight.ts";
 import type { ApiTask } from "../lib/tasksApi.ts";
 import type { Shipment } from "../types.ts";
 import { staleText } from "../../shared/domain/packageLight.ts";
+import { ReceivedButton, type Receive } from "./ReceivedButton.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { TagChips, TagDot } from "./TagChips.tsx";
 import { groupByTopCategory, type CategoryGroup, type CategoryLike } from "../domain/categories.ts";
@@ -84,8 +85,11 @@ export function HomeFlowBoard({
   onOpenShipment,
   onOpenMap,
   categories = [],
+  receive,
 }: {
   shipments: Shipment[];
+  /** 卡片、快速抽屉上的「已签收」 */
+  receive?: Receive;
   /** v2.49.0 货物分类（排好序），给「按分类分组」用；没有分类时不出这个按钮 */
   categories?: readonly CategoryLike[];
   counts: Partial<Record<BoardViewId, number>>;
@@ -281,6 +285,7 @@ export function HomeFlowBoard({
               thumbOf={thumbIn}
               onToggle={() => setCollapsed(col.id, !collapsed)}
               onOpen={openCard}
+              receive={receive}
             />
           );
         })}
@@ -293,6 +298,7 @@ export function HomeFlowBoard({
           nowMs={nowMs}
           thumbId={thumbIn(drawer)}
           onClose={() => setDrawer(null)}
+          receive={receive}
           onOpenShipment={(id) => {
             setDrawer(null);
             onOpenShipment(id);
@@ -460,6 +466,7 @@ function HomeColumn({
   thumbOf,
   onToggle,
   onOpen,
+  receive,
 }: {
   id: HomeColumnId;
   title: string;
@@ -472,6 +479,7 @@ function HomeColumn({
   thumbOf: (s: Shipment) => string | undefined;
   onToggle: () => void;
   onOpen: (s: Shipment) => void;
+  receive?: Receive;
 }) {
   const [limit, setLimit] = useState(HOME_COL_FIRST);
   const staleHere = items.filter((s) => isStaleShipment(s, nowMs)).length;
@@ -519,6 +527,7 @@ function HomeColumn({
             {eta ? <span className="home-kanban-eta tabular-nums" data-overdue={eta.overdue || undefined}>{eta.text}</span> : null}
           </span>
         </button>
+        <ReceivedButton shipment={s} receive={receive} className="home-kanban-received" />
       </li>
     );
   }
@@ -613,9 +622,11 @@ function HomeQuickDrawer({
   onClose,
   onOpenShipment,
   onOpenMap,
+  receive,
 }: {
   shipment: Shipment;
   nowMs: number;
+  receive?: Receive;
   thumbId?: string;
   onClose: () => void;
   onOpenShipment: (pageId: string) => void;
@@ -724,6 +735,19 @@ function HomeQuickDrawer({
               在地图上看
             </button>
           ) : null}
+          <ReceivedButton
+            shipment={s}
+            receive={
+              receive?.onReceived && {
+                ...receive,
+                onReceived: (x) => {
+                  // 标完这张卡就不在看板上了，抽屉一起收起来，好看见下面的「撤销」
+                  onClose();
+                  return receive.onReceived?.(x);
+                },
+              }
+            }
+          />
           <button type="button" className="btn-primary" onClick={() => onOpenShipment(pageId)}>
             打开完整详情 →
           </button>

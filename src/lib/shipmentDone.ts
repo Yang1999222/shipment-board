@@ -6,7 +6,7 @@ import type { Shipment } from "../types.ts";
  * A ledger row is one package, but `status` / `filterTag` describe the whole
  * order. In an order with several packages, a delivered package sits in a
  * 部分签收 (active) order, so the package stage has to be checked too.
- * Without it the row kept its 「完成」 button after being completed, and a
+ * Without it the row kept its 「已签收」 button after being completed, and a
  * delivered package could be flagged as 久未更新.
  */
 export function isShipmentDone(

@@ -200,15 +200,17 @@ export default function App() {
   );
 
   // v2.17.2：清单筛选 / 计件、「最近更新」只在自己那页要即时；别的页用延后的那份，
-  // 数据刚到（首屏）或点「完成」后，React 先画当前页，这些在后台分片算，不占一整块主线程。
+  // 数据刚到（首屏）或点「已签收」后，React 先画当前页，这些在后台分片算，不占一整块主线程。
   const deferredShipments = useDeferredValue(shipments);
   const onPage = nav.detailOpen ? null : nav.boardView;
   const ledger = useLedgerView(onPage === "ledger" ? shipments : deferredShipments, tagList.data, categoryList.data?.categories, categoryList.data?.leftOut);
   const actions = useOrderActions({
     apiOnline,
     data,
+    forwarding: forwarding.data,
     onCreated: () => ledger.setFilter("all"),
   });
+  const receive = { onReceived: actions.completeShipment, busyKeys: actions.busyKeys };
 
   const recentSource = onPage === "recent" ? shipments : deferredShipments;
   const recentItems = useMemo(() => pickRecentUpdates(recentSource, RECENT_LIMIT), [recentSource]);
@@ -486,6 +488,8 @@ export default function App() {
             <HomeToday
               apiOnline={apiOnline}
               tasks={tasks}
+              shipments={shipments}
+              receive={receive}
               notify={actions.notify}
               onOpenView={nav.selectBoardView}
               onOpenShipment={openOrder}
@@ -505,6 +509,7 @@ export default function App() {
               onOpenShipment={(pageId) => openShipment(pageId)}
               tasks={tasks}
               reviewItems={reviewItems}
+              receive={receive}
               onOpenMap={(packageId) => {
                 if (packageId) presetMapPackage(packageId);
                 nav.selectBoardView("transitMap");
@@ -606,6 +611,7 @@ export default function App() {
           {page("trackWatch", () => (
             <TrackWatchBoard.View
               shipments={shipments}
+              receive={receive}
               apiOnline={apiOnline}
               onSelect={openShipment}
               onPolled={data.refreshAll}

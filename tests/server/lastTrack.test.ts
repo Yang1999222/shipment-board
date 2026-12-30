@@ -12,7 +12,7 @@ import { events, orderPackages, orders, packageLegs, packages } from "../../serv
 import { purchaseSummary } from "../../server/services/ai/analysis.ts";
 import { runTool } from "../../server/services/ai/chat.ts";
 import { trackTimesByPackageIds } from "../../server/services/lastTrack.ts";
-import { appendPackageEvent, createOrder, getOrder, listOrders } from "../../server/services/orders.ts";
+import { appendPackageEvent, completePackage, createOrder, getOrder, listOrders, undoCompletePackage } from "../../server/services/orders.ts";
 import { addFollowupLeg, removeLastPackageLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { loadStock } from "../../server/services/stock/view.ts";
 import { getPackageTrackMeta, refreshPackageTrack } from "../../server/services/trackRefresh.ts";
@@ -132,6 +132,48 @@ it("单号填错改对：查到了只认对的；第一段、后面的段都一�
     expect((await everywhere(p)).at).toEqual(same(ago(80)));
     expect((await times(p)).trackingSince).toBeNull();
   }
+});
+
+describe("点错了「已签收」又撤销", () => {
+  const latest = async (p: Pkg) => (await db.select().from(packages).where(eq(packages.id, p.id)))[0]!.latestSummary;
+
+  it("每个地方都和没点过一样：最后轨迹、停更、最新动态（清关、派送是看它认的）", async () => {
+    const p = await tracked();
+    const [before, said] = [await everywhere(p), await latest(p)];
+    expect(before.at.清单).toBe(ago(60));
+    expect(said).toBe("旧单号：派送中");
+    await completePackage(db, p.id);
+    expect(Date.parse((await times(p)).lastEventAt!)).toBeGreaterThanOrEqual(T0);
+    expect(await undoCompletePackage(db, p.id)).toMatchObject({ ok: true, restoredStage: "in_transit" });
+    expect([await everywhere(p), await latest(p)]).toEqual([before, said]);
+    // 时间线里两条都还在
+    const evs = (await getOrder(db, p.orderId))!.packageEvents[0]!.events as { summary: string }[];
+    expect(evs.slice(0, 2).map((e) => e.summary)).toEqual(["撤销「已签收」，改回「运输中」", "手动标记已签收"]);
+  });
+
+  it("标上以后快递又有新的：撤销用新的", async () => {
+    const p = await tracked();
+    await completePackage(db, p.id);
+    await appendPackageEvent(db, p.id, { occurredAt: ago(2), summary: "旧单号：再次派送", eventType: "track_push" });
+    await undoCompletePackage(db, p.id);
+    expect([(await times(p)).lastEventAt, await latest(p)]).toEqual([ago(2), "旧单号：再次派送"]);
+  });
+
+  it("还没查到过轨迹的：撤销后还是没有，不把「撤销」写成最新动态", async () => {
+    const p = await fresh();
+    const [before, said] = [await times(p), await latest(p)];
+    await completePackage(db, p.id);
+    await undoCompletePackage(db, p.id);
+    expect([await times(p), await latest(p)]).toEqual([before, said]);
+  });
+
+  it("后来真的签收了：照后来那次", async () => {
+    const p = await tracked();
+    await completePackage(db, p.id);
+    await undoCompletePackage(db, p.id);
+    await completePackage(db, p.id);
+    expect(Date.parse((await times(p)).lastEventAt!)).toBeGreaterThanOrEqual(T0);
+  });
 });
 
 describe("删掉最后一段", () => {

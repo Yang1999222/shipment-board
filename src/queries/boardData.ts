@@ -28,6 +28,7 @@ import {
   toListOrder,
 } from "../lib/orderPatch.ts";
 import { fetchOpenReviewItems, type ApiReviewItem } from "../lib/reviewApi.ts";
+import { BOXES_KEY } from "../lib/boxesApi.ts";
 import { fetchStock, fetchToday, HOME_STOCK, stockKey, TODAY_KEY, TRADE_KEY } from "../lib/stockApi.ts";
 import { fetchOpenTasks, type ApiTask } from "../lib/tasksApi.ts";
 
@@ -118,8 +119,8 @@ export function boardDataActions(qc: QueryClient) {
     refreshReview,
     /** Tasks, review queue and orders together (after sync / import). */
     refreshAll: () =>
-      // 删单、恢复以后库存也跟着变
-      Promise.all([refreshTasks(), refreshReview(), refreshOrders(), qc.invalidateQueries({ queryKey: TRADE_KEY })]).then(
+      // 删单、恢复以后库存也跟着变；箱子里每票的状态也是
+      Promise.all([refreshTasks(), refreshReview(), refreshOrders(), qc.invalidateQueries({ queryKey: TRADE_KEY }), qc.invalidateQueries({ queryKey: BOXES_KEY })]).then(
         () => undefined,
       ),
     /**
@@ -141,6 +142,10 @@ export function boardDataActions(qc: QueryClient) {
         packageId,
       );
       if (!ids.length && fallbackOrderId) ids.push(fallbackOrderId);
+      // 签收、撤销、查件都可能改到「在途 / 在手」和「去取件」：首页的数、库存、箱子、待办也跟着变
+      void qc.invalidateQueries({ queryKey: TRADE_KEY });
+      void qc.invalidateQueries({ queryKey: BOXES_KEY });
+      void refreshTasks().catch(() => {});
       if (ids.length) await patchOrders(ids);
       else await refreshOrders();
     },

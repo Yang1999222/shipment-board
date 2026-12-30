@@ -180,6 +180,7 @@ shipment-status/
 |------|------|
 | `BoardTopBar` / `BoardSidebar` / `ThemePicker` | Stitch 外壳（v2.0.0）：顶栏（侧栏折叠、后退前进、页面标题、搜索、配色）与深藏青侧栏（置顶 / 工作区 / 更多；★ 置顶键在鼠标移到该行时才出现，触屏一直显示）；窄于 560 px 时顶栏分两行 |
 | `HomeFlowBoard` | 主界面（v2.0.0）：三个快捷入口（轨迹停更 / 待核实 / 今日待办）+ 按运输阶段分列的看板（`lib/homePipeline.ts`：待入仓 → 已入仓 → 国际运输 → 清关中 → 国内派送）；每列停更的排前面，先显示 10 张，「再显示」每次加 20 张 |
+| `ReceivedButton` · `lib/received.ts` | v3.16.0 「已签收」按键，五处同一个；哪些包裹有（`canReceive`）、走转运还没从仓里发出来的先问一句（`askFirst`）。点了以后走 `useOrderActions` 的 `completeShipment` / `markDelivered` |
 | `OrderImageQuick` | 在列表里直接看一单的大图、给它加图（v3.3.0），复用 `ImageLightbox` 和 `AddImagesDialog`；现在用在物流动态检测 |
 | `TrackWatchBoard` | 物流动态检测：每行带商品主图（v3.3.0，只取这一页的）；全部在途 / 轨迹停更 / 清关中 / 单号待回传筛选，每页 50 条；筛选和页码由 `App` 保管，看详情回来不丢。侧栏数字 = 「轨迹停更」 |
 | `EtaCard` | v2.21.0 起走转运的在途包裹显示三段进度和剩余时间拆分（`phases`，`lib/etaApi.ts` 的 `phaseWidths` / `phaseFill` / `phaseRemainText`）。v2.19.0 运单详情右边最上面的「预计送达」：`GET /api/packages/:id/eta`（react-query `["eta", packageId, rowVersion, …]`），手动设定走 `PATCH /api/orders/:id {expectedDeliveryDate}`（字段锁），「恢复系统估算」`POST /api/orders/:id/eta/restore`；文字和进度在 `lib/etaApi.ts`（`dayZh`、`estimateText`、`usedText`、`usedRatio`）。`lib/serverOrders.ts` 里订单上锁定的预计送达优先于包裹日期 |
@@ -267,6 +268,7 @@ shipment-status/
 | `shared/domain/returnMail.ts` · `mailAsides.ts` · `itemLabel.ts` | v3.13.0 收信多三个判断：是不是退货退款信（只看标题）；标题里顺口提到的退货、取消政策，先拿掉再判断；正文里写明的商品名，写成标签的才算，一句话中间的「item(s) below…」「以下の商品を…」不算 |
 | `shared/domain/mailBody.ts` | v3.9.0 整页网页的信去掉样式、脚本、标签变成文字，纯文字的不动。**先 `mailBody` 再截长度**：认信、`amounts`、`forwarderMail`、`extract`、`classify`、脱敏样本、存信都用它，别处不要再先截后认 |
 | `shared/domain/needsTrack.ts` | v3.9.0 轨迹在不在等证件 `waitingPapers`、来信以后办好没有 `doneByTrack`（哪种事看哪几种轨迹）；首页、核实队列、运单详情共用 |
+| `shared/domain/pickupPoint.ts` | v3.16.0 轨迹说没说到了国内自提点：`atPickupPoint`（只看一句话；被海关扣着、要补税交证件、没放成的不算，清关用 `packageLight.inCustoms`）、`trackInChina`、`pickupLines`（连着几条在自提点） |
 | `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空；v3.5.0 到货日由 `mailArrival.ts` 的 `readArrivalDay` 读（四种语言，拿不准不给） |
 | `match.ts` | update / create / review 决策；亚马逊订单号全站唯一，记错站的老订单按订单号更新 |
 | `mergeKey.ts` | 合并键、运单键、去重键 |

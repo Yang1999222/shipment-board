@@ -6,7 +6,7 @@ export type ToastMessage = {
   text: string;
   tone: "ok" | "error";
   action?: { label: string; run: () => void };
-  /** 顺着这一步再问一句的按钮（「一起标完成」），排在 action 前面 */
+  /** 顺着这一步再问一句的按钮（「一起标上」），排在 action 前面 */
   also?: { label: string; run: () => void };
   /** 显示多久（毫秒）；默认成功 3.5 秒、出错 7 秒。「撤销」删除给 10 秒。 */
   durationMs?: number;

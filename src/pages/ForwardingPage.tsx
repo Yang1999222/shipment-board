@@ -27,6 +27,7 @@ import {
   type PackageForwarding,
 } from "../lib/forwardingApi.ts";
 import { isStaleShipment, shipmentLight } from "../lib/shipmentLight.ts";
+import { ReceivedButton, type Receive } from "../components/ReceivedButton.tsx";
 import { StatusLight } from "../components/StatusLight.tsx";
 import {
   WAREHOUSES_KEY,
@@ -107,8 +108,8 @@ export function ForwardingPage({
   onOpenWarehouses,
 }: {
   shipments: Shipment[];
-  /** v2.31.0 删除 / 批量标为已签收（App 的 useOrderActions，提示条在页面底部）。 */
-  actions?: Pick<OrderActions, "deleteShipments" | "markDelivered" | "notify">;
+  /** v2.31.0 删除 / 标成已签收（App 的 useOrderActions，提示条在页面底部）。 */
+  actions?: Pick<OrderActions, "deleteShipments" | "markDelivered" | "completeShipment" | "busyKeys" | "notify">;
   /** 添加包裹时「关联已有订单」用 */
   orders: ApiOrder[];
   apiOnline: boolean;
@@ -377,9 +378,10 @@ export function ForwardingPage({
   async function runMarkDelivered() {
     if (!actions || working) return;
     setWorking(true);
-    await actions.markDelivered(pickedRows.map((r) => r.s));
+    const went = await actions.markDelivered(pickedRows.map((r) => r.s));
     setWorking(false);
-    clearPicked();
+    // 问了一句、点了「取消」：勾着的留着，去掉那一个再来
+    if (went) clearPicked();
   }
 
   async function syncTracks() {
@@ -476,7 +478,7 @@ export function ForwardingPage({
       {!apiOnline ? <p className="form-msg form-msg-error">服务端未连接：我的转运只显示服务端里的包裹。</p> : null}
       {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
 
-      <BoxList apiOnline={apiOnline} shipments={shipments} warehouses={whs.data} onChanged={() => onPolled?.()} notify={actions?.notify} />
+      <BoxList apiOnline={apiOnline} shipments={shipments} warehouses={whs.data} onChanged={() => onPolled?.()} notify={actions?.notify} receiveBox={actions && ((list) => actions.markDelivered(list, (n) => `这一箱的 ${n} 个包裹已签收`))} />
 
       <div className="fwd-tabs" role="tablist" aria-label="转运商">
         {[{ id: "all" as const, name: "全部" }, ...FORWARDER_TABS].map((t) => (
@@ -615,6 +617,7 @@ export function ForwardingPage({
                 picked={picked.has(r.s.id)}
                 onPick={actions ? (on) => togglePick(r.s.id, on) : undefined}
                 onDelete={actions ? () => setConfirmDel([r.s]) : undefined}
+                receive={actions && { onReceived: actions.completeShipment, busyKeys: actions.busyKeys }}
                 onCopied={(text) => actions?.notify(`已复制单号 ${text}`)}
                 editing={editing === r.s.serverPackageId}
                 onEdit={(on) => setEditing(on ? r.s.serverPackageId! : null)}
@@ -701,7 +704,7 @@ export function ForwardingPage({
               复制单号
             </button>
             <button type="button" className="btn-ghost btn-sm" disabled={!actions || working} onClick={() => void runMarkDelivered()}>
-              ✓ 标为已签收
+              ✓ 已签收
             </button>
             <span className="fwd-tagmenu">
               <button
@@ -815,9 +818,11 @@ function FwdRow({
   picked,
   onPick,
   onDelete,
+  receive,
   onCopied,
 }: {
   row: Row;
+  receive?: Receive;
   /** v2.65.0 点仓库名 → 转运仓库并选中这个仓 */
   onOpenWarehouse?: (warehouseId: string) => void;
   picked?: boolean;
@@ -943,6 +948,7 @@ function FwdRow({
           <button type="button" className="fwd-link" onClick={onOpen}>
             查看物流
           </button>
+          <ReceivedButton shipment={s} receive={receive} />
           <MoreMenu
             label={`更多操作：${name}`}
             items={[

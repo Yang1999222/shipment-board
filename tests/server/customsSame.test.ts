@@ -33,6 +33,7 @@ describe("灯、详情、地图说的一样", () => {
 
   it.each([
     "海关放行", "已完成进口清关", "清关手续已办理完毕", "清关完成后已交国内快递", "Inbound Out of Customs", "Released",
+    "正在派送，签收前请当面查验",
     "Verzollung abgeschlossen", "Zollfreigabe erteilt", "通関手続きが完了しました", "税関を通過しました",
   ])("已经过了：%s", (s) => expect(look(s)).toEqual({ 灯: false, 详情还没放行: false, 详情卡片: false, 地图: false }));
 });
@@ -47,6 +48,7 @@ describe("放行后又被拦下", () => {
   it.each([
     ["海关查验通过", "等待海关放行", "海关放行"],
     ["海关放行", "海关查验中", "派送中"],
+    ["海关放行", "派送中", "派送中，请开箱查验后签收"],
     ["海关放行", "海关查验中", "已交国内承运商顺丰"],
   ])("后来过了：%s → %s → %s", (...s) => expect(look(...s)).toEqual({ 灯: false, 详情还没放行: false, 详情卡片: false, 地图: false }));
 
@@ -63,6 +65,10 @@ describe("清关从哪条到哪条", () => {
   it("等着放行的不算放行，等到真的放行那条", () => {
     expect(days("航班已起飞", "进口清关处理中", "等待海关放行", "海关放行", "派送中", "已签收")).toEqual({ international: 1, customs: 2, domestic: 2 });
     expect(days("航班已起飞", "进口清关处理中", "清关完成后将安排派送", "派送中", "已签收")).toEqual({ international: 1, customs: 2, domestic: 1 });
+  });
+
+  it("派送那条提醒收件人当面查验，清关到这条为止", () => {
+    expect(days("航班已起飞", "进口清关处理中", "正在派送，签收前请当面查验", "已签收")).toEqual({ international: 1, customs: 1, domestic: 1 });
   });
 
   it("没写过放行、也没写派送的，不拿等放行那条凑数", () => {

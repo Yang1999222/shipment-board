@@ -20,12 +20,14 @@ import type { PackageLight } from "../../shared/domain/packageLight.ts";
 import { boardKeys } from "../queries/boardData.ts";
 import type { Shipment } from "../types.ts";
 import { OrderImageQuick, type ImageTarget } from "./OrderImageQuick.tsx";
+import { ReceivedButton, type Receive } from "./ReceivedButton.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { TrackZh } from "./TrackZh.tsx";
 
 export type TrackWatchKindFilter = "all" | TrackWatchKind | "customs";
 
 type Row = {
+  shipment: Shipment;
   pageId: string;
   name: string;
   platform: string;
@@ -71,6 +73,7 @@ function toRow(s: Shipment, issue: TrackWatchItem | undefined, nowMs: number): R
     carrierBits[0] ||
     "—";
   return {
+    shipment: s,
     pageId,
     name: s.name || s.item || pageId,
     platform: s.platform || "—",
@@ -100,7 +103,10 @@ export function TrackWatchBoard({
   onKindFilterChange,
   page = 1,
   onPageChange,
+  receive,
 }: {
+  /** 每行的「已签收」 */
+  receive?: Receive;
   shipments: Shipment[];
   apiOnline: boolean;
   onSelect?: (pageId: string) => void;
@@ -282,6 +288,7 @@ export function TrackWatchBoard({
                   <th scope="col">当前阶段</th>
                   <th scope="col">最近物流事件</th>
                   <th scope="col">距上次轨迹</th>
+                  {receive ? <th scope="col" className="track-watch-act">操作</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -383,6 +390,11 @@ export function TrackWatchBoard({
                           formatRelativeZh(item.eventAt, nowMs)
                         )}
                       </td>
+                      {receive ? (
+                        <td className="track-watch-act">
+                          <ReceivedButton shipment={item.shipment} receive={receive} />
+                        </td>
+                      ) : null}
                   </tr>
                 ))}
               </tbody>

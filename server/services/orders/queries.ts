@@ -15,7 +15,7 @@ import { packedOf } from "./boxes.ts";
 import { orderGone } from "./lock.ts";
 import { maybeSameNo, maybeSameTracking, sameTracking, trackingText } from "./roughMatch.ts";
 import { categoryIdByOrder } from "../categories.ts";
-import { trackTimesByPackageIds } from "../lastTrack.ts";
+import { trackTimesByPackageIds, UNDOABLE } from "../lastTrack.ts";
 import { and, asc, desc, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 
 export function stageToPackageView(stage: string): PackageStage {
@@ -103,11 +103,11 @@ export async function listOrdersByIds(db: AppDb, ids: string[], view: OrderListV
   return buildOrderList(db, inArray(orders.id, ids), view);
 }
 
-/** 人点「完成 / 已到手」签收的包裹：只有这些能撤销，承运商签收的不能（undoCompletePackage 同一条）。 */
+/** 人点「已签收」「已到手」的、到了自提点自动算的包裹：只有这些能撤销，承运商签收的不能（undoCompletePackage 同一条）。 */
 async function doneByHand(db: AppDb, packageIds: readonly string[]): Promise<Set<string>> {
   if (!packageIds.length) return new Set();
   const some = packageIds.length <= 500 ? inArray(events.objectId, [...packageIds]) : undefined;
-  return new Set((await db.selectDistinct({ id: events.objectId }).from(events).where(and(eq(events.objectType, "package"), eq(events.eventType, "user_complete"), some))).map((r) => r.id));
+  return new Set((await db.selectDistinct({ id: events.objectId }).from(events).where(and(eq(events.objectType, "package"), inArray(events.eventType, UNDOABLE), some))).map((r) => r.id));
 }
 
 /** 页面、Notion 看到的备注：看板自己记的那几句不给人看（orderNote.ts）。以前也会带进最新动态。 */
@@ -221,7 +221,7 @@ export async function getOrder(db: AppDb, id: string) {
       .where(
         and(eq(events.objectType, "package"), eq(events.objectId, l.pkg.id)),
       )
-      .orderBy(desc(events.occurredAt));
+      .orderBy(desc(events.occurredAt), desc(events.receivedAt));
     // latest = 最后轨迹：灯挂在这一条上
     packageEvents.push({ packageId: l.pkg.id, events: ev.map((e) => (e.id === times.get(l.pkg.id)?.lastEventId ? { ...e, latest: true } : e)) });
   }

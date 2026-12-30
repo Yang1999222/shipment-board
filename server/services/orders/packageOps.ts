@@ -10,6 +10,8 @@ import { carrierKey, carrierName } from "../../../shared/domain/names.ts";
 import { carrierForNumber, savedCarrier } from "../savedNames.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries, events, mediaImages, orderPackages, packageLegs, packages } from "../../db/schema.ts";
+import { recentOwnLines, UNDOABLE } from "../lastTrack.ts";
+import { collected, notCollected } from "../pickupSigned.ts";
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
@@ -300,9 +302,9 @@ export async function appendPackageEvent(
       })
       .returning();
 
-    // 补录的旧轨迹、时间写在将来的，进时间线，不当成最新动态
+    // 补录的旧轨迹、时间写在将来的，进时间线，不当成最新动态；撤销「已签收」也不当，原来那句已经放回去了
     const isTrack = !input.eventType || input.eventType.startsWith("track");
-    const isLatest = !isTrack || (await newestTrackEvent(db, packageId))?.id === ev!.id;
+    const isLatest = isTrack ? (await newestTrackEvent(db, packageId))?.id === ev!.id : input.eventType !== "user_complete_undo";
     const patch = { ...(isLatest ? { latestSummary: input.summary } : {}), updatedAt: new Date() };
     await db.update(packages).set(patch).where(eq(packages.id, packageId));
 
@@ -387,8 +389,9 @@ export async function completePackage(
     objectType: "package",
     objectId: packageId,
     summary,
-    diff: { from: pkg.stage, to: "delivered" },
+    diff: { from: pkg.stage, to: "delivered", latest: pkg.latestSummary },
   });
+  await collected(db, packageId);
 
   const links = await db
     .select()
@@ -421,7 +424,7 @@ async function boxmates(db: AppDb, packageId: string): Promise<string[]> {
 
 /**
  * §5.4: undo manual complete — restore prior stage from audit, write correction event, recompute.
- * Only undoes packages that were closed via `user_complete` / `package.complete`.
+ * Only undoes packages closed by hand (`user_complete`) or by the pick-up rule (`pickup_signed`).
  */
 export async function undoCompletePackage(
   db: AppDb,
@@ -438,7 +441,7 @@ export async function undoCompletePackage(
   if (pkg.stage !== "delivered") {
     return {
       ok: false as const,
-      message: "仅已签收包裹可撤销人工完成",
+      message: "这个包裹现在不是「已签收」，不用撤销",
     };
   }
 
@@ -449,15 +452,15 @@ export async function undoCompletePackage(
       and(
         eq(events.objectType, "package"),
         eq(events.objectId, packageId),
-        eq(events.eventType, "user_complete"),
+        inArray(events.eventType, UNDOABLE),
       ),
     )
-    .orderBy(desc(events.occurredAt))
+    .orderBy(desc(events.receivedAt))
     .limit(1);
   if (!userComplete) {
     return {
       ok: false as const,
-      message: "无人工完成记录，承运商签收不可由此撤销",
+      message: "是快递签收的，不能这样撤销；要改的话在运单详情里改状态",
     };
   }
 
@@ -468,13 +471,13 @@ export async function undoCompletePackage(
       and(
         eq(auditLogs.objectType, "package"),
         eq(auditLogs.objectId, packageId),
-        eq(auditLogs.action, "package.complete"),
+        inArray(auditLogs.action, ["package.complete", "package.pickup_signed"]),
       ),
     )
     .orderBy(desc(auditLogs.createdAt))
     .limit(1);
 
-  const diff = (completeAudit?.diff || {}) as { from?: string };
+  const diff = (completeAudit?.diff || {}) as { from?: string; latest?: string | null };
   const restoreRaw = diff.from || "in_transit";
   const allowedRestore: PackageStage[] = [
     "pending_ship",
@@ -493,14 +496,18 @@ export async function undoCompletePackage(
   const actor = opts?.actor || currentActor();
   const summary =
     opts?.note?.trim() ||
-    `撤销人工完成，恢复为 ${restoreStage}`;
+    `撤销「已签收」，改回「${STAGE_NAMES[restoreStage] ?? restoreStage}」`;
   const now = new Date();
+  // 最新动态也退回原来那句：清关中、国内派送是看这句话认的。签收以后快递又有新的，用新的；以前标的没记原来那句，用快递最新那条
+  const [line] = await recentOwnLines(db, packageId, 1);
+  const kept = "latest" in diff;
+  const latest = line && (!kept || line.saved > userComplete.receivedAt.getTime()) ? line.text : kept ? (diff.latest ?? null) : summary;
 
   const [saved] = await db
     .update(packages)
     .set({
       stage: restoreStage,
-      latestSummary: summary,
+      latestSummary: latest,
       updatedAt: now,
     })
     .where(eq(packages.id, packageId))
@@ -511,7 +518,7 @@ export async function undoCompletePackage(
   );
   await mirrorUndoLeg(db, packageId, {
     stage: restoreStage,
-    latestSummary: summary,
+    latestSummary: latest,
     // The row as saved, not the copy read earlier (v2.62.1).
     carrier: (saved ?? pkg).carrier,
     trackingNo: (saved ?? pkg).trackingNo,
@@ -537,6 +544,7 @@ export async function undoCompletePackage(
       undoneEventId: userComplete.id,
     },
   });
+  await notCollected(db, packageId, userComplete.receivedAt);
 
   const links = await db
     .select()
@@ -654,6 +662,7 @@ export async function correctPackageStage(
       reason,
     },
   });
+  if (opts.toStage === "delivered") await collected(db, packageId);
 
   const links = await db
     .select()

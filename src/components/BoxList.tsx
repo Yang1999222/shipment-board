@@ -6,6 +6,7 @@ import { addCost, BOXES_KEY, fetchBoxes, numberBox, removeCost, restoreCost, und
 import { costText } from "../lib/costText.ts";
 import { FORWARDER_TABS } from "../lib/forwardingApi.ts";
 import { checkTrackingNo, FOLLOWUP_CARRIERS } from "../lib/legsApi.ts";
+import { canReceive } from "../lib/received.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import { packageStageLabel } from "../lib/syncHealth.ts";
 import { useNow } from "../lib/useNow.ts";
@@ -31,6 +32,7 @@ export function BoxList({
   warehouse,
   onChanged,
   notify,
+  receiveBox,
 }: {
   apiOnline: boolean;
   /** 商品名跟看板别处用同一个标题 */
@@ -41,6 +43,8 @@ export function BoxList({
   /** 单号变了：重读订单和转运信息 */
   onChanged: () => Promise<unknown> | void;
   notify?: Notify;
+  /** 整箱到了：里面每一票一起标成已签收 */
+  receiveBox?: (parcels: Shipment[]) => Promise<unknown>;
 }) {
   const q = useQuery({ queryKey: BOXES_KEY, queryFn: fetchBoxes, enabled: apiOnline, staleTime: 30_000 });
   const [showDone, setShowDone] = useState(false);
@@ -64,7 +68,7 @@ export function BoxList({
         ) : null}
       </header>
       {shown.map((b) => (
-        <BoxCard key={b.id} b={b} byPackage={byPackage} nowMs={nowMs} warehouses={warehouses} onChanged={onChanged} notify={notify} />
+        <BoxCard key={b.id} b={b} byPackage={byPackage} nowMs={nowMs} warehouses={warehouses} onChanged={onChanged} notify={notify} receiveBox={receiveBox} />
       ))}
     </section>
   );
@@ -77,6 +81,7 @@ function BoxCard({
   warehouses,
   onChanged,
   notify,
+  receiveBox,
 }: {
   b: BoxView;
   byPackage: ReadonlyMap<string | undefined, Shipment>;
@@ -84,6 +89,7 @@ function BoxCard({
   warehouses: Warehouse[] | undefined;
   onChanged: () => Promise<unknown> | void;
   notify?: Notify;
+  receiveBox?: (parcels: Shipment[]) => Promise<unknown>;
 }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState<"number" | "cost" | "undo" | null>(null);
@@ -103,6 +109,18 @@ function BoxCard({
       return s ? shipmentLight(s, nowMs) : packageLight({ stage: p.stage, trackingNo: b.trackingNo, latest: null, lastEventAt: null }, nowMs);
     }),
   );
+
+  // 发出去了的箱子才有「整箱已签收」；里面少了哪一件，到清单里单独撤销
+  const parcels = packed ? [] : b.packages.flatMap((p) => byPackage.get(p.id) ?? []).filter(canReceive);
+
+  async function runReceive() {
+    setBusy(true);
+    try {
+      await receiveBox?.(parcels);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function refresh(numberChanged: boolean) {
     await qc.invalidateQueries({ queryKey: BOXES_KEY });
@@ -218,6 +236,18 @@ function BoxCard({
           <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen("cost")}>
             记转运费
           </button>
+          {receiveBox && parcels.length ? (
+            <button
+              type="button"
+              className="btn-complete btn-received"
+              disabled={busy}
+              aria-busy={busy || undefined}
+              title={`这一箱到你手里了，点它：里面还没签收的 ${parcels.length} 个包裹一起标。点错了能撤销；少了哪一件，到「清单」里单独撤销那一件`}
+              onClick={() => void runReceive()}
+            >
+              {busy ? <span className="btn-spinner" aria-hidden="true" /> : "整箱已签收"}
+            </button>
+          ) : null}
           {delivered ? null : (
             <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen("undo")}>
               拆开

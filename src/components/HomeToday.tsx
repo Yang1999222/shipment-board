@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { summaryName } from "../../shared/domain/aiSummary.ts";
 import type { StockQuery } from "../../shared/contracts/stock.ts";
 import { TODO_LABEL } from "../../shared/domain/stock.ts";
@@ -12,7 +12,9 @@ import { fetchStock, fetchToday, HOME_STOCK, presetSales, presetStock, stockKey,
 import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
 import { completeTask, reopenTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
+import type { Shipment } from "../types.ts";
 import { PaginationBar } from "./PaginationBar.tsx";
+import type { Receive } from "./ReceivedButton.tsx";
 import { undoToast, type Notify } from "./Toast.tsx";
 import { CapitalBar } from "./stock/CapitalBar.tsx";
 import { Profit, yuan } from "./stock/parts.tsx";
@@ -26,9 +28,12 @@ import { useNow } from "../lib/useNow.ts";
 const ROWS = HOME_STOCK.size!;
 
 /** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、AI 小结、每件一行总表。 */
-export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenMail, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
+export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenMail, onOpenUncategorized, onOrdersChanged, onTasksChanged, shipments, receive }: {
   apiOnline: boolean;
   tasks: ApiTask[];
+  /** 「今天要处理」里说包裹的那几行，直接能点「已签收」 */
+  shipments: Shipment[];
+  receive: Receive;
   notify: Notify;
   onOpenView: (view: BoardViewId) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
@@ -46,6 +51,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   const ask: StockQuery = { ...HOME_STOCK, page };
   const stock = useQuery({ queryKey: stockKey(ask), queryFn: () => fetchStock(ask), placeholderData: keepPreviousData, enabled: apiOnline });
   const d = today.data;
+  const byPackage = useMemo(() => new Map(shipments.map((s) => [s.serverPackageId, s])), [shipments]);
   const goStock = (q: StockQuery) => {
     presetStock(q);
     onOpenView("stock");
@@ -97,8 +103,8 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
       </div>
 
       <div className="home-split">
-        <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} goStock={goStock} goSales={goSales} />
-        <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} onOpenMail={onOpenMail} />
+        <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} goStock={goStock} goSales={goSales} parcels={{ receive, of: (id) => byPackage.get(id) }} />
+        <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} onOpenMail={onOpenMail} onOpenParcel={(packageId) => { const s = byPackage.get(packageId); if (s?.serverOrderId) onOpenShipment(s.serverOrderId, packageId); }} />
       </div>
 
       <TidyPanel enabled={apiOnline} onOpen={openTidy} />
@@ -122,11 +128,11 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   );
 }
 
-/** 工作待办单独一栏（R3.5），和货物的事分开。在信上标的「要处理」也列在这里（§2.2.2），能直接看那封信。 */
-function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void; onOpenMail?: (target: MailTarget) => void }) {
+/** 工作待办单独一栏（R3.5），和货物的事分开。在信上标的「要处理」（§2.2.2）、「去取件」要人去办，也列在这里，能直接看那封信、那个包裹。 */
+function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail, onOpenParcel }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void; onOpenMail?: (target: MailTarget) => void; onOpenParcel: (packageId: string) => void }) {
   const now = useNow();
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const work = tasks.filter((t) => (isWorkTask(t) || taskMailId(t)) && !gone.has(t.id));
+  const work = tasks.filter((t) => (isWorkTask(t) || taskMailId(t) || t.type === "pickup") && !gone.has(t.id));
   const done = async (t: ApiTask) => {
     setGone((old) => new Set(old).add(t.id));
     try {
@@ -154,7 +160,7 @@ function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail }: { tasks: Ap
         <ul className="home-work">
           {work.slice(0, 8).map((t) => {
             const mailId = taskMailId(t);
-            return <li key={t.id}><label className="trade-check"><input type="checkbox" className="ledger-check" checked={false} onChange={() => void done(t)} /><span>{t.title}{t.dueAt ? <small data-late={isDueByToday(t, now) || undefined}>{formatTaskDay(t.dueAt, now)}</small> : null}</span></label>{mailId && onOpenMail ? <button type="button" className="od-link" aria-label={`看信：${t.title}`} onClick={() => onOpenMail({ id: mailId })}>看信</button> : null}</li>;
+            return <li key={t.id}><label className="trade-check"><input type="checkbox" className="ledger-check" checked={false} onChange={() => void done(t)} /><span>{t.title}{t.dueAt ? <small data-late={isDueByToday(t, now) || undefined}>{formatTaskDay(t.dueAt, now)}</small> : null}</span></label>{mailId && onOpenMail ? <button type="button" className="od-link" aria-label={`看信：${t.title}`} onClick={() => onOpenMail({ id: mailId })}>看信</button> : t.type === "pickup" && t.objectType === "package" && t.objectId ? <button type="button" className="od-link" aria-label={`看包裹：${t.title}`} onClick={() => onOpenParcel(t.objectId!)}>看包裹</button> : null}</li>;
           })}
         </ul>
       ) : <p className="trade-empty">没有工作待办。</p>}

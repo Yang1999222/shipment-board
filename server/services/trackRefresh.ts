@@ -18,6 +18,7 @@ import { appendPackageEvent, refreshOrderStatus } from "./orders.ts";
 import { dropOtherArrival, trackTimesByPackageIds } from "./lastTrack.ts";
 import { settleNeeds } from "./mailIngest/needsAction.ts";
 import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
+import { arrivedAtPickup, collected, notePickupSigned } from "./pickupSigned.ts";
 import {
   deriveRunStatus,
   finishSyncRun,
@@ -86,7 +87,10 @@ async function applyStageAndSummary(
     latestSummary?: string;
   },
 ): Promise<FilledCarrier | undefined> {
-  const stage = mapProviderStatusToStage(opts.status);
+  const said = mapProviderStatusToStage(opts.status);
+  // 轨迹写着到了国内自提点的，供应商还说在路上，也算已签收
+  const pickup = pkg.stage !== "delivered" && pkg.stage !== "cancelled" && said !== "delivered" ? await arrivedAtPickup(db, packageId) : null;
+  const stage = pickup ? "delivered" : said;
   const patch: {
     updatedAt: Date;
     carrier?: string;
@@ -111,6 +115,8 @@ async function applyStageAndSummary(
 
   await db.update(packages).set(patch).where(eq(packages.id, packageId));
   if (stage === "delivered") await dropOtherArrival(db, packageId);
+  if (pickup) await notePickupSigned(db, packageId, pkg.stage, pickup);
+  else if (stage === "delivered") await collected(db, packageId);
 
   const { mirrorPackageOntoOpenLeg } = await import("./packageLegs.ts");
   await mirrorPackageOntoOpenLeg(db, packageId, {
