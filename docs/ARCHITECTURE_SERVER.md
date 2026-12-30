@@ -90,7 +90,7 @@
 | `orders/wholeParcel.ts` | v3.13.0 一单只有一个包裹时，看不看得出整单都在里面（`allInOne`），`lifecycle.ts` 算订单状态时用 |
 | `stock/arrivals.ts` | v3.13.0 件的到手日期 = 所在的包裹哪天到的，按先后找：挪走时记下的 → 签收轨迹 → 人标的已签收 → 同一包裹里别的件 → 最后一条动态。挪走、跟着整单算到手，各在操作记录里记一笔（`stock.left_parcel`、`stock.whole_order`），撤销时照着退回 |
 | `mailIngest/mailRefs.ts` · `receivedBy` | v3.13.0 哪些信算一单收到过的：处理时算给它的，加上核实队列里归给它的（关联、新建、系统自己收掉的）。分包裹、看整单到齐没有都用这一个条件 |
-| `mailInbox/` | v3.15.0「收到的邮件」：`list` 用一条 SQL 从来信、核实项、标记、待办现算每封是什么状态（不另存状态），翻页按时间 + 编号；`marks` 标记和待办、核实队列一起改，撤销照原样放回；`senders` 记住的发件人。标记只有这里写 |
+| `mailInbox/` | v3.15.0「收到的邮件」：`list` 用一条 SQL 从来信、核实项、标记、待办现算每封是什么状态（不另存状态），翻页按时间 + 编号；`marks` 标记和待办、核实队列一起改，撤销照原样放回；`senders` 记住的发件人；`hints`（v3.17.2）把没归上的信再分一遍：写着的亚马逊订单号看板里有没有，没单号的是不是广告、收据（`shared/domain/mailNoise.ts`），看过的信记在内存里。标记只有这里写 |
 | `mailIngest/changed.ts` | v3.15.0 一封信把单子改成了什么样：`watchOrders` 包住一次处理，要改单之前叫 `noteBefore`，处理完 `saveChanges` 把前后不同写进 `process_result.changed`，「认错了」时列给人看 |
 | `mailIngest/move.ts` · `useful.ts` · `fetchOne.ts` | v3.15.0 认错了：锁住信和单，改归属，再走核实队列「关联已有」那条路往新单上补，原来那张只列不改（`movedFrom` 里的单以后不再列这封信）；这封有用：没存正文的用 `fetchMailAgain` 只读打开邮箱、按编号找那一封，带 `wanted` 重新处理，读不出单号也进核实队列 |
 | `mailIngest/coverage.ts` · `oldTitles.ts` · `senderRules.ts` | v3.15.0 每个邮箱哪段日子完整读过（`mailBoxId` 跟着地址走）；满 90 天清掉无关旧信的标题、发件人、旧版存的正文，留 `subjectPrint` 防重；按发件地址查规则 |

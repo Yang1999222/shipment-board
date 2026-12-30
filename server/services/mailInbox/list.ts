@@ -2,42 +2,30 @@
  * v3.15 「收到的邮件」：拉进来的每一封信，认没认出来、归到哪一单、人做了什么标记。
  * 状态不另存，每次从来信记录、核实队列和标记现算：信后来归上了、在队列里处理了，这里跟着变。
  */
-import { and, inArray, sql, type SQL } from "drizzle-orm";
+import { inArray, sql, type SQL } from "drizzle-orm";
 import type { MailInbox, MailInboxQuery, MailMark, MailRow, MailState } from "../../../shared/contracts/mailInbox.ts";
 import { MAIL_MARKS, MAIL_STATES } from "../../../shared/domain/mailInbox.ts";
 import { mailProvider, mailSourceOf } from "../../../shared/domain/mailSources.ts";
 import { MAIL_PROVIDERS } from "../../../shared/mailProviders.ts";
 import { REVIEW_REASON_LABEL } from "../../../src/lib/reviewApi.ts";
 import type { AppDb } from "../../db/client.ts";
-import { orderItems, orders, sourceRecords } from "../../db/schema.ts";
+import { orderItems, orders } from "../../db/schema.ts";
 import { shownNote } from "../../../shared/domain/orderNote.ts";
 import { mailBoxLabels } from "../mailIngest/config.ts";
 import { NO_KEYS } from "../mailIngest/deadEnd.ts";
 import { refsOf } from "../mailIngest/mailRefs.ts";
+import { mailHints, type MailHints } from "./hints.ts";
 import { oneAddress, SENDER_USELESS } from "../mailIngest/senderRules.ts";
 import { isUuid } from "../trash.ts";
 
 export const rowsOf = async <T>(db: AppDb, query: SQL): Promise<T[]> => ((await db.execute(query)) as unknown as { rows: T[] }).rows;
 
-/** 看板当成跟买货无关、信里却写着亚马逊订单号的：多半是漏认，不能混在广告里。存下的信不会变，看过的记住。 */
-const amazonNo = new WeakMap<object, Map<string, boolean>>();
-async function amazonMails(db: AppDb): Promise<string[]> {
-  let seen = amazonNo.get(db);
-  if (!seen) amazonNo.set(db, (seen = new Map()));
-  const rows = await rowsOf<{ id: string }>(db, sql`SELECT id FROM source_records WHERE process_status = 'ignored' AND process_result->>'reason' = 'non_actionable_classification' AND coalesce(raw_text, '') <> ''`);
-  const fresh = rows.map((r) => r.id).filter((id) => !seen.has(id));
-  if (fresh.length) {
-    const hits = new Set((await db.select({ id: sourceRecords.id }).from(sourceRecords).where(and(inArray(sourceRecords.id, fresh), sql`(coalesce(${sourceRecords.subject}, '') || ' ' || ${sourceRecords.rawText}) ~ '(^|[^0-9-])[0-9]{3}-[0-9]{7}-[0-9]{7}([^0-9-]|$)'`))).map((r) => r.id));
-    for (const id of fresh) seen.set(id, hits.has(id));
-  }
-  return rows.flatMap((r) => (seen.get(r.id) ? [r.id] : []));
-}
-
 /** 每封信现在的样子。s = 来信记录，r = 它在核实队列里的，m = 标记 */
-const base = (amazon: string[]) => {
+const base = (hints: MailHints) => {
   const v = sql`s.process_result`;
   const reason = sql`${v}->>'reason'`;
-  const amz = amazon.length ? sql`s.id IN (${sql.join(amazon.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`false`;
+  const among = (ids: string[]) => (ids.length ? sql`s.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`false`);
+  const amz = among(hints.amazon);
   return sql`
     r AS (
       SELECT source_record_id AS id,
@@ -59,6 +47,9 @@ const base = (amazon: string[]) => {
           WHEN s.process_status <> 'ignored' AND coalesce(${v}->>'action', '') <> 'review_enqueued' THEN 'known'
           WHEN r.answer IS NOT NULL THEN 'known'
           WHEN m.mark = 'useless' OR r.dropped THEN 'other'
+          WHEN ${among([...hints.onBoard.keys()])} THEN 'known'
+          WHEN ${among(hints.ads)} THEN 'other'
+          WHEN ${among(hints.receipts)} THEN 'payment'
           WHEN ${reason} = 'payment_not_logistics' THEN 'payment'
           WHEN ${reason} = ${NO_KEYS} OR s.process_status <> 'ignored' OR ${amz} THEN 'missed'
           ELSE 'other'
@@ -95,16 +86,18 @@ const ANSWERED: Record<string, string> = {
   auto_done: "要你办的，轨迹写着已经办好",
 };
 
-function whyOf(r: Raw): string {
+function whyOf(r: Raw, hints: MailHints): string {
   const v = r.process_result ?? {};
+  if (r.state === "known" && hints.onBoard.has(r.id) && !r.answer) return "信里提到看板里已有的单，单子没有改动";
   if (r.state === "review") return REVIEW_REASON_LABEL[r.open_reason ?? ""] || "拿不准，等你看";
   if (r.state === "failed") return r.process_status === "failed" ? "看板读这封信时出错了，可以再读一次" : "还没读完，可以再读一次";
-  if (r.state === "payment") return "付款通知，只留底，不记账";
+  if (r.state === "payment") return hints.receipts.includes(r.id) ? "付款收据，没提到发货，只留底，不记账" : "付款通知，只留底，不记账";
   if (r.state === "missed") return r.amazon ? "写着亚马逊订单号，看不出说的是什么事" : v.reason === NO_KEYS ? "信里没有订单号，也没有快递单号" : "没认出来";
   if (r.state === "other") {
     if (r.mark === "useless") return "你标了没用";
     if (v.reason === SENDER_USELESS) return "你说过这个发件人的信没用";
-    return r.dropped ? "你在核实队列里收起了" : "看不出跟买货有关";
+    if (r.dropped) return "你在核实队列里收起了";
+    return hints.ads.includes(r.id) ? "像广告：能退订，没提到你的单" : "看不出跟买货有关";
   }
   if (v.movedAt) return "你改过归属";
   if (v.action === "order_created") return "照这封信建的单";
@@ -169,7 +162,8 @@ export async function mailInbox(db: AppDb, query: MailInboxQuery): Promise<MailI
   // 单号多半写在正文里：带几位数字的连正文一起找
   if (q) scope.push(sql`(a.subject ILIKE ${like(q)} OR a.sender ILIKE ${like(q)} OR a.note ILIKE ${like(q)}${/\d{4}/.test(q) ? sql` OR a.id IN (SELECT id FROM source_records WHERE raw_text ILIKE ${like(q)})` : sql``})`);
   const where = (more: SQL[]) => (more.length ? sql`WHERE ${sql.join(more, sql` AND `)}` : sql``);
-  const cte = sql`WITH ${base(await amazonMails(db))}`;
+  const hints = await mailHints(db);
+  const cte = sql`WITH ${base(hints)}`;
 
   const pick = query.id ? [isUuid(query.id) ? sql`a.id = ${query.id}::uuid` : sql`false`] : listed(query, scope);
   const size = Math.min(Math.max(query.limit || PAGE, 1), 200);
@@ -190,7 +184,7 @@ export async function mailInbox(db: AppDb, query: MailInboxQuery): Promise<MailI
   const last = page.at(-1);
   return {
     ok: true,
-    mails: await describe(db, page, labels),
+    mails: await describe(db, page, labels, hints),
     next: found.length > size && last ? `${new Date(last.received_at).toISOString()}|${last.id}` : null,
     counts,
     marks,
@@ -202,8 +196,9 @@ export async function mailInbox(db: AppDb, query: MailInboxQuery): Promise<MailI
   };
 }
 
-async function describe(db: AppDb, page: Raw[], labels: Map<string, string>): Promise<MailRow[]> {
-  const mine = page.map((r) => ordersOf(r.process_result, r.answer));
+async function describe(db: AppDb, page: Raw[], labels: Map<string, string>, hints: MailHints): Promise<MailRow[]> {
+  const mentions = (r: Raw) => (r.state === "known" && !r.answer ? hints.onBoard.get(r.id) : undefined);
+  const mine = page.map((r) => mentions(r) ?? ordersOf(r.process_result, r.answer));
   const names = await named(db, [...new Set(mine.flat())]);
   const refs = refsOf(page.map((r) => ({ id: r.id, source: r.source, externalId: r.external_id, subject: r.subject, sender: r.sender, at: new Date(r.received_at), hasText: r.has_text })));
   const rules = new Map((await rowsOf<{ address: string; rule: "useful" | "useless" }>(db, sql`SELECT address, rule FROM mail_sender_rules`)).map((x) => [x.address, x.rule]));
@@ -212,7 +207,7 @@ async function describe(db: AppDb, page: Raw[], labels: Map<string, string>): Pr
     return {
       ref: refs[i]!,
       state: r.state,
-      why: whyOf(r),
+      why: whyOf(r, hints),
       orders: mine[i]!.map((orderId) => ({ id: orderId, ...(names.get(orderId) ?? { name: "那一单已经删了", no: null, gone: true as const }) })),
       reviewId: r.open_id,
       mark: r.mark,
@@ -220,7 +215,8 @@ async function describe(db: AppDb, page: Raw[], labels: Map<string, string>): Pr
       mailbox: boxName(r, labels),
       cleared: Boolean(r.process_result?.clearedAt),
       moved: Boolean(r.process_result?.movedAt),
-      can: { useful: r.state !== "known" && r.state !== "review", move: r.state === "known" },
+      // 只是提到的，没有归属可改；想让看板再读一遍，照样能点「这封有用」
+      can: { useful: (r.state !== "known" && r.state !== "review") || Boolean(mentions(r)), move: r.state === "known" && !mentions(r) },
       address,
       rule: (address && rules.get(address)) || null,
     };
@@ -231,20 +227,23 @@ async function describe(db: AppDb, page: Raw[], labels: Map<string, string>): Pr
 export async function mailRowsById(db: AppDb, ids: readonly string[]): Promise<MailRow[]> {
   const want = ids.filter(isUuid);
   if (!want.length) return [];
-  const rows = await rowsOf<Raw>(db, sql`WITH ${base(await amazonMails(db))} SELECT a.* FROM a WHERE a.id IN (${sql.join(want.map((x) => sql`${x}::uuid`), sql`, `)})`);
-  return describe(db, rows, mailBoxLabels());
+  const hints = await mailHints(db);
+  const rows = await rowsOf<Raw>(db, sql`WITH ${base(hints)} SELECT a.* FROM a WHERE a.id IN (${sql.join(want.map((x) => sql`${x}::uuid`), sql`, `)})`);
+  return describe(db, rows, mailBoxLabels(), hints);
 }
 
 /** 这一次拉进来的，各种状态几封 */
 export async function countsOfRun(db: AppDb, runId: string): Promise<Record<MailState, number>> {
   const counts = Object.fromEntries(MAIL_STATES.map((s) => [s, 0])) as Record<MailState, number>;
-  for (const t of await rowsOf<{ state: MailState; n: number }>(db, sql`WITH ${base(await amazonMails(db))} SELECT a.state, count(*)::int AS n FROM a WHERE a.sync_run_id = ${runId}::uuid GROUP BY 1`)) counts[t.state] = t.n;
+  for (const t of await rowsOf<{ state: MailState; n: number }>(db, sql`WITH ${base(await mailHints(db))} SELECT a.state, count(*)::int AS n FROM a WHERE a.sync_run_id = ${runId}::uuid GROUP BY 1`)) counts[t.state] = t.n;
   return counts;
 }
 
 /** 这个发件地址有几封信归到单上了、几封在核实队列里等着 */
 export async function statesFrom(db: AppDb, address: string): Promise<{ known: number; review: number }> {
-  const rows = await rowsOf<{ sender: string | null; state: MailState }>(db, sql`WITH ${base(await amazonMails(db))} SELECT a.sender, a.state FROM a WHERE a.state IN ('known', 'review') AND a.sender ILIKE ${like(address)}`);
+  // 只是提到看板里有的单，不算归过
+  const hints = { ...(await mailHints(db)), onBoard: new Map() };
+  const rows = await rowsOf<{ sender: string | null; state: MailState }>(db, sql`WITH ${base(hints)} SELECT a.sender, a.state FROM a WHERE a.state IN ('known', 'review') AND a.sender ILIKE ${like(address)}`);
   const n = (state: MailState) => rows.filter((r) => r.state === state && oneAddress(r.sender) === address).length;
   return { known: n("known"), review: n("review") };
 }

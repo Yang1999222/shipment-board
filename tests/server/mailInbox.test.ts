@@ -53,7 +53,7 @@ const { resetMailLiveState } = await import("../../server/services/mailIngest/li
 const { syncMailInbox } = await import("../../server/services/mailIngest/imapSync.ts");
 const { processSourceRecord } = await import("../../server/services/mailIngest/process.ts");
 const { upsertSourceRecord } = await import("../../server/services/mailIngest/sourceStore.ts");
-const { mailInbox, mailRowsById } = await import("../../server/services/mailInbox/list.ts");
+const { mailInbox, mailRowsById, statesFrom } = await import("../../server/services/mailInbox/list.ts");
 const { markMails, undoMarks } = await import("../../server/services/mailInbox/marks.ts");
 const { dropSender, listSenders, saveSender } = await import("../../server/services/mailInbox/senders.ts");
 const { moveMail } = await import("../../server/services/mailIngest/move.ts");
@@ -139,6 +139,38 @@ describe("每封信是什么状态", () => {
   it("当成无关、信里却写着亚马逊订单号的，算没认出来，不藏起来", async () => {
     const id = await take({ subject: "Tell us what you think", body: `About your purchase ${no()}: rate it now.`, from: "Demo Reviews <r@reviews.example>" });
     expect(await rowOf(id)).toMatchObject({ state: "missed", why: expect.stringContaining("亚马逊订单号") });
+  });
+
+  it("信里写的那一单看板里已经有：算已识别，点得到那一单，单子不动；单删了又算没认出来", async () => {
+    const [a, b] = [no(), no()];
+    await take(confirm(a));
+    const order = await only(a);
+    const about = await take({ subject: "Tell us what you think", body: `About your purchase ${a}: rate it now.`, from: "Demo Reviews <r@reviews.example>" });
+    expect(await rowOf(about)).toMatchObject({ state: "known", why: "信里提到看板里已有的单，单子没有改动", orders: [{ id: order.id, no: a }], can: { useful: true, move: false } });
+    // 提到两单、有一单看板里没有：还是要人看
+    const both = await take({ subject: "Tell us what you think", body: `About ${a} and ${b}: rate them now.`, from: "Demo Reviews <r@reviews.example>" });
+    expect((await rowOf(both)).state).toBe("missed");
+    // 拆成「号-2」的也认
+    await createOrder(db, { platform: "Amazon.co.uk", orderNo: `${b}-2` });
+    expect((await rowOf(both)).orders.map((o) => o.no).sort()).toEqual([a, `${b}-2`].sort());
+    // 没归过单的发件人，照样能整个记成没用
+    expect(await statesFrom(db, "r@reviews.example")).toEqual({ known: 0, review: 0 });
+    // 标了没用照样收起来
+    await markMails(db, { ids: [about], mark: "useless" }, "demo");
+    expect((await rowOf(about)).state).toBe("other");
+    await db.execute(sql`DELETE FROM orders WHERE id = ${order.id}::uuid`);
+    expect((await rowOf(both)).state).toBe("missed");
+  });
+
+  it("没读出单号的广告收进无关的、不用寄东西的收据算付款通知；真可能买了东西的还列着", async () => {
+    const ad = await take({ subject: "Your body deserves better", body: "Your body deserves better, so order now. 20% off applies to the entire order. See order details. Free shipping and delivery. Unsubscribe here.", from: "Acme Health <hi@health.example>" });
+    const receipt = await take({ subject: "Your receipt from Demo Soft", body: "Your Demo Soft order is paid. Receipt number R-DEMO. Subtotal $9.00. Unsubscribe", from: "Demo Soft <pay@soft.example>" });
+    const goods = await take({ subject: "Your receipt from Demo Shop", body: "Your Demo Shop order is paid. We will ship it to your address soon. Unsubscribe", from: "Demo Shop <pay@shop.example>" });
+    const box = await mailInbox(db, {});
+    expect(box.counts).toMatchObject({ missed: 1, payment: 1, other: 1 });
+    expect(await rowOf(ad)).toMatchObject({ state: "other", why: "像广告：能退订，没提到你的单", can: { useful: true } });
+    expect(await rowOf(receipt)).toMatchObject({ state: "payment", why: expect.stringContaining("收据") });
+    expect((await rowOf(goods)).state).toBe("missed");
   });
 
   it("指定要哪一封：不管哪种状态，别的条件都不看；没有的、乱写的是空的", async () => {
