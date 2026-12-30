@@ -18,7 +18,7 @@ const COLUMNS = {
   // 和看板无关的信（ignored）不给看正文，和 getSourceRecord 一样
   hasText: sql<boolean>`coalesce(${sourceRecords.rawText}, '') <> '' AND ${sourceRecords.processStatus} <> 'ignored'`,
 };
-type Row = { id: string; source: string; externalId: string; subject: string | null; sender: string | null; at: Date; hasText: boolean };
+export type RefRow = { id: string; source: string; externalId: string; subject: string | null; sender: string | null; at: Date; hasText: boolean };
 
 /** 不是从邮箱来的：手动粘贴、接口推送 */
 const NOT_A_BOX = new Set(["manual", "paste", "api"]);
@@ -33,7 +33,7 @@ export function boxesOf(source: string, configured: () => (string | null)[] = ()
   return [...new Set(ids)].filter((id): id is string => Boolean(webmailOf(mailProvider(id))));
 }
 
-function refsOf(rows: readonly Row[]): MailRef[] {
+export function refsOf(rows: readonly RefRow[]): MailRef[] {
   const boxes = new Map<string, string[]>();
   return rows.map((r) => {
     if (!boxes.has(r.source)) boxes.set(r.source, boxesOf(r.source));

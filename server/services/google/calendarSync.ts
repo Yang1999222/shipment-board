@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import type { AppDb } from "../../db/client.ts";
 import { onWrite } from "../../db/writeEpoch.ts";
 import { boardOrderListJson } from "../orders/listSnapshot.ts";
-import { listTasks, updateTaskDue } from "../tasks.ts";
+import { listTasks, MAIL_TASK, updateTaskDue } from "../tasks.ts";
 import { listReviewItems } from "../reviewItems.ts";
 import { listTaskLinks, type TaskLink } from "../taskLinks.ts";
 import { apiOrderToShipments } from "../../../src/lib/serverOrders.ts";
@@ -127,7 +127,7 @@ async function boardCalendar(db: AppDb, nowMs: number): Promise<{ items: CalItem
   const [ordersJson, taskRows, reviewRows] = await Promise.all([
     boardOrderListJson(db),
     // Google Tasks 拉来的，Google 日历自己会显示，不再写一份
-    listTasks(db, { status: "open" }).then((rows) => rows.filter((t) => t.source !== "google_tasks")),
+    listTasks(db, { status: "open" }).then((rows) => rows.filter((t) => t.source !== "google_tasks" && t.source !== MAIL_TASK)),
     listReviewItems(db, { status: "open" }),
   ]);
   const orders = (JSON.parse(ordersJson) as { orders: ApiOrder[] }).orders;

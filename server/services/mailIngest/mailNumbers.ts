@@ -2,7 +2,7 @@
  * mailIngest · 按单号找信：标题或正文里写着这一单的订单号、运单号，处理时却没归到这一单的
  * （当时建的那张单后来没了，或者信还在核实队列里）。
  */
-import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { isAmazonOrderNo } from "../../../shared/domain/amazonSite.ts";
 import { cleanOrderNo, wholeOrderNo } from "../../../shared/domain/orderNo.ts";
 import { isSplitOnPurpose } from "../../../shared/domain/sameOrder.ts";
@@ -42,7 +42,7 @@ async function numbersOf(db: AppDb, ids: string[]): Promise<Map<string, { no: st
 /** 12 位数字的运单号，信里常写成 1234-5678-9012 */
 const written = (key: string, no: string) => (/^\d{12}$/.test(key) ? key.replace(/\d{4}(?=\d)/g, "$&[ -]?") : no.replace(/[^\w\s-]/g, "\\$&"));
 
-/** 订单 → 写着它单号的信。和看板无关的信（ignored）不算。 */
+/** 订单 → 写着它单号的信。和看板无关的信（ignored）不算；人说过「认错了」、从这一单挪走的也不算。 */
 export async function mailsByNumber(db: AppDb, orderIds: readonly string[]): Promise<Map<string, Set<string>>> {
   const out = new Map<string, Set<string>>();
   const wanted = await numbersOf(db, [...orderIds]);
@@ -50,10 +50,10 @@ export async function mailsByNumber(db: AppDb, orderIds: readonly string[]): Pro
   // 长的先认；前后还连着字母数字的是另一个号
   const list = [...wanted].map(([key, v]) => written(key, v.no)).sort((a, b) => b.length - a.length);
   const find = new RegExp(`(?<![A-Z0-9]|\\d-)(?:${list.join("|")})(?![A-Z0-9]|-\\d)`, "gi");
-  const mails = await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, body: sourceRecords.rawText }).from(sourceRecords).where(ne(sourceRecords.processStatus, "ignored"));
+  const mails = await db.select({ id: sourceRecords.id, subject: sourceRecords.subject, body: sourceRecords.rawText, away: sql<string[] | null>`${sourceRecords.processResult}->'movedFrom'` }).from(sourceRecords).where(ne(sourceRecords.processStatus, "ignored"));
   for (const m of mails) {
     for (const [no] of `${m.subject ?? ""}\n${m.body ?? ""}`.matchAll(find)) {
-      for (const id of wanted.get(keyOf(no))?.orders ?? []) out.set(id, (out.get(id) ?? new Set()).add(m.id));
+      for (const id of wanted.get(keyOf(no))?.orders ?? []) if (!m.away?.includes(id)) out.set(id, (out.get(id) ?? new Set()).add(m.id));
     }
   }
   return out;

@@ -94,7 +94,8 @@ export const syncRoutes: Route[] = [
         send(res, 429, { ok: false, message: limited.message });
         return;
       }
-      const result = await runDailySync(db, { mode: "manual", actor: currentActor() });
+      const { mail, ...rest } = await runDailySync(db, { mode: "manual", actor: currentActor() });
+      const result = { ...rest, ...(mail && currentIdentity().role === "admin" ? { mail } : {}) };
       // 200 even when a step failed: the run itself completed and the body
       // says which step failed (as /api/track/poll does with 207).
       send(res, 200, result);

@@ -34,6 +34,7 @@ export const CASCADES: Readonly<Record<string, readonly string[]>> = {
   packages: ["consolidation_packages", "media_images", "order_item_allocations", "order_packages", "package_forwarding", "package_inbound", "package_legs", "stock_units"],
   sales: ["sale_lines"],
   sales_import_batches: ["sales"],
+  source_records: ["mail_marks"],
   stock_units: ["stock_moves"],
   tags: ["order_tags"],
   tasks: ["task_externals", "task_links"],

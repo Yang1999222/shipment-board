@@ -12,6 +12,7 @@ import { carrierKey } from "../../shared/domain/names.ts";
 import { checkNewParcels } from "../../shared/domain/newParcels.ts";
 import { needsText, senderWarning } from "../../shared/domain/needsAction.ts";
 import { shownNote } from "../../shared/domain/orderNote.ts";
+import { noteBefore, saveChanges, watchOrders } from "./mailIngest/changed.ts";
 import { isDeadEnd } from "./mailIngest/deadEnd.ts";
 import { needsOfSources } from "./mailIngest/needsRead.ts";
 import {
@@ -180,6 +181,8 @@ export type CreateReviewInput = {
   proposed?: unknown;
   sourceRecordId?: string;
   actor?: string;
+  /** 马上就会收掉的，不建待办 */
+  noTask?: boolean;
 };
 
 export type ResolveAction =
@@ -356,7 +359,7 @@ export async function createReviewItem(db: AppDb, input: CreateReviewInput) {
   });
 
   // Surface in 今日待办 so homepage always shows action items.
-  await createTask(db, {
+  if (!input.noTask) await createTask(db, {
     type: "review",
     title: buildReviewTaskTitle({
       reason: String(input.reason),
@@ -530,11 +533,19 @@ export async function confirmTrackingMissingKeyReviews(
   };
 }
 
-export async function resolveReviewItem(
-  db: AppDb,
-  id: string,
-  input: ResolveInput,
-) {
+/** 收一条核实项。归到单上的，连带记下这封信把单子改成了什么样（「认错了」时要列给人看）。 */
+export function resolveReviewItem(db: AppDb, id: string, input: ResolveInput) {
+  return watchOrders(async () => {
+    const done = await resolveItem(db, id, input);
+    if (done.ok && !("already" in done) && done.item?.sourceRecordId) await saveChanges(db, done.item.sourceRecordId);
+    return done;
+  });
+}
+
+/** 点的是「新建」，单子却早就有了：处理记录里的说明 */
+export const MERGED_NOTE = "已经在看板里，并进那一单";
+
+async function resolveItem(db: AppDb, id: string, input: ResolveInput) {
   const item = await getReviewItem(db, id);
   if (!item) return { ok: false as const, message: "核实项不存在" };
   if (item.status !== "open") {
@@ -599,6 +610,7 @@ export async function resolveReviewItem(
       return { ok: false as const, message: resolved.message };
     }
     const targetOrderId = resolved.orderId;
+    await noteBefore(db, targetOrderId);
     // 从「新建」转过来的，单号可能没写在 package 里（建单时也是这样认的）
     const pkg = (merged ? normalizeReviewProposed(proposed).package : proposed.package) as
       | { carrier?: string; trackingNo?: string; stage?: string }
@@ -736,7 +748,7 @@ export async function resolveReviewItem(
   const updated = await closeReviewItem(db, item, {
     action: input.action,
     targetOrderId: input.targetOrderId,
-    note: merged ? "已经在看板里，并进那一单" : input.note,
+    note: merged ? MERGED_NOTE : input.note,
     sideEffect,
     actor,
     resolvedBy,

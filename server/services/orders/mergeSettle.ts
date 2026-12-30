@@ -11,6 +11,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { AppDb } from "../../db/client.ts";
 import { deletedShipments, packages } from "../../db/schema.ts";
 import type { Payload } from "../trash.ts";
+import { CANCELLED } from "./mailCancel.ts";
 import { settleFees } from "./mergeFees.ts";
 import { trackingText } from "./queries.ts";
 import { stillMerged, swapIds, type MergeUndo, type Moved } from "./unmerge.ts";
@@ -33,6 +34,9 @@ const OF_PACKAGE = ["packageLegs", "packageForwarding", "packageInbound"] as con
 export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, purging: ReadonlySet<string>): Promise<void> {
   const others = (await stillMerged(tx, gone)).filter((o) => !purging.has(o.id));
   settleFees(gone, payload, others);
+  // 商品照的是它、它又没取消：保留的单从此就是它，别的单恢复了也不变回「已取消」
+  const status = String(payload.orders?.[0]?.status ?? CANCELLED);
+  const alive = status !== CANCELLED && gone.moved.some((m) => m.t === "orderItems" && m.from.orderId === gone.dropId);
   for (const o of others) {
     const rest = o.payload as Payload;
     const { undo } = o;
@@ -42,7 +46,10 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
     settleTexts(gone, undo);
     // 它的信也算保留的单自己的了，这张恢复时别当成合着时来的
     undo.mails.push(...gone.texts.flatMap((t) => (t.t === "source" ? [t.id] : [])));
+    // 它带来的件，合并前到没到手只有它这里记着
+    undo.units.push(...gone.units.filter((x) => x.o === gone.dropId && !undo.units.some((y) => y.id === x.id)));
     settleFields(undo, payload.orders?.[0] ?? {});
+    if (alive && undo.keepStatus) undo.keepStatus = status;
     undo.moved = undo.moved.map((m) => withLaterEdits(m, gone.moved));
     // 和别的单一样、当时没留的轨迹：那张单恢复后把自己的拿走，保留的单还要有一条
     const swap = new Map(gone.swap);

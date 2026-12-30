@@ -1,3 +1,4 @@
+import type { MailState } from "../../shared/contracts/mailInbox.ts";
 import { boardFetch } from "./boardFetch.ts";
 
 export type TrackPollResult = {
@@ -21,6 +22,8 @@ export type DailySyncResult = {
   steps?: { mail: DailyStep; track: DailyStep };
   summary: string;
   message?: string;
+  /** v3.15.0 拉信那一步的编号、新进来的信每种几封；没拉信、旧的服务端没有 */
+  mail?: { runId: string; counts: Record<MailState, number> };
 };
 
 export async function pollActiveTracks(opts?: {

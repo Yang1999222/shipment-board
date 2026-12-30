@@ -1,4 +1,5 @@
 /** orders · writes (split from server/services/orders.ts). */
+import { noteBefore } from "../mailIngest/changed.ts";
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
 import { insertFreight } from "../costs.ts";
@@ -284,7 +285,10 @@ export type MailExtractUpdateInput = {
  * and conflicting candidates are audited (T11).
  */
 export function applyMailExtractUpdate(db: AppDb, orderId: string, input: MailExtractUpdateInput) {
-  return withOrder(db, orderId, (tx) => applyMail(tx, orderId, input));
+  return withOrder(db, orderId, async (tx) => {
+    await noteBefore(tx, orderId);
+    return applyMail(tx, orderId, input);
+  });
 }
 
 async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInput) {

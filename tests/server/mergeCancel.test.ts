@@ -499,6 +499,37 @@ describe("取消了的和没取消的合并、再恢复：件数、库存、占�
       await again(h, m);
     });
   }
+  it("件数照没取消的那张，那张永久删除了再恢复别的单：留的单不变回已取消，货还在", async () => {
+    const [h, m, c] = [await order([[LAMP, 1]]), await order([[CUP, 2]]), await order([[LAMP, 3]])];
+    await cancel(h);
+    await merge(h, [m, c], m);
+    await ok("POST", "/api/trash/purge", { ids: await trashOf(m) });
+    expect(await look(h), "前提：照的是没取消的那张").toBe("待发货｜杯2｜");
+    await back(c);
+    expect([await look(h), await look(c), (await stock()).件]).toEqual(["待发货｜杯2｜", "待发货｜灯3｜", 5]);
+    await again(h, c);
+  });
+  /** 旧单子：商品没标取消，只有状态写着 */
+  const cancelledOld = (id: string) => db.update(orders).set({ status: "已取消" }).where(eq(orders.id, id));
+  it("件数照的那张恢复回去了，永久删除的是另一张：留的单照旧变回已取消", async () => {
+    const [h, m, c] = [await order([[LAMP, 1]]), await order([[CUP, 2]]), await order([[LAMP, 3]])];
+    await cancelledOld(h);
+    await merge(h, [m, c], c);
+    await ok("POST", "/api/trash/purge", { ids: await trashOf(m) });
+    await back(c);
+    expect([await look(h), await look(c), (await stock()).件]).toEqual(["已取消｜灯1｜", "待发货｜灯3｜", 3]);
+    await again(h, c);
+  });
+  it("件数照的那张是已取消的旧单，永久删除了再恢复别的单：留的单还是合着时的样子", async () => {
+    const [h, m, c] = [await order([[LAMP, 1]]), await order([[CUP, 2]]), await order([[LAMP, 3]])];
+    await cancelledOld(m);
+    await merge(h, [m, c], m);
+    const was = await look(h);
+    await ok("POST", "/api/trash/purge", { ids: await trashOf(m) });
+    await back(c);
+    expect(await look(h)).toBe(was);
+    await again(h, c);
+  });
 });
 
 describe("分不尽的一分钱", () => {

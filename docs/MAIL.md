@@ -43,6 +43,7 @@
 | `POST /api/mail/sync` · `POST /api/mail/count` | 可带 `mailboxId`，不带就是全部启用的 |
 | `GET /api/mail/refs?mails=&orders=` | 看板里提到的信：标题、发件人、时间、有没有原文、可能在哪家邮箱；各最多 100 个编号，不给正文，帮手 403 |
 | `GET /api/mail/state` | 总状态，加上每个邮箱的状态、上次时间和错误 |
+| `GET /api/mail/inbox` 等 | v3.15.0「收到的邮件」：每封认没认出来、标记、这封有用、认错了、记住发件人、哪几天没拉过；只给管理员，格式见 `shared/contracts/mailInbox.ts` |
 
 除了管理员的邮箱设置，别处的地址都打码（`mailAccountLabels`，打码后重名的加「（2）」）；错误信息先去掉授权码再打码。自定义服务器地址每个邮箱、每次连接都过 `checkMailHostAllowed`。
 

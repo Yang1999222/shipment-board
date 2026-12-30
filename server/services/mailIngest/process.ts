@@ -26,6 +26,8 @@ import { applyKnownTracking } from "./knownTracking.ts";
 import { listedIn, openReviewOf, pickSameOrder } from "./sameOrders.ts";
 import { isDeadEnd, NO_KEYS } from "./deadEnd.ts";
 import { NEEDS_ACTION } from "./needsRead.ts";
+import { ruleOf, SENDER_USELESS } from "./senderRules.ts";
+import { saveChanges, watchOrders } from "./changed.ts";
 import { isTrustedSender } from "./senders.ts";
 import { getSourceRecord, keepsMailBody } from "./sourceStore.ts";
 
@@ -78,6 +80,15 @@ function finishedProcessReply(row: NonNullable<Awaited<ReturnType<typeof getSour
 function parcelBefore(result: unknown): { orderId?: string; packageId: string } | null {
   const { orderId, packageId } = (result ?? {}) as { orderId?: unknown; packageId?: unknown };
   return typeof packageId === "string" ? { packageId, ...(typeof orderId === "string" ? { orderId } : {}) } : null;
+}
+
+/** 人点过「这封有用」的：照买货的信读，读不出单号也进核实队列，不再当成没用的 */
+const isWanted = (result: unknown): boolean => (result as { wanted?: unknown } | null)?.wanted === true;
+
+/** 人在这封信上答过的：这封有用、转运费和退款「记了 / 不用记」。重读一遍也留着，不会又问。 */
+export function answersBefore(result: unknown): Record<string, unknown> {
+  const all = (result ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(["wanted", "forwarderFee", "refundMail"].flatMap((k) => (all[k] == null ? [] : [[k, all[k]]])));
 }
 
 export async function processSourceRecord(db: AppDb, id: string) {
@@ -159,8 +170,9 @@ export async function processSourceRecord(db: AppDb, id: string) {
   // source-record outcome commit together. A crash or error rolls all of it
   // back, so the lease-based retry never sees a half-applied mail.
   const was = parcelBefore(row.processResult);
+  const answers = answersBefore(row.processResult);
   try {
-    return await db.transaction(async (raw) => {
+    return await watchOrders(() => db.transaction(async (raw) => {
       const tx = raw as unknown as AppDb;
       const done = await applySourceRecord(tx, row);
       if (was && ("orderId" in done ? done.orderId : undefined) === was.orderId) await tx.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || jsonb_build_object('packageId', ${was.packageId}::text)` }).where(eq(sourceRecords.id, id));
@@ -170,8 +182,10 @@ export async function processSourceRecord(db: AppDb, id: string) {
       }
       // 件数跟着信改好了，再分哪件在哪个包裹
       if (done.ok && (done.action === "order_updated" || done.action === "order_created") && done.orderId) await packFromMails(tx, done.orderId);
+      if (Object.keys(answers).length) await tx.update(sourceRecords).set({ processResult: sql`${sourceRecords.processResult} || ${JSON.stringify(answers)}::jsonb` }).where(eq(sourceRecords.id, id));
+      await saveChanges(tx, id);
       return done;
-    });
+    }));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await db
@@ -183,6 +197,7 @@ export async function processSourceRecord(db: AppDb, id: string) {
           error: message.slice(0, 500),
           failedAt: new Date().toISOString(),
           ...was,
+          ...answers,
         },
       })
       .where(eq(sourceRecords.id, id));
@@ -235,41 +250,10 @@ async function countFromMails(db: AppDb, orderId: string, mailId: string, split:
   await followMailQuantities(db, orderId, before!, now!);
 }
 
-type SourceRow = NonNullable<Awaited<ReturnType<typeof getSourceRecord>>>;
+export type SourceRow = NonNullable<Awaited<ReturnType<typeof getSourceRecord>>>;
 
-async function applySourceRecord(db: AppDb, row: SourceRow) {
-  const id = row.id;
-  const classified =
-    (row.classification as MailClassification | null) ||
-    classifySourceMail({
-      subject: row.subject,
-      bodyText: row.rawText,
-      sender: row.sender,
-    });
-  const actionable = isActionableMailClassification(classified);
-
-  // Payment / marketing / unknown → ignore before running extraction (do not pollute 核实队列 or retain body)
-  if (!actionable) {
-    await db
-      .update(sourceRecords)
-      .set({
-        processStatus: "ignored",
-        ...(keepsMailBody(classified, row.subject, row.rawText) ? {} : { rawText: null }),
-        processResult: {
-          reason:
-            classified === "payment"
-              ? "payment_not_logistics"
-              : "non_actionable_classification",
-          classification: classified,
-          warnings: [],
-          extractEngine: "skipped",
-        },
-        classification: classified,
-      })
-      .where(eq(sourceRecords.id, id));
-    return { ok: true as const, action: "ignored" as const };
-  }
-
+/** 从一封存下的信里读出单号、商品、要不要人去办，和准备写进看板的内容 */
+export function readSource(row: SourceRow) {
   const extracted = extractMail({
     subject: row.subject,
     from: row.sender,
@@ -278,6 +262,8 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     receivedAt: row.receivedAt,
     pasted: row.source === "manual",
   });
+  // 付款通知只能看、不记账：人说它有用、归到单上了，里面的钱也不当成实付
+  if ((row.classification ?? classifySourceMail({ subject: row.subject, bodyText: row.rawText, sender: row.sender })) === "payment") extracted.amount = extracted.currency = undefined;
   // 要人去办事的信（传资料、补凭证、补税）：归到单上也照样提醒
   const asks = readNeedsAction({ subject: row.subject, body: row.rawText, sender: row.sender }) !== null;
   // 「不交就取消」「交了才能送达」说的是后果，不是真的取消、送到了
@@ -288,7 +274,6 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const arrivalDay = extracted.eta ?? "";
   // 是亚马逊邮件但判断不了哪个站：可以更新已有订单，不能新建。
   const unknownSite = extracted.merchant === "amazon_unknown";
-  const hasKeys = extractHasKeys(extracted);
 
   const proposed = {
     platform: unknownSite ? "" : extracted.platform || "邮件导入",
@@ -326,8 +311,57 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
     },
   };
 
+  return { extracted, asks, returned, arrivalDay, unknownSite, proposed };
+}
+
+async function applySourceRecord(db: AppDb, row: SourceRow) {
+  const id = row.id;
+  const classified =
+    (row.classification as MailClassification | null) ||
+    classifySourceMail({
+      subject: row.subject,
+      bodyText: row.rawText,
+      sender: row.sender,
+    });
+  const rule = await ruleOf(db, row.sender);
+  const wanted = isWanted(row.processResult) || rule === "useful";
+  const actionable = isActionableMailClassification(classified) || wanted;
+
+  // Payment / marketing / unknown → ignore before running extraction (do not pollute 核实队列 or retain body)
+  if (!actionable) {
+    await db
+      .update(sourceRecords)
+      .set({
+        processStatus: "ignored",
+        ...(keepsMailBody(classified, row.subject, row.rawText) ? {} : { rawText: null }),
+        processResult: {
+          reason:
+            classified === "payment"
+              ? "payment_not_logistics"
+              : "non_actionable_classification",
+          classification: classified,
+          warnings: [],
+          extractEngine: "skipped",
+        },
+        classification: classified,
+      })
+      .where(eq(sourceRecords.id, id));
+    return { ok: true as const, action: "ignored" as const };
+  }
+
+  const { extracted, asks, returned, arrivalDay, unknownSite, proposed } = readSource(row);
+  const hasKeys = extractHasKeys(extracted);
+
+  // 说过这个发件人的信没用：信里写着看板里已有的单的照样认，别的收起来
+  const useless = rule === "useless" && !isWanted(row.processResult);
+  const drop = async () => {
+    await db.update(sourceRecords).set({ processStatus: "ignored", ...(keepsMailBody("non_logistics", row.subject, row.rawText) ? {} : { rawText: null }), processResult: { arrivalDay, reason: SENDER_USELESS, classification: classified, warnings: [], extractEngine: extracted.engine, merchant: extracted.merchant }, classification: classified }).where(eq(sourceRecords.id, id));
+    return { ok: true as const, action: "ignored" as const };
+  };
+  if (useless && !hasKeys) return drop();
+
   // 没单号、没订单号，也没说要人去办什么：进了核实队列也建不了单、对不上单，另外列着给人翻
-  if (!hasKeys && !asks && isDeadEnd({ merchant: extracted.merchant, subject: row.subject })) {
+  if (!hasKeys && !asks && !wanted && isDeadEnd({ merchant: extracted.merchant, subject: row.subject })) {
     await db
       .update(sourceRecords)
       .set({
@@ -394,6 +428,7 @@ async function applySourceRecord(db: AppDb, row: SourceRow) {
   const confirmed = isOrderConfirmation(row.subject);
   const apart = await splitOfMail(db, ref, matchExisting.filter((o) => !several.includes(o.id)));
   const partIds = apart?.parts.map((p) => p.id) ?? [];
+  if (useless && !known.length && !several.length && !partIds.length && !decision.targetId && !decision.candidateIds?.length) return drop();
   const held = !confirmed && apart?.holds(extracted.trackingNo) ? await pickSameOrder(db, [...partIds, ...several], { trackingNo: extracted.trackingNo, names: [] }) : null;
 
   if (

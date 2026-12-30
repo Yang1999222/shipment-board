@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import type { AppDb } from "../db/client.ts";
 import { mailCheckpoints } from "../db/schema.ts";
 
-export type MailCheckpoint = { uidValidity: string; lastUid: number };
+export type MailCheckpoint = { uidValidity: string; lastUid: number; /** 上次记的时间 */ at?: Date };
 
 /** Largest batch one sync run ingests; the rest is picked up next run. */
 export function incrementalBatchMax(): number {
@@ -59,7 +59,7 @@ export async function loadMailCheckpoint(
     .from(mailCheckpoints)
     .where(eq(mailCheckpoints.mailboxKey, key));
   if (!row) return null;
-  return { uidValidity: row.uidValidity, lastUid: Number(row.lastUid) };
+  return { uidValidity: row.uidValidity, lastUid: Number(row.lastUid), at: row.updatedAt };
 }
 
 /** Never moves backwards within the same UIDVALIDITY. */

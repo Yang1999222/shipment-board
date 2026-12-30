@@ -4,6 +4,7 @@ import {
   SIDEBAR_GROUPS,
   SIDEBAR_TEMPLATE,
   getNavItem,
+  canOpenView,
   groupItemsWithoutPinned,
   isGroupOpen,
   readPinnedViews,
@@ -49,6 +50,13 @@ function NavIcon({ id }: { id: BoardViewId }) {
       return (
         <svg {...common}>
           <path d="M4 5.5h12M4 10h12M4 14.5h8" />
+        </svg>
+      );
+    case "mail":
+      return (
+        <svg {...common}>
+          <rect x="2.8" y="4.6" width="14.4" height="10.8" rx="2" />
+          <path d="M3.4 6.2 10 11l6.6-4.8" />
         </svg>
       );
     case "review":
@@ -298,8 +306,8 @@ export function BoardSidebar({
   };
 
   const pinnedItems = useMemo(
-    () => pins.map((id) => getNavItem(id)),
-    [pins],
+    () => pins.filter((id) => canOpenView(id, isMember)).map((id) => getNavItem(id)),
+    [pins, isMember],
   );
 
   function toggleSection(id: string, openNow: boolean) {
@@ -490,7 +498,7 @@ export function BoardSidebar({
         })}
 
         {SIDEBAR_GROUPS.map((group) => {
-          const ids = groupItemsWithoutPinned(group.items, pins);
+          const ids = groupItemsWithoutPinned(group.items, pins).filter((id) => canOpenView(id, isMember));
           if (!ids.length) return null;
           return renderSection({
             id: group.id,

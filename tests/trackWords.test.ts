@@ -323,4 +323,12 @@ describe("trackZh", () => {
       ["Arrived at Shanghai（Shanghai City）", "到达上海"],
     ]);
   });
+
+  it("【】里写得很长、还带中文电话的：句子照翻，地方留原文", () => {
+    all([
+      ["The shipment has arrived at【DM delivery Eastgate Riverside Meadows North，Contact：演示联系人电话000号】", "到达 DM delivery Eastgate Riverside Meadows North"],
+      ["快件已到达【DM delivery Eastgate Riverside Meadows North，Contact：演示联系人电话000号】", null],
+      ["The shipment has not arrived at【DM delivery Eastgate Riverside Meadows North，Contact：演示联系人电话000号】", null],
+    ]);
+  });
 });

@@ -20,12 +20,17 @@ export type CreateTaskInput = {
   title: string;
   objectType?: string;
   objectId?: string;
+  /** 说的是哪封信：待办旁边能「看原信」 */
+  sourceRecordId?: string;
   dueAt?: string | null;
   /** v3.1 工作 / 货物；不填按挂的对象判断（shared/domain/taskKind.ts） */
   kind?: "work" | "goods";
   source?: string;
   actor?: string;
 };
+
+/** 从信上标「要处理」来的待办，source 写这个。标题是信的标题，只留在看板里，不发到 Google 日历。 */
+export const MAIL_TASK = "mail";
 
 const TYPE_RANK: Record<string, number> = {
   payment: 0,
@@ -213,6 +218,7 @@ async function insertTask(db: AppDb, title: string, input: CreateTaskInput) {
       title,
       objectType: input.objectType,
       objectId: input.objectId,
+      sourceRecordId: input.sourceRecordId,
       kind: input.kind,
       dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
       status: "open",

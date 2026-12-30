@@ -14,7 +14,9 @@ import { currentActor } from "../identity.ts";
 import type { AppDb } from "../db/client.ts";
 import { enqueueDeferredInbound } from "./deferredInbounds.ts";
 import { backfillMailAmounts } from "./mailIngest/amounts.ts";
+import { clearOldTitles } from "./mailIngest/oldTitles.ts";
 import { fillOrderDays } from "./mailIngest/orderDays.ts";
+import type { MailState } from "../../shared/contracts/mailInbox.ts";
 import { backfillMailArrivals } from "./mailIngest/arrivals.ts";
 import { settleReviews } from "./mailIngest/reviewSweep.ts";
 import { mailPublicStatus } from "./mailIngest/config.ts";
@@ -48,6 +50,8 @@ export type DailySyncResult = {
   runStatus: SyncRunStatus;
   steps: { mail: DailyStep; track: DailyStep };
   summary: string;
+  /** 拉到了新信：是哪一次、各种状态几封。只有管理员能看，接口上再收一道 */
+  mail?: { runId: string; counts: Record<MailState, number> };
 };
 
 export const DEFAULT_DAILY_SYNC_MINUTES = 360;
@@ -110,6 +114,7 @@ export async function runDailySync(
     const run = await startSyncRun(db, { kind: "daily_sync", mode });
     const parts: string[] = [];
     let offline = false;
+    let pulled: DailySyncResult["mail"];
     const steps: DailySyncResult["steps"] = {
       mail: "skipped",
       track: "skipped",
@@ -127,6 +132,7 @@ export async function runDailySync(
       } else {
         const mail = await syncMailInbox(db, { process: true, mode });
         steps.mail = mail.ok ? "ok" : "failed";
+        if (mail.ok && mail.inserted && mail.counts) pulled = { runId: mail.runId, counts: mail.counts };
         offline ||= mail.ok
           ? mail.mailboxes.some((m) => !m.ok && mailErrorKind(m.message) === "network")
           : mailErrorKind(mail.message) === "network";
@@ -170,6 +176,10 @@ export async function runDailySync(
                 : "汇率 已是最新",
       );
 
+      // 跟买货无关的信只留 90 天的标题
+      const cleared = isWriteFrozen() ? 0 : await clearOldTitles(db).catch(() => 0);
+      if (cleared) parts.push(`清掉 ${cleared} 封无关旧信的标题`);
+
       // 以前处理过的发货邮件里写了到货日的，补给还空着的订单（每封只读一次，不联网）
       const dates = isWriteFrozen() ? null : await backfillMailArrivals(db).catch(() => null);
       if (dates?.filled) parts.push(`从旧邮件补到货日 ${dates.filled} 单`);
@@ -203,7 +213,7 @@ export async function runDailySync(
       error: runStatus === "ok" && !offline ? null : `${offline ? OFFLINE_TAG : ""}${summary}`,
     });
     if (mode !== "daily") void replanHook?.();
-    return { ok: runStatus === "ok", runId: run.id, runStatus, steps, summary };
+    return { ok: runStatus === "ok", runId: run.id, runStatus, steps, summary, ...(pulled ? { mail: pulled } : {}) };
   });
 }
 

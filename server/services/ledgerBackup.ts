@@ -25,6 +25,9 @@ import {
   tasks,
   taskLinks,
   taskExternals,
+  mailMarks,
+  mailSenderRules,
+  mailCoverage,
   packageForwarding,
   packageInbound,
   tags,
@@ -84,6 +87,10 @@ export type LedgerBackupPayload = {
   taskLinks?: (typeof taskLinks.$inferSelect)[];
   /** 待办对接的对应表；旧备份没有 */
   taskExternals?: (typeof taskExternals.$inferSelect)[];
+  /** v3.15 收到的邮件：标记、记住的发件人、哪几天读过；旧备份没有 */
+  mailMarks?: (typeof mailMarks.$inferSelect)[];
+  mailSenderRules?: (typeof mailSenderRules.$inferSelect)[];
+  mailCoverage?: (typeof mailCoverage.$inferSelect)[];
   /** v2.9.0；旧备份没有 */
   packageForwarding?: (typeof packageForwarding.$inferSelect)[];
   packageInbound?: (typeof packageInbound.$inferSelect)[];
@@ -202,6 +209,9 @@ export async function exportLedgerBackup(
   return {
     version: LEDGER_BACKUP_VERSION,
     taskExternals: await db.select().from(taskExternals),
+    mailMarks: await db.select().from(mailMarks),
+    mailSenderRules: await db.select().from(mailSenderRules),
+    mailCoverage: await db.select().from(mailCoverage),
     exportedAt: new Date().toISOString(),
     orders: orderRows,
     orderItems: itemRows,
@@ -350,6 +360,9 @@ export async function importLedgerBackup(
       })),
     );
   }
+  if (payload.mailMarks?.length) await db.insert(mailMarks).values(payload.mailMarks.map((row) => ({ ...row, markedAt: asDate(row.markedAt) || new Date() })));
+  if (payload.mailSenderRules?.length) await db.insert(mailSenderRules).values(payload.mailSenderRules.map((row) => ({ ...row, createdAt: asDate(row.createdAt) || new Date() })));
+  if (payload.mailCoverage?.length) await db.insert(mailCoverage).values(payload.mailCoverage.map((row) => ({ ...row, fromAt: asDate(row.fromAt)!, toAt: asDate(row.toAt)!, readAt: asDate(row.readAt) || new Date() })));
   if (payload.taskLinks?.length) {
     await db.insert(taskLinks).values(
       payload.taskLinks.map((row) => ({

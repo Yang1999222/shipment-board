@@ -304,8 +304,48 @@ export const sourceRecords = pgTable(
     processStatus: text("process_status").notNull().default("pending"),
     processResult: jsonb("process_result"),
     dedupeKey: text("dedupe_key").notNull(),
+    /** v3.15 哪一次拉进来的（sync_runs.id）；以前的信空着 */
+    syncRunId: uuid("sync_run_id"),
+    /** v3.15 哪个邮箱收的（设置里那个邮箱的 id）；以前的信空着 */
+    mailboxId: text("mailbox_id"),
   },
-  (t) => [uniqueIndex("source_records_dedupe_uidx").on(t.dedupeKey)],
+  (t) => [uniqueIndex("source_records_dedupe_uidx").on(t.dedupeKey), index("source_records_run_idx").on(t.syncRunId), index("source_records_at_idx").on(t.receivedAt)],
+);
+
+/** v3.15 人在信上做的标记。单独一张：来信记录由收信那边写，重读一遍不能把标记冲掉。 */
+export const mailMarks = pgTable("mail_marks", {
+  sourceRecordId: uuid("source_record_id")
+    .primaryKey()
+    .references(() => sourceRecords.id, { onDelete: "cascade" }),
+  /** todo 要处理 | done 已处理 | useless 没用；只写了备注的空着 */
+  mark: text("mark"),
+  note: text("note").notNull().default(""),
+  /** 「要处理」对应的待办；待办勾完了就算已处理 */
+  taskId: uuid("task_id"),
+  markedAt: timestamp("marked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** v3.15 点过「以后这个发件人都这样」的。address 是小写的完整地址。 */
+export const mailSenderRules = pgTable("mail_sender_rules", {
+  address: text("address").primaryKey(),
+  /** useful 有用 | useless 没用 */
+  rule: text("rule").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** v3.15 每个邮箱哪段时间完整读过。只读未读的、中途停的、没读完的不记。 */
+export const mailCoverage = pgTable(
+  "mail_coverage",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    mailboxId: text("mailbox_id").notNull(),
+    /** chain = 「自上次拉取以来」一次接一次的那一段；window = 按日期拉的 */
+    kind: text("kind").notNull(),
+    fromAt: timestamp("from_at", { withTimezone: true }).notNull(),
+    toAt: timestamp("to_at", { withTimezone: true }).notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("mail_coverage_box_idx").on(t.mailboxId)],
 );
 
 export const tasks = pgTable(

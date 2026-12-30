@@ -1,4 +1,6 @@
 /** mailIngest · config (split from server/services/mailIngest.ts). */
+import { createHash } from "node:crypto";
+import { mailboxKey } from "../mailCheckpoint.ts";
 import { classifyMail } from "../../../src/domain/classify.ts";
 import type { MailClassification } from "../../../src/domain/types.ts";
 import { effectiveMailConfig, isReadyMailAccount, mailAccounts, type MailAccount } from "../appSettings.ts";
@@ -40,6 +42,18 @@ export function mailAccountLabels(accounts: Pick<MailAccount, "id" | "user">[] =
     out.set(a.id, n > 1 ? `${masked}（${n}）` : masked);
   }
   return out;
+}
+
+/**
+ * 哪个邮箱收的、哪个邮箱读过哪几天，记的是这个编号。跟着地址走，不跟着设置里的那一格走：
+ * 那一格换了别的地址，以前的信不会算到新地址上；删掉再加回同一个地址，还是同一个。
+ */
+export const mailBoxId = (a: Pick<MailAccount, "host" | "user">): string => `box-${createHash("sha256").update(mailboxKey(a.host ?? "", (a.user ?? "").trim())).digest("hex").slice(0, 16)}`;
+
+/** 邮箱编号 → 给人看的名字 */
+export function mailBoxLabels(accounts: MailAccount[] = mailAccounts()): Map<string, string> {
+  const labels = mailAccountLabels(accounts);
+  return new Map(accounts.map((a) => [mailBoxId(a), labels.get(a.id)!]));
 }
 
 export function mailPublicStatus(): MailPublicStatus {

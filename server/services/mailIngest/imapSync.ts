@@ -11,7 +11,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { isReadyMailAccount, mailAccounts, type ReadyMailAccount } from "../appSettings.ts";
 import { mailSourceOf, providerForHost, takesPassword } from "../../../shared/domain/mailSources.ts";
-import { mailAccountLabels, mailPublicStatus, maskMailUser } from "./config.ts";
+import { mailAccountLabels, mailBoxId, mailPublicStatus, maskMailUser } from "./config.ts";
 import { processSourceRecord } from "./process.ts";
 import { checkWindow, imapBounds, type MailWindow } from "../../../src/domain/mailWindow.ts";
 import { settleReviews } from "./reviewSweep.ts";
@@ -29,6 +29,8 @@ import {
   tickMailLive,
   type MailErrorKind,
 } from "./liveState.ts";
+import { countsOfRun } from "../mailInbox/list.ts";
+import { noteCoverage } from "./coverage.ts";
 import { linkHostsOf } from "./linkHosts.ts";
 import { stripTags } from "../../../shared/domain/stripTags.ts";
 
@@ -38,7 +40,7 @@ export const MAIL_PULL_RANGES: MailPullRange[] = ["since_last", "7d", "30d", "wi
 
 /** One IMAP FETCH asks for this many mails; progress and 「停止拉取」 move per batch. */
 const FETCH_CHUNK = 10;
-const MAX_MAIL_BYTES = 10 * 1024 * 1024;
+export const MAX_MAIL_BYTES = 10 * 1024 * 1024;
 const MAIL_HOST_BLOCKED_MSG =
   "不允许连接本机或内网邮件服务器（内网自建邮箱请在 .env 设置 MAIL_ALLOW_PRIVATE_HOST=1）";
 
@@ -89,6 +91,8 @@ type PullOptions = {
   range: MailPullRange;
   unreadOnly: boolean;
   win: Extract<ReturnType<typeof checkWindow>, { ok: true }> | null;
+  /** 哪一次拉的，记在每封信上 */
+  runId: string;
 };
 
 type PullResult = {
@@ -113,6 +117,18 @@ function contentId(parts: (string | undefined)[]): string {
   return `nomid-${createHash("sha256").update(parts.map((p) => p ?? "").join("\u0000")).digest("hex").slice(0, 40)}`;
 }
 
+export type ReadMail = { externalId: string; /** 信里有自己的编号 */ hasId: boolean; subject: string; text: string; sender: string | undefined; sentAt: Date | null; linkHosts: string };
+
+/** 把读到的一封拆成标题、正文、发件人；没有 Message-ID 的按内容编一个号。 */
+export async function readMail(msg: { source?: Buffer; envelope?: { messageId?: string; subject?: string }; internalDate?: Date | string }): Promise<ReadMail> {
+  const parsed = await simpleParser(msg.source || Buffer.alloc(0));
+  const messageId = String(parsed.messageId || msg.envelope?.messageId || "").replace(/[<>\s]/g, "").slice(0, 256);
+  const subject = String(parsed.subject || msg.envelope?.subject || "");
+  const text = String(parsed.text || (typeof parsed.html === "string" ? stripTags(parsed.html) : "") || "");
+  const sentAt = parsed.date || (msg.internalDate ? new Date(msg.internalDate) : null);
+  return { externalId: messageId || contentId([sentAt?.toISOString(), parsed.from?.text, subject, text]), hasId: Boolean(messageId), subject, text, sender: parsed.from?.text, sentAt, linkHosts: linkHostsOf(parsed.html) };
+}
+
 const ICLOUD_HOST = "imap.mail.me.com";
 
 const isAuthError = (err: unknown) => {
@@ -125,7 +141,7 @@ const isAuthError = (err: unknown) => {
  * iCloud：Apple 说用户名一般只填 @ 前面的部分，所以完整地址被拒时再用前半段试一次。
  * 只在账号密码不对时试，连不上、超时不试；别的服务商都不试，免得被锁。
  */
-async function connectMail(o: { host: string; port: number; user: string; pass: string; timeoutMs: number }): Promise<ImapFlow> {
+export async function connectMail(o: { host: string; port: number; user: string; pass: string; timeoutMs: number }): Promise<ImapFlow> {
   const once = async (user: string) => {
     const client = new ImapFlow({
       host: o.host,
@@ -197,6 +213,9 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
         let maxUidSeen = checkpoint && checkpoint.uidValidity === uidValidity ? checkpoint.lastUid : 0;
         // 按日期、按天数拉只是补读一段：不动「读到哪」，不然更早没读的信就被跳过了
         const moves = !win && (range === "since_last" || !checkpoint);
+        const began = new Date();
+        /** 这次把哪一段读全了；没读全的是 null */
+        let whole: { from: Date; to: Date; kind: "window" | "chain"; restart?: boolean } | null = null;
 
         const ingest = async (msg: {
           uid: number;
@@ -213,22 +232,8 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           ) {
             return;
           }
-          const parsed = await simpleParser(msg.source || Buffer.alloc(0));
-          const messageId = String(parsed.messageId || msg.envelope?.messageId || "")
-            .replace(/[<>\s]/g, "")
-            .slice(0, 256);
-          const subject = String(
-            parsed.subject || msg.envelope?.subject || "",
-          );
-          const text = String(
-            parsed.text ||
-              (typeof parsed.html === "string"
-                ? stripTags(parsed.html)
-                : "") ||
-              "",
-          );
-          const sentAt = parsed.date || (msg.internalDate ? new Date(msg.internalDate) : null);
-          const receivedAt = sentAt ?? new Date();
+          const mail = await readMail(msg);
+          const receivedAt = mail.sentAt ?? new Date();
           // A chosen window leaves 「自上次拉取以来」 where it was: mails between
           // the last pull and this window must still come next time.
           if (win) {
@@ -243,13 +248,15 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
 
           const write = await upsertSourceRecord(db, {
             source,
-            externalId: messageId || contentId([sentAt?.toISOString(), parsed.from?.text, subject, text]),
-            legacyId: messageId ? undefined : `uid-${msg.uid}`,
+            externalId: mail.externalId,
+            legacyId: mail.hasId ? undefined : `uid-${msg.uid}`,
             receivedAt,
-            subject,
-            rawText: text,
-            sender: parsed.from?.text,
-            linkHosts: linkHostsOf(parsed.html),
+            subject: mail.subject,
+            rawText: mail.text,
+            sender: mail.sender,
+            linkHosts: mail.linkHosts,
+            syncRunId: opts.runId,
+            mailboxId: mailBoxId(account),
           });
           if (write.inserted) {
             out.inserted += 1;
@@ -319,6 +326,7 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           const bounds = win
             ? imapBounds(win.fromMs, win.toMs)
             : { since: new Date(Date.now() - (range === "7d" ? 7 : 30) * 86_400_000) };
+          whole = win ? { kind: "window", from: new Date(win.fromMs), to: new Date(Math.min(win.toMs, began.getTime())) } : { kind: "window", from: bounds.since, to: began };
           const uids = total ? (await searchUids(bounds)).sort((a, b) => a - b) : [];
           const cap = incrementalBatchMax();
           out.backlog = Math.max(0, uids.length - cap);
@@ -334,14 +342,22 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           });
           out.fetchMode = plan.mode;
           if (plan.mode === "incremental") {
+            whole = { kind: "chain", from: checkpoint?.at ?? began, to: began };
             out.backlog = plan.remaining;
             await fetchUids(plan.uids);
           } else if (total) {
             // First run (or mailbox recreated): backfill the newest `limit`.
             const uids = (await searchUids({ all: true })).sort((a, b) => a - b);
+            // 收件箱比这一批多的：没读的里面最新那封以后的，才算读全了。
+            // 不看读到的最早那封：从别的文件夹挪进来的旧信也在这一批里，照它算会多说几个月
+            const left = uids.slice(0, -limit).slice(-50);
+            let from = new Date(0);
+            if (left.length) for await (const m of client.fetch(left, { uid: true, internalDate: true }, { uid: true })) from = new Date(Math.max(from.getTime(), new Date(m.internalDate ?? began).getTime()));
             await fetchUids(uids.slice(-limit));
+            whole = { kind: "chain", restart: true, from, to: began };
           } else {
             setMailLiveTotal(0);
+            whole = { kind: "chain", restart: true, from: new Date(0), to: began };
           }
         }
 
@@ -357,6 +373,10 @@ async function pullMailbox(db: AppDb, account: ReadyMailAccount, opts: PullOptio
           });
         }
         out.empty = !total;
+        const readAll = whole && !gone && !out.stopped && !out.backlog;
+        if (whole && readAll && !unreadOnly) await noteCoverage(db, { mailboxId: mailBoxId(account), ...whole });
+        // 只拉未读的：已读过的信被跳过去了，这一段不能算拉全，从现在另起一段
+        else if (moves && unreadOnly) await noteCoverage(db, { mailboxId: mailBoxId(account), kind: "chain", restart: true, from: began, to: began });
       } finally {
         lock.release();
       }
@@ -481,7 +501,7 @@ export async function syncMailInbox(
         if (!account) continue;
         if (several) setMailLiveMailbox({ id: account.id, label, index: i + 1, count: accounts.length });
 
-        const r = await pullMailbox(db, account, { limit, range, unreadOnly, win: win?.ok ? win : null });
+        const r = await pullMailbox(db, account, { limit, range, unreadOnly, win: win?.ok ? win : null, runId: run.id });
         last = r;
         sum.fetched += r.fetched;
         sum.inserted += r.inserted;
@@ -531,6 +551,8 @@ export async function syncMailInbox(
         await settleReviews(db).catch((err) => console.warn("[邮件] 核实队列没收拾成，下次再试：", err instanceof Error ? err.message : err));
       }
 
+      // 数在收拾完核实队列之后：刚归上的就算认出来了
+      const counts = await countsOfRun(db, run.id);
       const line = (o: MailboxOutcome) => (several ? `${o.label}：${o.message || "拉取失败"}` : o.message || "拉取失败");
       const errorText = failed.map(line).join("；");
       const source = accounts.length === 1 ? mailSourceOf(accounts[0]!.provider) : "mail";
@@ -592,6 +614,7 @@ export async function syncMailInbox(
         runStatus,
         recognized: tally.recognized,
         review: tally.review,
+        counts,
         swept,
         fetchMode: last?.fetchMode ?? ("initial" as const),
         backlog: sum.backlog,

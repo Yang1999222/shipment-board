@@ -35,6 +35,7 @@
 |------|----------|
 | `routes/ops.ts` | `GET /api/health`（匿名，仅 `ok` + `authRequired`）· `GET /api/ops/backups` · `POST /api/ops/backup` · `GET /api/ops/health|observation|deferred` · `POST /api/ops/write-freeze|write-unfreeze|deferred/flush` · `GET /api/audit` |
 | `routes/mail.ts` | `GET /api/mail/status|sources|sources/:id` · `GET /api/mail/state`（v2.20.0）· `POST /api/mail/sync|sync/stop|classify|extract`（sync 可带 `range` since_last/7d/30d、`unreadOnly`） · `POST …/sources/:id/process` · `POST /api/source-records`（数据接入：手动导入和外部推送共用；单封可带 `externalId` / `from`，按 `externalId` 或内容去重） · `GET /api/mail/samples?q=`、`POST /api/mail/samples/:id`（v3 脱敏样本，`{ extra }` 补充要遮的词） |
+| `routes/mailInbox.ts` | v3.15.0，全部只给管理员：`GET /api/mail/inbox`（`state` `mark` `run=last` `mailbox` `q` `after` `limit`）· `GET /api/mail/coverage` · `POST /api/mail/marks` · `POST /api/mail/marks/undo` · `POST /api/mail/sources/:id/useful`（和「预计几封」共用限次）· `POST /api/mail/sources/:id/move` · `GET / POST / DELETE /api/mail/senders`；收发格式在 `shared/contracts/mailInbox.ts` |
 | `routes/track.ts` | `GET|POST /api/track?no=` 即时查件 · `GET /api/track/providers` · `POST /api/track/poll` · `POST /api/track/webhook`（`TRACK_WEBHOOK_TOKEN`；兼容 Ship24）· `POST /api/parse-paste` |
 | `routes/providers.ts` | `GET /api/track/providers/catalog` · `PUT /api/track/providers/active` · `PUT|DELETE /api/track/providers/:id/credentials` · `POST /api/track/providers/:id/test`（限流 `provider_test` 10 次/分钟） |
 | `routes/members.ts` | 成员（v1.7.0）：`GET/POST /api/members`、`PATCH /api/members/:id`（仅管理员）· `GET/PATCH /api/me`、`PUT /api/me/password`（成员改自己的名字和密码）；没设访问密码时不能加成员 |
@@ -89,6 +90,10 @@
 | `orders/wholeParcel.ts` | v3.13.0 一单只有一个包裹时，看不看得出整单都在里面（`allInOne`），`lifecycle.ts` 算订单状态时用 |
 | `stock/arrivals.ts` | v3.13.0 件的到手日期 = 所在的包裹哪天到的，按先后找：挪走时记下的 → 签收轨迹 → 人标的已签收 → 同一包裹里别的件 → 最后一条动态。挪走、跟着整单算到手，各在操作记录里记一笔（`stock.left_parcel`、`stock.whole_order`），撤销时照着退回 |
 | `mailIngest/mailRefs.ts` · `receivedBy` | v3.13.0 哪些信算一单收到过的：处理时算给它的，加上核实队列里归给它的（关联、新建、系统自己收掉的）。分包裹、看整单到齐没有都用这一个条件 |
+| `mailInbox/` | v3.15.0「收到的邮件」：`list` 用一条 SQL 从来信、核实项、标记、待办现算每封是什么状态（不另存状态），翻页按时间 + 编号；`marks` 标记和待办、核实队列一起改，撤销照原样放回；`senders` 记住的发件人。标记只有这里写 |
+| `mailIngest/changed.ts` | v3.15.0 一封信把单子改成了什么样：`watchOrders` 包住一次处理，要改单之前叫 `noteBefore`，处理完 `saveChanges` 把前后不同写进 `process_result.changed`，「认错了」时列给人看 |
+| `mailIngest/move.ts` · `useful.ts` · `fetchOne.ts` | v3.15.0 认错了：锁住信和单，改归属，再走核实队列「关联已有」那条路往新单上补，原来那张只列不改（`movedFrom` 里的单以后不再列这封信）；这封有用：没存正文的用 `fetchMailAgain` 只读打开邮箱、按编号找那一封，带 `wanted` 重新处理，读不出单号也进核实队列 |
+| `mailIngest/coverage.ts` · `oldTitles.ts` · `senderRules.ts` | v3.15.0 每个邮箱哪段日子完整读过（`mailBoxId` 跟着地址走）；满 90 天清掉无关旧信的标题、发件人、旧版存的正文，留 `subjectPrint` 防重；按发件地址查规则 |
 | `orders/mergeFees.ts` | v3.14.0 合并时几张单各记过的同一笔费用只算一笔：没算的那笔存在恢复资料的 `undo.fees`（`twin` = 替它算数的那笔），拆开时放回，永久删除一张时由 `settleFees` 改归保留的单；说不准的只提醒；放不下时算出先删哪笔退款（`refundTip`） |
 | `stock/goneUnits.ts` | v3.14.0 随件数改少去掉、改回来还要认得的件：去掉时写操作记录（哪一行第几件，连它一共几件），`reconcile.ts` 照它把费用、「退回商家」放回原来那件 |
 | `orders/emptyParcel.ts` | v3.14.0 选哪个包裹改用 `shared/domain/mailParcels.ts` 的 `seatFor`，核实队列也用它。v3.11.0 信里带来新单号时：`emptyParcelFor` 找这一单里「还没有单号」的包裹填进去，不再多建；`parcelOnceNumbered` 认出换过后续单号的那个包裹 |
