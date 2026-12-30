@@ -8,7 +8,7 @@ import { DetailStitchBody } from "../src/components/DetailStitchBody.tsx";
 import { DetailTimeOverview } from "../src/components/DetailTimeOverview.tsx";
 import type { MoreMenuItem } from "../src/components/MoreMenu.tsx";
 import { ShipmentDetailPage } from "../src/components/ShipmentDetailPage.tsx";
-import { legState, nowNote, splitDetail, timelineLight } from "../src/lib/detailLight.ts";
+import { legState, nowNote, splitDetail, timelineLight, withNewestRow } from "../src/lib/detailLight.ts";
 import { groupTimeline } from "../src/lib/detailTimes.ts";
 import { shipmentLight } from "../src/lib/shipmentLight.ts";
 import type { Shipment } from "../src/types.ts";
@@ -239,5 +239,24 @@ describe("标题和菜单", () => {
     expect(bar).toContain("国际运输");
     expect(bar).toContain("已签收");
     expect(bar).not.toContain("部分签收");
+  });
+});
+
+describe("v3.18.1 单改承运商，详情页跟着变", () => {
+  const old = card({ carrier: "顺丰国际 · DEMO-JP-0001", carrierName: "顺丰国际", tagIds: ["t1"], categoryId: "c1", eta: "1/2", etaAt: "warehouse" });
+  const loaded = splitDetail(old, { id: "o1", rowVersion: 3, notes: "详情里的备注", packageEvents: [] } as never).display;
+
+  it("清单那一行有的照新的，详情里读到的留着", () => {
+    const row = card({ carrier: "DPD 中国 · DEMO-JP-0001", carrierName: "DPD 中国", tagIds: ["t2"], categoryId: null, eta: "1/5" });
+    const now = withNewestRow(loaded, row)!;
+    expect(now).toMatchObject({ carrier: "DPD 中国 · DEMO-JP-0001", carrierName: "DPD 中国", tagIds: ["t2"], categoryId: null, eta: "1/5", note: "详情里的备注", rowVersion: 3 });
+    expect(now.etaAt).toBeUndefined();
+    expect(loaded.carrierName).toBe("顺丰国际");
+  });
+
+  it("换到另一单、新的还没读到时，不混着写", () => {
+    expect(withNewestRow(loaded, card({ pageId: "server-o2-p9", carrierName: "DHL" }))).toBe(loaded);
+    expect(withNewestRow(null, old)).toBeNull();
+    expect(withNewestRow(loaded, null)).toBe(loaded);
   });
 });

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchServerOrderDetail, refreshServerPackage, type ApiOrder } from "../lib/ordersApi.ts";
 import { carrierSite } from "../lib/carrierSite.ts";
 import { formatProviderFailure } from "../lib/providerErrors.ts";
-import { splitDetail } from "../lib/detailLight.ts";
+import { splitDetail, withNewestRow } from "../lib/detailLight.ts";
 import type { ApiTimelineEvent } from "../lib/orderTimeline.ts";
 import { shipmentLight } from "../lib/shipmentLight.ts";
 import type { Shipment } from "../types.ts";
@@ -91,11 +91,7 @@ export function ShipmentDetailPage({
   embedded?: boolean;
 }) {
   const [loaded, setDisplay] = useState<Shipment | null>(shipment);
-  // 预计日期是到手还是到仓，要等转运信息读到才知道，可能比详情晚：总是用列表里最新的
-  const display = useMemo(
-    () => (loaded && shipment && loaded.pageId === shipment.pageId ? { ...loaded, eta: shipment.eta, etaAt: shipment.etaAt } : loaded),
-    [loaded, shipment],
-  );
+  const display = useMemo(() => withNewestRow(loaded, shipment), [loaded, shipment]);
   /** 这个包裹自己的轨迹 */
   const [events, setEvents] = useState<ApiTimelineEvent[]>([]);
   const queryClient = useQueryClient();
