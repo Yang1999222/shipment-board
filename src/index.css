@@ -1358,6 +1358,38 @@ button.board-sidebar-profile.stitch-profile {
   gap: 0;
 }
 
+/* 看板升级了、页面还是旧的（v3.18.0）：顶上一条，通到两边 */
+.stale-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 -24px;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--warning-bg);
+  color: var(--ink);
+  font-size: 0.8125rem;
+}
+
+.stale-page > .btn-sm {
+  min-height: 32px;
+}
+
+.helper-top > .stale-page {
+  width: auto;
+  max-width: none;
+  margin: 0 -16px;
+  padding: 8px 16px;
+}
+
+@media (max-width: 560px) {
+  .stale-page {
+    margin: 0;
+    padding: 8px 14px;
+  }
+}
+
 .app-main-top.stitch-main-top .daily-sync-compact {
   margin: 0 -24px;
   border-radius: 0;
@@ -2808,7 +2840,7 @@ h1 {
 
 .add-form {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px 14px;
   padding: 16px;
   background: var(--surface);
@@ -8095,6 +8127,7 @@ button.track-watch-thumb:focus-visible {
 
 .tools-stitch-main,
 .tools-stitch-ops {
+  scroll-margin-top: 90px; /* 别滚到顶栏底下 */
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -11574,10 +11607,23 @@ html[data-theme="slate"] .cal-page {
   font-weight: 650;
 }
 
+/* 币种「JPY 日元」、金额「JP¥1,028,196」都要看得全；一行放不下就分两行（v3.18.0） */
 .amount-field-row {
-  display: grid;
-  grid-template-columns: minmax(96px, 42%) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.amount-field-row > select {
+  flex: 1 1 116px;
+  width: auto;
+  min-width: 0;
+}
+
+.amount-field-row > input {
+  flex: 1.4 1 132px;
+  width: auto;
+  min-width: 0;
 }
 
 .field > .field-hint-error,
@@ -29029,6 +29075,19 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   align-items: start;
   gap: 12px;
+}
+
+.home-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* 首页「录入与运维」：一行两个，窄了一行一个 */
+.home-quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
 }
 
 .home-todos .trade-item {

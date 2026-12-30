@@ -54,7 +54,7 @@ export function AddPackageForm({
               setOk("");
               setError("");
             }}
-            placeholder="例如 1234567890 或 SF1234567890"
+            placeholder="例如 SF1234567890"
             autoComplete="off"
             required
           />

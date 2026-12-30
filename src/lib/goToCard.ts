@@ -14,7 +14,7 @@ export function goToCard(id: string, waitMs = 8000): void {
     for (const e of ["wheel", "touchstart", "keydown", "pointerdown"]) window.removeEventListener(e, stop);
   };
   const timer = window.setInterval(() => {
-    const card = document.getElementById(id)?.closest<HTMLElement>("section");
+    const card = document.getElementById(id)?.closest<HTMLElement>("section, aside");
     if (Date.now() > until) return stop();
     if (!card) return;
     const top = Math.round(card.getBoundingClientRect().top + window.scrollY);

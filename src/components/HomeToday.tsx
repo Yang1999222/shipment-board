@@ -13,6 +13,7 @@ import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
 import { completeTask, reopenTask, type ApiTask } from "../lib/tasksApi.ts";
 import { isWorkTask } from "../../shared/domain/taskKind.ts";
 import type { Shipment } from "../types.ts";
+import { HomeQuickEntry } from "./HomeQuickEntry.tsx";
 import { PaginationBar } from "./PaginationBar.tsx";
 import type { Receive } from "./ReceivedButton.tsx";
 import { undoToast, type Notify } from "./Toast.tsx";
@@ -27,7 +28,7 @@ import { useNow } from "../lib/useNow.ts";
 
 const ROWS = HOME_STOCK.size!;
 
-/** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、AI 小结、每件一行总表。 */
+/** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、录入与运维的快捷入口、AI 小结、每件一行总表。 */
 export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenMail, onOpenUncategorized, onOrdersChanged, onTasksChanged, shipments, receive }: {
   apiOnline: boolean;
   tasks: ApiTask[];
@@ -35,7 +36,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   shipments: Shipment[];
   receive: Receive;
   notify: Notify;
-  onOpenView: (view: BoardViewId) => void;
+  onOpenView: (view: BoardViewId, opts?: { top?: boolean }) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
   /** 待办是在信上标的「要处理」：打开那封信。没给 = 这个人看不了信 */
   onOpenMail?: (target: MailTarget) => void;
@@ -104,7 +105,10 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 
       <div className="home-split">
         <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} goStock={goStock} goSales={goSales} parcels={{ receive, of: (id) => byPackage.get(id) }} />
-        <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} onOpenMail={onOpenMail} onOpenParcel={(packageId) => { const s = byPackage.get(packageId); if (s?.serverOrderId) onOpenShipment(s.serverOrderId, packageId); }} />
+        <div className="home-side">
+          <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} onOpenMail={onOpenMail} onOpenParcel={(packageId) => { const s = byPackage.get(packageId); if (s?.serverOrderId) onOpenShipment(s.serverOrderId, packageId); }} />
+          <HomeQuickEntry apiOnline={apiOnline} onOpenView={onOpenView} />
+        </div>
       </div>
 
       <TidyPanel enabled={apiOnline} onOpen={openTidy} />

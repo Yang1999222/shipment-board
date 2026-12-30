@@ -20,6 +20,7 @@ import { presetMapPackage } from "./lib/mapNav.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
 import { startTransition, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeepPage } from "./app/KeepPage.tsx";
+import { StalePageBar } from "./components/StalePageBar.tsx";
 import { loadPages, pageView } from "./app/lazyView.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HomeToday } from "./components/HomeToday.tsx";
@@ -373,6 +374,7 @@ export default function App() {
       />
       <div className="app-main" data-detail-open={nav.detailOpen ? "true" : undefined}>
         <header className="app-main-top stitch-main-top">
+          <StalePageBar />
           <BoardTopBar
             extra={
               <>
