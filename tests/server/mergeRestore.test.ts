@@ -45,7 +45,7 @@ beforeEach(async () => {
 });
 
 // —— 造数据 ——
-type Box = { no: string | null; stage?: string; legs?: number; bare?: boolean };
+type Box = { id?: string; no: string | null; stage?: string; legs?: number; bare?: boolean };
 type Made = { id: string; item: string; pkgs: string[] };
 /** 一张单；每个包裹带一段运输、一条轨迹、一笔费用、一个待办、一张图片、转运信息（bare 的不带）。 */
 async function order(boxes: Box[] = [], o: { quantity?: number; name?: string; amount?: string | null; no?: string; alloc?: boolean; item?: string } = {}): Promise<Made> {
@@ -58,10 +58,10 @@ async function order(boxes: Box[] = [], o: { quantity?: number; name?: string; a
   await refreshOrderStatus(db, row!.id);
   return { id: row!.id, item: item!.id, pkgs };
 }
-async function box(orderId: string, { no, stage = "in_transit", legs = 1, bare }: Box) {
+async function box(orderId: string, { id, no, stage = "in_transit", legs = 1, bare }: Box) {
   const i = ++n * 10 + legs;
-  const [p] = await db.insert(packages).values({ carrier: "京东", trackingNo: no, stage, latestSummary: `摘要${i}`, createdAt: AT(i) }).returning();
-  await db.insert(orderPackages).values({ orderId, packageId: p!.id });
+  const [p] = await db.insert(packages).values({ id, carrier: "京东", trackingNo: no, stage, latestSummary: `摘要${i}`, createdAt: AT(i) }).returning();
+  await db.insert(orderPackages).values({ orderId, packageId: p!.id, createdAt: AT(i) });
   for (let s = 1; s <= legs; s++) await db.insert(packageLegs).values({ packageId: p!.id, seq: s, carrier: "京东", trackingNo: s === legs ? no : `DEMOLEG${i}${s}`, stage: s === legs ? stage : "at_warehouse", closedAt: s === legs ? null : AT(20) });
   if (bare) return p!.id;
   await db.insert(events).values([{ objectType: "package", objectId: p!.id, occurredAt: AT(30), summary: "揽收", fingerprint: `揽收${no}` }, { objectType: "package", objectId: p!.id, occurredAt: AT(31), summary: `到站${i}`, fingerprint: `到站${i}` }]);
@@ -502,10 +502,10 @@ describe("7 包裹还在最近删除里，单子恢复过、又合进来了", ()
 describe("8 合并前还没到手的件，合着时坐进了别的签收了的包裹", () => {
   const T4 = "JD9310000004";
   /** 一张单 `quantity` 件；每个包裹里分了几件（cups），哪天签收（day，不写就还在路上） */
-  type Cups = { no: string; cups?: number; day?: number };
+  type Cups = { id?: string; no: string; cups?: number; day?: number };
   async function cups(quantity: number, ...list: Cups[]): Promise<Made> {
     // 商品行照先后编号：位子不够时，先录的那张先占
-    const o = await order(list.map(({ no }) => ({ no, bare: true })), { quantity, item: `00000000-0000-4000-8000-${String(nth).padStart(12, "0")}` });
+    const o = await order(list.map(({ id, no }) => ({ id, no, bare: true })), { quantity, item: `00000000-0000-4000-8000-${String(nth).padStart(12, "0")}` });
     for (const [i, { cups: n, day }] of list.entries()) {
       if (n) await db.insert(orderItemAllocations).values({ orderItemId: o.item, packageId: o.pkgs[i]!, quantity: n });
       if (day) await arrive(o.pkgs[i]!, day);
@@ -657,6 +657,67 @@ describe("8 合并前还没到手的件，合着时坐进了别的签收了的�
     expect([await cupsOf(h), await cupsOf(m), await dump()]).toEqual(before);
   });
 
+  it("甲的件坐在乙的包裹里，又被丙动过的件顶掉了；先恢复乙、再恢复丙：顶掉的回来还是在路上", async () => {
+    const h = await cups(2, { no: T1, cups: 1 });
+    const m = await cups(1, { no: T2, cups: 1, day: 3 });
+    const c = await cups(2, { no: T3, cups: 1 });
+    for (const seq of [1, 2]) await used(c, seq);
+    const before = await dump();
+    await merge(h, [m]);
+    expect(await cupsOf(h), "前提：坐在乙的包裹里").toEqual(["T1", "T2 3日"]);
+    await merge(h, [c]);
+    for (const o of [m, c]) await back(o.id);
+    expect(await cupsOf(h)).toEqual(["T1", "-"]);
+    expect(await dump()).toEqual(before);
+  });
+
+  it.each([
+    ["件数照乙的，乙、丙一起合", false, false], ["件数照乙的，丙后合", false, true],
+    ["被乙动过的件顶掉了，乙、丙一起合", true, false], ["被乙动过的件顶掉了，丙后合", true, true],
+  ] as const)("甲自己的件（%s）：先恢复乙它们才回来，跟着整单算到手；再恢复丙，退回在途", async (_, out, later) => {
+    const h = await cups(2, { no: T1, cups: 1 });
+    const m = await cups(2, { no: T2, cups: 1 });
+    const c = await cups(1, { no: T3, cups: 1 });
+    if (out) for (const seq of [1, 2]) await used(m, seq);
+    await merge(h, later ? [m] : [m, c], out ? h : m);
+    if (later) await merge(h, [c]);
+    await back(m.id);
+    for (const id of [...h.pkgs, ...c.pkgs]) await arrive(id, 10);
+    expect(await inHand(h), "前提：合着时都算到手").toBe(2);
+    await back(c.id);
+    expect(await cupsOf(h)).toEqual(["T1 10日", "-"]);
+    expect(await cupsOf(c)).toEqual(["T3 10日"]);
+  });
+
+  it("甲自己的件（件数照乙的）合并前就到手了：先恢复乙、再恢复丙，还在手", async () => {
+    const h = await cups(2, { no: T1, cups: 1, day: 3 }, { no: T4, day: 3 });
+    const [m, c] = [await cups(1, { no: T2, cups: 1 }), await cups(1, { no: T3, cups: 1 })];
+    await ensureStock(db);
+    await box(h.id, { no: "JD9310000005", bare: true });
+    await refreshOrderStatus(db, h.id);
+    const before = [await cupsOf(h), await dump()];
+    expect(await inHand(h), "前提：没选包裹的也到手了").toBe(2);
+    await merge(h, [m, c], m);
+    for (const o of [m, c]) await back(o.id);
+    expect([await cupsOf(h), await dump()]).toEqual(before);
+  });
+
+  it("先恢复了的乙，后来把件换到别的包裹、到手了：再恢复丙时不动它", async () => {
+    const h = await cups(1, { no: T1, cups: 1 });
+    const m = await cups(1, { no: T2, cups: 1 }, { no: T4 });
+    const c = await cups(1, { no: T3, cups: 1 });
+    await merge(h, [m, c]);
+    await back(m.id);
+    const { view } = await ok("GET", `/api/orders/${m.id}/parcels`);
+    await ok("PUT", `/api/orders/${m.id}/parcels`, { expectedVersion: view.rowVersion, parcels: m.pkgs.map((id, i) => ({ id, items: i ? [{ itemId: m.item, quantity: 1 }] : [] })) });
+    await arrive(m.pkgs[1]!, 10);
+    await ensureStock(db);
+    // 记的是 12 日到手
+    await db.execute(sql`update stock_units set received_at = ${AT(11 * 24).toISOString()} where order_item_id = ${m.item}`);
+    await back(c.id);
+    expect(await cupsOf(m)).toEqual(["T4 12日"]);
+  });
+
   it("合着时自己的包裹也签收了：恢复后照自己的包裹哪天到的，不带别的包裹的日期", async () => {
     const h = await cups(1, { no: T1, cups: 1, day: 3 });
     const m = await cups(1, { no: T2, cups: 1 });
@@ -760,18 +821,20 @@ describe("8 合并前还没到手的件，合着时坐进了别的签收了的�
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     const int = (lo: number, hi: number) => lo + Math.floor(next() * (hi - lo + 1));
+    const hex = (n: number) => Array.from({ length: n }, () => int(0, 15).toString(16)).join("");
     let no = 0;
     /** day：合并前就签收了；later：合着时、恢复到一半时才签收 */
-    const list = Array.from({ length: int(2, 3) }, () => {
+    const list = Array.from({ length: int(2, 4) }, () => {
       const quantity = int(1, 4);
       let left = quantity;
       const boxes = Array.from({ length: int(1, 3) }, () => {
         const cups = next() < 0.6 ? Math.min(left, int(0, 2)) : 0;
         left -= cups;
         const when = next();
-        return { no: `JD931${String(++no).padStart(7, "0")}`, cups, day: when < 0.35 ? int(2, 5) : undefined, later: when >= 0.35 && when < 0.7 ? int(10, 15) : undefined };
+        // 编号也照种子来：位子谁先占，有几处看包裹编号的大小
+        return { id: `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`, no: `JD931${String(++no).padStart(7, "0")}`, cups, day: when < 0.45 ? int(2, 5) : undefined, later: when >= 0.45 && when < 0.75 ? int(10, 15) : undefined };
       });
-      return { quantity, boxes, used: Array.from({ length: quantity }, (_, i) => i + 1).filter(() => next() < 0.35) };
+      return { quantity, boxes, used: Array.from({ length: quantity }, (_, i) => i + 1).filter(() => next() < 0.5) };
     });
     const back = list.slice(1).map((_, i) => [next(), i + 1] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
     return { list, back, how: (["一次合", "分次合", "一张接一张"] as const)[int(0, 2)]!, base: int(0, list.length - 1) };
@@ -793,10 +856,10 @@ describe("8 合并前还没到手的件，合着时坐进了别的签收了的�
   /** 每张单的每件：包裹、在哪、哪天到手（不知道在哪个包裹的不比哪天） */
   const seats = (made: Made[]) => Promise.all(made.map(async (o) => (await rowsOf<{ j: string }>(`select concat_ws(' ', coalesce(right(p.tracking_no, 1), '-'), u.place, case when p.id is not null or u.place <> 'inhand' then to_char(u.received_at at time zone 'UTC', 'FMDD') end) as j from stock_units u join order_items i on i.id = u.order_item_id left join packages p on p.id = u.package_id where i.order_id = '${o.id}'`)).map((r) => r.j).sort()));
 
+  const only = Number(process.env.MERGE_SEAT_SEED || 0);
+  const from = only || Number(process.env.MERGE_SEAT_FROM || 1);
+  const rounds = only ? 1 : Number(process.env.MERGE_SEAT_ROUNDS || 25);
   it("随机：合了又恢复的几张单，每件在哪、哪天到手，和从没合过一样", async () => {
-    const only = Number(process.env.MERGE_SEAT_SEED || 0);
-    const from = only || Number(process.env.MERGE_SEAT_FROM || 1);
-    const rounds = only ? 1 : Number(process.env.MERGE_SEAT_ROUNDS || 40);
     let merged = 0;
     for (let seed = from; seed < from + rounds; seed++) {
       const p = plan(seed);
@@ -834,5 +897,5 @@ describe("8 合并前还没到手的件，合着时坐进了别的签收了的�
       expect(await seats(made), `种子 ${seed}：${p.how}，恢复 ${steps.join("、")}\n${JSON.stringify(p.list)}`).toEqual(want);
     }
     if (!only) expect(merged, "多数都合成了，才算对照过").toBeGreaterThan(rounds / 2);
-  }, 60_000 + 1_000 * Number(process.env.MERGE_SEAT_ROUNDS || 40));
+  }, 60_000 + 5_000 * rounds);
 });

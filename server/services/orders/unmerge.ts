@@ -150,10 +150,10 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo, since: Date): Promi
 }
 
 /** 原来的行放回去之后：搬走的东西搬回来。p = 放回去的行，since = 什么时候合的。返回要告诉人的话。 */
-export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Rows; packages?: Rows }, since: Date): Promise<string[]> {
+export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Rows; packages?: Rows; stockUnits?: Rows }, since: Date): Promise<string[]> {
   const others = await stillMerged(tx, u);
   const all = [...others, ...(await sameTexts(tx, u))];
-  await moveBack(tx, u, others, since);
+  await moveBack(tx, u, others, since, p.stockUnits ?? []);
   await feesBack(tx, u, others);
   // 保留的单自己没分过，是合着时别的单带来的分配删光了才记的
   if (u.split === false && !others.length) await clearSplit(tx, u.keepId);
@@ -318,7 +318,7 @@ async function shortOfWhole(tx: AppDb, u: MergeUndo): Promise<string[]> {
 }
 
 /** 每一处只在还是合并时改成的样子才退回去；后面别的单又改过的，把「原来是什么」交给它，等它恢复时再退。 */
-async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date): Promise<void> {
+async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date, returned: Rows): Promise<void> {
   const seats = new Map<string, { packageId: string; seq: number }>();
   // 同一处可能先后改过两次，倒着退
   for (const m of [...u.moved].reverse()) {
@@ -364,11 +364,16 @@ async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date): 
   }
   const alive = new Set((await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, [...u.units.map((x) => x.set.packageId).filter((x): x is string => typeof x === "string"), u.keepId]))).map((r) => r.id));
   const cols = getTableColumns(stockUnits) as Record<string, PgColumn>;
-  // 比它后合的，件记的是它还在时候的样子：它走了，改记它合进来之前的
-  const before = new Map(u.units.map((x) => [x.id, x]));
+  // 和它一起合的、比它后合的，件记的是它还在时候的样子：它走了，改记它合进来之前的，那次顶掉的件也是。
+  // 保留的单自己的件，跟着它才回来的，它们没见过，也记上
+  const mine = new Set((await tx.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, u.keepId))).map((i) => i.id));
+  const came = (returned as { id: string; orderItemId: string; packageId: Plain; receivedAt: Plain }[]).filter((r) => mine.has(r.orderItemId))
+    .map((r) => ({ id: r.id, o: u.keepId, set: { packageId: r.packageId, ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}) } }));
+  const before = new Map([...u.units, ...came].map((x) => [x.id, x]));
   for (const o of others) {
-    if (o.at <= since) continue;
-    o.undo.units = o.undo.units.map((x) => before.get(x.id) ?? x);
+    if (o.at < since) continue;
+    o.undo.units = [...new Map([...o.undo.units.map((x) => [x.id, x] as const), ...before]).values()];
+    o.undo.replaced = o.undo.replaced.map((r) => (before.has(String(r.id)) ? { ...r, receivedAt: null, ...before.get(String(r.id))!.set } : r));
     o.dirty = true;
   }
   for (const x of u.units) {
