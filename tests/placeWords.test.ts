@@ -1,7 +1,7 @@
 /** v2.23.0 认不出的地名：从物流里挑像地名的词；自定义地名装进地名表。 */
 import { afterEach, describe, expect, it } from "vitest";
 import { candidateWords } from "../src/domain/placeWords.ts";
-import { customKey, eventPlace, isIgnoredWord, placeByKey, placeIn, setCustomPlaces, type CustomPlace } from "../src/domain/places.ts";
+import { countryIn, customKey, eventPlace, isIgnoredWord, placeByKey, placeIn, setCustomPlaces, type CustomPlace } from "../src/domain/places.ts";
 import { customPlaceText } from "../src/lib/transitMapApi.ts";
 
 describe("挑像地名的词", () => {
@@ -24,6 +24,12 @@ describe("挑像地名的词", () => {
     expect(candidateWords("At ABC12345DEF")).toEqual([]);
     expect(candidateWords("")).toEqual([]);
   });
+});
+
+describe("这段文字说的是哪个国家", () => {
+  it.each([
+    ["日本", "JP"], ["中国香港", "HK"], ["中国台湾", "TW"], ["中国大陆", "CN"], ["英国", "GB"], ["德国仓", "DE"], ["us", "US"], ["大阪仓", "JP"], ["Portland, OR", "US"], ["其他", null], ["莱比锡", null], [null, null],
+  ])("%s → %s", (text, code) => expect(countryIn(text)).toBe(code));
 });
 
 describe("自定义地名", () => {

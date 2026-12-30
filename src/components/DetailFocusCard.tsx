@@ -58,8 +58,8 @@ export function DetailFocusCard({
     [events, ports.data],
   );
   const focus = useMemo(
-    () => detailFocus({ events: evs, phase, quietSince: quietSince(lightPackageOf(shipment), nowMs), nowMs, portStats: ports.data?.ports }),
-    [evs, phase, shipment, nowMs, ports.data],
+    () => detailFocus({ events: evs, phase, quietSince: quietSince(lightPackageOf(shipment), nowMs), nowMs, portStats: ports.data?.ports, trip: ports.data?.trips?.[packageId] }),
+    [evs, phase, shipment, packageId, nowMs, ports.data],
   );
   if (!focus) return null;
 
@@ -99,7 +99,7 @@ export function DetailFocusCard({
   const wh = v?.warehouse && !v.warehouse.arrived && v.warehouse.day ? v.warehouse.day : null;
   if (wh) etaSub = [etaSub, warehouseText({ day: wh, arrived: false }, today)].filter(Boolean).join("；");
 
-  const nextText = focus.next.action === "papers" ? needsText(["docs"]) : focus.next.action === "contact" ? "联系承运商" : focus.next.action === "wait" ? "等待放行" : "";
+  const nextText = focus.next.action === "needs" ? needsText(focus.next.needs) : focus.next.action === "contact" ? "联系承运商" : focus.next.action === "wait" ? "等待放行" : "";
 
   return (
     <section className="dfc" aria-label="优先跟进摘要">
@@ -131,7 +131,7 @@ export function DetailFocusCard({
           <div className="dfc-actions">
             {site ? (
               <a
-                className={focus.next.action === "contact" || focus.next.action === "papers" ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
+                className={focus.next.action === "contact" || focus.next.action === "needs" ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
                 href={site.url}
                 target="_blank"
                 rel="noreferrer noopener"

@@ -27,7 +27,7 @@ import { carrierName, platformName } from "../shared/domain/names.ts";
 import { hideLinks, readNeedsAction } from "../shared/domain/needsAction.ts";
 import { cleanOrderNo } from "../shared/domain/orderNo.ts";
 import { readAmount, readOrderDays, readOrderPaste } from "../shared/domain/orderPaste.ts";
-import { packagePhase, papersState } from "../shared/domain/packageLight.ts";
+import { packagePhase, papersState, trackNeeds } from "../shared/domain/packageLight.ts";
 import { isCarrierFacilityText } from "../shared/domain/packageRoute.ts";
 import * as sales from "../shared/domain/salesImport.ts";
 import { stripTags } from "../shared/domain/stripTags.ts";
@@ -114,6 +114,7 @@ const ENTRIES: Record<string, (s: string) => unknown> = {
   亚马逊的包裹编号: (s) => ["", "https://www.amazon.de/x?shipmentId=", "https://www.amazon.co.jp/gp/r.html?U=%2Fx%3FshipmentId%3DDEMOa1%26orderId%3D", "shipmentId https://", "shipmentId %25"].map((p) => shopParcelIn(p + s, "250-0000001-0000001")),
   发货信的标题: (s) => ["", "已发货：“", "已发货 1 ", "Shipped: 1 ", "已发货：“DEMO” 和另外 "].map((p) => [isShippedMail(p + s), listsAll(p + s, [])]),
   轨迹说的证件: (s) => [papersState(s), papersState(`身份证${s}`), papersState(`additional ${s} information`)],
+  轨迹说的申报和税费: (s) => [trackNeeds(s), trackNeeds(`请补缴税款${s}`), trackNeeds(`收件人${s}未申报`), trackNeeds(`awaiting payment of duties ${s} recipient`)],
   核实提示: (s) => parseMailHintsFromNotes(s),
   // 归类
   自动标签: (s) => [matchKeyword([s], ["演示词", "demo"]), parseKeywords(s)],

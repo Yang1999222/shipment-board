@@ -29,6 +29,7 @@ describe("灯、详情、地图说的一样", () => {
     "等待海关放行", "海关不予放行，请联系寄件人", "快件正在清关，清关完成后将安排派送", "海关查验中", "Package has not been released by customs",
     "Clearance incomplete - documents required", "Zollabfertigung nicht abgeschlossen", "通関許可待ち", "Import Scan",
     "正在等待收货人提供补充资料（身份证信息等）", "Additional information is required to process through customs",
+    "【上海市】邮件需申报，请前往办理后领取", "请补缴税款后领取", "请补缴税款后安排派送", "Awaiting tax payment",
   ])("还在清关：%s", (s) => expect(look(s)).toEqual({ 灯: true, 详情还没放行: true, 详情卡片: true, 地图: true }));
 
   it.each([
@@ -65,6 +66,11 @@ describe("清关从哪条到哪条", () => {
   it("等着放行的不算放行，等到真的放行那条", () => {
     expect(days("航班已起飞", "进口清关处理中", "等待海关放行", "海关放行", "派送中", "已签收")).toEqual({ international: 1, customs: 2, domestic: 2 });
     expect(days("航班已起飞", "进口清关处理中", "清关完成后将安排派送", "派送中", "已签收")).toEqual({ international: 1, customs: 2, domestic: 1 });
+  });
+
+  it("一直没写清关，只写着要申报、补税的，清关从那条开始", () => {
+    expect(days("航班已起飞", "邮件需申报，请前往办理后领取", "已放行", "派送中", "已签收")).toEqual({ international: 1, customs: 1, domestic: 2 });
+    expect(days("航班已起飞", "请补缴税款后安排派送", "派送中", "已签收")).toEqual({ international: 1, customs: 1, domestic: 1 });
   });
 
   it("派送那条提醒收件人当面查验，清关到这条为止", () => {
