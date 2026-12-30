@@ -28209,9 +28209,15 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   color: var(--faint);
 }
 
-/* 两排按键、邮箱、搜索放在一行里 */
+/* 两排按键、邮箱、搜索放在一行里：邮箱那格跟着选中的名字变宽，剩下的给搜索 */
 .mail-filters > .trade-search {
-  flex-basis: 130px;
+  flex-basis: 110px;
+}
+
+.mail-filters > select.trade-search {
+  flex: 0 1 auto;
+  field-sizing: content;
+  max-width: 190px;
 }
 
 .trade-search {
