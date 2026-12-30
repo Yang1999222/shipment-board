@@ -163,7 +163,7 @@ function folderHasFiles(path: string) {
 
 function lockHeldByOther(pglite: string) {
   try {
-    const lock = JSON.parse(readFileSync(`${pglite.replace(/[\\/]+$/, "")}.lock.json`, "utf8")) as { pid?: number; acquiredAt?: string };
+    const lock = JSON.parse(readFileSync(`${pglite.replace(/[\\/]+$/, "")}.lock.json`, "utf8")) as { pid?: number; acquiredAt?: string; startedAt?: number };
     return Number(lock.pid) !== process.pid && ownerAlive(lock);
   } catch {
     return false;

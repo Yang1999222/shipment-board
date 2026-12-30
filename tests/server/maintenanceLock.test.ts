@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { removeSync } from "../../scripts/lib/files.mjs";
 import { ownerAlive, type LockOwner } from "../../scripts/lib/lockOwner.mjs";
+import * as script from "../../scripts/lib/dataDirLock.mjs";
+import * as server from "../../server/db/dataDirLock.ts";
 import {
   acquireDataDirLock,
   DataDirLockError,
@@ -79,6 +81,32 @@ describe("v3.11.0 关机时留下的旧锁，编号给了别的程序", () => {
     ["什么都查不出来，当它还在", true, () => null],
   ])("%s", (_, alive, look) => expect(ownerAlive(lock, look)).toBe(alive));
 
+  // v3.17.3 起标记里还记着看板自己是什么时候启动的
+  const own = { ...lock, startedAt: at - 3_000 };
+  it.each<[string, boolean, () => LockOwner | null]>([
+    ["同一个程序", true, is("node", at - 3_200)],
+    ["电脑很忙，系统记的启动时间比它自己记的早不少", true, is("node", at - 40_000)],
+    ["写标记以后才启动的 node，是后来拿到编号的", false, is("node", at + 5_000)],
+    ["不是 node 的，不是它", false, is("conhost", at - 3_200)],
+    ["查不到什么时候启动的，当它还在", true, is("node", NaN)],
+    ["什么都查不出来，当它还在", true, () => null],
+  ])("记着启动时间的标记：%s", (_, alive, look) => expect(ownerAlive(own, look)).toBe(alive));
+
+  it("启动以后、写标记以前电脑往回对过时：看板开着，不能当它不在", () => {
+    expect(ownerAlive({ ...lock, startedAt: at + 3_600_000 }, is("node", at + 3_599_800))).toBe(true);
+  });
+
+  it("才写了几秒的也要查：Windows 上编号三秒就会给别的程序", () => {
+    const recent = Date.now() - 5_000;
+    const fresh = { pid: process.ppid, acquiredAt: new Date(recent).toISOString(), startedAt: recent - 800 };
+    expect(ownerAlive(fresh, is("cmd", recent + 3_000))).toBe(false);
+    expect(ownerAlive(fresh, is("node", recent + 3_000))).toBe(false);
+    expect(ownerAlive(fresh, is("node", recent - 900))).toBe(true);
+    // 上一版写的标记没记启动时间：只认得出不是 node 的
+    expect(ownerAlive({ pid: process.ppid, acquiredAt: fresh.acquiredAt }, is("cmd", recent + 3_000))).toBe(false);
+    expect(ownerAlive({ pid: process.ppid, acquiredAt: fresh.acquiredAt }, is("node", recent + 3_000))).toBe(true);
+  });
+
   it("编号不在了就不是它；刚写的锁不用查", () => {
     const never = () => {
       throw new Error("不该查");
@@ -87,6 +115,46 @@ describe("v3.11.0 关机时留下的旧锁，编号给了别的程序", () => {
     expect(ownerAlive(null, never)).toBe(false);
     expect(ownerAlive({ ...lock, acquiredAt: new Date().toISOString() }, never)).toBe(true);
   });
+
+  it.each([["server/db/dataDirLock.ts", server], ["scripts/lib/dataDirLock.mjs", script]])("%s：旧标记的编号正好是自己现在的：重写成自己的，别人才认得出看板开着", (_, lib) => {
+    const base = mkdtempSync(join(tmpdir(), "pglite-same-"));
+    const dir = join(base, "db");
+    try {
+      writeFileSync(`${dir}.lock.json`, lockOf(process.pid, 480));
+      const before = Date.now();
+      expect(lib.acquireDataDirLock(dir, { mode: "runtime", owner: "api" }).pid).toBe(process.pid);
+      const now = lib.readDataDirLock(dir)!;
+      expect(Date.parse(now.acquiredAt)).toBeGreaterThanOrEqual(before);
+      expect(now.startedAt).toBeGreaterThan(before - 24 * 3_600_000);
+      // 自己的再拿一次还是它，不重写
+      expect(lib.acquireDataDirLock(dir, { mode: "runtime", owner: "api" }).acquiredAt).toBe(now.acquiredAt);
+      expect(() => lib.acquireDataDirLock(dir, { mode: "maintenance", owner: "backup" })).toThrow(/占用/);
+      expect(readdirSync(base)).toEqual(["db.lock.json"]);
+    } finally {
+      removeSync(base);
+    }
+  });
+
+  it("真的程序：看板刚被强行关掉，编号马上给了别的程序，能打开", () => {
+    const base = mkdtempSync(join(tmpdir(), "pglite-soon-"));
+    const other = notBoard();
+    const node = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    try {
+      const wrote = Date.now() - 6_000;
+      const open = (name: string, pid: number) => {
+        writeFileSync(join(base, `${name}.lock.json`), JSON.stringify({ mode: "runtime", pid, owner: "api", acquiredAt: new Date(wrote).toISOString(), hostname: "", startedAt: wrote - 900 }));
+        return acquireDataDirLock(join(base, name), { mode: "runtime", owner: "api" }).pid;
+      };
+      expect(open("别的程序", other.pid!)).toBe(process.pid);
+      // Linux 查不到可靠的启动时间，是 node 就拦住
+      if (process.platform === "linux") expect(() => open("node", node.pid!)).toThrow(DataDirLockError);
+      else expect(open("后来才开的 node", node.pid!)).toBe(process.pid);
+    } finally {
+      other.kill();
+      node.kill();
+      removeSync(base);
+    }
+  }, 60_000);
 
   it("真的程序：别的程序拿到了编号，能打开；是个开着的 node，拦住", () => {
     const base = mkdtempSync(join(tmpdir(), "pglite-pid-"));
