@@ -256,6 +256,27 @@ describe("v3.18.1 DPD 中国、顺丰国际", () => {
     expect(JSON.stringify(r.message ?? "")).not.toContain("0000");
   });
 
+  it("国内那条登记被拒：照旧说国际那条的情况，不报错", async () => {
+    for (const refused of [needsField(), json({ meta: { code: 4190, message: "Reached the maximum quota limit." }, data: null }, 400)]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ meta: { code: 200 }, data: [row("sfb2c")] })).mockResolvedValueOnce(refused));
+      const r = await trackingMoreProvider.query("SF1000000000001", "顺丰速运", "test-key", { apiKey: "test-key", phoneTail: "0000" });
+      expect(r).toMatchObject({ ok: false, carrier: "sfb2c" });
+      expect(r.errorClass).toBeUndefined();
+    }
+  });
+
+  it("写明「顺丰国际」、那边只有一条空的国内记录：补登记国际的；国内那条有轨迹就直接用", async () => {
+    const m = vi.fn().mockResolvedValueOnce(json({ meta: { code: 200 }, data: [row("sf-express")] })).mockResolvedValueOnce(created()).mockResolvedValueOnce(json({ meta: { code: 200 }, data: [row("sf-express"), row("sfb2c", "Picked up")] }));
+    vi.stubGlobal("fetch", m);
+    const r = await trackingMoreProvider.query("SF1000000000001", "顺丰国际", "test-key");
+    expect(calls(m).map((b) => b.courier_code)).toEqual(["sfb2c"]);
+    expect(r).toMatchObject({ ok: true, carrier: "sfb2c" });
+    const one = vi.fn().mockResolvedValueOnce(json({ meta: { code: 200 }, data: [row("sf-express", "已签收")] }));
+    vi.stubGlobal("fetch", one);
+    expect((await trackingMoreProvider.query("SF1000000000001", "顺丰国际", "test-key")).ok).toBe(true);
+    expect(one).toHaveBeenCalledTimes(1);
+  });
+
   it("写明「顺丰国际」的只按国际登记，不拿手机尾号", async () => {
     const m = vi.fn().mockResolvedValueOnce(missing()).mockResolvedValueOnce(created()).mockResolvedValueOnce(json({ meta: { code: 200 }, data: [row("sfb2c", "Picked up")] }));
     vi.stubGlobal("fetch", m);

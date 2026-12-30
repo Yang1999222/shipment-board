@@ -179,11 +179,12 @@ export const trackingMoreProvider = {
     const phoneTail = String(creds?.phoneTail || "").replace(/\D/g, "").slice(-4);
     let first = await getTracking(n, apiKey);
     const firstRows = first.res.ok ? rowsOf(first.json) : [];
+    let found;
     if (first.res.ok) {
       const row = pickRow(firstRows, family);
-      const found = row && sfNote(mapRow(row, first.json), family, phoneTail);
-      // 国际那条空着、手机号后四位也填了：国内的也登记一次
-      if (found && (found.ok || want !== "sf-express" || codeOf(row) === want || !phoneTail)) return found;
+      if (row) found = sfNote(mapRow(row, first.json), family, phoneTail);
+      // 只有同家另一条、还空着：要的那条也登记一次（国内顺丰没有手机号后四位登记不了，不试）
+      if (found && (found.ok || !want || codeOf(row) === want || (want === "sf-express" && !phoneTail))) return found;
       // 没有记录，或记录是别家的 → 往下登记
     } else if (!needsCreate(first.json)) {
       const msg =
@@ -207,10 +208,10 @@ export const trackingMoreProvider = {
       }
     }
 
-    // 国内顺丰没有手机号后四位登记不了：按顺丰国际登记（已经有那条就直接用）
+    // 要的那条没登记成：同家那条已经在，就照它的说
+    if (found && !createAccepted(created)) return found;
+    // 国内顺丰没有手机号后四位登记不了：按顺丰国际登记
     if (needsField(created) && family[1]) {
-      const has = firstRows.find((r) => codeOf(r) === family[1]);
-      if (has) return sfNote(mapRow(has, first.json), family, "");
       courier = family[1];
       created = await createTracking(n, courier, apiKey);
     }
