@@ -23,7 +23,7 @@
  * - 发货满 N 天没退货的卖出，在这里转已实现。
  */
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, lte, min } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, min, or } from "drizzle-orm";
 import { centsText, orderUnitCosts, splitFee, toCents } from "../../../shared/domain/costing.ts";
 import { costSign } from "../../../shared/domain/costs.ts";
 import { looseParcel, staysPut } from "../../../shared/domain/parcels.ts";
@@ -31,7 +31,7 @@ import { SENT_BACK } from "../../../shared/domain/refund.ts";
 import { foldRepeats, nameKey, placeOfStage, slowestPlace, type StockPlace } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
-import { consolidationPackages, costEntries, orderItemAllocations, saleLines, sales, stockMoves, stockSettings, stockUnits } from "../../db/schema.ts";
+import { consolidationPackages, costEntries, orderItemAllocations, orderItems, orderPackages, saleLines, sales, stockMoves, stockSettings, stockUnits } from "../../db/schema.ts";
 import { onlyReads, tablesEpoch } from "../../db/writeEpoch.ts";
 import { assignBrands } from "../brands.ts";
 import { isRefund } from "../costs.ts";
@@ -89,6 +89,19 @@ export function ensureStock(db: AppDb): Promise<void> {
     });
   locks.set(db, run);
   return run;
+}
+
+/**
+ * 人要把包裹改成「已签收」之前调。它还没签收，里面的件却记着到手日期，是上一次签收留下的：点了又撤销，中间没人看过库存，还没清。
+ * 先对一遍账清掉，日期才照这一次的。没选包裹、那时跟着整单算到手的也看。没有这种件就不对账，一次点几十个也不慢。
+ */
+export async function clearOldArrival(db: AppDb, packageId: string): Promise<void> {
+  const [old] = await db.select({ id: stockUnits.id }).from(orderPackages)
+    .innerJoin(orderItems, eq(orderItems.orderId, orderPackages.orderId))
+    .innerJoin(stockUnits, eq(stockUnits.orderItemId, orderItems.id))
+    .where(and(eq(orderPackages.packageId, packageId), isNotNull(stockUnits.receivedAt), eq(stockUnits.surplus, false), or(eq(stockUnits.packageId, packageId), isNull(stockUnits.packageId))))
+    .limit(1);
+  if (old) await ensureStock(db).catch((err) => console.error("[已签收] 点之前对账失败", err instanceof Error ? err.message : err));
 }
 
 const expectedSales = and(eq(sales.status, "expected"), eq(sales.source, "manual"), isNotNull(sales.shippedAt));
