@@ -13,10 +13,12 @@ import { appendPackageEvent } from "../../server/services/orders.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { dropOtherArrival } from "../../server/services/lastTrack.ts";
 import { ensureStock } from "../../server/services/stock/reconcile.ts";
+import { refreshPackageTrack } from "../../server/services/trackRefresh.ts";
 import { call } from "./googleFake.ts";
 
-// 存完会在后台查一次物流：换成查不到的
-vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: async () => ({ ok: false, provider: "fake", events: [] }) }));
+/** 快递查到了什么；空着就是查不到。存完会在后台查一次物流，也走这里 */
+const courier = vi.hoisted(() => ({ says: null as object | null }));
+vi.mock("../../scripts/providers/index.mjs", async (orig) => ({ ...(await orig<object>()), queryWithActiveProvider: async () => courier.says ?? { ok: false, provider: "fake", events: [] } }));
 
 let db: AppDb;
 let client: PGlite;
@@ -212,6 +214,30 @@ describe("点「已签收」、撤销、再点：用新点的那次", () => {
     on(10, 1);
     await sign(o.boxes[1]!);
     expect(await units(o)).toEqual(["A 包裹1 3号", "A 包裹0 10号", "B 包裹1 3号"]);
+  });
+});
+
+describe("点错了撤销，过两天快递自己查到了：用快递写的那天", () => {
+  it.each([
+    ["签收了，中间看过库存", "已签收，签收人：前台", "delivered", true],
+    ["签收了，中间没人看过库存", "已签收，签收人：前台", "delivered", false],
+    ["到了驿站，中间没人看过库存", "您的快件已到达菜鸟驿站，请凭取件码及时领取", "in_transit", false],
+  ] as const)("%s", async (_, text, status, look) => {
+    const o = await order();
+    on(5);
+    await sign(o.boxes[0]!);
+    expect((await units(o))[0]).toBe("A 包裹1 5号");
+    on(10);
+    await undo(o.boxes[0]!);
+    if (look) expect((await units(o))[0]).toBe("A 包裹1 没到手");
+    on(12, 30);
+    courier.says = { ok: true, provider: "fake", status, events: [{ time: new Date(Date.UTC(2026, 11, 12, 3)).toISOString(), description: text }] };
+    try {
+      expect((await refreshPackageTrack(db, o.boxes[0]!, { force: true })).ok).toBe(true);
+    } finally {
+      courier.says = null;
+    }
+    expect((await units(o))[0]).toBe("A 包裹1 12号");
   });
 });
 

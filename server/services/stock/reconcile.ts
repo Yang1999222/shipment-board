@@ -92,7 +92,7 @@ export function ensureStock(db: AppDb): Promise<void> {
 }
 
 /**
- * 人要把包裹改成「已签收」之前调。它还没签收，里面的件却记着到手日期，是上一次签收留下的：点了又撤销，中间没人看过库存，还没清。
+ * 包裹要变成「已签收」之前调（人点的、快递查到的）。它还没签收，里面的件却记着到手日期，是上一次签收留下的：点了又撤销，中间没人看过库存，还没清。
  * 先对一遍账清掉，日期才照这一次的。没选包裹、那时跟着整单算到手的也看。没有这种件就不对账，一次点几十个也不慢。
  */
 export async function clearOldArrival(db: AppDb, packageId: string): Promise<void> {
