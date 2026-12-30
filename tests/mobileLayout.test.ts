@@ -28,6 +28,18 @@ function lastColumnsRule(selector: string): { media: string | null; value: strin
   return found;
 }
 
+/** 某个 @media 里给 selector 写的样式（没写就是空的）。 */
+function inMedia(media: string, selector: string): string {
+  let now: string | null = null;
+  let out = "";
+  for (const m of css.matchAll(/(@media[^{]+)\{|([^{}]+)\{([^{}]*)\}|\}/g)) {
+    if (m[1]) now = m[1].trim();
+    else if (m[2] === undefined) now = null;
+    else if (now === `@media ${media}` && m[2].split(",").some((s) => s.trim() === selector)) out += m[3]!.trim();
+  }
+  return out;
+}
+
 describe("手机 / 窄屏排版", () => {
   it("providers page is one column on narrow screens", () => {
     expect(lastColumnsRule(".providers-stitch-split")).toEqual({ media: "@media (max-width: 1000px)", value: "1fr" });
@@ -41,6 +53,16 @@ describe("手机 / 窄屏排版", () => {
     expect(src("ForwardingPage.tsx").match(/data-label="/g)?.length).toBe(5);
     expect(src("WarehousesPage.tsx").match(/data-label="/g)?.length).toBe(7);
     expect(src("BillPage.tsx").match(/data-label="/g)?.length).toBe(5);
+  });
+
+  it("比手机宽一点的窗口：顶栏的搜索框让位，页面名和按钮不变窄，写不下的字收起来", () => {
+    expect(inMedia("(min-width: 641px)", ".stitch-topbar .board-topbar-left")).toBe("flex: none;");
+    expect(inMedia("(min-width: 641px)", ".stitch-topbar .board-topbar-right > :not(.gs)")).toBe("flex: none;");
+    expect(inMedia("(min-width: 641px)", ".stitch-topbar .gs")).toBe("flex: 0 1 380px;");
+    for (const s of [".world-clock-week", ".world-clock-chevron", ".ai-chat-open kbd"]) expect(inMedia("(min-width: 641px) and (max-width: 1000px)", `.stitch-topbar ${s}`), s).toBe("display: none;");
+    for (const s of [".world-clock-city", ".ai-chat-open-text"]) expect(inMedia("(min-width: 641px) and (max-width: 760px)", `.stitch-topbar ${s}`), s).toBe("display: none;");
+    // 只剩图标的按钮，念出来还是全名
+    expect(src("../App.tsx")).toContain('className="board-topbar-theme-chip ai-chat-open" title="AI 助手（Ctrl+J）" aria-label="AI 助手（Ctrl+J）"');
   });
 
   it("enlarges touch targets only for coarse pointers", () => {

@@ -28130,8 +28130,9 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   flex: 1 1 16rem;
 }
 
-/* v3：窗口不够宽时顶栏的搜索框自己让位，按钮不变窄，页面不再横向滚动（约 900–1230px 时出现过） */
-@media (min-width: 901px) {
+/* v3：窗口不够宽时顶栏的搜索框自己让位，页面名和按钮不变窄，页面不再横向滚动
+   （900–1230px 时出现过，641–740px 也出现过；再窄就是手机的排法） */
+@media (min-width: 641px) {
   .stitch-topbar .board-topbar-left,
   .stitch-topbar .board-topbar-right > :not(.gs) {
     flex: none;
@@ -28159,6 +28160,23 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
   .stitch-topbar .gs .board-topbar-search input {
     padding-right: 12px;
+  }
+}
+
+/* 光让搜索框让位，搜索框会只剩一个图标：时钟少写星期和箭头；再窄连城市、「AI 助手」也收成图标
+   （和手机上一样，鼠标停上去还说得清是什么） */
+@media (min-width: 641px) and (max-width: 1000px) {
+  .stitch-topbar .world-clock-week,
+  .stitch-topbar .world-clock-chevron,
+  .stitch-topbar .ai-chat-open kbd {
+    display: none;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 760px) {
+  .stitch-topbar .world-clock-city,
+  .stitch-topbar .ai-chat-open-text {
+    display: none;
   }
 }
 
