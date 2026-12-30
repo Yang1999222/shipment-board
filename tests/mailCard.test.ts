@@ -10,7 +10,9 @@ import {
   mailShortTime,
   mailTroubles,
   prefsWindow,
+  pulledMails,
   readMailPullPrefs,
+  sumMailCounts,
   writeMailPullPrefs,
   type MailStateView,
   type MailboxStateView,
@@ -76,6 +78,30 @@ describe("邮件接入状态卡片", () => {
     expect(mailPullSummary({ ok: true, fetched: 0, inserted: 0, message: "收件箱为空" })).toBe("收件箱为空");
     expect(mailPullSummary({ ok: true, deferred: true, message: "停写中：邮件同步已入队" })).toBe("停写中：邮件同步已入队");
     expect(mailPullSummary({ ok: false })).toBe("拉取失败");
+  });
+
+  it("v3.15 拉完写明每种几封；一封新的都没有时照旧", () => {
+    const none = { known: 0, review: 0, missed: 0, payment: 0, failed: 0, other: 0 };
+    const counts = { ...none, known: 3, review: 1, missed: 1, other: 13 };
+    expect(mailPullSummary({ ok: true, fetched: 20, inserted: 18, duplicates: 2, recognized: 3, review: 1, counts })).toBe(
+      "拉取完成：拉取 20 封，新增 18，2 封以前拉过，认出 3 封，2 封要您看，13 封跟买货无关",
+    );
+    expect(mailPullSummary({ ok: true, fetched: 2, inserted: 0, duplicates: 2, recognized: 1, counts: none })).toBe("拉取完成：拉取 2 封，新增 0，2 封以前拉过，认出 1 封");
+  });
+
+  it("v3.15 「看这 N 封」：打开这一次的；分几次拉的，打开最后有新信的那一次，写明第几次", () => {
+    const none = { known: 0, review: 0, missed: 0, payment: 0, failed: 0, other: 0 };
+    const run = (runId: string, known: number, other = 0) => ({ ok: true, runId, counts: { ...none, known, other } });
+    expect(pulledMails([run("a", 2, 3)])).toEqual({ runId: "a", label: "看这 5 封" });
+    expect(pulledMails([run("a", 2), run("b", 1, 6)])).toEqual({ runId: "b", label: "看第 2 次拉的 7 封" });
+    expect(pulledMails([run("a", 2), run("b", 0)])).toEqual({ runId: "a", label: "看第 1 次拉的 2 封" });
+    // 没有新信、没拉成、旧的服务端没说：不给按钮
+    expect(pulledMails([run("a", 0)])).toBeNull();
+    expect(pulledMails([{ ok: false, message: "连不上" }])).toBeNull();
+    expect(pulledMails([{ ok: true, runId: "a", inserted: 4 }])).toBeNull();
+    expect(pulledMails([])).toBeNull();
+    expect(sumMailCounts([run("a", 2, 3), { ok: false }, run("b", 1)])).toEqual({ ...none, known: 3, other: 3 });
+    expect(sumMailCounts([{ ok: true }])).toBeUndefined();
   });
 
   it("several mailboxes: says which one is being read, and which one failed (v3.4.0)", () => {

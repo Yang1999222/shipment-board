@@ -5,6 +5,7 @@ export type BoardViewId =
   | "aiAssistant"
   | "aiAnalysis"
   | "tasks"
+  | "mail"
   | "review"
   | "trackWatch"
   | "calendar"
@@ -66,6 +67,11 @@ export const WORKSPACE_NAV_ITEMS: BoardNavItem[] = [
     id: "tasks",
     label: "待办事情清单",
     hint: "需要你处理的行动项",
+  },
+  {
+    id: "mail",
+    label: "收到的邮件",
+    hint: "每封信认没认出来、归到哪一单，能标记、能改",
   },
   {
     id: "review",
@@ -155,7 +161,7 @@ export const SIDEBAR_GROUPS: { id: SidebarGroupId; label: string; defaultOpen: b
     id: "logistics",
     label: "采购与物流",
     defaultOpen: true,
-    items: ["ledger", "trackWatch", "warehouses", "forwarding", "review", "recent", "transitMap", "estimator", "providers"],
+    items: ["ledger", "trackWatch", "warehouses", "forwarding", "mail", "review", "recent", "transitMap", "estimator", "providers"],
   },
   { id: "work", label: "工作台", defaultOpen: false, items: ["tasks", "calendar", "aiAssistant", "aiAnalysis"] },
   { id: "money", label: "费用", defaultOpen: false, items: ["bill", "fx"] },
@@ -251,6 +257,7 @@ export const BOARD_VIEW_LABEL: Record<BoardViewId, string> = {
   aiAssistant: "AI 助手",
   aiAnalysis: "AI 分析",
   tasks: "待办事情清单",
+  mail: "收到的邮件",
   review: "核实队列",
   trackWatch: "物流动态检测",
   calendar: "日历",

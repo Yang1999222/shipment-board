@@ -1,9 +1,10 @@
-/** 系统自己收好的信（最近 30 天）：并进已有单的、按轨迹收掉的、没单号没放进队列的。默认收着，想核对时翻开看。 */
+/** 系统自己收好的信（最近 30 天）：并进已有单的、按轨迹收掉的。默认收着，想核对时翻开看。没单号没放进队列的只写几封，到「收到的邮件」里看（v3.15.0）。 */
 import { useQuery } from "@tanstack/react-query";
+import type { MailTarget } from "../lib/mailNav.ts";
 import { fetchReviewAuto } from "../lib/reviewApi.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 
-export function ReviewAutoPanel({ stamp, onOpenOrder }: { /** 队列变了就重新拿 */ stamp: number; onOpenOrder?: (info: { orderId: string; packageId?: string }) => void }) {
+export function ReviewAutoPanel({ stamp, onOpenOrder, onOpenMail }: { /** 队列变了就重新拿 */ stamp: number; onOpenOrder?: (info: { orderId: string; packageId?: string }) => void; onOpenMail?: (target: MailTarget) => void }) {
   const q = useQuery({ queryKey: ["review-auto", stamp], queryFn: fetchReviewAuto, placeholderData: (old) => old });
   const d = q.data;
   const total = d ? d.linked.total + d.settled.total + d.skipped.total : 0;
@@ -37,13 +38,7 @@ export function ReviewAutoPanel({ stamp, onOpenOrder }: { /** 队列变了就重
         </section>
       ) : null}
       {d.skipped.total ? (
-        <section>
-          <h3>信里没有单号，没放进来（{d.skipped.total}）</h3>
-          <ul>
-            {d.skipped.items.map((m, i) => <li key={i}><span>{m.subject}</span><small>{when(m.at)}</small></li>)}
-            {more(d.skipped)}
-          </ul>
-        </section>
+        <p><button type="button" className="od-link" onClick={() => onOpenMail?.({ state: "missed" })}>信里没有单号，没放进来的 {d.skipped.total} 封，去「收到的邮件」里看</button></p>
       ) : null}
     </details>
   );

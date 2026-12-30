@@ -1,4 +1,5 @@
 import { mailProgress, mailTroubles } from "../lib/mailApi.ts";
+import type { MailTarget } from "../lib/mailNav.ts";
 import type { MailPull } from "../lib/useMailPull.ts";
 import { MailRangePicker } from "./MailRangePicker.tsx";
 
@@ -37,9 +38,9 @@ export function HomeMailPullButton({ mail, disabled, onOpenSettings }: { mail: M
   );
 }
 
-/** 同步栏下面一行：拉取进度、哪个邮箱出错、拉取结果。 */
-export function HomeMailPullStatus({ mail, onOpenSettings }: { mail: MailPull; onOpenSettings?: () => void }) {
-  const { view, running, pulling, msg } = mail;
+/** 同步栏下面一行：拉取进度、哪个邮箱出错、拉取结果、去看刚拉进来的那几封。 */
+export function HomeMailPullStatus({ mail, onOpenSettings, onOpenMail }: { mail: MailPull; onOpenSettings?: () => void; onOpenMail?: (target: MailTarget) => void }) {
+  const { view, running, pulling, msg, pulled } = mail;
   const progress = mailProgress(running);
   const troubles = mailTroubles(view);
   return (
@@ -77,6 +78,11 @@ export function HomeMailPullStatus({ mail, onOpenSettings }: { mail: MailPull; o
       {msg && !(pulling && !running) ? (
         <p className="form-msg" role="status">
           {msg}
+          {pulled && onOpenMail && !mail.busy ? (
+            <button type="button" className="fwd-link" onClick={() => onOpenMail({ run: pulled.runId })}>
+              {pulled.label}
+            </button>
+          ) : null}
         </p>
       ) : null}
     </>

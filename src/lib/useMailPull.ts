@@ -6,9 +6,11 @@ import {
   mailPullSummary,
   mailStateKey,
   prefsWindow,
+  pulledMails,
   pullMail,
   readMailPullPrefs,
   stopMailSync,
+  sumMailCounts,
   writeMailPullPrefs,
   type MailPullPrefs,
   type MailPullResult,
@@ -33,6 +35,8 @@ export function useMailPull({
   const qc = useQueryClient();
   const [pulling, setPulling] = useState(false);
   const [msg, setMsg] = useState("");
+  /** 刚拉进来的那几封：「收到的邮件」打开哪一次、按钮怎么写 */
+  const [pulled, setPulled] = useState<ReturnType<typeof pulledMails>>(null);
   const [prefs, setPrefs] = useState<MailPullPrefs>(() => (remember ? readMailPullPrefs() : ONE_OFF_PREFS));
   const { data: view, error } = useQuery({
     queryKey: mailStateKey,
@@ -51,6 +55,8 @@ export function useMailPull({
   async function pull({ windows, use = prefs }: { windows?: MailWindow[]; use?: MailPullPrefs } = {}) {
     setPulling(true);
     setMsg("");
+    setPulled(null);
+    const pulls: MailPullResult[] = [];
     // Let the poll see the run start.
     setTimeout(() => void qc.invalidateQueries({ queryKey: mailStateKey }), 300);
     try {
@@ -63,6 +69,8 @@ export function useMailPull({
         for (const w of windows) {
           setMsg(`分 ${windows.length} 次拉取：正在拉第 ${done + 1} 次（${windowShort(w)}）…`);
           last = await pullMail({ window: w, unreadOnly: use.unreadOnly, mailboxId: use.mailboxId });
+          pulls.push(last);
+          setPulled(pulledMails(pulls));
           if (!last.ok || last.deferred) break;
           done += 1;
           sum.fetched += last.fetched ?? 0;
@@ -75,7 +83,7 @@ export function useMailPull({
           if (last.stopped) break;
         }
         const whole = done === windows.length && !last?.stopped;
-        const tail = mailPullSummary({ ok: true, ...sum, mailboxes: bad }).replace(/^拉取完成：/, "");
+        const tail = mailPullSummary({ ok: true, ...sum, mailboxes: bad, counts: sumMailCounts(pulls) }).replace(/^拉取完成：/, "");
         setMsg(
           whole
             ? `分 ${windows.length} 次拉取完成：${tail}`
@@ -85,7 +93,8 @@ export function useMailPull({
         return;
       }
       const r = await pullMail({ window: windows?.[0] ?? prefsWindow(use), unreadOnly: use.unreadOnly, mailboxId: use.mailboxId });
-      setMsg(r.ok ? mailPullSummary(r) : r.message || "");
+      setMsg(r.ok ? mailPullSummary(r) : r.message || "拉取失败");
+      setPulled(pulledMails([r]));
       if (r.ok) await onSynced?.();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));
@@ -101,7 +110,7 @@ export function useMailPull({
     await qc.invalidateQueries({ queryKey: mailStateKey });
   }
 
-  return { view, error, running, pulling, busy: pulling || Boolean(running), prefs, savePrefs, msg, pull, stop };
+  return { view, error, running, pulling, busy: pulling || Boolean(running), prefs, savePrefs, msg, pulled, pull, stop };
 }
 
 export type MailPull = ReturnType<typeof useMailPull>;

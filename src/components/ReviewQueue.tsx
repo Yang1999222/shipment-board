@@ -15,6 +15,7 @@ import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
 import { createAgainText, mailGoods, reviewAsk } from "../lib/reviewAsk.ts";
 import { reviewProposedHasTracking, reviewSaysCancelled } from "../lib/reviewProposed.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import type { MailTarget } from "../lib/mailNav.ts";
 import { useMailRefs } from "../lib/mailRefs.ts";
 import { MailLinks } from "./MailLinks.tsx";
 import { ReviewAutoPanel } from "./ReviewAutoPanel.tsx";
@@ -35,6 +36,7 @@ export function ReviewQueue({
   apiOnline,
   onChanged,
   onOpenOrder,
+  onOpenMail,
   focusReviewId = null,
   onFocusHandled,
   notify,
@@ -43,6 +45,7 @@ export function ReviewQueue({
   apiOnline: boolean;
   onChanged: (hint?: { orderId?: string; ordersUnchanged?: boolean }) => void | Promise<void>;
   onOpenOrder?: (info: { orderId: string; packageId?: string }) => void;
+  onOpenMail?: (target: MailTarget) => void;
   focusReviewId?: string | null;
   onFocusHandled?: () => void;
   /** 提示条，「办好了」点错了能撤销 */
@@ -751,7 +754,7 @@ export function ReviewQueue({
           {msg}
         </p>
       ) : null}
-      {apiOnline ? <ReviewAutoPanel stamp={openCount} onOpenOrder={onOpenOrder} /> : null}
+      {apiOnline ? <ReviewAutoPanel stamp={openCount} onOpenOrder={onOpenOrder} onOpenMail={onOpenMail} /> : null}
     </section>
   );
 }

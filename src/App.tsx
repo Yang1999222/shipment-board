@@ -15,6 +15,7 @@ import { presetSettingsSection } from "./lib/settingsNav.ts";
 import { openAiChat } from "./lib/aiChat.ts";
 import { AiChatDrawer } from "./components/AiChatDrawer.tsx";
 import { WorldClock } from "./components/WorldClock.tsx";
+import { presetMail, type MailTarget } from "./lib/mailNav.ts";
 import { presetMapPackage } from "./lib/mapNav.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
 import { startTransition, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -58,6 +59,7 @@ import type { Shipment } from "./types.ts";
  */
 const DetailView = pageView(() => import("./pages/DetailView.tsx"), (m) => m.DetailView);
 const TodayTasks = pageView(() => import("./components/TodayTasks.tsx"), (m) => m.TodayTasks);
+const MailInbox = pageView(() => import("./components/MailInbox.tsx"), (m) => m.MailInbox);
 const ReviewQueue = pageView(() => import("./components/ReviewQueue.tsx"), (m) => m.ReviewQueue);
 const TrackWatchBoard = pageView(
   () => import("./components/TrackWatchBoard.tsx"),
@@ -257,6 +259,12 @@ export default function App() {
   }
   const refreshOrders = () => void data.refreshAll().catch(() => {});
 
+  /** 打开「收到的邮件」：某一次拉的，或者某一封 */
+  function openMail(target: MailTarget) {
+    presetMail(target);
+    nav.selectBoardView("mail");
+  }
+
   /** 到清单里看待分类的：别的筛选都放开，不然会看不全 */
   function openUncategorized() {
     ledger.setFilter("all");
@@ -406,6 +414,7 @@ export default function App() {
                 presetSettingsSection("backup");
                 nav.selectBoardView("settings");
               }}
+              onOpenMail={openMail}
             />
           ))}
         </header>
@@ -475,6 +484,7 @@ export default function App() {
               notify={actions.notify}
               onOpenView={nav.selectBoardView}
               onOpenShipment={openOrder}
+              onOpenMail={openMail}
               onOpenUncategorized={openUncategorized}
               onOrdersChanged={refreshOrders}
               onTasksChanged={data.refreshTasks}
@@ -547,6 +557,26 @@ export default function App() {
               }}
               onOpenView={nav.selectBoardView}
               onOpenShipment={(pageId) => openShipment(pageId)}
+              onOpenMail={openMail}
+            />
+          ))}
+
+          {page("mail", () => (
+            <MailInbox.View
+              apiOnline={apiOnline}
+              orders={serverOrders}
+              notify={actions.notify}
+              onOpenOrder={openOrder}
+              onOpenReview={(reviewItemId) => {
+                setFocusReviewId(reviewItemId);
+                nav.selectBoardView("review");
+              }}
+              onChanged={(orderIds) => Promise.all([data.refreshAfterReview({ ordersUnchanged: true }), data.patchOrders(orderIds)])}
+              onSynced={data.refreshAll}
+              onOpenSettings={() => {
+                presetSettingsSection("intake");
+                nav.selectBoardView("settings");
+              }}
             />
           ))}
 
@@ -564,6 +594,7 @@ export default function App() {
                   : shipments.find((s) => s.serverOrderId === orderId)?.pageId;
                 if (pageId) openShipment(pageId);
               }}
+              onOpenMail={openMail}
             />
           ))}
 

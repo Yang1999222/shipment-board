@@ -6,6 +6,7 @@ import { TODO_LABEL } from "../../shared/domain/stock.ts";
 import type { TidyKind } from "../../shared/domain/tidy.ts";
 import { turnStarterOn } from "../lib/categoryStarter.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
+import { taskMailId, type MailTarget } from "../lib/mailNav.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { fetchStock, fetchToday, HOME_STOCK, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
 import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
@@ -25,12 +26,14 @@ import { useNow } from "../lib/useNow.ts";
 const ROWS = HOME_STOCK.size!;
 
 /** 新首页（R3.1–R3.6）：三个数、今天要处理、工作待办、AI 小结、每件一行总表。 */
-export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
+export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment, onOpenMail, onOpenUncategorized, onOrdersChanged, onTasksChanged }: {
   apiOnline: boolean;
   tasks: ApiTask[];
   notify: Notify;
   onOpenView: (view: BoardViewId) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
+  /** 待办是在信上标的「要处理」：打开那封信 */
+  onOpenMail: (target: MailTarget) => void;
   /** 打开清单并筛出没分类的 */
   onOpenUncategorized: () => void;
   onOrdersChanged: () => void;
@@ -95,7 +98,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 
       <div className="home-split">
         <TodoPanel today={d} trade={trade} onOpenShipment={onOpenShipment} goStock={goStock} goSales={goSales} />
-        <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} />
+        <WorkTasks tasks={tasks} notify={notify} onChanged={onTasksChanged} onOpen={() => onOpenView("tasks")} onOpenMail={onOpenMail} />
       </div>
 
       <TidyPanel enabled={apiOnline} onOpen={openTidy} />
@@ -119,11 +122,11 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   );
 }
 
-/** 工作待办单独一栏（R3.5），和货物的事分开。 */
-function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void }) {
+/** 工作待办单独一栏（R3.5），和货物的事分开。在信上标的「要处理」也列在这里（§2.2.2），能直接看那封信。 */
+function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void; onOpenMail: (target: MailTarget) => void }) {
   const now = useNow();
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const work = tasks.filter((t) => isWorkTask(t) && !gone.has(t.id));
+  const work = tasks.filter((t) => (isWorkTask(t) || taskMailId(t)) && !gone.has(t.id));
   const done = async (t: ApiTask) => {
     setGone((old) => new Set(old).add(t.id));
     try {
@@ -149,9 +152,10 @@ function WorkTasks({ tasks, notify, onChanged, onOpen }: { tasks: ApiTask[]; not
       <div className="od-section-head"><h2 id="home-work-title">工作待办</h2><button type="button" className="od-link" onClick={onOpen}>全部 / 新建</button></div>
       {work.length ? (
         <ul className="home-work">
-          {work.slice(0, 8).map((t) => (
-            <li key={t.id}><label className="trade-check"><input type="checkbox" className="ledger-check" checked={false} onChange={() => void done(t)} /><span>{t.title}{t.dueAt ? <small data-late={isDueByToday(t, now) || undefined}>{formatTaskDay(t.dueAt, now)}</small> : null}</span></label></li>
-          ))}
+          {work.slice(0, 8).map((t) => {
+            const mailId = taskMailId(t);
+            return <li key={t.id}><label className="trade-check"><input type="checkbox" className="ledger-check" checked={false} onChange={() => void done(t)} /><span>{t.title}{t.dueAt ? <small data-late={isDueByToday(t, now) || undefined}>{formatTaskDay(t.dueAt, now)}</small> : null}</span></label>{mailId ? <button type="button" className="od-link" aria-label={`看信：${t.title}`} onClick={() => onOpenMail({ id: mailId })}>看信</button> : null}</li>;
+          })}
         </ul>
       ) : <p className="trade-empty">没有工作待办。</p>}
       {work.length > 8 ? <button type="button" className="od-link trade-left" onClick={onOpen}>还有 {work.length - 8} 条</button> : null}
