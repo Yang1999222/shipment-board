@@ -21,6 +21,7 @@ import {
 import { buildReviewCard } from "../lib/reviewCard.ts";
 import type { ApiOrder } from "../lib/ordersApi.ts";
 import { goToCard } from "../lib/goToCard.ts";
+import { OPS_CARD, takeTools } from "../lib/toolsNav.ts";
 import type { BoardDataActions } from "../queries/boardData.ts";
 import type { Shipment } from "../types.ts";
 
@@ -57,24 +58,28 @@ export function ToolsPage({
   onOpenSettings?: () => void;
 }) {
   // v2.25.1 有没提交的草稿：回到这页时直接打开手动录入
-  const [focus, setFocus] = useState<IntakeFocus>(() => (hasDraft("tools-manual-heading") ? "manual" : null));
+  // v3.18.0 从首页点过来的，直接到要填的地方
+  const [target] = useState(takeTools);
+  const [focus, setFocus] = useState<IntakeFocus>(() => target.form ?? (hasDraft("tools-manual-heading") ? "manual" : null));
   // v3.11.0 点了「新建运单记录」「粘贴邮件文本」直接到要填的地方：表单在待核实列表下面，光打开看不见
-  const [asked, setAsked] = useState(0);
+  const [asked, setAsked] = useState(target.form ? 1 : 0);
   const formRef = useRef<HTMLDivElement>(null);
+  const went = useRef(0);
   const openForm = (which: NonNullable<IntakeFocus>) => {
     setFocus(which);
     setAsked((n) => n + 1);
   };
   useEffect(() => {
-    if (!asked || !focus) return;
+    // 页面留在后台，再显示出来时这里会重跑一遍：点一次只去一次，不然回来又跳到表单
+    if (asked === went.current || !focus) return;
+    went.current = asked;
     goToCard(FORM_HEADING[focus]);
     // 粘贴邮件的那张，主题是选填的，光标直接放到正文框
     formRef.current?.querySelector<HTMLElement>(focus === "import" ? "textarea" : "input:not([type=hidden])")?.focus({ preventScroll: true });
-    // 只在点的时候滚一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked]);
   // v2.14.0 批量表格导入
-  const [tableFile, setTableFile] = useState<File | null>(null);
+  const [tableFile, setTableFile] = useState<File | null>(target.file ?? null);
   const [dropOver, setDropOver] = useState(false);
   const tableInput = useRef<HTMLInputElement>(null);
   const closeTable = useCallback(() => setTableFile(null), []);
@@ -297,7 +302,7 @@ export function ToolsPage({
 
         <aside className="tools-stitch-ops" aria-label="运维工具">
           <header className="tools-ops-head">
-            <h2 className="tools-ops-title">运维工具</h2>
+            <h2 id={OPS_CARD} className="tools-ops-title">运维工具</h2>
             <span className="field-hint">TrackingMore API</span>
           </header>
           <ul className="tools-ops-quick">

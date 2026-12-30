@@ -931,7 +931,7 @@ export function AddOrderPanel({
                 <input
                   value={trackingNo}
                   onChange={(e) => setTrackingNo(e.target.value)}
-                  placeholder="例如 1234567890 或 SF1234567890"
+                  placeholder="例如 SF1234567890"
                   autoComplete="off"
                 />
                 {guessed ? (

@@ -14,7 +14,7 @@ import {
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { ownerAlive } from "./lockOwner.mjs";
+import { ownerAlive, STARTED_AT } from "./lockOwner.mjs";
 import { removeSync } from "./files.mjs";
 
 export function lockPathForDataDir(dataDir) {
@@ -34,6 +34,7 @@ export function readDataDirLock(dataDir) {
       owner: String(raw.owner || ""),
       acquiredAt: String(raw.acquiredAt || ""),
       hostname: String(raw.hostname || ""),
+      startedAt: Number(raw.startedAt) || 0,
     };
   } catch {
     return null;
@@ -132,6 +133,7 @@ export function acquireDataDirLock(dataDir, input) {
     owner: input.owner,
     acquiredAt: new Date().toISOString(),
     hostname: hostname(),
+    startedAt: STARTED_AT,
   };
   for (let tries = 0; ; tries++) {
     if (createLock(path, info)) return info;

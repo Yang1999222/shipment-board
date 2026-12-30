@@ -16,7 +16,7 @@ import {
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { ownerAlive } from "../../scripts/lib/lockOwner.mjs";
+import { ownerAlive, STARTED_AT } from "../../scripts/lib/lockOwner.mjs";
 import { removeSync } from "../../scripts/lib/files.mjs";
 
 export type DataDirLockMode = "runtime" | "maintenance";
@@ -27,6 +27,8 @@ export type DataDirLockInfo = {
   owner: string;
   acquiredAt: string;
   hostname: string;
+  /** 占着它的程序是什么时候启动的（毫秒）；v3.17.2 以前写的没有，是 0 */
+  startedAt: number;
 };
 
 export class DataDirLockError extends Error {
@@ -57,6 +59,7 @@ export function readDataDirLock(dataDir: string): DataDirLockInfo | null {
       owner: String(raw.owner || ""),
       acquiredAt: String(raw.acquiredAt || ""),
       hostname: String(raw.hostname || ""),
+      startedAt: Number(raw.startedAt) || 0,
     };
   } catch {
     return null;
@@ -155,6 +158,7 @@ export function acquireDataDirLock(
     owner: input.owner,
     acquiredAt: new Date().toISOString(),
     hostname: hostname(),
+    startedAt: STARTED_AT,
   };
   for (let tries = 0; ; tries++) {
     if (createLock(path, info)) return info;

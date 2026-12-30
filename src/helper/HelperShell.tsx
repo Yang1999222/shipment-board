@@ -6,6 +6,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary.tsx";
 import { MyAccount } from "../components/MyAccount.tsx";
+import { StalePageBar } from "../components/StalePageBar.tsx";
 import { ThemePicker } from "../components/ThemePicker.tsx";
 import { Toast, type ToastMessage } from "../components/Toast.tsx";
 import { fetchMe, type Me } from "../lib/membersApi.ts";
@@ -54,6 +55,7 @@ export function HelperShell({ pages = HELPER_PAGES }: { pages?: HelperPage[] }) 
     <HelperContext.Provider value={true}>
       <div className="helper-shell">
         <header className="helper-top">
+          <StalePageBar />
           <div className="board-topbar">
             <h1 className="board-topbar-title">{tab.label}</h1>
             <div className="board-topbar-right">

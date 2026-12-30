@@ -51,13 +51,14 @@ const env = {
 delete env.BOARD_SUPERVISED;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let failed = false;
+const failures = [];
 const logs = [];
+const children = [];
 
 function check(name, ok, detail = "") {
   const line = `${ok ? "通过" : "失败"}  ${name}${detail ? `  — ${String(detail).slice(0, 300)}` : ""}`;
   console.log(line);
-  if (!ok) failed = true;
+  if (!ok) failures.push(line);
   return ok;
 }
 
@@ -82,9 +83,10 @@ async function health() {
   }
 }
 
-async function waitFor(pred, ms) {
+/** `child` 退出了就不再等：没启动成的看板，等多久也不会好。 */
+async function waitFor(pred, ms, child) {
   const t = Date.now();
-  while (Date.now() - t < ms) {
+  while (Date.now() - t < ms && !(child && child.exitCode !== null)) {
     const h = await health();
     if (pred(h)) return h ?? true;
     await sleep(500);
@@ -124,6 +126,7 @@ function start(label, cmd, args) {
   logs.push(entry);
   child.stdout.on("data", (b) => (entry.text += b));
   child.stderr.on("data", (b) => (entry.text += b));
+  children.push(child);
   return child;
 }
 
@@ -154,6 +157,19 @@ function runScript(bat, mjs, args) {
 
 const server = () => start("server", process.execPath, [join("node_modules", "tsx", "dist", "cli.mjs"), join("server", "index.ts")]);
 
+/** 打开上个版本。v3.17.2 和更早的在 Windows 上偶尔把刚关掉的自己当成还开着（见 scripts/lib/lockOwner.mjs），再开一次就好；这次要测的版本不许这样。 */
+async function openPrevious(name, previous) {
+  for (let again = compareVersions(previous, "3.17.2") <= 0; ; again = false) {
+    const child = server();
+    const ok = Boolean(await waitFor((h) => Boolean(h?.ok), 120_000, child));
+    if (ok || !again || !logs.at(-1).text.includes("data_dir_busy")) {
+      check(name, ok);
+      return child;
+    }
+    console.log(`      v${previous} 以为自己还开着，再开一次`);
+  }
+}
+
 async function main() {
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const previous = git(["tag", "-l", "v*"])
@@ -169,7 +185,7 @@ async function main() {
   const launcher = isWin
     ? start("启动看板.bat", "cmd.exe", ["/d", "/c", "启动看板.bat", "--no-open"])
     : start("launch.mjs", process.execPath, [join("scripts", "launch.mjs"), "--no-open"]);
-  const h1 = await waitFor((h) => Boolean(h?.ok), 300_000);
+  const h1 = await waitFor((h) => Boolean(h?.ok), 300_000, launcher);
   if (!check("启动看板：依赖检查、构建页面、启动", Boolean(h1))) return;
   check("服务端已打包，下次直接用", existsSync(join(root, "dist-ssr", "server.json")));
   const pageRes = await fetch(`${BASE}/`).catch(() => null);
@@ -192,7 +208,7 @@ async function main() {
   // 3. Data last used by the previous release → the next start backs it up first.
   writeFileSync(join(home, "data-version.json"), JSON.stringify({ version: previous, updatedAt: "2026-01-01T00:00:00Z", history: [] }));
   const s2 = server();
-  check("新版本第一次启动", Boolean(await waitFor((h) => Boolean(h?.ok), 120_000)));
+  check("新版本第一次启动", Boolean(await waitFor((h) => Boolean(h?.ok), 120_000, s2)));
   const safety = () => {
     try {
       return readdirSync(join(home, "backups", "safety"));
@@ -207,7 +223,12 @@ async function main() {
   await stop(s2);
 
   // 4. 升级看板 --check (preflight: board closed, no edited files, release / main).
-  const up = runScript("升级看板.bat", "upgrade.mjs", ["--check"]);
+  let up = runScript("升级看板.bat", "upgrade.mjs", ["--check"]);
+  for (let i = 0; i < 3 && up.out.includes("连不上 GitHub"); i++) {
+    console.log("      连不上 GitHub，过几秒再试");
+    await sleep(5000);
+    up = runScript("升级看板.bat", "upgrade.mjs", ["--check"]);
+  }
   check("升级看板 --check", up.code === 0 && /已经是最新版本|有新版本/.test(up.out), up.out.trim().split(/\r?\n/).pop());
 
   // 5a. 只退代码: the previous release opens the upgraded data, nothing entered is lost. Then back to this version.
@@ -215,8 +236,7 @@ async function main() {
   const co = runScript("回到上个版本.bat", "rollback.mjs", ["--code-only", "--yes", "--no-start"]);
   check("只退代码：成功，数据没动", co.code === 0 && co.out.includes(`已回到 v${previous}。数据没动。`), co.out.trim().split(/\r?\n/).slice(-2).join(" / "));
   check("只退代码：没有另存或恢复数据", !safety().some((n) => n.startsWith("pglite-before-rollback-")));
-  const sOld = server();
-  check("只退代码：上个版本能打开升级后的数据", Boolean(await waitFor((h) => Boolean(h?.ok), 120_000)));
+  const sOld = await openPrevious("只退代码：上个版本能打开升级后的数据", previous);
   check("只退代码：升级后录的还在", JSON.stringify(await orderNos()) === '["NEW-2","OLD-1"]');
   await stop(sOld);
   git(["checkout", "--quiet", head]);
@@ -233,8 +253,7 @@ async function main() {
   check("版本记录改成上个版本", dv.version === previous, dv.version);
 
   // 6. The previous release runs on the restored data.
-  const s3 = server();
-  check("上个版本能启动", Boolean(await waitFor((h) => Boolean(h?.ok), 120_000)));
+  const s3 = await openPrevious("上个版本能启动", previous);
   check("数据回到升级前", JSON.stringify(await orderNos()) === '["OLD-1"]');
   await stop(s3);
 }
@@ -244,9 +263,12 @@ try {
 } catch (err) {
   check("测试脚本出错", false, err instanceof Error ? err.stack : String(err));
 }
-if (failed) {
+// 中途停下的，自己开的看板也要关掉
+for (const child of children) if (child.exitCode === null && child.signalCode === null) await stop(child);
+if (failures.length) {
   for (const l of logs) console.log(`\n----- ${l.label} -----\n${l.text.slice(-4000)}`);
 }
 rmSync(home, { recursive: true, force: true, maxRetries: 3 });
-console.log(failed ? "\n发布冒烟测试失败" : "\n发布冒烟测试全部通过");
-process.exit(failed ? 1 : 0);
+// 没过的最后再列一遍：上面的记录很长，只看结尾也要知道是哪一项
+console.log(failures.length ? `\n${failures.join("\n")}\n发布冒烟测试失败` : "\n发布冒烟测试全部通过");
+process.exit(failures.length ? 1 : 0);

@@ -15,7 +15,7 @@ import { collected, notCollected } from "../pickupSigned.ts";
 import { DOC_KINDS } from "../mediaImages.ts";
 import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTrackEvent } from "../packageLegs.ts";
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
-import { ensureStock } from "../stock/reconcile.ts";
+import { clearOldArrival, ensureStock } from "../stock/reconcile.ts";
 import { dropShares, keepApart } from "./boxes.ts";
 import { parcelsByCarrier } from "./emptyParcel.ts";
 import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
@@ -353,6 +353,7 @@ export async function completePackage(
   if (pkg.stage === "delivered") {
     return { ok: true as const, package: pkg, already: true as const };
   }
+  await clearOldArrival(db, packageId);
 
   const summary = opts?.summary?.trim() || "手动标记已签收";
   const now = new Date();
@@ -617,6 +618,7 @@ export async function correctPackageStage(
   }
 
   const actor = opts.actor || currentActor();
+  if (opts.toStage === "delivered") await clearOldArrival(db, packageId);
   const fromStage = (pkg.stage || "unknown") as PackageStage;
   const summary = `阶段更正：${STAGE_NAMES[fromStage] ?? fromStage} → ${STAGE_NAMES[opts.toStage] ?? opts.toStage}（${reason}）`;
   const now = new Date();

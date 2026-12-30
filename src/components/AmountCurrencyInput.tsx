@@ -63,7 +63,7 @@ export function AmountCurrencyInput({
           inputMode="decimal"
           autoComplete="off"
           autoFocus={autoFocus}
-          placeholder="例如 1,299 或 $12.50"
+          placeholder="例如 1,299"
           aria-invalid={bad || undefined}
           onChange={(e) => typeAmount(e.target.value)}
         />

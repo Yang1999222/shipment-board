@@ -19,6 +19,7 @@ import { dropOtherArrival, trackTimesByPackageIds } from "./lastTrack.ts";
 import { settleNeeds } from "./mailIngest/needsAction.ts";
 import { claimTrackEvents, newestTrackEvent } from "./packageLegs.ts";
 import { arrivedAtPickup, collected, notePickupSigned } from "./pickupSigned.ts";
+import { clearOldArrival } from "./stock/reconcile.ts";
 import {
   deriveRunStatus,
   finishSyncRun,
@@ -113,6 +114,8 @@ async function applyStageAndSummary(
     patch.latestSummary = opts.latestSummary;
   }
 
+  // 人撤销过「已签收」、还没对过账的，件上还留着那一次的日期
+  if (patch.stage === "delivered") await clearOldArrival(db, packageId);
   await db.update(packages).set(patch).where(eq(packages.id, packageId));
   if (stage === "delivered") await dropOtherArrival(db, packageId);
   if (pickup) await notePickupSigned(db, packageId, pkg.stage, pickup);
