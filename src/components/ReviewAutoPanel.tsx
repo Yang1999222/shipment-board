@@ -11,6 +11,7 @@ export function ReviewAutoPanel({ stamp, onOpenOrder, onOpenMail }: { /** 队列
   if (!d || !total) return null;
   const more = (g: { total: number; items: unknown[] }) => (g.total > g.items.length ? <li className="field-hint">只列最近 {g.items.length} 封，一共 {g.total} 封</li> : null);
   const when = (at: string) => shanghaiMinute(Date.parse(at));
+  const left = `最近 ${d.days} 天有 ${d.skipped.total} 封信里没有单号，没放进来。`;
   const open = (m: { orderId: string; packageId: string }) => (onOpenOrder && m.orderId ? <button type="button" className="od-link" onClick={() => onOpenOrder({ orderId: m.orderId, packageId: m.packageId || undefined })}>看运单</button> : null);
   return (
     <details className="review-auto">
@@ -38,7 +39,7 @@ export function ReviewAutoPanel({ stamp, onOpenOrder, onOpenMail }: { /** 队列
         </section>
       ) : null}
       {d.skipped.total ? (
-        <p><button type="button" className="od-link" onClick={() => onOpenMail?.({ state: "missed" })}>最近 {d.days} 天有 {d.skipped.total} 封信里没有单号，没放进来。去「收到的邮件」里看没认出来的</button></p>
+        <p>{onOpenMail ? <button type="button" className="od-link" onClick={() => onOpenMail({ state: "missed" })}>{left}去「收到的邮件」里看没认出来的</button> : left}</p>
       ) : null}
     </details>
   );

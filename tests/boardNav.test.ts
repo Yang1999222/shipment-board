@@ -95,10 +95,11 @@ describe("boardNav", () => {
     expect(groupItemsWithoutPinned(work.items, [])).toContain("aiAssistant");
   });
 
-  it("「收到的邮件」不给成员列出来，别的照旧", () => {
-    expect(canOpenView("mail", true)).toBe(false);
-    expect(canOpenView("mail", false)).toBe(true);
-    expect(canOpenView("review", true)).toBe(true);
+  it("「收到的邮件」只给管理员：成员账号设成管理员的也算；还没问到角色时先列着，别的页面照旧", () => {
+    expect(canOpenView("mail", "member")).toBe(false);
+    expect(canOpenView("mail", "admin")).toBe(true);
+    expect(canOpenView("mail")).toBe(true);
+    expect(canOpenView("review", "member")).toBe(true);
   });
 
   it("v2.66.0 adds AI 助手 to saved pins right after 物流动态检测, or at the end", () => {

@@ -5,6 +5,7 @@ import { MAIL_PROVIDERS, providerForAddress, type MailProvider } from "../../sha
 import { MAIL_GROUPS, mailProvider, takesPassword } from "../../shared/domain/mailSources.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { fetchMailState, mailShortTime, mailStateKey, type MailboxStateView } from "../lib/mailApi.ts";
+import { MAIL_LIST_KEY } from "../lib/mailInboxApi.ts";
 import {
   clearMailAuth,
   fetchMailSettings,
@@ -53,6 +54,8 @@ export function MailSettingsCard({ onChanged }: { onChanged?: () => void }) {
     qc.setQueryData(mailSettingsKey, next);
     await qc.invalidateQueries({ queryKey: mailSettingsKey });
     await qc.invalidateQueries({ queryKey: mailStateKey });
+    // 停用、新接、换了地址的，「没拉过的日子」跟着变
+    void qc.invalidateQueries({ queryKey: MAIL_LIST_KEY });
     onChanged?.();
   };
 

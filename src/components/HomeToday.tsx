@@ -32,8 +32,8 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
   notify: Notify;
   onOpenView: (view: BoardViewId) => void;
   onOpenShipment: (orderId: string, packageId?: string) => void;
-  /** 待办是在信上标的「要处理」：打开那封信 */
-  onOpenMail: (target: MailTarget) => void;
+  /** 待办是在信上标的「要处理」：打开那封信。没给 = 这个人看不了信 */
+  onOpenMail?: (target: MailTarget) => void;
   /** 打开清单并筛出没分类的 */
   onOpenUncategorized: () => void;
   onOrdersChanged: () => void;
@@ -123,7 +123,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 }
 
 /** 工作待办单独一栏（R3.5），和货物的事分开。在信上标的「要处理」也列在这里（§2.2.2），能直接看那封信。 */
-function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void; onOpenMail: (target: MailTarget) => void }) {
+function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail }: { tasks: ApiTask[]; notify: Notify; onChanged: () => void | Promise<void>; onOpen: () => void; onOpenMail?: (target: MailTarget) => void }) {
   const now = useNow();
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const work = tasks.filter((t) => (isWorkTask(t) || taskMailId(t)) && !gone.has(t.id));
@@ -154,7 +154,7 @@ function WorkTasks({ tasks, notify, onChanged, onOpen, onOpenMail }: { tasks: Ap
         <ul className="home-work">
           {work.slice(0, 8).map((t) => {
             const mailId = taskMailId(t);
-            return <li key={t.id}><label className="trade-check"><input type="checkbox" className="ledger-check" checked={false} onChange={() => void done(t)} /><span>{t.title}{t.dueAt ? <small data-late={isDueByToday(t, now) || undefined}>{formatTaskDay(t.dueAt, now)}</small> : null}</span></label>{mailId ? <button type="button" className="od-link" aria-label={`看信：${t.title}`} onClick={() => onOpenMail({ id: mailId })}>看信</button> : null}</li>;
+            return <li key={t.id}><label className="trade-check"><input type="checkbox" className="ledger-check" checked={false} onChange={() => void done(t)} /><span>{t.title}{t.dueAt ? <small data-late={isDueByToday(t, now) || undefined}>{formatTaskDay(t.dueAt, now)}</small> : null}</span></label>{mailId && onOpenMail ? <button type="button" className="od-link" aria-label={`看信：${t.title}`} onClick={() => onOpenMail({ id: mailId })}>看信</button> : null}</li>;
           })}
         </ul>
       ) : <p className="trade-empty">没有工作待办。</p>}
