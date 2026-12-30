@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BoardToday, TodoItem } from "../shared/contracts/stock.ts";
 import type { MailRef } from "../shared/contracts/mailRef.ts";
 import { MISMATCH_NOTE } from "../shared/domain/mailLinks.ts";
-import { hideLinks, NEEDS_SAFETY } from "../shared/domain/needsAction.ts";
+import { hideLinks, NEEDS_BY_TRACK, NEEDS_SAFETY } from "../shared/domain/needsAction.ts";
 import { HomeToday } from "../src/components/HomeToday.tsx";
 import { ReviewQueue } from "../src/components/ReviewQueue.tsx";
 import { MailLinks } from "../src/components/MailLinks.tsx";
@@ -55,16 +55,26 @@ it("首页：有要办的就先看到它，一行一个编号，固定写一句�
   expect(html).not.toContain("DEMO 停更的");
 });
 
-it("轨迹写着在等证件的不是信：只有「打开运单」；全是这种的，那句话不提信", () => {
+it("轨迹写着在等收件人办的不是信：只有「打开运单」；全是这种的，那句话不提信", () => {
   const wait: TodoItem = { kind: "needs", title: "上传清关资料或身份信息", detail: "ECMS · 运单 JD9000000961 · 从 2026-12-18 开始等", thumb: null, orderId: "o1", packageId: "p1" };
   const both = panel(board([row(1), wait]));
   expect(both.match(/>打开运单</g)).toHaveLength(1);
   expect(both.match(/>办好了</g)).toHaveLength(1);
-  expect(both).toContain(`${NEEDS_SAFETY}。`);
+  expect(both).toContain(`${NEEDS_SAFETY}。没有「办好了」的，办好以后等快递更新。`);
   const only = panel(board([wait]));
   expect(only).toContain("从 2026-12-18 开始等");
-  expect(only).toContain("从快递官网或 App 进去办。");
+  expect(only).toContain(`${NEEDS_BY_TRACK}。`);
   expect(only).not.toMatch(/看信|办好了|信里的链接/);
+});
+
+it("信要证件、轨迹催税的那一行：两个按钮都有，打开的是催税的那个包裹", () => {
+  const mixed: TodoItem = { ...row(1), title: "上传清关资料或身份信息、补缴税费", orderId: "o1", packageId: "p1", mail: { ...row(1).mail!, left: "补缴税费" } };
+  const html = panel(board([mixed, row(2)]));
+  expect(html.match(/>打开运单</g)).toHaveLength(1);
+  expect(html.match(/>办好了</g)).toHaveLength(2);
+  expect(html).toContain('aria-label="打开运单：上传清关资料或身份信息、补缴税费');
+  // 都有「办好了」，不用再说「没有办好了的」
+  expect(html).toContain(`${NEEDS_SAFETY}。</p>`);
 });
 
 it("没有要办的，照旧先看别的，那句话也不出现", () => {

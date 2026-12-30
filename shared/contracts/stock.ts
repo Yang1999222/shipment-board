@@ -242,7 +242,7 @@ export type ImportCommitBody = { channelId: string; fileName?: string; rows: Imp
 
 /** `no`：第几件 */
 export type TodoPiece = { id: string; no: number };
-export type TodoItem = { kind: TodoKind; /** 点开去哪 */ unitId?: string; /** 同一单里一样的几件并成了一行（v3.13）：是哪几件，unitId 是头一件。只有一件的不带 */ pieces?: TodoPiece[]; packageId?: string; orderId?: string; saleId?: string; title: string; detail: string; thumb: string | null; /** 要你办的：这一行是哪几封信（最近的在前），发件人不对劲时要提醒的话。没有 = 不是信，是包裹轨迹写着在等证件 */ mail?: { reviewIds: string[]; /** 最近那封信，给「看原信」用 */ mailId: string; warning: string | null } };
+export type TodoItem = { kind: TodoKind; /** 点开去哪 */ unitId?: string; /** 同一单里一样的几件并成了一行（v3.13）：是哪几件，unitId 是头一件。只有一件的不带 */ pieces?: TodoPiece[]; packageId?: string; orderId?: string; saleId?: string; title: string; detail: string; thumb: string | null; /** 要你办的：这一行是哪几封信（最近的在前），发件人不对劲时要提醒的话。没有 = 不是信，是包裹轨迹写着在等收件人办 */ mail?: { reviewIds: string[]; /** 最近那封信，给「看原信」用 */ mailId: string; warning: string | null; /** 信里没说、轨迹另外写着要办的（v3.17.0）：点了「办好了」也还留着，包裹是 packageId 那个 */ left?: string } };
 /** `total`：一共几件（按包裹、按单算的是几个），并成一行的几件都算，比行数多 */
 export type TodoGroup = { kind: TodoKind; total: number; items: TodoItem[] };
 export type BoardToday = {

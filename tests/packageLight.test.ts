@@ -92,6 +92,34 @@ describe("认清关", () => {
     ])("亮国内派送：%s", (t) => expect(packagePhase({ stage: "in_transit", latest: t })).toBe("domestic"));
   });
 
+  describe("要收件人先去申报、补税的：没写「清关」也亮清关中", () => {
+    it.each([
+      "【上海市】邮件需申报，请前往办理后领取", "郵件需申報，請前往辦理後領取", "邮件待申报", "收件人尚未申报", "请收件人前往办理申报", "请重新申报", "已通知收件人申报", "申报有误，请联系处理", "申报未通过",
+      "请补缴税款后领取", "請補繳稅款後領取", "请缴纳关税", "请支付税费后领取", "请完税后领取", "等待缴税", "需补税", "税费待支付", "关税未付", "税单已生成，请尽快缴纳", "产生关税，请及时缴纳",
+      // 写着放行、派送，可是要先缴
+      "请补缴税款后放行", "请补缴税款后安排派送", "待缴税后派送",
+      "Waiting for tax payment", "Awaiting payment of duties and taxes", "Pending tax payment", "Duties and taxes due", "Duty payment required", "Tax ID required", "Shipment on hold, duties and taxes unpaid",
+      "Your package cannot be delivered until duties are paid", "Waiting for the recipient to submit declaration materials", "Declaration required",
+    ])("亮清关中：%s", (t) => expect(packagePhase({ stage: "in_transit", latest: t })).toBe("customs"));
+
+    it.each([
+      // 办过了、不用办
+      "已完成申报", "申报成功", "无需申报", "免申报", "税款已缴清", "已完税", "税费已付清", "无需缴税", "税费无需支付", "本单包税", "税费已支付，请等待派送", "Tax paid", "Duties have been paid", "Duties paid - delivery pending", "No duties or taxes due",
+      // 不是收件人的事，或者只是可能
+      "请寄件人补充申报", "请如实申报", "可能需要申报", "如需申报，请联系客服", "出口需申报", "始发国待申报", "Declaration required from shipper", "Taxes may be required",
+      // 上门收、签收以后才来收的
+      "税费到付", "派送时请支付税费", "快递员上门收取，请支付税费", "已签收，请补缴税款", "Duties payable on delivery", "Delivered duty unpaid",
+      // 转运仓叫人填申报的，信的标题也会当成最新一条
+      "未申报货件通知", "未申報貨件認領通知", "货件已到达海外仓库，请在 30 天内完成申报", "包裹已入库，请填写申报信息", "Package arrived at our warehouse, declaration needed",
+      // 说的是别的
+      "请支付运费", "请付款后取件", "请到税务大厦代收点取件",
+    ])("不算清关：%s", (t) => expect(inCustoms(t)).toBe(false));
+
+    it("在派送的，灯还是国内派送", () => {
+      for (const latest of ["正在派送，请准备缴纳税款", "派送中，税费待缴"]) expect(packagePhase({ stage: "in_transit", latest })).toBe("domestic");
+    });
+  });
+
   it("已入仓、待取件的先判，不会因为轨迹里有「清关」变成清关中", () => {
     expect(packagePhase({ stage: "at_warehouse", latest: "清关资料已收到" })).toBe("at_warehouse");
     expect(packagePhase({ stage: "awaiting_pickup", latest: "海关已交件" })).toBe("awaiting_pickup");

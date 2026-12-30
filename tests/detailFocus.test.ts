@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { NEEDS_BY_TRACK } from "../shared/domain/needsAction.ts";
+import type { PackagePhase } from "../shared/domain/packageLight.ts";
 import { customsWindow, detailFocus, durationZh, portStatsFrom, type FocusEvent, type PortSample } from "../src/domain/detailFocus.ts";
 
 const H = 3_600_000;
@@ -94,13 +96,28 @@ describe("detailFocus", () => {
     expect(f.tone).toBe("normal");
   });
 
-  it("轨迹写着在等证件：下一步是去交，不是等放行；交好了、换了单号就不再说", () => {
+  describe("轨迹写着在等收件人办", () => {
     const at = (h: number, summary: string): FocusEvent => ({ at: T0 + h * H, summary });
-    const wait = [...inCustoms, at(45, "正在等待收货人提供补充资料（身份证信息等）")];
-    const next = (events: FocusEvent[], quietSince = events.at(-1)!.at) => detailFocus({ phase: "customs", quietSince, events, nowMs: T0 + 50 * H, portStats: null })!.next.action;
-    expect(next(wait)).toBe("papers");
-    expect(next([...wait, at(46, "已成功上传收货人信息")])).toBe("wait");
-    expect(next(wait, T0 + 48 * H)).toBe("wait");
+    const next = (events: FocusEvent[], { quietSince = events.at(-1)!.at, phase = "customs" as PackagePhase } = {}) => detailFocus({ phase, quietSince, events, nowMs: T0 + 50 * H, portStats: null })!.next;
+
+    it.each([
+      ["docs", "正在等待收货人提供补充资料（身份证信息等）", "已成功上传收货人信息"],
+      ["declare", "邮件需申报，请前往办理后领取", "已完成申报"],
+      ["tax", "请补缴税款后领取", "税款已缴清"],
+    ])("%s：下一步是去办，不是等放行；办好了、换了单号、到了取件点就不再说", (need, asks, done) => {
+      const wait = [...inCustoms, at(45, asks)];
+      expect(next(wait)).toEqual({ action: "needs", needs: [need], hint: NEEDS_BY_TRACK });
+      expect(next([...wait, at(46, done)]).action).toBe("wait");
+      expect(next(wait, { quietSince: T0 + 48 * H }).action).toBe("wait");
+      expect(next(wait, { phase: "awaiting_pickup" }).action).toBe("none");
+    });
+
+    it("没说谁去办的：照旧等放行，写明拿不准问承运商；停更久了照旧叫人联系承运商", () => {
+      const wait = [...inCustoms, at(45, "税费未付")];
+      expect(next(wait)).toEqual({ action: "wait", hint: "轨迹提到申报或税费，没说要你去办，拿不准就问承运商" });
+      expect(detailFocus({ phase: "customs", quietSince: T0 + 45 * H, events: wait, nowMs: T0 + 120 * H, portStats: null })!.next.action).toBe("contact");
+      expect(next(inCustoms).hint).toBe("放行后会转国内派送");
+    });
   });
 
   it("customs without enough port samples says it cannot compare", () => {
