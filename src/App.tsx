@@ -17,6 +17,7 @@ import { AiChatDrawer } from "./components/AiChatDrawer.tsx";
 import { WorldClock } from "./components/WorldClock.tsx";
 import { presetMail, type MailTarget } from "./lib/mailNav.ts";
 import { presetMapPackage } from "./lib/mapNav.ts";
+import { usePageTop } from "./lib/pageTop.ts";
 import { presetWarehouseNew, presetWarehouseSelected } from "./lib/warehousesApi.ts";
 import { startTransition, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeepPage } from "./app/KeepPage.tsx";
@@ -344,6 +345,9 @@ export default function App() {
     return out;
   }, [shipments]);
 
+  // 勾选条停在页头下面；页头多出一条提示时会变高
+  const mainArea = usePageTop(".app-main-top");
+
   return (
     <div
       className="app-shell"
@@ -372,7 +376,7 @@ export default function App() {
         collapsed={nav.sidebarCollapsed}
         onToggleCollapse={nav.toggleSidebar}
       />
-      <div className="app-main" data-detail-open={nav.detailOpen ? "true" : undefined}>
+      <div className="app-main" ref={mainArea} data-detail-open={nav.detailOpen ? "true" : undefined}>
         <header className="app-main-top stitch-main-top">
           <StalePageBar />
           <BoardTopBar

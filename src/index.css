@@ -3577,6 +3577,25 @@ h1 {
   color: var(--ink);
 }
 
+/* 手机上底下有按键条（抽屉的「保存」、转运勾选条）时，提示条浮在它上面，两边都点得到。
+   --toast-lift 由 Toast.tsx 量；电脑宽度不用。 */
+@media (max-width: 900px) {
+  .toast-region {
+    bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  .toast-action {
+    min-height: 40px;
+  }
+
+  .toast-close {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 /* 手机上有两个按钮的（「一起标完成」和「撤销」）：按钮放到下一行，不把字挤成一长条 */
 @media (max-width: 480px) {
   .toast:has(.toast-action ~ .toast-action) {
@@ -10800,6 +10819,10 @@ html[data-theme="slate"] .bill-status[data-tone="warn"] {
 }
 .confirm-dialog {
   width: min(448px, 100%);
+  /* 一次删很多件时比手机屏幕高：框自己滚，底下的按键不掉到屏幕外 */
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   padding: 22px 24px 18px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -14247,6 +14270,7 @@ button.od-thumb {
   gap: 14px;
   width: min(580px, 100%);
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px); /* 手机浏览器的地址栏占掉的那截不算 */
   overflow-y: auto;
   padding: 20px 24px;
   border-radius: 10px;
@@ -23739,6 +23763,12 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   color: #fff;
 }
 
+/* 条贴在屏幕底下，「打标签」的面板往上开；往下开就到屏幕外了 */
+.fwd-selbar[data-floating="true"] .fwd-tagmenu-panel {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
 .fwd-selbar-gate {
   color: #ffd38a;
   font-size: 0.75rem;
@@ -27671,7 +27701,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     position: fixed;
     inset: auto 12px 12px;
     width: auto;
-    max-height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 77px); /* 再高就伸到页头底下了 */
   }
 
   .mrp-direct .mrp-months {
@@ -28270,6 +28300,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   padding: 16px 16px 56px;
 }
 
+/* 库存、卖出的勾选条停在帮手的页头下面（手机上也照量出来的） */
+.helper-shell .trade-bulk {
+  top: calc(var(--page-top, 107px) + 8px);
+}
+
 /* ---- v3.1 进销存：库存总表、卖出、新首页 ---- */
 .trade-page,
 .home-today {
@@ -28454,8 +28489,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .trade-bulk {
   position: sticky;
-  top: 8px;
-  z-index: 5;
+  top: calc(var(--page-top, 57px) + 8px); /* 页头下面；页头多高由外壳量（usePageTop） */
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -31114,7 +31149,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .mail-tools[data-on] {
   position: sticky;
-  top: 65px;
+  top: calc(var(--page-top, 57px) + 8px);
   z-index: 4;
   border-color: var(--accent);
   background: var(--accent-bg);
@@ -31310,7 +31345,72 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 /* 手机上页头是两行 */
 @media (max-width: 560px) {
-  .mail-tools[data-on] {
+  .mail-tools[data-on],
+  .trade-bulk,
+  .world-clock-panel {
     top: 101px;
+  }
+
+  .world-clock-panel {
+    max-height: min(640px, calc(100dvh - 113px));
+  }
+
+  .mrp-direct .mrp-pop {
+    max-height: calc(100dvh - 113px);
+  }
+}
+
+/* 转运勾选条：手机上六个按键一行放不下就换行，字不竖着排 */
+@media (max-width: 640px) {
+  .fwd-selbar-actions {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+
+  .fwd-selbar-actions button {
+    white-space: nowrap;
+  }
+
+  /* 「打标签」的面板和条一样宽，不伸到屏幕左边外面 */
+  .fwd-selbar[data-floating="true"] .fwd-tagmenu {
+    position: static;
+  }
+
+  .fwd-selbar[data-floating="true"] .fwd-tagmenu-panel {
+    left: 0;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* 旁边的文字长，短字的按键也不挤：不断成竖着的两行 */
+.track-watch-copy,
+.tm-words-row .tm-link,
+.tools-ops-quick li > button,
+.aia-head-actions .btn-ghost,
+.wh-segs .wh-seg button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 一行放不下就换行：长单号不折断，「复制」到下一行；两组筛选各占一行 */
+.track-watch-track-row,
+.wh-segs {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 380px) {
+  .wh-seg-gap {
+    display: none;
+  }
+}
+
+/* 输入框里的字小于 16px 时，iPhone 上一点进去整页就放大，还得自己缩回来。
+   各页给输入框写的小字号，在手机和触屏上一律改成 16px；电脑上不变。汇率页本来就更大的数字不动。 */
+@media (max-width: 720px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.fx-cell-amount input):not(.fx-calc input),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
