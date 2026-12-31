@@ -262,6 +262,19 @@ describe("手机上点得到、看得全", () => {
     expect(src("SalesPage.tsx")).toContain('{canPick(s) ? <label className="pick-hit">{box(s)}</label> : null}');
   });
 
+  it("手机上运单详情底部两张表的输入框，和别处一个样", () => {
+    const phone = "(max-width: 640px)";
+    const same = (body: string) => ["width", "min-height", "padding", "border", "border-radius", "background", "color", "font"].map((k) => new RegExp(`(?:^|\\s)${k}: [^;]+;`).exec(body)?.[0].trim());
+    const box = same(base(".field input"));
+    expect(box).not.toContain(undefined);
+    for (const s of ["input", "select", "textarea"]) expect(same(inMedia(phone, `.fulfillment-confirm > label > ${s}`)), s).toEqual(box);
+    expect(inMedia(phone, ".fulfillment-confirm > .btn-complete")).toBe("min-height: 40px;");
+    // 名字在上、框在下，字也和别处一样
+    const name = inMedia(phone, ".fulfillment-confirm > label");
+    expect(name).toMatch(/display: grid;\s*gap: 6px;/);
+    for (const k of ["color", "font-size", "font-weight"]) expect(new RegExp(`${k}: ([^;]+);`).exec(name)?.[1], k).toBe(new RegExp(`${k}: ([^;]+);`).exec(base(".field > span"))?.[1]);
+  });
+
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
     expect(base(".confirm-dialog")).toMatch(/max-height: calc\(100dvh - 32px\);\s*overflow-y: auto;/);
     expect(base(".img-dialog")).toContain("max-height: calc(100dvh - 32px);");

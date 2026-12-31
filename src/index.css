@@ -3333,6 +3333,42 @@ h1 {
   line-height: 1.45;
 }
 
+/* 手机上，运单详情底部「开启下一段运输」「阶段更正」这类框里的输入框，和别处（.field）一个样 */
+@media (max-width: 640px) {
+  .fulfillment-confirm > label {
+    display: grid;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  .fulfillment-confirm > label > input,
+  .fulfillment-confirm > label > select,
+  .fulfillment-confirm > label > textarea {
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 400;
+  }
+
+  .fulfillment-confirm > .btn-complete {
+    min-height: 40px;
+  }
+
+  .fulfillment-confirm > label > input:focus-visible,
+  .fulfillment-confirm > label > select:focus-visible,
+  .fulfillment-confirm > label > textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
 .btn-complete {
   appearance: none;
   border: 1px solid color-mix(in srgb, var(--success) 35%, var(--line));
