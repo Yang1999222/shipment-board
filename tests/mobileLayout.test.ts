@@ -242,7 +242,7 @@ describe("手机上点得到、看得全", () => {
     for (const s of small) {
       expect(inMedia(phone, s), s).toContain("position: relative;");
       const ring = inMedia(phone, `${s}::after`);
-      expect(ring, s).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: max\(100%, 40px\);\s*height: 40px;/);
+      expect(ring, s).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: max\(100%, 40px\);\s*height: max\(100%, 40px\);/);
     }
     // 「⋯」左边紧挨着「查看检测」，只往右加
     expect(inMedia(phone, ".nt-menu summary::after")).toMatch(/left: 0;\s*transform: translateY\(-50%\);/);
@@ -251,6 +251,31 @@ describe("手机上点得到、看得全", () => {
     expect(28 + gap(".nt-tabs", "row-gap")).toBeGreaterThanOrEqual(40);
     expect(26 + gap(".carrier-chips", "row-gap")).toBeGreaterThanOrEqual(40);
     for (const s of [".pager-actions", ".fwd-pager"]) expect(inMedia(phone, s), s).toBe("flex-wrap: wrap;\n    gap: 12px 10px;");
+  });
+
+  it("手机上「看原信」、「去补价格」这类文字按键、资金图例：样子不变，能点的范围到 40px", () => {
+    const phone = "(max-width: 640px)";
+    const links = [
+      ".mail-link", ".trade-capital ul button", ".od-link.trade-left", ".trade-fix-open", ".refund-mail-name", ".aib-unsold .od-link", ".ap-foot-link", ".ap-manage",
+      ...[".od-section-head", ".od-box-head", ".trade-panel-head", ".home-todo-more", ".trade-preset", ".tidy-away", ".trade-bulk", ".trade-filters", ".trade-picked > li", ".refund-hint-actions", ".dup-head", ".market-price", ".ap-picked"].map((s) => `${s} > .od-link`),
+    ];
+    for (const s of links) {
+      expect(inMedia(phone, s), s).toContain("position: relative;");
+      // 字写成两行的比 40 高，那一圈跟着它
+      expect(inMedia(phone, `${s}::after`), s).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: max\(100%, 40px\);\s*height: max\(100%, 40px\);/);
+    }
+    // 写在一句话里的不加：上下两行字隔不到 40px，会互相盖住
+    for (const s of [".od-link", ".field-hint > .od-link", ".review-known .od-link"]) expect(inMedia(phone, `${s}::after`), s).toBe("");
+    // 换行、上下挨着时隔够：按键高 + 间隔 ≥ 40
+    const gap = (s: string) => px(inMedia(phone, s), "row-gap");
+    expect(24 + gap(".trade-capital ul")).toBeGreaterThanOrEqual(40);
+    // 主界面：图例下面隔 10px 就是「去补价格」，图例要 8px、它要 10px
+    expect(px(base(".trade-panel"), "gap") + px(inMedia(phone, ".home-number > .trade-left"), "margin-top")).toBeGreaterThanOrEqual(18);
+    for (const s of [".mail-links", ".order-mails", ".review-auto ul", ".review-dead ul"]) expect(28 + gap(s), s).toBeGreaterThanOrEqual(40);
+    // 「收到的邮件」里那一排本来就有 40px，不再隔开
+    expect(gap(".mail-item-acts .mail-links")).toBe(2);
+    // 退款那张小卡片：「看原信」下面就是「照信记」
+    expect(gap(".refund-hint")).toBeGreaterThanOrEqual((40 - 28) / 2);
   });
 
   it("库存、卖出的卡片：勾选框外面 40×40 都能点", () => {

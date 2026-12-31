@@ -31002,7 +31002,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 /* 手机上的小按键：样子不变，外面看不见的一圈也能点，凑够 40px。
-   隔得太近的，把间隔放到刚好一个挨一个，谁也不盖住谁。 */
+   隔得太近的，把间隔放到刚好一个挨一个，谁也不盖住谁。
+   写在一句话里的链接不加：上下两行字隔不到 40px。 */
 @media (max-width: 640px) {
   .nt-tab,
   .nt-tool,
@@ -31013,7 +31014,28 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .pager-num,
   .pager-actions > .btn-ghost,
   .fwd-pager button,
-  .carrier-chip {
+  .carrier-chip,
+  .mail-link,
+  .trade-capital ul button,
+  .od-link.trade-left,
+  .trade-fix-open,
+  .refund-mail-name,
+  .aib-unsold .od-link,
+  .ap-foot-link,
+  .ap-manage,
+  .od-section-head > .od-link,
+  .od-box-head > .od-link,
+  .trade-panel-head > .od-link,
+  .home-todo-more > .od-link,
+  .trade-preset > .od-link,
+  .tidy-away > .od-link,
+  .trade-bulk > .od-link,
+  .trade-filters > .od-link,
+  .trade-picked > li > .od-link,
+  .refund-hint-actions > .od-link,
+  .dup-head > .od-link,
+  .market-price > .od-link,
+  .ap-picked > .od-link {
     position: relative;
   }
 
@@ -31026,13 +31048,34 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .pager-num::after,
   .pager-actions > .btn-ghost::after,
   .fwd-pager button::after,
-  .carrier-chip::after {
+  .carrier-chip::after,
+  .mail-link::after,
+  .trade-capital ul button::after,
+  .od-link.trade-left::after,
+  .trade-fix-open::after,
+  .refund-mail-name::after,
+  .aib-unsold .od-link::after,
+  .ap-foot-link::after,
+  .ap-manage::after,
+  .od-section-head > .od-link::after,
+  .od-box-head > .od-link::after,
+  .trade-panel-head > .od-link::after,
+  .home-todo-more > .od-link::after,
+  .trade-preset > .od-link::after,
+  .tidy-away > .od-link::after,
+  .trade-bulk > .od-link::after,
+  .trade-filters > .od-link::after,
+  .trade-picked > li > .od-link::after,
+  .refund-hint-actions > .od-link::after,
+  .dup-head > .od-link::after,
+  .market-price > .od-link::after,
+  .ap-picked > .od-link::after {
     content: "";
     position: absolute;
     top: 50%;
     left: 50%;
     width: max(100%, 40px);
-    height: 40px;
+    height: max(100%, 40px);
     transform: translate(-50%, -50%);
   }
 
@@ -31055,6 +31098,31 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .carrier-chips {
     row-gap: 14px;
     margin-block: 8px;
+  }
+
+  .trade-capital ul {
+    row-gap: 16px;
+  }
+
+  .home-number > .trade-left {
+    margin-top: 8px;
+  }
+
+  .mail-links,
+  .order-mails,
+  .review-auto ul,
+  .review-dead ul {
+    row-gap: 12px;
+  }
+
+  /* 「看原信」下面就是「照信记」 */
+  .refund-hint {
+    row-gap: 6px;
+  }
+
+  /* 「收到的邮件」里这一排本来就有 40px 高 */
+  .mail-item-acts .mail-links {
+    row-gap: 2px;
   }
 }
 
