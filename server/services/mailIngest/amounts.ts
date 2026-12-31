@@ -45,7 +45,7 @@ const columns = { id: sourceRecords.id, subject: sourceRecords.subject, from: so
 type Mail = { id: string; subject: string | null; from: string | null; linkHosts: string | null; bodyText: string | null };
 
 /** 一封存下的信读出来的东西：商品（按邮件核对用）和实付（补价格用），一次读好。 */
-export type StoredMail = MailRead & { from: string | null; /** 订单号（统一写法）；没写是空的 */ orderKey: string; /** 确认信里自成一行的订单号（统一写法）：一次结账拆成几单的，一封信列几个 */ orderKeys: string[]; money: Read[] };
+export type StoredMail = MailRead & { from: string | null; /** 哪家快递；没写是空的 */ carrier: string | null; /** 订单号（统一写法）；没写是空的 */ orderKey: string; /** 确认信里自成一行的订单号（统一写法）：一次结账拆成几单的，一封信列几个 */ orderKeys: string[]; money: Read[] };
 
 function readMail(m: Mail): StoredMail {
   const e = extractMail(m, true);
@@ -59,7 +59,7 @@ function readMail(m: Mail): StoredMail {
   const read = paidMail ? [...readMailMoney({ subject: m.subject, body })] : [];
   // 催补税、补资料的信里，合计是税费
   const money = read.length && !amazon && readNeedsAction({ subject: m.subject, body: m.bodyText, sender: m.from }) ? [] : read;
-  return { ...about, returned: isReturnMail(m.subject), from: m.from, orderKey: orderNoKey(e.orderNo), orderKeys: about.confirmed ? listedOrderNos(body).map(orderNoKey) : [], items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
+  return { ...about, returned: isReturnMail(m.subject), from: m.from, carrier: e.carrier ?? null, orderKey: orderNoKey(e.orderNo), orderKeys: about.confirmed ? listedOrderNos(body).map(orderNoKey) : [], items, money: money.flatMap(([no, r]) => (r.paid || r.maybe.length ? [{ ...about, ...r, mailId: m.id, pieces, key: orderNoKey(no || e.orderNo) }] : [])) };
 }
 
 /** 邮件正文存下后不变，读过一次就记住。按信的 id 记，事务里也不用重读。 */

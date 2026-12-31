@@ -128,6 +128,12 @@ export function guessCarrier(trackingNo: string): CarrierGuess | null {
 /** 只有数字、几家都在用的单号 */
 const DIGITS_ONLY = new Set(["dhl", "fedex", "yamato"]);
 
+/** 光看单号就认得准是哪家的（ECMS、顺丰、UPS……），写哪家；只有数字的认不准。 */
+export function sureCarrier(trackingNo: string): string | undefined {
+  const guess = guessCarrier(trackingNo);
+  return guess && !DIGITS_ONLY.has(guess.id) ? guess.name : undefined;
+}
+
 export function carrierOfficialUrl(
   trackingNo: string,
   carrierHint?: string,

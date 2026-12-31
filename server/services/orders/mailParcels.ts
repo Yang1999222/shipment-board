@@ -17,7 +17,7 @@ import { and, asc, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm"
 import { countLines, rowIds } from "../../../shared/domain/mailCounts.ts";
 import { senderAddresses } from "../../../shared/domain/mailCompanies.ts";
 import { isOrderConfirmation, isReturnMail, listsAll, orderLinesFromMails, parcelMarks, type MailLine } from "../../../shared/domain/mailItems.ts";
-import { isParcelMail, isShippedMail, parcelShares, seatFor, type MailShare } from "../../../shared/domain/mailParcels.ts";
+import { isParcelMail, isShippedMail, onlySwap, parcelShares, seatFor, type MailShare } from "../../../shared/domain/mailParcels.ts";
 import { pairParcels, SLACK_MS, type MailedParcel } from "../../../shared/domain/pairParcels.ts";
 import type { MailedBox } from "../../../shared/domain/parcels.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
@@ -36,21 +36,18 @@ import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { CANCELLED } from "./mailCancel.ts";
 import { mergedInto } from "./mergedInto.ts";
+import { MAIL_PARCELS, PARCELS, REPLACED, spot } from "./parcelMarks.ts";
 import { trackingText } from "./roughMatch.ts";
 import { splitOrders } from "./splitOrders.ts";
 import { countedByHand } from "./touched.ts";
 
 /** 照信分的，记在操作记录里；diff.shares 是当时分好的整份 */
-export const MAIL_PARCELS = "order.mail_parcels";
-/** 人分的：「商品分配」、导表；运单详情的「包裹和商品」，只改了价格、单号的不算 */
-const REPLACED = "order.allocations_replace";
-const PARCELS = "order.parcels";
+export { MAIL_PARCELS };
 
 /** 商家说「这个包裹发了、到了」的信。退货、下单确认、转运商的不是。 */
 export const tellsParcel = (m: { subject?: string | null; sender?: string | null }): boolean =>
   isParcelMail(m.subject) && !isReturnMail(m.subject) && !isOrderConfirmation(m.subject) && !detectForwarder(`${m.sender ?? ""}\n${m.subject ?? ""}`);
 
-const spot = (s: { itemId: string; packageId: string }) => `${s.itemId}|${s.packageId}`;
 const sum = (list: readonly { quantity: number }[]) => list.reduce((n, x) => n + x.quantity, 0);
 const DAY_MS = 24 * 3_600_000;
 /** 这么久以前的信（补拉旧邮件、重新识别），说的包裹多半早到了，不替人建 */
@@ -309,10 +306,10 @@ export async function numberFromMail(db: AppDb, orderId: string, mail: { id: str
     const open = empties.filter((b) => b.fits && (known ? b.id === known : !mark || !owned.has(b.id)));
     // 正文没列商品的，items 只是标题里的名字
     const inside = (read?.items.length ? null : letters.filter((l) => l.mark === mark && l.items.length).at(-1)?.items) ?? items;
-    const pick = known ? { id: open[0]?.id, unsure: false } : seatFor(own, open, inside, owned);
+    const pick = known ? onlySwap({ id: open[0]?.id, unsure: false }, open) : seatFor(own, open, inside, owned);
     if (pick.id) {
       const { linkPackage } = await import("./packageOps.ts");
-      await linkPackage(tx, orderId, { carrier, trackingNo, stage: "in_transit", linkSource: "auto", fillEmpty: pick.id });
+      await linkPackage(tx, orderId, { carrier, trackingNo, stage: "in_transit", linkSource: "auto", fillEmpty: pick.id, swap: pick.swap, letter: true });
       return { to: "usual" };
     }
     if (known) return { to: "leave", why: "它说的包裹已经签收了，或者填着别的快递" };

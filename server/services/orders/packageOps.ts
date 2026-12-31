@@ -17,7 +17,8 @@ import { ensurePackageLeg, getOpenPackageLeg, mirrorPackageOntoOpenLeg, newestTr
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { clearOldArrival, ensureStock } from "../stock/reconcile.ts";
 import { dropShares, keepApart } from "./boxes.ts";
-import { parcelsByCarrier } from "./emptyParcel.ts";
+import { fixSwapped, noteMailFill, swapCarrier } from "./carrierSwap.ts";
+import { parcelsByCarrier, waitingParcels } from "./emptyParcel.ts";
 import { usedInBoxMessage, usedUnits } from "./usedUnits.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
@@ -40,6 +41,10 @@ type LinkInput = {
   arrived?: boolean;
   /** 没写单号，但看得出是又发的一箱（mailParcels.ts 的 sentAgain）：不当成已有的那个 */
   another?: boolean;
+  /** 单号是信里带来的，不是人填的 */
+  letter?: boolean;
+  /** 填之前，先把 `fillEmpty` 那个写着的快递，和这个填反了的对调（carrierSwap.ts） */
+  swap?: string;
 };
 
 export async function linkPackage(db: AppDb, orderIdOrRef: string, pkgInput: LinkInput) {
@@ -98,6 +103,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
         .where(eq(packages.id, existing.pkg.id));
       existing.pkg.stage = stage;
     }
+    if (pkgInput.letter) await fixSwapped(db, existing.pkg, newCarrier);
     await refreshOrderStatus(db, orderId);
     return existing.pkg;
   }
@@ -121,6 +127,7 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
 
   if (pkgInput.fillEmpty && pkgInput.trackingNo) {
     const inputCarrier = carrierKey(newCarrier);
+    const swap = linked.find((row) => row.pkg.id === pkgInput.swap)?.pkg;
     const empty = linked.find(
       (row) =>
         (pkgInput.fillEmpty === true || row.pkg.id === pkgInput.fillEmpty) &&
@@ -128,11 +135,17 @@ async function link(db: AppDb, orderId: string, pkgInput: LinkInput) {
         row.pkg.stage !== "delivered" &&
         row.pkg.stage !== "cancelled" &&
         (!inputCarrier ||
+          swap ||
           !row.pkg.carrier ||
           carrierKey(row.pkg.carrier) === inputCarrier),
     );
     if (empty) {
       const carrier = newCarrier || carrierName(empty.pkg.carrier) || undefined;
+      if (swap && carrier) await swapCarrier(db, orderId, swap, empty.pkg, { trackingNo: pkgInput.trackingNo, carrier });
+      else if (pkgInput.letter && !carrier) {
+        const others = (await waitingParcels(db, orderId)).flatMap((p) => (p.id !== empty.pkg.id && p.carrier?.trim() ? [p.id] : []));
+        if (others.length) await noteMailFill(db, { id: empty.pkg.id, orderId, trackingNo: pkgInput.trackingNo, others });
+      }
       const [filled] = await db
         .update(packages)
         .set({
