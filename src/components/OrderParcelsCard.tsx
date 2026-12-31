@@ -4,7 +4,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { looseShares, MAX_PARCELS, overShares, priceText, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { looseShares, MAX_PARCELS, overShares, priceText, type ParcelMarks, type ParcelShare, type ParcelsView } from "../../shared/domain/parcels.ts";
 import { nameKey } from "../../shared/domain/stock.ts";
 import { AMOUNT_CURRENCIES } from "../domain/orderInput.ts";
 import { stageChipFor } from "../lib/forwardingApi.ts";
@@ -146,6 +146,18 @@ function MailedHint({ view, onTake }: { view: ParcelsView; onTake: () => void })
   );
 }
 
+/** 几个都在等单号：能分清是哪一个的几样，费用在前 */
+function MarkLines({ marks, n }: { marks?: ParcelMarks; n: number }) {
+  const lines = [...(marks?.costLines ?? []), ...(marks?.lines ?? [])];
+  return lines.length ? (
+    <ul className="parcel-marks" aria-label={`包裹 ${n} 和别的不一样的地方`}>
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  ) : null;
+}
+
 function ItemLines({ view, shares }: { view: ParcelsView; shares: readonly ParcelShare[] }) {
   const itemOf = new Map(view.items.map((i) => [i.id, i]));
   return (
@@ -205,6 +217,7 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
                   <span className="parcel-none">还没有单号</span>
                 )}
               </p>
+              <MarkLines marks={p.marks} n={i + 1} />
               {p.items.length ? <ItemLines view={view} shares={p.items} /> : (many || loose.length) && p.stage !== "cancelled" ? <p className="field-hint">还没选里面是哪几件</p> : null}
             </li>
           );
@@ -236,7 +249,7 @@ function ParcelsList({ view, packageId, siblings, nowMs, onOpen, onAdd }: { view
 let made = 0;
 const newKey = () => `new-${(made += 1)}`;
 
-function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: ParcelsView; addOne?: boolean; /** 打开时先照发货信填好 */ mailed?: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
+export function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: ParcelsView; addOne?: boolean; /** 打开时先照发货信填好 */ mailed?: boolean; onCancel: () => void; onSaved: (r: ParcelsSaved) => void }) {
   /** view：填的这些是照哪一份改的；没存上、重新读过以后换成新的 */
   const [{ view, form }, setState] = useState<{ view: ParcelsView; form: ParcelsForm }>(() => ({ view: opened, form: addOne ? addParcel(opened, formOf(opened), newKey()) : mailed ? takeMailed(opened, formOf(opened), newKey) : formOf(opened) }));
   const [busy, setBusy] = useState(false);
@@ -329,6 +342,7 @@ function ParcelsEditor({ opened, addOne, mailed, onCancel, onSaved }: { opened: 
                 </button>
               ) : null}
             </div>
+            <MarkLines marks={view.parcels.find((x) => x.id === p.id)?.marks} n={i + 1} />
             <label className="field">
               <span>运单号</span>
               <input ref={i === form.parcels.length - 1 ? lastNo : undefined} aria-label={`包裹 ${i + 1} 的运单号`} value={p.trackingNo} disabled={p.boxed} autoComplete="off" placeholder="还没有就空着，以后再填" onChange={(e) => set(setNumber(form, p.key, e.target.value))} />

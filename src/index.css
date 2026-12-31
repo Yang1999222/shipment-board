@@ -10718,6 +10718,30 @@ span.recent-event-track {
 .review-problem {
   scroll-margin: 110px 0 100px; /* 下面留出提示条的位置 */
 }
+/* 几个包裹说不准是哪个：一个包裹一行 */
+.which-box {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.review-problem-open {
+  padding: 0;
+  white-space: nowrap;
+}
+/* 手机上样子不变，外面一圈也能点，凑够 40px 高 */
+@media (max-width: 640px) {
+  .review-problem-open {
+    position: relative;
+  }
+  .review-problem-open::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 100%;
+    height: 40px;
+    transform: translateY(-50%);
+  }
+}
 .review-adopted[data-tone="warn"] {
   border-color: var(--warning);
   background: var(--warning-bg);
@@ -30603,6 +30627,27 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 
 .parcel-none {
   color: var(--faint);
+}
+
+/* 几个都在等单号：能分清是哪一个的几样，一样一块，放不下整块换行 */
+.parcel-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.parcel-marks li {
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .parcel-items {

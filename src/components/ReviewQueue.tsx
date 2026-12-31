@@ -20,6 +20,7 @@ import { useMailRefs } from "../lib/mailRefs.ts";
 import { MailLinks } from "./MailLinks.tsx";
 import { ReviewAutoPanel } from "./ReviewAutoPanel.tsx";
 import { ReviewChoices } from "./ReviewChoices.tsx";
+import { ReviewProblem } from "./ReviewProblem.tsx";
 import { undoToast, type Notify } from "./Toast.tsx";
 import { AMAZON_SITE_LIST } from "../../shared/domain/amazonSite.ts";
 import { NEEDS_SAFETY } from "../../shared/domain/needsAction.ts";
@@ -55,8 +56,8 @@ export function ReviewQueue({
   const [cleaning, setCleaning] = useState(false);
   const [confirmingTrack, setConfirmingTrack] = useState(false);
   const [msg, setMsg] = useState("");
-  /** 这一条没办成的原因，写在按钮下面 */
-  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
+  /** 这一条没办成的原因，写在按钮下面；open：要去哪一单里改 */
+  const [problem, setProblem] = useState<{ id: string; text: string; open?: { orderId: string; packageId?: string } } | null>(null);
   const [sitePick, setSitePick] = useState<Record<string, string>>({});
   const [linkTarget, setLinkTarget] = useState<Record<string, string>>({});
   const [reasonFilter, setReasonFilter] = useState("all");
@@ -238,7 +239,7 @@ export function ReviewQueue({
         targetOrderId,
       });
       if (!result.ok) {
-        setProblem({ id, text: result.message || "处理失败" });
+        setProblem({ id, text: result.message || "处理失败", open: result.open });
         return;
       }
       const doneItem = items.find((i) => i.id === id);
@@ -729,7 +730,7 @@ export function ReviewQueue({
                     </div>
                   </details>
                 </div>
-                {problem?.id === active.item.id ? <p ref={problemRef} className="form-msg form-msg-warn review-problem" role="alert">{problem.text}</p> : null}
+                {problem?.id === active.item.id ? <ReviewProblem ref={problemRef} text={problem.text} open={problem.open} onOpenOrder={onOpenOrder} /> : null}
                 <p className="field-hint review-adopt-hint">
                   {active.item.needs
                     ? "暂不采用、新建或关联以后，首页也不再提醒这一封。"

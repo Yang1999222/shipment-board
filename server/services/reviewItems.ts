@@ -39,6 +39,7 @@ import {
 } from "./orders.ts";
 import type { TrackingOwner } from "./orders.ts";
 import { emptySeatFor, parcelOnceNumbered, waitingParcels } from "./orders/emptyParcel.ts";
+import { askWhich } from "./orders/whichBox.ts";
 import { ANOTHER_BOX, numberFromMail, packFromMails, tellsParcel } from "./orders/mailParcels.ts";
 import { savedCarrier } from "./savedNames.ts";
 import { cancelledText, choicesOf, describeChoices, orderLabel, statusOf, whichToCancel, type ReviewChoice } from "./reviewChoices.ts";
@@ -132,9 +133,12 @@ type Numbered = { carrier?: string; /** 只写了承运商的是空的 */ tracki
  * - 没写单号，看得出是又发了一箱的（another），另建一个等填单号。
  * - 几个都可能是、分不出来的（ask），请人自己填：填错了，以后的签收就记到别的商品上。
  */
-async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: string; left?: string; another?: true }> {
+async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: Awaited<ReturnType<typeof askWhich>>; left?: string; another?: true }> {
   const items = list.map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 }));
-  const ask = (count: number) => ({ ask: `这一单有 ${count} 个包裹在等单号，说不准 ${trackingNo} 是哪一个。打开这一单，在「包裹和商品」里填到对应的包裹，再回来点一次` });
+  const ask = async (ids: string[]) => {
+    const { message, open } = await askWhich(db, orderId, ids, trackingNo);
+    return { ask: { message: `${message}，再回来点一次`, open } };
+  };
   const seat = mail ? await numberFromMail(db, orderId, { id: mail.id, trackingNo, carrier: by, items }) : null;
   if (seat?.to === "leave") return seat.unsure ? ask(seat.unsure) : { left: seat.why ?? "" };
   if (seat?.to === "another") return { another: true };
@@ -148,7 +152,7 @@ async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by
   if (into.id) return { fillEmpty: into.id };
   const carrier = carrierKey(await savedCarrier(db, by, trackingNo));
   const waiting = (await waitingParcels(db, orderId)).filter((p) => !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier);
-  if (into.unsure) return ask(waiting.length);
+  if (into.unsure) return ask(waiting.map((p) => p.id));
   // 商家的单号不往转运那一段里填
   return waiting.length || mail?.fromShop ? {} : { fillEmpty: true };
 }
@@ -620,7 +624,7 @@ async function resolveItem(db: AppDb, id: string, input: ResolveInput) {
     const into = (pkg?.trackingNo || pkg?.carrier) && !cancelling
       ? await boxOfNumber(db, targetOrderId, { carrier: pkg.carrier, trackingNo: pkg.trackingNo, items: (pkg.trackingNo && typed.find((p) => p.trackingNo === pkg.trackingNo)?.items) || (normalizeReviewProposed(proposed).items ?? []) }, mail && { id: item.sourceRecordId!, fromShop: tellsParcel(mail) })
       : {};
-    if (into.ask) return { ok: false as const, message: into.ask };
+    if (into.ask) return { ok: false as const, ...into.ask };
     if (merged) {
       // 点的是「新建」：认出来的金额别丢，那一单没填才补
       const norm = normalizeReviewProposed(proposed);
@@ -663,7 +667,7 @@ async function resolveItem(db: AppDb, id: string, input: ResolveInput) {
       const more = typed.filter((p) => p.trackingNo && p.trackingNo !== pkg.trackingNo);
       for (const p of more) {
         const to = await boxOfNumber(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, items: p.items });
-        if (to.ask) return { ok: false as const, message: to.ask };
+        if (to.ask) return { ok: false as const, ...to.ask };
         const next = to.known ? { id: to.known } : await linkPackage(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, stage: "in_transit", linkSource: "review", fillEmpty: to.fillEmpty });
         if (next?.id && !to.known) await seedLinkedPackageFromReview(db, next.id, { ...proposed, package: p });
         if (next?.id) at.set(p.trackingNo!, next.id);

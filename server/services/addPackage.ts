@@ -41,7 +41,7 @@ export type AddPackageInput = {
 
 export type AddPackageResult =
   | { ok: true; orderId: string; packageId: string; orderItemId: string | null; /** 和 items 一一对应 */ orderItemIds: string[]; linked: boolean; /** 填进了那一单原来等单号的包裹 */ filled?: boolean; imageId?: string | null; presetSaved?: boolean }
-  | { ok: false; code: "invalid_field"; field: string; message: string }
+  | { ok: false; code: "invalid_field"; field: string; message: string; /** 那一单有几个在等单号的，要打开它自己填 */ orderId?: string; packageId?: string }
   | { ok: false; code: "exists"; message: string; packageId: string; orderId: string | null }
   | { ok: false; code: "order_not_found"; message: string };
 
@@ -136,7 +136,7 @@ export async function addTrackedPackage(db: AppDb, input: AddPackageInput): Prom
     const [order] = await db.select({ id: orders.id }).from(orders).where(eq(orders.id, orderIdIn));
     if (!order) return { ok: false, code: "order_not_found", message: "找不到要关联的订单" };
     const added = await addNumbered(db, order.id, { trackingNo, carrier });
-    if (!added.ok) return { ok: false, code: "invalid_field", field: "trackingNo", message: added.message };
+    if (!added.ok) return { ok: false, code: "invalid_field", field: "trackingNo", message: added.message, ...added.open };
     orderId = order.id;
     packageId = added.pkg.id;
     linked = true;

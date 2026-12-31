@@ -17,6 +17,7 @@ import { mirrorPackageOntoOpenLeg, setPackageTracking } from "../packageLegs.ts"
 import { savedCarrier } from "../savedNames.ts";
 import type { FilledCarrier } from "../trackRefresh.ts";
 import { enqueueNotionMirrorJob } from "../syncJobs.ts";
+import { marksApart } from "./boxMarks.ts";
 import { letGo, markApart, markSplit, withBoxes } from "./boxes.ts";
 import { idsAfter } from "./itemIds.ts";
 import { finalPackages, refreshOrderStatus } from "./lifecycle.ts";
@@ -133,8 +134,10 @@ function viewOf(all: All): ParcelsView {
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {
   const all = await readAll(db, orderId);
   if (!all) return { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
-  const mailed = await mailedBoxes(db, orderId);
-  return { ok: true, view: { ...viewOf(all), ...(mailed ? { mailed } : {}) } };
+  const [mailed, marks] = [await mailedBoxes(db, orderId), await marksApart(db, orderId)];
+  const view = viewOf(all);
+  const parcels = view.parcels.map((p) => (marks.has(p.id) ? { ...p, marks: marks.get(p.id)! } : p));
+  return { ok: true, view: { ...view, parcels, ...(mailed ? { mailed } : {}) } };
 }
 
 /** 上架、卖出、出库、验过货的件坐在哪个包裹：改成没选包裹，它们也不挪（boxes.ts 的 letGo）。 */
