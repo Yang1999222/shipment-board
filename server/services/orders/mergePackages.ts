@@ -161,7 +161,7 @@ const saver = (logs: readonly MergeLog[]) => (key: TableKey, rows: Record<string
 };
 
 const PKG_COLS = ["carrier", "route", "expectedDeliveryDate", "latestSummary", "stage"] as const;
-const LEG_COLS = ["packageId", "seq", "carrier", "stage", "latestSummary", "closedAt"] as const;
+const LEG_COLS = ["packageId", "seq", "carrier", "trackingNo", "carrierTrackingKey", "stage", "latestSummary", "closedAt"] as const;
 
 /** away 并进 stay：说的是同一个包裹。twins：两边各记过的同一笔费用，哪几笔不算（mergeFees.ts）。 */
 export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[], now: Date, tick: () => number, twins: ReadonlyMap<string, SpareFee>): Promise<void> {
@@ -173,6 +173,11 @@ export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly Mer
   const { twin, order } = joinLegs(stayLegs, awayLegs);
   save("packageLegs", awayLegs.filter((l) => twin.has(l.id)));
   if (order.length > stayLegs.length) await seatLegs(tx, stay.id, order, new Map([...awayLegs, ...stayLegs].map((l) => [l.id, l])), now);
+  // 说的是同一段，留下的没写单号、并掉的写着：补上，不然合着的时候那一段的单号就看不到了
+  for (const l of awayLegs) {
+    const s = l.trackingNo?.trim() ? stayLegs.find((x) => x.id === twin.get(l.id) && !x.trackingNo?.trim()) : undefined;
+    if (s) await tx.update(packageLegs).set({ trackingNo: l.trackingNo, carrierTrackingKey: l.carrierTrackingKey, carrier: l.carrier || s.carrier }).where(eq(packageLegs.id, s.id));
+  }
 
   const known = new Set((await tx.select({ f: events.fingerprint }).from(events).where(and(eq(events.objectType, "package"), eq(events.objectId, stay.id)))).map((r) => r.f).filter(Boolean));
   for (const e of await tx.select().from(events).where(and(eq(events.objectType, "package"), eq(events.objectId, away.id)))) {

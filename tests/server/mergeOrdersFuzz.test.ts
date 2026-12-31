@@ -861,4 +861,17 @@ describe("合并重复订单 · 抓到的问题", () => {
     await restore(d.id);
     expect(await now()).toEqual([d.id, c.id, b.id, a.id]);
   });
+
+  it("10 两个没单号的包裹记过同一笔运费，并成一个：只有一边写着前一段的单号，合着的时候也看得到；恢复后各归各的", async () => {
+    await fresh();
+    const a = await seedOf(A, { pkgs: [{ no: null, stage: "in_transit", legs: 1 }] });
+    const b = await seedOf(B, { pkgs: [{ no: null, stage: "in_transit", legs: 3 }] });
+    for (const id of [a.pkgs[0]!, b.pkgs[0]!]) await db.insert(costEntries).values({ kind: "forwarding_fee", scopeType: "package", scopeId: id, amount: "30", currency: "CNY", paidAt: AT(50) });
+    const legs = async () => list(await dump(), "package_legs").map(({ updated_at: _, ...l }) => JSON.stringify(l)).sort();
+    const before = await legs();
+    await merge(a.id, [b.id]);
+    expect(list(await dump(), "package_legs").sort((x, y) => Number(x.seq) - Number(y.seq)).map((l) => l.tracking_no)).toEqual(["DEMOLEG1", "DEMOLEG2", null]);
+    await restore(b.id);
+    expect(await legs()).toEqual(before);
+  });
 });
