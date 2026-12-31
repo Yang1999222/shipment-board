@@ -29021,6 +29021,24 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   cursor: pointer;
 }
 
+/* 抽屉里一排排的勾选框：样子不变，外面 40×40 都能点 */
+.trade-picked > li > .pick-hit {
+  position: relative;
+  flex: none;
+  width: auto;
+  height: auto;
+}
+
+.trade-picked > li > .pick-hit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+}
+
 /* 名字可能是不带空格的一长串：在这一格里折行 */
 .trade-picked > li > span:not(.trade-thumb, .trade-inline) {
   display: grid;
@@ -31101,7 +31119,20 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .refund-hint-actions > .od-link,
   .dup-head > .od-link,
   .market-price > .od-link,
-  .ap-picked > .od-link {
+  .ap-picked > .od-link,
+  .ti-failed > .od-link,
+  .ti-foot-note > .od-link,
+  .review-auto li > .od-link,
+  .market-links > a,
+  .market-panel .trade-lines a,
+  .review-dead summary,
+  .review-auto > summary,
+  .review-advanced > summary,
+  .review-detail-more > summary,
+  .review-compare-value-row > .copy-btn,
+  .ap-preset-x,
+  .ap-copy-last,
+  .ap-keep {
     position: relative;
   }
 
@@ -31135,7 +31166,19 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .refund-hint-actions > .od-link::after,
   .dup-head > .od-link::after,
   .market-price > .od-link::after,
-  .ap-picked > .od-link::after {
+  .ap-picked > .od-link::after,
+  .ti-failed > .od-link::after,
+  .ti-foot-note > .od-link::after,
+  .review-auto li > .od-link::after,
+  .market-links > a::after,
+  .market-panel .trade-lines a::after,
+  .review-dead summary::after,
+  .review-auto > summary::after,
+  .review-advanced > summary::after,
+  .review-detail-more > summary::after,
+  .review-compare-value-row > .copy-btn::after,
+  .ap-copy-last::after,
+  .ap-keep::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -31179,6 +31222,39 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .review-auto ul,
   .review-dead ul {
     row-gap: 12px;
+  }
+
+  /* 上面是「＋ 记一条」，下面是记过的几条 */
+  .market-links {
+    row-gap: 20px;
+    column-gap: 14px;
+    margin-block: 12px;
+  }
+
+  .review-dead {
+    row-gap: 10px;
+  }
+
+  .ap-preset-chips {
+    row-gap: 8px;
+    column-gap: 12px;
+  }
+
+  /* 左边就是名字键：多出来的一圈只往右、往上下 */
+  .ap-preset-x::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 40px;
+    height: 40px;
+    transform: translateY(-50%);
+  }
+
+  /* 「退的是哪几件」一行挨一行 */
+  .refund-pick {
+    min-height: 40px;
+    padding-block: 6px;
   }
 
   /* 「看原信」下面就是「照信记」 */
