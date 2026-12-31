@@ -10345,13 +10345,13 @@ span.recent-event-track {
   margin-top: 0;
 }
 
-@media (max-width: 640px) {
-  /* details 里面不吃上面的 gap，几张卡片会贴在一起 */
-  .bill-year-panel > .settings-card,
-  .bill-year-panel > .bill-split {
-    margin-top: 16px;
-  }
+/* details 里面不吃上面的 gap，几张卡片会贴在一起 */
+.bill-year-panel > .settings-card,
+.bill-year-panel > .bill-split {
+  margin-top: 16px;
+}
 
+@media (max-width: 640px) {
   /* 日期不断成两行；多占的地方从商品那列让，表不伸出卡片 */
   .bill-orders th:first-child,
   .bill-orders td:first-child {
@@ -10807,6 +10807,30 @@ span.recent-event-track {
 }
 .review-problem {
   scroll-margin: 110px 0 100px; /* 下面留出提示条的位置 */
+}
+/* 几个包裹说不准是哪个：一个包裹一行 */
+.which-box {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.review-problem-open {
+  padding: 0;
+  white-space: nowrap;
+}
+/* 手机上样子不变，外面一圈也能点，凑够 40px 高 */
+@media (max-width: 640px) {
+  .review-problem-open {
+    position: relative;
+  }
+  .review-problem-open::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 100%;
+    height: 40px;
+    transform: translateY(-50%);
+  }
 }
 .review-adopted[data-tone="warn"] {
   border-color: var(--warning);
@@ -30732,6 +30756,27 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   color: var(--faint);
 }
 
+/* 几个都在等单号：能分清是哪一个的几样，一样一块，放不下整块换行 */
+.parcel-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.parcel-marks li {
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 .parcel-items {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -31002,7 +31047,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 }
 
 /* 手机上的小按键：样子不变，外面看不见的一圈也能点，凑够 40px。
-   隔得太近的，把间隔放到刚好一个挨一个，谁也不盖住谁。 */
+   隔得太近的，把间隔放到刚好一个挨一个，谁也不盖住谁。
+   写在一句话里的链接不加：上下两行字隔不到 40px。 */
 @media (max-width: 640px) {
   .nt-tab,
   .nt-tool,
@@ -31013,7 +31059,28 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .pager-num,
   .pager-actions > .btn-ghost,
   .fwd-pager button,
-  .carrier-chip {
+  .carrier-chip,
+  .mail-link,
+  .trade-capital ul button,
+  .od-link.trade-left,
+  .trade-fix-open,
+  .refund-mail-name,
+  .aib-unsold .od-link,
+  .ap-foot-link,
+  .ap-manage,
+  .od-section-head > .od-link,
+  .od-box-head > .od-link,
+  .trade-panel-head > .od-link,
+  .home-todo-more > .od-link,
+  .trade-preset > .od-link,
+  .tidy-away > .od-link,
+  .trade-bulk > .od-link,
+  .trade-filters > .od-link,
+  .trade-picked > li > .od-link,
+  .refund-hint-actions > .od-link,
+  .dup-head > .od-link,
+  .market-price > .od-link,
+  .ap-picked > .od-link {
     position: relative;
   }
 
@@ -31026,13 +31093,34 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .pager-num::after,
   .pager-actions > .btn-ghost::after,
   .fwd-pager button::after,
-  .carrier-chip::after {
+  .carrier-chip::after,
+  .mail-link::after,
+  .trade-capital ul button::after,
+  .od-link.trade-left::after,
+  .trade-fix-open::after,
+  .refund-mail-name::after,
+  .aib-unsold .od-link::after,
+  .ap-foot-link::after,
+  .ap-manage::after,
+  .od-section-head > .od-link::after,
+  .od-box-head > .od-link::after,
+  .trade-panel-head > .od-link::after,
+  .home-todo-more > .od-link::after,
+  .trade-preset > .od-link::after,
+  .tidy-away > .od-link::after,
+  .trade-bulk > .od-link::after,
+  .trade-filters > .od-link::after,
+  .trade-picked > li > .od-link::after,
+  .refund-hint-actions > .od-link::after,
+  .dup-head > .od-link::after,
+  .market-price > .od-link::after,
+  .ap-picked > .od-link::after {
     content: "";
     position: absolute;
     top: 50%;
     left: 50%;
     width: max(100%, 40px);
-    height: 40px;
+    height: max(100%, 40px);
     transform: translate(-50%, -50%);
   }
 
@@ -31055,6 +31143,31 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .carrier-chips {
     row-gap: 14px;
     margin-block: 8px;
+  }
+
+  .trade-capital ul {
+    row-gap: 16px;
+  }
+
+  .home-number > .trade-left {
+    margin-top: 8px;
+  }
+
+  .mail-links,
+  .order-mails,
+  .review-auto ul,
+  .review-dead ul {
+    row-gap: 12px;
+  }
+
+  /* 「看原信」下面就是「照信记」 */
+  .refund-hint {
+    row-gap: 6px;
+  }
+
+  /* 「收到的邮件」里这一排本来就有 40px 高 */
+  .mail-item-acts .mail-links {
+    row-gap: 2px;
   }
 }
 

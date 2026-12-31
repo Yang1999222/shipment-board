@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { etaKey } from "../lib/etaApi.ts";
 import { FORWARDING_KEY, fetchForwarding, routeFor, saveRoute } from "../lib/forwardingApi.ts";
+import { PARCELS_KEY } from "../lib/parcelsApi.ts";
 import { ROUTE_HOW_LABEL, type PackageRoute } from "../../shared/domain/packageRoute.ts";
 import type { Shipment } from "../types.ts";
 
@@ -19,7 +20,7 @@ export function DetailRoutePicker({ shipment }: { shipment: Shipment }) {
     setError("");
     const r = await saveRoute(packageId, route);
     // 直邮、转运换了，邮件里的日期说的就不是同一头，预计送达也要重读
-    if (r.ok) await Promise.all([qc.invalidateQueries({ queryKey: FORWARDING_KEY }), qc.invalidateQueries({ queryKey: etaKey(packageId) })]);
+    if (r.ok) await Promise.all([qc.invalidateQueries({ queryKey: FORWARDING_KEY }), qc.invalidateQueries({ queryKey: etaKey(packageId) }), qc.invalidateQueries({ queryKey: PARCELS_KEY })]);
     else setError(r.message || "保存失败");
     setBusy(false);
   }

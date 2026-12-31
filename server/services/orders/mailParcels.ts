@@ -267,7 +267,7 @@ export async function mailedBoxes(db: AppDb, orderId: string): Promise<MailedBox
 }
 
 /** 信里的快递单号往哪儿记 */
-export type NumberSeat = { to: "usual" | "new" | "another" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是哪个：有几个包裹在等单号 */ unsure?: number };
+export type NumberSeat = { to: "usual" | "new" | "another" } | { to: "leave"; /** 为什么没填，写给人看的；信里本来就没有单号的不写 */ why?: string; /** 说不准是这几个等单号的包裹里的哪个 */ unsure?: string[] };
 
 /**
  * 一封信里写着快递单号，这一单又有照亚马逊的包裹编号认出来的包裹：这个单号是哪一个的（v3.13.0）。
@@ -316,7 +316,7 @@ export async function numberFromMail(db: AppDb, orderId: string, mail: { id: str
       return { to: "usual" };
     }
     if (known) return { to: "leave", why: "它说的包裹已经签收了，或者填着别的快递" };
-    return pick.unsure ? { to: "leave", why: "说不准是哪个包裹的", unsure: open.length } : { to: "new" };
+    return pick.unsure ? { to: "leave", why: "说不准是哪个包裹的", unsure: open.map((b) => b.id) } : { to: "new" };
   });
   return "to" in seat ? seat : { to: "usual" };
 }

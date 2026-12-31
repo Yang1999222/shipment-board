@@ -116,7 +116,7 @@ export async function resolveReviewItem(
     note?: string;
     platform?: string;
   },
-): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean; /** 做了什么、哪张单 */ said?: string }> {
+): Promise<{ ok: boolean; message?: string; sideEffect?: unknown; track?: ReviewTrackResult; /** 单号已经在看板里，没新建，并进去了 */ merged?: boolean; /** 做了什么、哪张单 */ said?: string; /** 没办成，要打开哪一单去改 */ open?: { orderId: string; packageId?: string } }> {
   const res = await boardFetch(`/api/review-items/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -129,6 +129,7 @@ export async function resolveReviewItem(
     track?: ReviewTrackResult;
     merged?: boolean;
     said?: string;
+    open?: { orderId: string; packageId?: string };
   };
 }
 

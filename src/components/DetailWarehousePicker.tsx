@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FORWARDING_KEY, fetchForwarding, forwardingFor, saveForwarding } from "../lib/forwardingApi.ts";
+import { PARCELS_KEY } from "../lib/parcelsApi.ts";
 import { fetchWarehouses, forwarderLabel, packagesByWarehouse, WAREHOUSES_KEY, type Warehouse } from "../lib/warehousesApi.ts";
 import { forwarderForPick, originLabel, warehouseChoices, type WarehouseChoice } from "../lib/warehousePick.ts";
 import type { Shipment } from "../types.ts";
@@ -85,7 +86,7 @@ export function DetailWarehousePicker({
     setOpen(false);
     setSearch("");
     setMsg({ text: picked ? `已改成 ${picked.name}（${picked.code}）` : "已清除本单记的仓库", tone: "ok" });
-    await qc.invalidateQueries({ queryKey: FORWARDING_KEY });
+    await Promise.all([qc.invalidateQueries({ queryKey: FORWARDING_KEY }), qc.invalidateQueries({ queryKey: PARCELS_KEY })]);
   }
 
   const loading = fwdQ.isLoading || whQ.isLoading;

@@ -10,6 +10,7 @@ import {
 import { BOXES_KEY, createBox } from "../lib/boxesApi.ts";
 import { todayBeijing } from "../lib/costText.ts";
 import { checkTrackingNo } from "../lib/legsApi.ts";
+import { PARCELS_KEY } from "../lib/parcelsApi.ts";
 import { parseCostAmount } from "../../shared/domain/costs.ts";
 import { BoxNumberFields } from "./BoxList.tsx";
 import { CurrencySelect } from "./CostForm.tsx";
@@ -128,7 +129,7 @@ export function ConsolidationPreviewPanel({
     const name = r.s.item || r.s.name || "这一票";
     if (!res.ok) return setBadAt(at, `没存上：${res.message || "再试一次"}`);
     notify?.(`「${name}」的${what}已保存`);
-    await qc.invalidateQueries({ queryKey: INBOUND_KEY });
+    await Promise.all([qc.invalidateQueries({ queryKey: INBOUND_KEY }), qc.invalidateQueries({ queryKey: PARCELS_KEY })]);
   }
 
   const currency = feeCurrency || rate?.currency || "CNY";

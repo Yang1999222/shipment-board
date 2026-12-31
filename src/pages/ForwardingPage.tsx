@@ -41,6 +41,7 @@ import { consolidateGate } from "../domain/consolidationPreview.ts";
 import { shippingConflicts } from "../domain/shippingTags.ts";
 import { copyText } from "../lib/aboutApi.ts";
 import { pageWindow } from "../lib/pageWindow.ts";
+import { PARCELS_KEY } from "../lib/parcelsApi.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { shanghaiMinute } from "../lib/shanghaiTime.ts";
 import { allWordsMatch, normNumber, normText, typoMatches, typoNumberMatches } from "../lib/fuzzyMatch.ts";
@@ -626,6 +627,7 @@ export function ForwardingPage({
                   // 改完这一票可能就不在现在这个标签里了，得说一声
                   actions?.notify("转运商和仓库已保存");
                   void qc.invalidateQueries({ queryKey: FORWARDING_KEY });
+                  void qc.invalidateQueries({ queryKey: PARCELS_KEY });
                 }}
                 onOpen={() => onOpenShipment(r.s.pageId || r.s.id)}
                 onOpenWarehouse={

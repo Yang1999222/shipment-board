@@ -273,7 +273,11 @@ export type ParcelView = {
   items: ParcelShare[];
   /** 装着的里头挪不走的；没有就不带 */
   held?: HeldShare[];
+  /** 几个都在等单号时，能分清是哪一个的几样；没有就不带 */
+  marks?: ParcelMarks;
 };
+/** costLines：记过的费用，按名字对看不到钱的角色整个不给（contracts/stock.ts 的 COST_KEYS）；lines：到货方式、转运商、入仓重量 */
+export type ParcelMarks = { costLines?: string[]; lines: string[] };
 export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string; /** 发货信里说的包裹比看板里的多、或者还没选里面是什么，又说不准哪个是哪个的：列出来给人核对（mailParcels.ts 的 mailedBoxes） */ mailed?: MailedBox[] };
 
 type Packed = readonly { stage?: string; items: readonly ParcelShare[] }[];
@@ -293,4 +297,35 @@ export function overShares(items: readonly ParcelLine[], parcels: Packed): Parce
     const over = packedOf(it.id, parcels) - it.quantity;
     return !it.cancelled && over > 0 ? [{ itemId: it.id, quantity: over }] : [];
   });
+}
+
+/** 几个包裹各有几样，每个都有的那几样分不清谁是谁，去掉。 */
+export function onlyApart(lists: readonly (readonly string[])[]): string[][] {
+  return lists.map((list) => list.filter((x) => !lists.every((other) => other.includes(x))));
+}
+
+const MANY = 5;
+/**
+ * 说不准是 `ids` 里的哪一个包裹：各自差在哪，一个包裹一行（前后也换行），编号和卡片上的一样。看不出差别的返回空的。
+ * money：看不看得到金额；看不到的只说记过费用。
+ */
+export function whichBoxText(view: Pick<ParcelsView, "items" | "parcels">, ids: readonly string[], money: boolean): string {
+  const some = view.parcels.flatMap((p, i) => (ids.includes(p.id) ? [{ ...p, n: i + 1 }] : []));
+  const differ = (of: (p: ParcelView) => string) => new Set(some.map(of)).size > 1;
+  const inside = differ((p) => p.items.map((s) => `${s.itemId} ${s.quantity}`).sort().join());
+  const carriers = differ((p) => p.carrier ?? "");
+  const holds = ({ items: [first, ...more] }: ParcelView) => {
+    const name = view.items.find((i) => i.id === first?.itemId)?.name;
+    if (!first || !name) return "还没选商品";
+    return `装着「${name.length > 14 ? `${name.slice(0, 14)}…` : name}」×${first.quantity}${more.length ? ` 等 ${more.length + 1} 样` : ""}`;
+  };
+  const parts = onlyApart(some.map((p) => [
+    ...(inside ? [holds(p)] : []),
+    ...(carriers && p.carrier ? [`写着${p.carrier}`] : []),
+    ...(money ? (p.marks?.costLines ?? []) : p.marks?.costLines?.length ? ["记过费用"] : []),
+    ...(p.marks?.lines ?? []),
+  ]));
+  if (!parts.some((list) => list.length)) return "";
+  const said = some.slice(0, MANY).map((p, i) => `包裹 ${p.n}：${parts[i]!.join("，") || "没记这些"}`);
+  return `\n${[...said, ...(some.length > MANY ? [`还有 ${some.length - MANY} 个`] : [])].join("\n")}\n`;
 }
