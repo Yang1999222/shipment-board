@@ -36,15 +36,19 @@ export async function waitingParcels(db: AppDb, orderId: string): Promise<{ id: 
   return bare.filter((p) => !out.some((o) => o.id === p.id) && legs.filter((l) => l.packageId === p.id).length < 2 && !legs.some((l) => l.packageId === p.id && l.box)).map(({ id, carrier, stage }) => ({ id, carrier, stage }));
 }
 
-/** 人在这几个包裹上另外记了什么：费用、到货方式、转运商、入仓重量和时间。 */
-async function marksOn(db: AppDb, ids: string[]): Promise<Map<string, string>> {
+/** 人在一个包裹上另外记的 */
+export type Marks = { route: string | null; forwarder: string | null; warehouse: string | null; kg: string | null; at: Date | null; fees: { kind: string; amount: string; currency: string }[] };
+/** 人在这几个包裹上另外记了什么：费用（先记的在前）、到货方式、转运商、入仓重量和时间。 */
+export async function marksOn(db: AppDb, ids: string[]): Promise<Map<string, Marks>> {
   const [rows, fees] = await Promise.all([
     db.select({ id: packages.id, route: packages.route, forwarder: packageForwarding.forwarder, warehouse: packageForwarding.warehouse, kg: packageInbound.weightKg, at: packageInbound.inboundAt })
       .from(packages).leftJoin(packageForwarding, eq(packageForwarding.packageId, packages.id)).leftJoin(packageInbound, eq(packageInbound.packageId, packages.id)).where(inArray(packages.id, ids)),
-    db.select({ id: costEntries.scopeId, kind: costEntries.kind, amount: costEntries.amount, currency: costEntries.currency }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, ids))),
+    db.select({ id: costEntries.scopeId, kind: costEntries.kind, amount: costEntries.amount, currency: costEntries.currency }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, ids))).orderBy(asc(costEntries.createdAt), asc(costEntries.id)),
   ]);
-  return new Map(rows.map(({ id, ...mark }) => [id, JSON.stringify([mark, fees.filter((f) => f.id === id).map((f) => `${f.kind} ${f.amount} ${f.currency}`).sort()])]));
+  return new Map(rows.map(({ id, ...mark }) => [id, { ...mark, fees: fees.filter((f) => f.id === id).map(({ id: _, ...f }) => f) }]));
 }
+/** 拿来比一不一样的 */
+const marksKey = (m: Marks | undefined): string => (m ? JSON.stringify({ ...m, fees: m.fees.map((f) => `${f.kind} ${f.amount} ${f.currency}`).sort() }) : "");
 
 /**
  * 等单号的几个包裹和这一单的商品，seatFor 照它们选。这个单号是哪个包裹前一段用过的，不是新的包裹，一个都不列。
@@ -58,7 +62,7 @@ export async function emptyBoxes(db: AppDb, orderId: string, mail: { trackingNo:
   const carrier = carrierKey(await savedCarrier(db, mail.carrier, mail.trackingNo));
   const rows = await withBoxes(db, items);
   const boxesOf = new Map(rows.map((r) => [r.id, r.boxes]));
-  const marks = waiting.length > 1 ? await marksOn(db, waiting.map((p) => p.id)) : new Map<string, string>();
+  const marks = waiting.length > 1 ? await marksOn(db, waiting.map((p) => p.id)) : new Map<string, Marks>();
   // 信里没写快递、这几个又都写着的：不是同一家的，分得出彼此
   const apart = !carrier && waiting.every((p) => p.carrier?.trim());
   const near = (p: { carrier: string | null }) => Number(carrierKey(p.carrier) !== carrier);
@@ -66,7 +70,7 @@ export async function emptyBoxes(db: AppDb, orderId: string, mail: { trackingNo:
     id: p.id,
     fits: !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier,
     has: (list) => list.flatMap((r) => [r.id, ...r.repeats]).flatMap((id) => boxesOf.get(id) ?? []).reduce((n, b) => n + (b.packageId === p.id ? b.quantity : 0), 0),
-    marks: `${marks.get(p.id) ?? ""}${apart ? carrierKey(p.carrier) : ""}`,
+    marks: `${marksKey(marks.get(p.id))}${apart ? carrierKey(p.carrier) : ""}`,
   })) };
 }
 

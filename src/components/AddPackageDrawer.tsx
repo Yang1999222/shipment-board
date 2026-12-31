@@ -77,7 +77,7 @@ export function AddPackageDrawer({
   const [aim, setAim] = useState("");
   const aimed = goods.find((g) => g.key === aim) ?? goods.at(-1)!;
   const [error, setError] = useState("");
-  const [exists, setExists] = useState<{ pageId: string } | null>(null);
+  const [exists, setExists] = useState<{ pageId: string; label: string } | null>(null);
   const [saving, setSaving] = useState<string>("");
   const trackRef = useRef<HTMLInputElement>(null);
   // v2.28.0 复用商品信息
@@ -284,7 +284,10 @@ export function AddPackageDrawer({
       });
       if (!r.ok) {
         if (r.code === "exists" && r.packageId) {
-          setExists({ pageId: r.orderId ? `server-${r.orderId}-${r.packageId}` : "" });
+          setExists({ pageId: r.orderId ? `server-${r.orderId}-${r.packageId}` : "", label: "查看已有包裹" });
+        } else if (r.packageId && r.orderId) {
+          // 那一单有几个包裹在等单号，分不清是哪个：要打开它自己填
+          setExists({ pageId: `server-${r.orderId}-${r.packageId}`, label: "打开这一单" });
         }
         setError(r.message);
         return;
@@ -607,11 +610,11 @@ export function AddPackageDrawer({
         <footer className="od-foot ap-foot">
           {/* 放在按钮上面：表单长，写在末尾会被按钮栏挡住 */}
           {error ? (
-            <p className="form-msg form-msg-error ap-error sell-error" role="alert">
+            <p className="form-msg form-msg-error ap-error sell-error which-box" role="alert">
               {error}
               {exists?.pageId ? (
                 <button type="button" className="od-link" onClick={() => onOpenExisting(exists.pageId)}>
-                  查看已有包裹
+                  {exists.label}
                 </button>
               ) : null}
             </p>

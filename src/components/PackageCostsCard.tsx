@@ -4,7 +4,7 @@ import { COST_KIND_LABEL } from "../../shared/domain/costs.ts";
 import { feeGoesTo } from "../../shared/domain/parcels.ts";
 import { addCost, BOXES_KEY, fetchPackageCosts, packageCostsKey, removeCost, restoreCost } from "../lib/boxesApi.ts";
 import { costText } from "../lib/costText.ts";
-import { fetchParcels, parcelsKey } from "../lib/parcelsApi.ts";
+import { fetchParcels, PARCELS_KEY, parcelsKey } from "../lib/parcelsApi.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { CostForm } from "./CostForm.tsx";
 import { undoToast, type Notify } from "./Toast.tsx";
@@ -17,7 +17,7 @@ export function PackageCostsCard({ packageId, orderId, onNotify }: { packageId: 
   const parcels = useQuery({ queryKey: parcelsKey(orderId ?? ""), queryFn: () => fetchParcels(orderId!), staleTime: 30_000, enabled: Boolean(orderId) });
   const to = parcels.data ? feeGoesTo(parcels.data, packageId) : null;
   const [adding, setAdding] = useState(false);
-  const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: TRADE_KEY })]);
+  const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: TRADE_KEY }), qc.invalidateQueries({ queryKey: PARCELS_KEY })]);
 
   const [dropping, setDropping] = useState("");
   async function drop(id: string) {

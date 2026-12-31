@@ -348,7 +348,7 @@ describe("人补单号", () => {
     const id = (await order()).id;
     const r = await add(id, T1);
     expect(r.status).toBe(400);
-    expect(r.json.message).toBe("这一单有 2 个包裹在等单号，说不准是哪一个。打开这一单，在「包裹和商品」里填到对应的包裹");
+    expect(r.json.message).toBe(`这一单有 2 个包裹在等单号，说不准是哪一个。\n包裹 1：装着「${CUP}」×1\n包裹 2：装着「${LAMP}」×1\n打开这一单，在「包裹和商品」里填到对应的包裹`);
     expect((await call(db, "POST", `/api/orders/${id}/packages`, { trackingNo: T1 })).status).toBe(409);
     expect(await seen()).toEqual(BOTH);
   });
