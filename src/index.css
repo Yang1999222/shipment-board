@@ -3807,6 +3807,7 @@ a.btn-ghost {
 
 .detail-id {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 h3 {
@@ -7942,6 +7943,7 @@ button.track-watch-thumb:focus-visible {
   margin: 0 0 8px;
   font-size: 1.125rem;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .detail-stitch-track-row {
@@ -9553,6 +9555,7 @@ span.recent-event-track {
   font-size: 0.8125rem;
   line-height: 1.45;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .recent-event-aside {
@@ -10306,6 +10309,7 @@ span.recent-event-track {
 .bill-fee-title {
   display: block;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .bill-fee-cny {
@@ -11340,6 +11344,7 @@ html[data-theme="slate"] .cal-page {
 .cal-panel-title {
   font-size: 0.8125rem;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .cal-panel-item small {
@@ -12126,6 +12131,7 @@ html[data-theme="slate"] .cal-page {
   font: inherit;
   font-size: 0.8125rem;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -13167,7 +13173,9 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .nt-pkg-name {
+  min-width: 0;
   color: var(--nt-muted);
+  overflow-wrap: anywhere;
 }
 
 .nt-note {
@@ -18746,6 +18754,7 @@ html[data-theme="ink"] .tm-page {
 
 .tm-feed-body strong {
   font-size: 0.84rem;
+  overflow-wrap: anywhere;
 }
 
 .tm-feed-body > span {
@@ -18767,6 +18776,7 @@ html[data-theme="ink"] .tm-page {
   margin: 0;
   padding-left: 18px;
   font-size: 0.82rem;
+  overflow-wrap: anywhere;
 }
 
 .tm-summary {
@@ -20170,10 +20180,9 @@ html[data-theme="ink"] .tm-page {
   border-style: dashed;
 }
 
+/* 按行排：名字太长时末尾才有省略号 */
 .ap-preset-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-block;
   max-width: 200px;
   min-height: 30px;
   padding: 3px 12px 3px 4px;
@@ -20201,11 +20210,12 @@ html[data-theme="ink"] .tm-page {
 
 .ap-preset-pick img,
 .ap-preset-pick > span {
-  display: grid;
-  flex: none;
+  display: inline-grid;
   place-items: center;
   width: 22px;
   height: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
   border-radius: 50%;
   background: var(--surface);
   color: var(--muted);
@@ -26031,6 +26041,7 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   gap: 6px;
 }
 .ai-chip {
+  max-width: 100%;
   padding: 5px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
@@ -26038,6 +26049,7 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   color: var(--ink);
   font: inherit;
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .ai-chip:hover {
@@ -29010,11 +29022,31 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   cursor: pointer;
 }
 
+/* 抽屉里一排排的勾选框：样子不变，外面 40×40 都能点 */
+.trade-picked > li > .pick-hit {
+  position: relative;
+  flex: none;
+  width: auto;
+  height: auto;
+}
+
+.trade-picked > li > .pick-hit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+}
+
+/* 名字可能是不带空格的一长串：在这一格里折行 */
 .trade-picked > li > span:not(.trade-thumb, .trade-inline) {
   display: grid;
   flex: 1;
   gap: 3px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trade-picked small,
@@ -29073,6 +29105,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .trade-picker li span:last-child {
   display: grid;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trade-foot-sum {
@@ -29146,6 +29179,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   display: grid;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trade-lines b,
@@ -29924,6 +29958,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .detail-stock-name {
   flex: 1 1 200px;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: none;
@@ -30024,6 +30059,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .aib-unsold .od-link {
   padding-inline: 0;
   text-align: left;
+}
+
+/* 「该卖多少钱」选中的那件货名 */
+.aib > .trade-panel > .field-hint {
+  overflow-wrap: anywhere;
 }
 
 .ai-summary-text {
@@ -31080,7 +31120,20 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .refund-hint-actions > .od-link,
   .dup-head > .od-link,
   .market-price > .od-link,
-  .ap-picked > .od-link {
+  .ap-picked > .od-link,
+  .ti-failed > .od-link,
+  .ti-foot-note > .od-link,
+  .review-auto li > .od-link,
+  .market-links > a,
+  .market-panel .trade-lines a,
+  .review-dead summary,
+  .review-auto > summary,
+  .review-advanced > summary,
+  .review-detail-more > summary,
+  .review-compare-value-row > .copy-btn,
+  .ap-preset-x,
+  .ap-copy-last,
+  .ap-keep {
     position: relative;
   }
 
@@ -31114,7 +31167,19 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .refund-hint-actions > .od-link::after,
   .dup-head > .od-link::after,
   .market-price > .od-link::after,
-  .ap-picked > .od-link::after {
+  .ap-picked > .od-link::after,
+  .ti-failed > .od-link::after,
+  .ti-foot-note > .od-link::after,
+  .review-auto li > .od-link::after,
+  .market-links > a::after,
+  .market-panel .trade-lines a::after,
+  .review-dead summary::after,
+  .review-auto > summary::after,
+  .review-advanced > summary::after,
+  .review-detail-more > summary::after,
+  .review-compare-value-row > .copy-btn::after,
+  .ap-copy-last::after,
+  .ap-keep::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -31158,6 +31223,39 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   .review-auto ul,
   .review-dead ul {
     row-gap: 12px;
+  }
+
+  /* 上面是「＋ 记一条」，下面是记过的几条 */
+  .market-links {
+    row-gap: 20px;
+    column-gap: 14px;
+    margin-block: 12px;
+  }
+
+  .review-dead {
+    row-gap: 10px;
+  }
+
+  .ap-preset-chips {
+    row-gap: 8px;
+    column-gap: 12px;
+  }
+
+  /* 左边就是名字键：多出来的一圈只往右、往上下 */
+  .ap-preset-x::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 40px;
+    height: 40px;
+    transform: translateY(-50%);
+  }
+
+  /* 「退的是哪几件」一行挨一行 */
+  .refund-pick {
+    min-height: 40px;
+    padding-block: 6px;
   }
 
   /* 「看原信」下面就是「照信记」 */

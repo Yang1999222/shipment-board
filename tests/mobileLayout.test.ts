@@ -278,6 +278,56 @@ describe("手机上点得到、看得全", () => {
     expect(gap(".refund-hint")).toBeGreaterThanOrEqual((40 - 28) / 2);
   });
 
+  it("名字是不带空格的一长串：在自己那一格里折行，不把抽屉、整页撑宽", () => {
+    const wraps = [
+      ".trade-picker li span:last-child", ".trade-lines > li > span:first-child", ".detail-stock-name", ".detail-stitch-title", ".detail-id", ".bill-fee-title", ".nt-pkg-name", ".ai-chip", ".aib > .trade-panel > .field-hint",
+      ".recent-event-copy", ".search-pick-list button", ".cal-panel-title", ".tm-unknown ul", ".tm-feed-body strong",
+    ];
+    for (const s of wraps) expect(base(s), s).toContain("overflow-wrap: anywhere;");
+    expect(css).toMatch(/\n\.trade-picked > li > span:not\(\.trade-thumb, \.trade-inline\) \{[^}]*overflow-wrap: anywhere;/);
+  });
+
+  it("手机上平时少见的几处小按键：能点的范围到 40px，挨着的隔够", () => {
+    const phone = "(max-width: 640px)";
+    const small = [
+      ".ti-failed > .od-link", ".ti-foot-note > .od-link", ".review-auto li > .od-link", ".market-links > a", ".market-panel .trade-lines a",
+      ".review-dead summary", ".review-auto > summary", ".review-advanced > summary", ".review-detail-more > summary", ".review-compare-value-row > .copy-btn",
+      ".ap-copy-last", ".ap-keep",
+    ];
+    for (const s of small) {
+      expect(inMedia(phone, s), s).toContain("position: relative;");
+      expect(inMedia(phone, `${s}::after`), s).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: max\(100%, 40px\);\s*height: max\(100%, 40px\);/);
+    }
+    // 「去搜同款」一排链接高 20px、两个字宽 26px：换行、并排都隔够
+    const links = inMedia(phone, ".market-links");
+    expect(20 + px(links, "row-gap")).toBeGreaterThanOrEqual(40);
+    expect(26 + px(links, "column-gap")).toBeGreaterThanOrEqual(40);
+    // 上面是「＋ 记一条」（外圈 9px），下面是记过的几条（外圈 11px）
+    const apart = px(base(".od-section"), "gap");
+    expect(apart + px(links, "margin-block")).toBeGreaterThanOrEqual(10 + 11);
+    // 「收起这几封」下面就是「看看是哪些」（外圈 9px）
+    expect(px(inMedia(phone, ".review-dead"), "row-gap")).toBeGreaterThanOrEqual(9);
+    // 常用商品高 32px；「×」只往右、往上下多出一圈，不盖住左边的名字（点名字末尾不会误删）：26 + 右边 3 + 间距
+    const chips = inMedia(phone, ".ap-preset-chips");
+    expect(32 + px(chips, "row-gap")).toBeGreaterThanOrEqual(40);
+    expect(26 + 3 + px(chips, "column-gap")).toBeGreaterThanOrEqual(40);
+    expect(inMedia(phone, ".ap-preset-x")).toContain("position: relative;");
+    expect(inMedia(phone, ".ap-preset-x::after")).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 0;\s*width: 40px;\s*height: 40px;\s*transform: translateY\(-50%\);/);
+    // 「退的是哪几件」一行挨一行
+    expect(inMedia(phone, ".refund-pick")).toContain("min-height: 40px;");
+  });
+
+  it("常用商品名字太长：末尾是省略号，不是硬切掉", () => {
+    // 省略号只在按行排的框里才有，inline-flex 里没有
+    expect(base(".ap-preset-pick")).toMatch(/display: inline-block;[\s\S]*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
+  });
+
+  it("按邮件核对、转运商费用：勾选框外面 40×40 都能点", () => {
+    expect(base(".trade-picked > li > .pick-hit")).toMatch(/position: relative;\s*flex: none;\s*width: auto;\s*height: auto;/);
+    expect(base(".trade-picked > li > .pick-hit::after")).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: 40px;\s*height: 40px;\s*transform: translate\(-50%, -50%\);/);
+    for (const f of ["../components/stock/MailCheck.tsx", "../components/tidy/ForwarderFeeDrawer.tsx"]) expect(src(f), f).toMatch(/<label className="pick-hit"><input type="checkbox" className="ledger-check"/);
+  });
+
   it("库存、卖出的卡片：勾选框外面 40×40 都能点", () => {
     const ring = base(".trade-cards > li > .pick-hit::after");
     expect(ring).toMatch(/right: -10px;\s*width: 40px;\s*height: 40px;/);
