@@ -6,7 +6,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asc, eq } from "drizzle-orm";
-import { feeGoesTo, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { feeGoesTo, looseShares, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { itemParcels } from "../../src/lib/orderDrawer.ts";
 import { addParcel, bodyOf, formOf, setCount, setNumber, type ParcelsForm } from "../../src/lib/parcelsForm.ts";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
@@ -82,6 +83,9 @@ async function agree(o: Made, box: string) {
   const carry = list.filter((u) => Number(u.feesCny) !== 0);
   expect(carry.map((u) => u.id), `提示说的是 ${says}`).toEqual(should.map((u) => u.id));
   for (const u of list) expect((await detail(u.id)).length, `第 ${u.seq} 件的详情`).toBe(Number(carry.includes(u)));
+  // 说「没算进哪一件」的，几张单里真的一件都没分到；说分给别的单的，那边真的有
+  const anywhere = (await db.select({ fees: stockUnits.feesCny }).from(stockUnits).where(eq(stockUnits.surplus, false))).some((u) => Number(u.fees) !== 0);
+  expect(anywhere, `提示说的是 ${says}`).toBe(says !== "none" && says !== "off");
   return [says, total(list)] as const;
 }
 async function sell(unitId: string) {
@@ -221,7 +225,7 @@ describe("不该动的照旧", () => {
     const b = await order([[LAMP, 2]], 0, [a.boxes[1]!]);
     await fee(a.boxes[1]!);
     await stage(a.boxes[1]!, "cancelled");
-    expect([await agree(a, a.boxes[1]!), await agree(b, a.boxes[1]!)]).toEqual([["rest", 280], ["off", 0]]);
+    expect([await agree(a, a.boxes[1]!), await agree(b, a.boxes[1]!)]).toEqual([["rest", 280], ["offOthers", 0]]);
   });
 
   it("没取消、只是还没放货的包裹：记着，没算进哪一件", async () => {
@@ -294,4 +298,77 @@ describe("提示说的和算的一样", () => {
       }
     });
   }
+});
+
+describe("几张单共用一个包裹（v3.18.7）", () => {
+  it("货都在另一张单里：这一张说清楚费用分给了那边，不说「先按没选包裹的几件一起分」", async () => {
+    const a = await order([[CUP, 2]], 1);
+    const b = await order([[LAMP, 2]], 1, [a.boxes[0]!]);
+    await fee(a.boxes[0]!);
+    expect(await agree(a, a.boxes[0]!)).toEqual(["own", 280]);
+    expect(await agree(b, a.boxes[0]!)).toEqual(["others", 200]);
+    // 照提示去选：这一单的货放进去，两张单一起分
+    await put(b, LAMP, 0, 2);
+    expect(await agree(b, a.boxes[0]!)).toEqual(["own", 240]);
+    expect(await agree(a, a.boxes[0]!)).toEqual(["own", 240]);
+  });
+
+  it("这一张整单取消了：费用算在另一张上，不说「没算进哪一件」", async () => {
+    const a = await order([[CUP, 2]], 1);
+    const b = await order([[LAMP, 2]], 0, [a.boxes[0]!]);
+    await fee(a.boxes[0]!);
+    await db.update(orderItems).set({ cancelled: true }).where(eq(orderItems.orderId, b.id));
+    await db.update(orders).set({ status: "已取消" }).where(eq(orders.id, b.id));
+    expect(await agree(b, a.boxes[0]!)).toEqual(["offOthers", 0]);
+    expect(await agree(a, a.boxes[0]!)).toEqual(["own", 280]);
+  });
+
+  it("那边只剩卖掉以后被取消的一件：不算那边有货；没和别人共用的包裹也不写有", async () => {
+    const a = await order([[CUP, 2]], 2);
+    const b = await order([[LAMP, 1]], 0, [a.boxes[1]!]);
+    await put(a, CUP, 2, 0);
+    await fee(a.boxes[1]!);
+    expect(await agree(a, a.boxes[1]!)).toEqual(["others", 200]);
+    expect(Object.fromEntries((await viewOf(a)).parcels.map((p) => [p.id, p.others]))).toEqual({ [a.boxes[0]!]: undefined, [a.boxes[1]!]: "in" });
+    const lamp = (await unitsOf(b))[0]!;
+    await sell(lamp.id);
+    await db.update(orderItems).set({ cancelled: true }).where(eq(orderItems.id, lamp.orderItemId));
+    expect(await unitsOf(b)).toMatchObject([{ surplus: true }]);
+    expect(await agree(a, a.boxes[1]!)).toEqual(["none", 200]);
+  });
+
+  /** 两张单各 2 件，共用乙包；各自还有一个自己的包裹。数字是 [自己的包裹, 乙包] 里几件；null = 没分过 */
+  const splits = [null, [2, 0], [1, 1], [1, 0], [0, 2]] as const;
+  for (const shared of ["in_transit", "cancelled"]) for (const own of ["in_transit", "cancelled"]) {
+    it(`共用的${shared}，这一张自己的${own}：两张的提示都和算的一样`, async () => {
+      for (const mine of splits) for (const theirs of splits) {
+        const a = await order([[CUP, 2]], 2);
+        const [box] = [a.boxes[1]!];
+        const b = await order([[LAMP, 2]], 1, [box]);
+        if (mine) await put(a, CUP, ...mine);
+        if (theirs) await put(b, LAMP, ...theirs);
+        await fee(box);
+        if (own === "cancelled") await stage(a.boxes[0]!, own);
+        if (shared === "cancelled") await stage(box, shared);
+        for (const o of [a, b]) await agree(o, box);
+        await client.exec("truncate orders, packages, cost_entries cascade");
+      }
+    });
+  }
+});
+
+describe("清单抽屉和运单详情说同一句话（v3.18.7）", () => {
+  const cards = [["两个取消了一个", null, "cancelled"], ["分过，里面那个取消了", [1, 1], "cancelled"], ["两个都在途，没分过", null, "in_transit"], ["分了一部分", [1, 0], "in_transit"], ["都分好了", [1, 1], "in_transit"]] as const;
+  it.each(cards)("%s：抽屉写的包裹，就是算成本时的包裹", async (_, share, last) => {
+    const a = await order([[CUP, 2]], 2);
+    if (share) await put(a, CUP, ...share);
+    if (last === "cancelled") await stage(a.boxes[1]!, last);
+    const units = await unitsOf(a);
+    const view = await viewOf(a);
+    const { where, left } = itemParcels(view).get(units[0]!.orderItemId)!;
+    const live = view.parcels.filter((p) => p.stage !== "cancelled").map((p) => p.id);
+    expect(where.filter((w) => live.includes(w.packageId)).map((w) => [w.packageId, w.quantity])).toEqual(live.map((id) => [id, units.filter((u) => u.packageId === id).length]).filter(([, n]) => n));
+    expect(left, "还没选的件数").toBe(units.filter((u) => !u.packageId).length);
+    expect(left).toBe(looseShares(view.items, view.parcels)[0]?.quantity ?? 0);
+  });
 });

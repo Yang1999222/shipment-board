@@ -237,16 +237,19 @@ export function looseParcel(o: { split: boolean; live: readonly string[]; sat?: 
  * - own：里面的几件；loose：不知道里面是哪几件，先按没选包裹的几件分；none：一件都没有，记着但没进成本。
  * - rest：包裹取消了，按这一单剩下的货一起分，不看它们选了哪个包裹。不然货都选好了，花掉的钱就从成本里不见了。
  * - off：整单取消了，哪一件都不算。
+ * - others、offOthers：和别的单共用，都分给了那边的货；offOthers 是这一单取消了。
  */
-export type FeeGoesTo = "own" | "loose" | "none" | "rest" | "off";
+export type FeeGoesTo = "own" | "loose" | "none" | "rest" | "off" | "others" | "offOthers";
 export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels" | "cancelled">, packageId: string): FeeGoesTo | null {
   const own = view.parcels.find((p) => p.id === packageId);
   if (!own || !view.items.length) return null;
-  if (view.cancelled || view.items.every((i) => i.cancelled)) return "off";
+  if (view.cancelled || view.items.every((i) => i.cancelled)) return own.others ? "offOthers" : "off";
   if (gone(own)) return "rest";
   // 里面只剩取消了的那几样，当作没有货
   const has = own.items.some((s) => !view.items.find((i) => i.id === s.itemId)?.cancelled);
-  return has ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
+  if (has) return "own";
+  if (own.others === "in") return "others";
+  return looseShares(view.items, view.parcels).length ? "loose" : own.others ? "others" : "none";
 }
 
 /** 运单详情「税费和转运费」里的那句话。分给里面几件的，不用说 */
@@ -255,6 +258,8 @@ export const FEE_HINT: Record<Exclude<FeeGoesTo, "own">, string> = {
   none: "这个包裹里还没有货，这笔钱记着，但没算进哪一件的成本。在「包裹和商品」里选好里面是哪几件，就会算进去。",
   rest: "这个包裹已经取消，记在它上面的费用按这一单剩下的货一起分。",
   off: "这一单已经取消，记在这里的费用没算进哪一件的成本。",
+  others: "这个包裹和别的单共用，记在它上面的费用现在都分给了别的单的货。这一单的货也在里面的话，在「包裹和商品」里选好，会自动重新分。",
+  offOthers: "这一单已经取消，记在这里的费用都分给了共用这个包裹的别的单的货。",
 };
 
 export const HELD_WHY: Record<HeldShare["why"], string> = { sold: "已经卖出", written_off: "已经出库", listed: "已经上架", checked: "验过货了" };
@@ -292,6 +297,8 @@ export type ParcelView = {
   items: ParcelShare[];
   /** 装着的里头挪不走的；没有就不带 */
   held?: HeldShare[];
+  /** 和别的单共用时，那边的货：in = 有几件在这个包裹里；share = 没在里面，费用也分得到（那边没选包裹的，或者这个包裹取消了）。没有就不带 */
+  others?: "in" | "share";
   /** 几个都在等单号时，能分清是哪一个的几样；没有就不带 */
   marks?: ParcelMarks;
 };

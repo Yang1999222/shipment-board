@@ -2,9 +2,9 @@ import { OrderCategoryPicker } from "./OrderCategoryPicker.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BoardViewId } from "../lib/boardNav.ts";
-import { fetchOrderAllocations } from "../lib/allocationsApi.ts";
+import { fetchParcels, parcelsKey } from "../lib/parcelsApi.ts";
 import { FORWARDER_TABS, FORWARDING_KEY, fetchForwarding, stageChipFor } from "../lib/forwardingApi.ts";
-import { itemParcels, money, orderDay, type DrawerItem } from "../lib/orderDrawer.ts";
+import { itemParcels, money, orderDay, placeOf, type DrawerItem } from "../lib/orderDrawer.ts";
 import { fetchServerOrderDetail, undoCancelOrder } from "../lib/ordersApi.ts";
 import { TRADE_KEY } from "../lib/stockApi.ts";
 import { imagesFor, imageUrl, kindLabel, type ImageKind, type OrderImage } from "../lib/imagesApi.ts";
@@ -84,11 +84,7 @@ export function OrderDrawer({
     queryFn: () => fetchServerOrderDetail(orderId),
     staleTime: 15_000,
   });
-  const alloc = useQuery({
-    queryKey: ["order-allocations", orderId],
-    queryFn: () => fetchOrderAllocations(orderId),
-    staleTime: 15_000,
-  });
+  const boxes = useQuery({ queryKey: parcelsKey(orderId), queryFn: () => fetchParcels(orderId), staleTime: 30_000 }).data;
   const fwd = useQuery({ queryKey: FORWARDING_KEY, queryFn: fetchForwarding, staleTime: 30_000 });
   const nowMs = useNow();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -150,10 +146,7 @@ export function OrderDrawer({
 
   const items = useMemo(() => (order?.items || []) as DrawerItem[], [order]);
   const pkgs = useMemo(() => order?.packages || [], [order]);
-  const parcels = useMemo(
-    () => itemParcels(items, pkgs, alloc.data?.allocations || []),
-    [items, pkgs, alloc.data],
-  );
+  const places = useMemo(() => (boxes ? itemParcels(boxes) : null), [boxes]);
   const liveItems = items.filter((i) => !i.cancelled);
   const allOff = order?.status === "已取消" && !liveItems.length;
   const total = money(order?.amount, order?.currency);
@@ -303,7 +296,7 @@ export function OrderDrawer({
                 {items.length ? (
                   <ul className="od-items">
                     {items.map((it) => {
-                      const where = parcels.get(it.id) || [];
+                      const { where, left } = (boxes && places && placeOf(boxes, places, it)) || { where: [], left: 0 };
                       const price = money(it.unitPrice, order.currency);
                       const pics = imagesFor(images, { kind: "product", orderItemId: it.id });
                       const main = pics[0];
@@ -338,9 +331,8 @@ export function OrderDrawer({
                                     </code>
                                   ))}
                                 </span>
-                              ) : !it.cancelled && pkgs.length > 1 ? (
-                                <span className="od-muted">还没选在哪个包裹（打开运单详情，在「包裹和商品」里选）</span>
                               ) : null}
+                              {left ? <span className="od-muted">{where.length ? `还有 ${left} 件没选` : "还没选"}在哪个包裹（打开运单详情，在「包裹和商品」里选）</span> : null}
                               <span>图片 {pics.length}</span>
                             </div>
                             {!it.cancelled || pics.length ? (
