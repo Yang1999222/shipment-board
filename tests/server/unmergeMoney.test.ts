@@ -1,0 +1,267 @@
+/**
+ * 合并过的单再拆开，钱要对：合着时件数改少过。
+ * 拆开后每张单的实付、退款、运费、成本和合并前一样；只拆一部分时，几张加起来不比整单少。数据全是编的。
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
+import { applyMigrations } from "../../server/db/migrate.ts";
+import { costEntries, deletedShipments, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
+import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
+import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
+import { call } from "./googleFake.ts";
+
+const NO = "250-9360001-1000001";
+/** 同一个号的几种写法：旧版本就是这样留下重复的 */
+const NOS = [NO, `订单编号 ${NO}`, `Order # ${NO}`, `\u202b${NO}`] as const;
+const CUP = "DEMO 保温杯 480ml";
+const AT = (h: number) => new Date(Date.UTC(2026, 11, 1) + h * 3_600_000);
+
+let db: AppDb;
+let client: PGlite;
+let clear = "";
+let nth = 0;
+let channelId = "";
+const rowsOf = async <T>(q: string) => ((await db.execute(sql.raw(q))) as unknown as { rows: T[] }).rows;
+beforeAll(async () => {
+  process.env.FX_REFRESH = "0";
+  ({ db, client } = await createMemoryDb());
+  await applyMigrations(db);
+  const empty: string[] = [];
+  for (const { t } of await rowsOf<{ t: string }>("select tablename as t from pg_tables where schemaname = 'public'")) if (!/migrations$/.test(t) && !(await rowsOf(`select 1 from "${t}" limit 1`)).length) empty.push(`"${t}"`);
+  clear = `truncate ${empty.join(", ")} cascade; delete from sales_channels where name_key = 'demo 渠道'`;
+}, 60_000);
+afterAll(() => client.close());
+beforeEach(async () => {
+  await client.exec(clear);
+  channelId = (await db.insert(salesChannels).values({ name: "DEMO 渠道", nameKey: "demo 渠道" }).returning())[0]!.id;
+  nth = 0;
+});
+
+// —— 造数据、点按钮 ——
+type Item = [name: string, quantity: number];
+/** id：包裹编号的先后和录入的先后不是一回事；put：里面分了哪几样 */
+type Box = { no: string | null; fee?: string; legs?: number; id?: number; put?: Item[]; stage?: string };
+async function order(o: { items?: Item[]; amount?: string; boxes?: Box[]; share?: string[] } = {}) {
+  const i = nth++;
+  const orderNo = NOS[i]!;
+  const [row] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo, mergeKey: `Amazon.co.jp｜${orderNo}`, currency: "CNY", amount: o.amount ?? "200", createdAt: AT(i) }).returning();
+  const items = await db.insert(orderItems).values((o.items ?? [[CUP, 2]]).map(([name, quantity]) => ({ orderId: row!.id, name, quantity }))).returning();
+  const boxes: string[] = [];
+  for (const [k, b] of (o.boxes ?? []).entries()) {
+    const stage = b.stage ?? "in_transit";
+    const id = b.id ? { id: `00000000-0000-4000-a000-${String(b.id).padStart(12, "0")}` } : {};
+    const [p] = await db.insert(packages).values({ ...id, carrier: "京东", trackingNo: b.no, stage, createdAt: AT(i + k) }).returning();
+    boxes.push(p!.id);
+    await db.insert(orderPackages).values({ orderId: row!.id, packageId: p!.id });
+    const legs = b.legs ?? 1;
+    for (let s = 1; s <= legs; s++) await db.insert(packageLegs).values({ packageId: p!.id, seq: s, carrier: "京东", trackingNo: s === legs ? b.no : `DEMOLEG${i}${k}${s}`, stage: s === legs ? stage : "at_warehouse" });
+    if (b.fee) await db.insert(costEntries).values({ kind: "forwarding_fee", scopeType: "package", scopeId: p!.id, amount: b.fee, currency: "CNY", paidAt: AT(50), createdAt: AT(50) });
+    for (const [name, quantity] of b.put ?? []) await db.insert(orderItemAllocations).values({ orderItemId: items.find((x) => x.name === name)!.id, packageId: p!.id, quantity });
+  }
+  for (const id of o.share ?? []) await db.insert(orderPackages).values({ orderId: row!.id, packageId: id });
+  await refreshOrderStatus(db, row!.id);
+  await ensureStock(db);
+  return { id: row!.id, boxes };
+}
+type Made = Awaited<ReturnType<typeof order>>;
+const ok = async (method: string, path: string, body?: object) => {
+  const r = await call(db, method, path, body);
+  if (r.status >= 300 || r.status < 200 || r.json?.ok === false) throw new Error(`前提不成立 ${method} ${path} ${r.status} ${r.text.slice(0, 300)}`);
+  return r.json;
+};
+const merge = async (keep: Made, drops: Made[], from = keep) => (await ok("POST", "/api/orders/merge", { keepId: keep.id, dropIds: drops.map((d) => d.id), itemsFrom: from.id })).notes as string[];
+const back = async (...list: Made[]) => {
+  const ids = (await db.select({ id: deletedShipments.id }).from(deletedShipments).where(inArray(deletedShipments.orderId, list.map((o) => o.id)))).map((r) => r.id);
+  const r = (await ok("POST", "/api/trash/restore", { ids })) as { failed: unknown[]; notes: { note: string }[] };
+  if (r.failed.length) throw new Error(`恢复失败 ${JSON.stringify(r.failed)}`);
+  return r.notes.map((x) => x.note);
+};
+const unitsOf = async (o: Made) => {
+  await ensureStock(db);
+  return (await db.select({ u: stockUnits }).from(stockUnits).innerJoin(orderItems, eq(orderItems.id, stockUnits.orderItemId)).where(eq(orderItems.orderId, o.id)).orderBy(asc(orderItems.name), asc(stockUnits.seq))).map((r) => r.u);
+};
+/** 第几件（从 1 数起） */
+const nthUnit = async (o: Made, ...ns: number[]) => {
+  const list = await unitsOf(o);
+  return ns.map((n) => list[n - 1]!.id);
+};
+const refund = (o: Made, unitIds: string[], amount: string, goods = false) => ok("POST", `/api/stock/refunds/${o.id}`, { amount, currency: "CNY", paidDay: "2026-12-03", unitIds, back: goods });
+const extra = (unitId: string, amount: string) => ok("POST", `/api/stock/units/${unitId}/costs`, { kind: "other", amount, currency: "CNY", paidDay: "2026-12-03" });
+const list = (unitIds: string[]) => ok("POST", "/api/stock/list", { unitIds, price: "199", channelIds: [channelId] });
+/** 「包裹和商品」里把件数改成几件再存 */
+async function count(o: Made, quantity: number) {
+  const v = (await ok("GET", `/api/orders/${o.id}/parcels`)).view;
+  const it = v.items.find((x: { cancelled?: boolean }) => !x.cancelled);
+  await ok("PUT", `/api/orders/${o.id}/parcels`, { expectedVersion: v.rowVersion, counts: [{ itemId: it.id, quantity }], parcels: v.parcels.map((p: { id: string }) => ({ id: p.id, items: [] })) });
+  await ensureStock(db);
+  expect((await unitsOf(o)).filter((u) => !u.surplus), "前提：件数改成了").toHaveLength(quantity);
+}
+/** 每张单的钱：实付、每一件的状态、成本和记在它上面的，包裹上的运费 */
+async function look(...made: Made[]) {
+  await ensureStock(db);
+  expect(await reconcileStock(db), "对完账再对还有变化").toBe(false);
+  const fees = await db.select().from(costEntries).orderBy(asc(costEntries.createdAt), asc(costEntries.id));
+  const on = (id: string) => fees.filter((f) => f.scopeId === id).map((f) => `${f.kind === "deposit_refund" ? "退" : f.kind === "other" ? "另" : "运"}${Number(f.amount)}${f.note ? ` ${f.note}` : ""}`);
+  return Promise.all(made.map(async (o) => ({
+    实付: Number((await db.select().from(orders).where(eq(orders.id, o.id)))[0]!.amount),
+    件: (await unitsOf(o)).map((u) => [u.seq, u.saleState, Number(u.costCny), ...on(u.id)].join(" ")),
+    包裹: o.boxes.map(on),
+  })));
+}
+/** 库存里所有件的成本加起来 */
+const all = async () => {
+  await ensureStock(db);
+  return Number((await db.select().from(stockUnits)).reduce((n, u) => n + Number(u.costCny), 0).toFixed(2));
+};
+const feesOn = async (box: string) => (await db.select().from(costEntries).where(eq(costEntries.scopeId, box))).map((f) => Number(f.amount)).sort((a, b) => a - b);
+
+describe("合着时把件数改少，再拆开：退款跟着自己那张单走", () => {
+  for (const mine of ["保留的", "合掉的"]) for (const from of ["保留的", "合掉的"]) for (const kind of ["退款", "另外记的费用"]) {
+    it(`${kind}记在${mine}那张，件数照${from}那张`, async () => {
+      const [keep, drop] = [await order(), await order()];
+      const [a, b] = mine === "保留的" ? [keep, drop] : [drop, keep];
+      const [unit] = await nthUnit(a, 1);
+      if (kind === "退款") await refund(a, [unit!], "20");
+      else await extra(unit!, "20");
+      await list(await nthUnit(b, 1));
+      const was = await look(keep, drop);
+      await merge(keep, [drop], from === "保留的" ? keep : drop);
+      // 上架的那件留着，退过款的去掉，钱转到留着的上面
+      await count(keep, 1);
+      expect((await look(keep))[0]!.件).toEqual([expect.stringMatching(/^\d listed .*(退|另)20 /)]);
+      await back(drop);
+      // 件数是在保留的单上改少的：商品照的是它，它就只剩改过的件数
+      const now = await look(keep, drop);
+      const cut = from === "保留的" ? 0 : 1;
+      expect(now[1 - cut]).toEqual(was[1 - cut]);
+      expect(now[cut]!.实付).toBe(200);
+      const money = (x: string[]) => x.flatMap((s) => s.match(/(退|另)20/g) ?? []);
+      expect(money(now[cut]!.件), "钱还在自己那张单上").toEqual(money(was[cut]!.件));
+    });
+  }
+});
+
+describe("合着时件数改少，再拆开：各种记法", () => {
+  it("改少又改回来：每张都和合并前一模一样", async () => {
+    const [a, b] = [await order(), await order()];
+    await refund(a, await nthUnit(a, 1), "20");
+    await list(await nthUnit(b, 1));
+    const was = await look(a, b);
+    await merge(a, [b], b);
+    await count(a, 1);
+    await count(a, 2);
+    await back(b);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("一笔退款分在两件上，两件都去掉了：两份都回来", async () => {
+    const [a, b] = [await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 3]] })];
+    await refund(a, await nthUnit(a, 1, 2), "30");
+    await list(await nthUnit(b, 1));
+    const [wasA] = await look(a);
+    await merge(b, [a]);
+    await count(b, 1);
+    await back(a);
+    const [nowA, nowB] = await look(a, b);
+    expect(nowA).toEqual(wasA);
+    expect(nowB!.件).toEqual([expect.stringMatching(/^1 listed [\d.]+$/)]);
+  });
+
+  it("两张单都退过款：各归各的", async () => {
+    const [a, b] = [await order(), await order()];
+    await refund(a, await nthUnit(a, 1), "20");
+    await refund(b, await nthUnit(b, 1), "30");
+    const [wasA] = await look(a);
+    await merge(b, [a]);
+    await count(b, 1);
+    await back(a);
+    const [nowA, nowB] = await look(a, b);
+    expect(nowA).toEqual(wasA);
+    expect(nowB!.件).toEqual([expect.stringMatching(/ 退30/)]);
+    expect(nowB!.件.join()).not.toMatch(/退20/);
+  });
+
+  it("合着时才记的退款：记在谁的件上，拆开就跟谁走", async () => {
+    const [a, b] = [await order(), await order()];
+    const [mine] = await nthUnit(a, 1);
+    await extra(mine!, "5");
+    await list(await nthUnit(b, 1));
+    await merge(b, [a]);
+    await refund(b, [mine!], "12");
+    await count(b, 1);
+    await back(a);
+    const [nowA, nowB] = await look(a, b);
+    expect(nowA!.件[0]).toMatch(/ 另5 退12$/);
+    expect(nowB!.件).toEqual([expect.stringMatching(/^1 listed [\d.]+$/)]);
+  });
+
+  it("退回商家的还是退回商家，不变回库存；留下的那张以后件数改多，也不会多出一件退货", async () => {
+    const [a, b] = [await order(), await order()];
+    await refund(a, await nthUnit(a, 1), "20", true);
+    await refund(b, await nthUnit(b, 1), "30");
+    const was = await look(a, b);
+    expect(was[0]!.件[0], "前提：退回商家了").toMatch(/ written_off .*退20/);
+    await merge(b, [a]);
+    await count(b, 1);
+    await back(a);
+    expect((await look(a))[0]).toEqual(was[0]);
+    await count(b, 2);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("商品照的那张先拆走：还合着的那张退过款的件，不把保留的单退回商家的那件挤掉", async () => {
+    const [a, b, c] = [await order(), await order(), await order()];
+    await refund(a, await nthUnit(a, 2), "20", true);
+    await refund(c, await nthUnit(c, 1), "30");
+    const was = await look(a, b, c);
+    await merge(a, [b, c], b);
+    await back(b);
+    expect((await look(a))[0]!.件, "两件：一件退回商家，一件是另一张退过款的").toEqual([expect.stringMatching(/ unlisted .*退30/), expect.stringMatching(/ written_off .*退20/)]);
+    await back(c);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+
+  it("商品照的那张先拆走，保留的单只有一件、又退回商家了：还合着的那张退的款先算在这一件上，不多出一件来", async () => {
+    const [a, b, c] = [await order({ items: [[CUP, 1]] }), await order(), await order({ items: [[CUP, 1]] })];
+    await refund(a, await nthUnit(a, 1), "20", true);
+    await refund(c, await nthUnit(c, 1), "30");
+    const was = await look(a, b, c);
+    await merge(a, [b, c], b);
+    await back(b);
+    expect((await look(a))[0]!.件).toEqual([expect.stringMatching(/^1 written_off .*退20 退30/)]);
+    await back(c);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+
+  for (const goods of [true, false]) it(`商品照的那张先拆走，还合着的那张那件上着架、没有空位子：都拆开后，保留的单${goods ? "退回商家的那件还是退回商家" : "两件退的款还是各记各的"}`, async () => {
+    const [a, b, c] = [await order(), await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 1]] })];
+    await refund(a, await nthUnit(a, 1), "10");
+    await refund(a, await nthUnit(a, 2), "20", goods);
+    await list(await nthUnit(c, 1));
+    const was = await look(a, b, c);
+    await merge(a, [b, c], b);
+    const whole = await all();
+    await back(b);
+    expect(await all(), "拆出来的那张 200，加上原来的").toBeGreaterThanOrEqual(whole);
+    await back(c);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+
+  for (const first of [0, 1] as const) it(`三张合在一起，商品照第二张的，先拆${first ? "第三" : "第二"}张：还合着的那张的退款不跟着走`, async () => {
+    const [a, b, c] = [await order(), await order(), await order()];
+    await refund(c, await nthUnit(c, 1), "20");
+    const was = await look(a, b, c);
+    await merge(a, [b, c], b);
+    await back(first ? c : b);
+    if (first) expect(await look(c)).toEqual([was[2]]);
+    else {
+      const [nowA, nowB] = await look(a, b);
+      expect(nowB).toEqual(was[1]);
+      expect(nowA!.件.filter((x) => x.includes("退20"))).toHaveLength(1);
+    }
+    await back(first ? b : c);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+});
