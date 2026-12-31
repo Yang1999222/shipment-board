@@ -331,6 +331,19 @@ describe("trackZh", () => {
       ["The shipment has not arrived at【DM delivery Eastgate Riverside Meadows North，Contact：演示联系人电话000号】", null],
     ]);
   });
+
+  it("【】里的地方不认得、写法又怪的：句子照翻，地方留原文", () => {
+    all([
+      ["The shipment has arrived at【Demo Hub (East Wing)】", "到达 Demo Hub (East Wing)"],
+      ["The shipment has arrived at【Demo Yard in Eastgate】", "到达 Demo Yard in Eastgate"],
+      ["The shipment has departed from 【Unit 4 at Demo Park】 ,has been sent to  【Shanghai Distribution Center】", "离开 Unit 4 at Demo Park，发往上海分拨中心"],
+      ["mail leave【Demo Eastgate Riverside，Contact：演示联系人电话000号，演示路 1 号演示大厦演示楼层】， ing Send to Next stop【上海】", "离开 Demo Eastgate Riverside，发往上海"],
+      // 没有【】的，不认得还是不翻
+      ["The shipment has arrived at Demo Hub (East Wing)", null],
+      ["The shipment has arrived at demo yard in eastgate", null],
+      ["The shipment has not arrived at【Demo Hub (East Wing)】", null],
+    ]);
+  });
 });
 
 it("v3.18.1 DPD 中国的「Order Printed」", () => {
