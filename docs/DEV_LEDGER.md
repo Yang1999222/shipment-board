@@ -37,6 +37,7 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
+| 手机走查剩下的几处（v3.18.4） | 小弟3 走查 | @@DATE@@ | CHANGELOG #270 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
 | 信上来的待办不把标题发给 AI（v3.18.4） | 小弟4 看代码 | @@DATE@@ | CHANGELOG #269 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
 | 轨迹【】里的地方写法怪，整句也翻（v3.18.4） | 小弟4 | @@DATE@@ | CHANGELOG #268 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
 | 合并过的订单再拆开，退款和运费各归各的（v3.18.3） | 小弟1 随机测试 | 2026-12-31 | CHANGELOG #266 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
