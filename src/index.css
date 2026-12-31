@@ -9206,6 +9206,27 @@ button.track-watch-thumb:focus-visible {
   }
 }
 
+/* 列表和详情变成上下叠着以后，「左侧」「右侧」改说「上面」「下面」 */
+.say-stacked {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  .say-side {
+    display: none;
+  }
+
+  .say-stacked {
+    display: inline;
+  }
+}
+
+/* 点了一条滚到这里：停在页头下面（手机上顶栏两行） */
+.review-detail,
+.providers-detail-panel {
+  scroll-margin-top: 110px;
+}
+
 .ledger-more-filters {
   margin: 0 0 10px;
   padding: 0 12px;
