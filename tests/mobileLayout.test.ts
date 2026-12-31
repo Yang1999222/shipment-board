@@ -208,6 +208,16 @@ describe("手机上点得到、看得全", () => {
     expect(inMedia("(max-width: 380px)", ".wh-seg-gap")).toBe("display: none;");
   });
 
+  it("手机上「手动导入」标题、表格导入的「取消」不挤成竖着的字，两个按键一样高", () => {
+    const phone = "(max-width: 640px)";
+    // 说明写不下就到标题下面
+    expect(inMedia(phone, ".import-section > .section-label")).toContain("flex-wrap: wrap;");
+    // 说明自己一行，按键一行
+    expect(inMedia(phone, ".ti-foot")).toBe("flex-wrap: wrap;");
+    expect(inMedia(phone, ".ti-foot > .ti-foot-note")).toBe("flex: 1 0 100%;");
+    expect(inMedia(phone, ".ti-foot > button")).toMatch(/flex: none;\s*min-height: 42px;\s*white-space: nowrap;/);
+  });
+
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
     expect(base(".confirm-dialog")).toMatch(/max-height: calc\(100dvh - 32px\);\s*overflow-y: auto;/);
     expect(base(".img-dialog")).toContain("max-height: calc(100dvh - 32px);");

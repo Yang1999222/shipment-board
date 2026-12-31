@@ -14944,6 +14944,23 @@ button.od-thumb {
   font-size: 0.85rem;
 }
 
+/* 手机上说明自己一行，按键在下面一行：不把「取消」挤成竖着的字 */
+@media (max-width: 640px) {
+  .ti-foot {
+    flex-wrap: wrap;
+  }
+
+  .ti-foot > .ti-foot-note {
+    flex: 1 0 100%;
+  }
+
+  .ti-foot > button {
+    flex: none;
+    min-height: 42px;
+    white-space: nowrap;
+  }
+}
+
 .ti-done {
   display: grid;
   gap: 6px;
@@ -30982,7 +30999,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     margin: -12px;
   }
 
-  .add-section > .section-label {
+  .add-section > .section-label,
+  .import-section > .section-label {
     flex-wrap: wrap;
     gap: 2px 12px;
     margin-bottom: 8px;
