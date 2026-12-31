@@ -327,7 +327,7 @@ export function OrderDrawer({
                                     <code key={w.packageId}>
                                       {i ? "、" : ""}
                                       {w.trackingNo || "（无单号）"}
-                                      {where.length > 1 ? ` ×${w.quantity}` : ""}
+                                      {where.length > 1 || left ? ` ×${w.quantity}` : ""}
                                     </code>
                                   ))}
                                 </span>

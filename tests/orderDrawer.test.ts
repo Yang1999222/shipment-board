@@ -59,7 +59,10 @@ describe("抽屉画面：两个包裹取消了一个（v3.18.7）", () => {
     const all = draw(view([["p1", "in_transit", { i1: 1, i2: 2 }], ["p2", "cancelled", {}]]));
     expect(all).toContain("所在运单 DEMO-p1");
     expect(all).not.toContain("没选");
-    expect(draw(view([["p1", "in_transit", { i2: 1 }], ["p2", "cancelled", { i2: 1 }]]))).toContain("还有 1 件没选在哪个包裹");
+    expect(all).not.toContain("DEMO-p1 ×");
+    const some = draw(view([["p1", "in_transit", { i2: 1 }], ["p2", "cancelled", { i2: 1 }]]));
+    expect(some).toContain("还有 1 件没选在哪个包裹");
+    expect(some).toContain("DEMO-p1 ×1");
     expect(draw(view([["p1", "in_transit", {}], ["p2", "in_transit", {}]]))).toContain("还没选在哪个包裹");
   });
   it("还没读到、没读成：不乱说", () => expect(draw(null)).not.toMatch(/所在运单|没选/));
