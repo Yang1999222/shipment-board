@@ -4,7 +4,12 @@
  *
  * Auth header: 17token
  * Prefer getRealTimeTrackInfo for on-demand refresh (does not require prior register).
+ *
+ * v3.18.7 额度（官方文档 Authentication & Quotas）：「单号＋承运商」算一条登记，登记成一条花 1 个；
+ * 同一个单号换一家再登记、用 changecarrier 换承运商，都再花 1 个。所以先问登记过没有，没登记过的才登记，
+ * 登记时带上看板写着的承运商；以前登记成别家的不自动改。被拒的登记不花额度。
  */
+import { seventeenTrackCarrier } from "./carrierCodes.mjs";
 
 const BASE = "https://api.17track.net/track/v2.4";
 
@@ -67,18 +72,7 @@ async function post17(path, apiKey, body) {
   return json;
 }
 
-function buildPayload(trackingNo, carrierHint, withCacheLevel) {
-  const item = { number: String(trackingNo).trim() };
-  const code = Number(carrierHint);
-  if (Number.isFinite(code) && code > 0) {
-    item.carrier = code;
-  }
-  if (withCacheLevel) {
-    // Standard = recent cache (~3h), 1 quota; good for manual refresh
-    item.cacheLevel = "Standard";
-  }
-  return [item];
-}
+const payload = (number, code, tail) => ({ number, ...(code ? { carrier: code } : {}), ...(tail ? { phone_number_last_4: tail } : {}) });
 
 function flattenEvents(acceptedRow) {
   const track = acceptedRow?.track_info || {};
@@ -115,8 +109,42 @@ function pickStatus(acceptedRow) {
 const NO_INFO_YET = -18019909;
 /** 这个单号以前登记过 */
 const ALREADY_REGISTERED = -18019901;
+/** 还没登记 */
+const NOT_REGISTERED = -18019902;
+/** 要手机号后四位才给登记 */
+const NEEDS_PHONE = -18010020;
+/** 它自己认不出是哪家；代码不对；这家暂时登记不了：换另一种带法再试 */
+const TRY_OTHER = new Set([-18019903, -18019910, -18019911]);
 
-function parseAccepted(json) {
+const refusal = (json) => json?.data?.rejected?.[0]?.error || json?.data?.errors?.[0];
+
+/**
+ * 登记一个没登记过的单号，成了就停。认得准的先带代码，认不准的先让 17TRACK 猜；猜不出、代码不对才换另一种。
+ * 它说要手机号后四位、看板存过的，补上再试。返回没登记成的原因，登记成了是 null。
+ */
+async function register17(number, { code, sure, phone }, tail, apiKey) {
+  const codes = !code ? [undefined] : sure ? [code, undefined] : [undefined, code];
+  let sent = phone ? tail : "";
+  let why = null;
+  for (let i = 0; i < codes.length; i++) {
+    const json = await post17("/register", apiKey, [payload(number, codes[i], sent)]);
+    if (json?.data?.accepted?.length) return null;
+    why = refusal(json) || { message: "17TRACK 没说原因" };
+    if (Number(why.code) === NEEDS_PHONE && tail && !sent) {
+      sent = tail;
+      i -= 1;
+    } else if (!TRY_OTHER.has(Number(why.code))) break;
+  }
+  return why;
+}
+
+/** 同一个单号可能登记着几家：先要有轨迹的，再要看板写着的那家 */
+function bestRow(rows, code) {
+  const score = (row) => (flattenEvents(row).length ? 2 : 0) + (code && Number(row?.carrier) === code ? 1 : 0);
+  return rows.reduce((best, row) => (score(row) > score(best) ? row : best));
+}
+
+function parseAccepted(json, code) {
   const accepted = json?.data?.accepted || [];
   if (!accepted.length) {
     const rejected = json?.data?.rejected || [];
@@ -128,7 +156,7 @@ function parseAccepted(json) {
     const pending = Number(rejected[0]?.error?.code) === NO_INFO_YET;
     return { ok: false, pending, message: reason, events: [], raw: json };
   }
-  const row = accepted[0];
+  const row = bestRow(accepted, code);
   const events = flattenEvents(row);
   return {
     ok: events.length > 0,
@@ -143,120 +171,87 @@ function parseAccepted(json) {
   };
 }
 
+/** 查一次。tail：看板存过的手机号后四位，没有是空的 */
+async function lookUp(n, carrierHint, apiKey, tail) {
+  // 直接写数字代码的照用
+  const typed = Number(carrierHint);
+  const carrier = Number.isInteger(typed) && typed > 0 ? { code: typed, sure: true, phone: false } : seventeenTrackCarrier(carrierHint, n);
+  const code = carrier.sure ? carrier.code : undefined;
+  let realtimeError = "";
+  // 密钥、账号的问题换个接口也一样：哪一步问出来的都直接说，不再往下试、不附别的错。
+  const denied = (err) =>
+    err?.errorClass === "auth"
+      ? { ok: false, events: [], carrier: carrierHint || undefined, message: err.message, errorClass: "auth" }
+      : null;
+
+  // 1) Realtime (no prior register required for most carriers)
+  try {
+    // Standard = recent cache (~3h), 1 quota; good for manual refresh
+    const realtime = await post17("/getRealTimeTrackInfo", apiKey, [{ ...payload(n, code, carrier.phone ? tail : ""), cacheLevel: "Standard" }]);
+    const { pending: _pending, ...parsed } = parseAccepted(realtime, carrier.code);
+    if (parsed.ok) return parsed;
+    // Keep trying the stored path when empty / rejected
+    realtimeError = parsed.message || "";
+  } catch (err) {
+    const stop = denied(err);
+    if (stop) return stop;
+    realtimeError = err instanceof Error ? err.message : String(err);
+  }
+
+  // 2) 没开通实时接口的账号只有这条路：问登记过没有（不写承运商，登记成哪家的都算），没有才登记再问一次。
+  // 刚登记的 17TRACK 要过一会儿才取到轨迹（一般几分钟内）。
+  let justRegistered = false;
+  try {
+    const stored = () => post17("/gettrackinfo", apiKey, [{ number: n }]);
+    let info = await stored();
+    if (!info?.data?.accepted?.length && Number(refusal(info)?.code) === NOT_REGISTERED) {
+      const why = await register17(n, carrier, tail, apiKey);
+      if (Number(why?.code) === NEEDS_PHONE && !tail) {
+        return {
+          ok: false,
+          events: [],
+          errorClass: "needs_info",
+          message: "17TRACK 查这家要收件人手机号后四位。到「物流供应商 → TrackingMore」填好「手机号后四位」并保存（17TRACK 也用它），再查一次。",
+        };
+      }
+      if (why && Number(why.code) !== ALREADY_REGISTERED) return { ok: false, events: [], message: `17TRACK 没登记成这单：${why.message || why.code}` };
+      justRegistered = !why;
+      info = await stored();
+    }
+    const { pending, ...parsed } = parseAccepted(info, carrier.code);
+    if (pending) {
+      return {
+        ...parsed,
+        errorClass: "empty",
+        message: justRegistered
+          ? "17TRACK 刚登记这单，正在去承运商那边取轨迹，一般几分钟就好，过会儿再查一次。"
+          : "17TRACK 登记了这单，还没取到轨迹。可能是刚发货、承运商还没录入，过会儿再查。",
+      };
+    }
+    return { ...parsed, message: parsed.message || (realtimeError && !parsed.ok ? `实时查询未果：${realtimeError}` : undefined) };
+  } catch (err) {
+    const stop = denied(err);
+    if (stop) return stop;
+    return {
+      ok: false,
+      events: [],
+      carrier: carrierHint || undefined,
+      message: [err instanceof Error ? err.message : String(err), realtimeError ? `（实时：${realtimeError}）` : ""].filter(Boolean).join(" "),
+    };
+  }
+}
+
 export const seventeenTrackProvider = {
   id: "17track",
   name: "17TRACK",
-  async query(trackingNo, carrierHint, apiKey) {
+  async query(trackingNo, carrierHint, apiKey, creds = {}) {
     const n = String(trackingNo || "").trim();
-    if (!n) {
-      return {
-        ok: false,
-        events: [],
-        message: "缺少运单号",
-        provider: "17track",
-      };
-    }
-    if (!apiKey) {
-      return {
-        ok: false,
-        events: [],
-        message: "缺少 SEVENTEENTRACK_API_KEY",
-        provider: "17track",
-      };
-    }
-
-    let realtimeError = "";
-    // 密钥、账号的问题换个接口也一样：哪一步问出来的都直接说，不再往下试、不附别的错。
-    const denied = (err) =>
-      err?.errorClass === "auth"
-        ? {
-            ok: false,
-            events: [],
-            carrier: carrierHint || undefined,
-            message: err.message,
-            errorClass: "auth",
-            provider: "17track",
-          }
-        : null;
-
-    // 1) Realtime (no prior register required for most carriers)
-    try {
-      const realtime = await post17(
-        "/getRealTimeTrackInfo",
-        apiKey,
-        buildPayload(n, carrierHint, true),
-      );
-      const { pending: _pending, ...parsed } = parseAccepted(realtime);
-      if (parsed.ok) {
-        return { ...parsed, provider: "17track" };
-      }
-      // Keep trying register path when empty / rejected
-      realtimeError = parsed.message || "";
-    } catch (err) {
-      const stop = denied(err);
-      if (stop) return stop;
-      realtimeError = err instanceof Error ? err.message : String(err);
-    }
-
-    // 2) Register then fetch stored track info. 没开通实时接口的账号只有这条路：
-    // 第一次查的单号，17TRACK 登记后要过一会儿才取到轨迹（一般几分钟内）。
-    let justRegistered = false;
-    let registerError = "";
-    try {
-      const reg = await post17("/register", apiKey, buildPayload(n, carrierHint, false));
-      justRegistered = Boolean(reg?.data?.accepted?.length);
-      const refused = reg?.data?.rejected?.[0]?.error || reg?.data?.errors?.[0];
-      if (refused && Number(refused.code) !== ALREADY_REGISTERED) registerError = String(refused.message || "");
-    } catch (err) {
-      const stop = denied(err);
-      if (stop) return stop;
-      // already registered is fine
-    }
-
-    try {
-      const info = await post17(
-        "/gettrackinfo",
-        apiKey,
-        buildPayload(n, carrierHint, false),
-      );
-      const { pending, ...parsed } = parseAccepted(info);
-      if (pending) {
-        return {
-          ...parsed,
-          provider: "17track",
-          errorClass: "empty",
-          message: justRegistered
-            ? "17TRACK 刚登记这单，正在去承运商那边取轨迹，一般几分钟就好，过会儿再查一次。"
-            : "17TRACK 登记了这单，还没取到轨迹。可能是刚发货、承运商还没录入，过会儿再查。",
-        };
-      }
-      if (!parsed.ok && registerError) {
-        return { ...parsed, provider: "17track", message: `17TRACK 没登记成这单：${registerError}` };
-      }
-      return {
-        ...parsed,
-        provider: "17track",
-        message:
-          parsed.message ||
-          (realtimeError && !parsed.ok
-            ? `实时查询未果：${realtimeError}`
-            : undefined),
-      };
-    } catch (err) {
-      const stop = denied(err);
-      if (stop) return stop;
-      return {
-        ok: false,
-        events: [],
-        carrier: carrierHint || undefined,
-        message: [
-          err instanceof Error ? err.message : String(err),
-          realtimeError ? `（实时：${realtimeError}）` : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
-        provider: "17track",
-      };
-    }
+    if (!n) return { ok: false, events: [], message: "缺少运单号", provider: "17track" };
+    if (!apiKey) return { ok: false, events: [], message: "缺少 SEVENTEENTRACK_API_KEY", provider: "17track" };
+    const tail = /^\d{4}$/.test(creds?.phoneTail || "") ? creds.phoneTail : "";
+    const { raw, ...result } = await lookUp(n, carrierHint, apiKey, tail);
+    // 17TRACK 的报错会把填的值原样写出来：手机尾号不带出去
+    const message = tail && result.message ? result.message.replaceAll(tail, "****") : result.message;
+    return { ...result, message, ...(raw && !tail ? { raw } : {}), provider: "17track" };
   },
 };

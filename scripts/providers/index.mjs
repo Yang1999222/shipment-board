@@ -193,9 +193,21 @@ export function publicProviderStatus() {
 
 const PROVIDER_LABEL_RE = /^(TrackingMore|17TRACK|Ship24|Kuaidi100|AfterShip|Kdniao|SF)\s+(\d{3})/i;
 
+/** 17TRACK 没有自己的「手机号后四位」：用别的供应商那一栏里存过的。没存、不是四位数字的是空的。 */
+function savedPhoneTail() {
+  const settings = readProviderSettings();
+  for (const id of ["trackingmore", "kdniao", "sfexpress", "kuaidi100"]) {
+    const saved = credentialsFor(findProvider(id), {}, settings);
+    const digits = String(saved.phoneTail || saved.phone || "").replace(/\D/g, "");
+    if (digits.length >= 4) return digits.slice(-4);
+  }
+  return "";
+}
+
 async function runQuery(entry, creds, trackingNo, carrierHint, meta) {
   try {
-    const result = await entry.adapter.query(trackingNo, carrierHint, creds.apiKey, creds);
+    const own = entry.id === "17track" ? { ...creds, phoneTail: savedPhoneTail() } : creds;
+    const result = await entry.adapter.query(trackingNo, carrierHint, creds.apiKey, own);
     return withProviderErrorClass(
       { ...result, provider: result.provider || entry.id, providerMeta: meta },
       { provider: entry.id },

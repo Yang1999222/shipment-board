@@ -59,7 +59,7 @@ export const PROVIDERS = [
     pricing: "有免费试用额度，之后按查询单数付费。",
     fields: [
       { key: "apiKey", label: "API Key", env: "TRACKINGMORE_API_KEY", secret: true, required: true },
-      { key: "phoneTail", label: "手机号后四位（可选）", env: "TRACKINGMORE_PHONE_TAIL", secret: false, required: false, help: "查国内顺丰要用：填收件人手机号后四位。顺丰国际、DPD 中国不用填。" },
+      { key: "phoneTail", label: "手机号后四位（可选）", env: "TRACKINGMORE_PHONE_TAIL", secret: false, required: false, help: "查国内顺丰要用：填收件人手机号后四位。顺丰国际、DPD 中国不用填。17TRACK 查顺丰、中通也用它。" },
     ],
     adapter: trackingMoreProvider,
     async ping({ apiKey }) {
