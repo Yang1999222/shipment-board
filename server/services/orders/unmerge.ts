@@ -53,8 +53,10 @@ export type MergeUndo = {
   trash: { id: string; own: boolean; swap: [string, string][] }[];
   /** 合并前每件在哪个包裹、到手日期（那时还没到手的没有这一项）；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
   units: { id: string; o: string; set: Record<string, Plain> }[];
-  /** 被搬来的件顶掉的没动过的件 */
+  /** 被搬来的件顶掉的件：合并时顶掉的都没动过；拆开别的单时，也可能是只标过验货的 */
   replaced: Record<string, unknown>[];
+  /** 拆开别的单时先去掉的件，人动过它的记录（stock_moves）：件回来了一起放回去 */
+  moves?: Record<string, unknown>[];
   /** 永久删除了的那几张留给保留的单的轨迹：和这张的重复，等这张把自己的拿走了才补 */
   lastEvents: Record<string, unknown>[];
   /** 后来又合进同一张、动过它带来的东西的单：它们恢复了才轮到这一张 */

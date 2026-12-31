@@ -7,7 +7,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, costEntries, deletedShipments, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
+import { auditLogs, costEntries, deletedShipments, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, salesChannels, stockMoves, stockUnits } from "../../server/db/schema.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
@@ -91,6 +91,9 @@ const nthUnit = async (o: Made, ...ns: number[]) => {
 const refund = (o: Made, unitIds: string[], amount: string, goods = false) => ok("POST", `/api/stock/refunds/${o.id}`, { amount, currency: "CNY", paidDay: "2026-12-03", unitIds, back: goods });
 const extra = (unitId: string, amount: string) => ok("POST", `/api/stock/units/${unitId}/costs`, { kind: "other", amount, currency: "CNY", paidDay: "2026-12-03" });
 const list = (unitIds: string[]) => ok("POST", "/api/stock/list", { unitIds, price: "199", channelIds: [channelId] });
+const check = (unitIds: string[], state: "need" | "done") => ok("POST", "/api/stock/check", { unitIds, state });
+/** 每一件的验货记号，和人动过它的记录 */
+const checks = (...made: Made[]) => Promise.all(made.map(async (o) => Promise.all((await unitsOf(o)).map(async (u) => [u.seq, u.needsCheck, u.checkedAt?.toISOString() ?? "没验", ...(await db.select().from(stockMoves).where(eq(stockMoves.stockUnitId, u.id)).orderBy(asc(stockMoves.at))).map((m) => m.reason)].join(" ")))));
 /** 「包裹和商品」里把件数改成几件再存 */
 async function count(o: Made, quantity: number) {
   const v = (await ok("GET", `/api/orders/${o.id}/parcels`)).view;
@@ -248,6 +251,42 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     expect(await all(), "拆出来的那张 200，加上原来的").toBeGreaterThanOrEqual(whole);
     await back(c);
     expect(await look(a, b, c)).toEqual(was);
+  });
+
+  for (const state of ["need", "done"] as const) it(`商品照的那张先拆走，保留的单只有一件、${state === "done" ? "验过货" : "标着要验货"}，被还合着的那张上着架的件占了位子：那张也拆开，记号和记录都回来`, async () => {
+    const [a, b, c] = [await order({ items: [[CUP, 1]] }), await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 1]] })];
+    await check(await nthUnit(a, 1), state);
+    await list(await nthUnit(c, 1));
+    const was = [await look(a, b, c), await checks(a, b, c)];
+    await merge(a, [b, c], b);
+    await back(b);
+    expect((await look(a))[0]!.件).toEqual([expect.stringMatching(/ listed 200$/)]);
+    await back(c);
+    expect([await look(a, b, c), await checks(a, b, c)]).toEqual(was);
+  });
+
+  for (const money of [true, false]) it(`商品照的那张先拆走，还合着的那张的件验过货${money ? "、也退过款" : ""}，保留的单没有空位子：那张也拆开，记号和记录都回来`, async () => {
+    const [a, b, c] = [await order({ items: [[CUP, 1]] }), await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 1]] })];
+    await list(await nthUnit(a, 1));
+    await check(await nthUnit(c, 1), "done");
+    if (money) await refund(c, await nthUnit(c, 1), "30");
+    const was = [await look(a, b, c), await checks(a, b, c)];
+    await merge(a, [b, c], b);
+    await back(b);
+    expect((await look(a))[0]!.件).toEqual([expect.stringMatching(money ? /^1 listed 170 退30/ : /^1 listed 200$/)]);
+    await back(c);
+    expect([await look(a, b, c), await checks(a, b, c)]).toEqual(was);
+  });
+
+  it("验过货的那张永久删除了，保留的单又没有空位子：记号留不下，恢复完说一声", async () => {
+    const [a, b, c] = [await order({ items: [[CUP, 1]] }), await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 1]] })];
+    await list(await nthUnit(a, 1));
+    await check(await nthUnit(c, 1), "done");
+    await merge(a, [b, c], b);
+    const [gone] = await db.select({ id: deletedShipments.id }).from(deletedShipments).where(eq(deletedShipments.orderId, c.id));
+    await ok("POST", "/api/trash/purge", { ids: [gone!.id] });
+    expect((await back(b)).join()).toMatch(/「DEMO 保温杯 480ml」有一件标过验货，保留的单没有空位子了，这个记号没留下/);
+    expect((await look(a))[0]!.件).toEqual([expect.stringMatching(/ listed 200$/)]);
   });
 
   it("商品照的那张拆走：永久删除了的那张的退款、分在包裹里的货，都留给保留的单", async () => {

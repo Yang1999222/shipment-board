@@ -540,7 +540,7 @@ export async function listTrash(db: AppDb, opts: { now?: Date } = {}): Promise<{
 }
 
 /** 某一列提到的编号里还在的。 */
-async function aliveIds(tx: Exec, table: typeof orders | typeof packages | typeof orderItems, rows: Record<string, unknown>[], col: string): Promise<Set<string>> {
+async function aliveIds(tx: Exec, table: typeof orders | typeof packages | typeof orderItems | typeof stockUnits, rows: Record<string, unknown>[], col: string): Promise<Set<string>> {
   const ids = [...new Set(rows.map((r) => r[col]).filter(Boolean).map(String))];
   return ids.length ? new Set((await tx.select({ id: table.id }).from(table).where(inArray(table.id, ids))).map((r) => r.id)) : new Set();
 }
@@ -763,6 +763,8 @@ export async function restoreTrash(
           said.push(...(await afterUnmerge(tx as unknown as AppDb, undo, payload, r.deletedAt)));
           const boxes = await aliveIds(tx, packages, undo.lastEvents, "objectId");
           await insertPayload(tx, { stockUnits: undo.replaced, events: undo.lastEvents.filter((e) => e.objectType === "order" || boxes.has(String(e.objectId))) });
+          const units = await aliveIds(tx, stockUnits, undo.moves ?? [], "stockUnitId");
+          await insertPayload(tx, { stockMoves: undo.moves?.filter((m) => units.has(String(m.stockUnitId))) });
         }
         // 拆合并时按当时在的包裹重算过状态：包裹后回来的，再算一次
         const linked = [...new Set([r.orderId, ...(payload.orderPackages ?? []).map((l) => String(l.orderId))])];

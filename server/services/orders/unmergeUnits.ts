@@ -8,7 +8,8 @@
  * - 为准那张单自己的件，件数是人在它上面改少的，不放回来；只有钱落到了另一张单上，才先放回来，由对账再去掉，钱就转到它自己的别的件上。
  * - 商品照的是拆走的这一张时，还合着的别的单的件坐在它的商品下面：换到保留的单自己的商品下面，不跟着走。永久删除了的那张的件从此算保留的单的，也一样。
  *   和合并时一样，顶掉一件没动过的；都动过了，只记过钱的就把钱算到那一行的头一件上，件先不算。不多占位子：多出来一件，对账会先去掉退回商家的那件。
- *   上着架、卖过的只能另外加一个位子：保留的单因此被对账去掉的件，等它走了、有位子了再放回来。
+ *   上着架、卖过的，先顶掉只标过验货的那件（记号存着，它走了再放回来），没有这样的才另外加一个位子：
+ *   保留的单因此被对账去掉的件，等它走了、有位子了再放回来。
  *
  * 哪件是哪张单的，看合并时记下的（undo.units、undo.moved）；一笔费用合并时坐在哪一件上，看操作记录（stock/goneUnits.ts）。
  */
@@ -71,11 +72,21 @@ export async function unitsBack(tx: AppDb, u: MergeUndo, others: readonly Other[
   const { used, idle } = await unitsOfItems(tx, ids);
   const spares = new Set(idle.flatMap((x) => (made.has(x.id) ? [] : [x.id])));
   const traded = new Set(used.flatMap((x) => (x.traded ? [x.unit.id] : [])));
+  const paid = new Set(used.length ? (await tx.select({ id: costEntries.scopeId }).from(costEntries).where(and(eq(costEntries.scopeType, "unit"), inArray(costEntries.scopeId, used.map((x) => x.unit.id))))).map((r) => r.id) : []);
+  const theirs = new Set(others.flatMap((o) => o.undo.moved.flatMap((m) => (m.t === "stockUnits" ? [m.id] : []))));
+  /** 保留的单自己的、只标过验货的件 */
+  const checked = new Set(used.flatMap((x) => (x.traded || paid.has(x.unit.id) || theirs.has(x.unit.id) ? [] : [x.unit.id])));
+  const marked = (id: string) => Boolean(units.get(id)?.needsCheck || units.get(id)?.checkedAt);
+  /** 这件先去掉，o 拆开时它才回来：人动过它的记录存着 */
+  const keepMoves = async (id: string, o: Other) => {
+    o.undo.moves = [...(o.undo.moves ?? []), ...packRows("stockMoves", await tx.select().from(stockMoves).where(eq(stockMoves.stockUnitId, id)))];
+    o.dirty = true;
+  };
   /** 没有位子的件 → 钱算在哪一件上 */
   const hosts = new Map<string, string>();
   /**
    * 别的单的一件（id）坐到保留的单上：名字一样的那行，再是两边都只有一样的（only）；都不是就先放在头一样下面，说一声。
-   * 顶掉一件没动过的，o = 哪张单拆开时再放回来；都动过了，只记过钱的不坐（hosts），上过架、卖过、退回商家的另外加一个位子。
+   * 顶掉一件没动过的，o = 哪张单拆开时再放回来；都动过了，只记过钱、标过验货的不坐（hosts），上过架、卖过、退回商家的另外加一个位子。
    */
   const sit = async (id: string, name: string, only: boolean, say: (at: string) => string, o?: Other): Promise<Spot | undefined> => {
     // 一样商品记成了几行的，件都在其中一行下面
@@ -86,9 +97,21 @@ export async function unitsBack(tx: AppDb, u: MergeUndo, others: readonly Other[
     const at = hit ?? onKeep[0];
     if (!at) return undefined;
     const seated = on(at).sort((a, b) => a.seq - b.seq);
-    const spare = seated.find((x) => spares.has(x.id));
-    if (!spare && (!seated[0] || traded.has(id) || sent.has(id))) return free(at.id);
-    if (!spare) return void hosts.set(id, seated[0]!.id);
+    const firm = traded.has(id) || sent.has(id);
+    const spare = seated.find((x) => spares.has(x.id)) ?? (o && firm ? seated.find((x) => checked.has(x.id) && ![...hosts.values()].includes(x.id)) : undefined);
+    if (!spare) {
+      // 退回商家的坐不下，对账先去掉的是它自己
+      const out = sent.has(id) || units.get(id)?.saleState === "written_off";
+      if (firm ? !out && seated.some((x) => !traded.has(x.id) && marked(x.id)) : !o && seated[0] && marked(id)) notes.push(`「${at.name.slice(0, 40)}」有一件标过验货，保留的单没有空位子了，这个记号没留下`);
+      if (!seated[0] || firm) return free(at.id);
+      if (o && units.has(id)) {
+        const { needsCheck, checkedAt } = units.get(id)!;
+        for (const x of [...u.units, ...o.undo.units]) if (x.id === id) x.set = { ...x.set, needsCheck, checkedAt: checkedAt?.toISOString() ?? null };
+        await keepMoves(id, o);
+      }
+      return void hosts.set(id, seated[0].id);
+    }
+    if (o && checked.has(spare.id)) await keepMoves(spare.id, o);
     await tx.delete(stockUnits).where(eq(stockUnits.id, spare.id));
     units.delete(spare.id);
     if (o) o.undo.replaced.push(...packRows("stockUnits", [spare]));
@@ -101,7 +124,6 @@ export async function unitsBack(tx: AppDb, u: MergeUndo, others: readonly Other[
     return sit(m.id, name, theirs.filter((i) => !i.cancelled).length < 2, (at) => `还合着的单里有「${name.slice(0, 40)}」记过钱或上过架，保留的单没有这样商品，先算在「${at}」下面；那一张也恢复了就回去`, o);
   };
   const move = async (id: string, spot: Spot) => units.set(id, (await tx.update(stockUnits).set(spot).where(eq(stockUnits.id, id)).returning())[0]!);
-  const theirs = new Set(others.flatMap((o) => o.undo.moved.flatMap((m) => (m.t === "stockUnits" ? [m.id] : []))));
   /** 坐在拆走的这张的商品下面；退回商家、又去掉了的，是在那里去掉的 */
   const astray = (id: string) => itemOf.get(units.get(id)?.orderItemId ?? sent.get(id)?.item ?? "")?.orderId === dropId;
   /** 哪张都不还的：那张永久删除了，它的件 mergeSettle.ts 记到了这里 */

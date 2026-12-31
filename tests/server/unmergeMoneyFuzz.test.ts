@@ -7,7 +7,7 @@
  * - 记在包裹上的费用：拆出去的那张，自己的包裹上还是合并前那几笔。
  * - 每拆一次，几张加起来的费用不比拆之前少。
  * - 件数没改过的，每拆一次，退回商家的还是退回商家，不变回库存。
- * - 都拆开了，每张的实付、成本和合并前一样（合着时记的、删的另算）；件数没改过的，每一笔还在原来那一件上，退回商家的还是原来那件。
+ * - 都拆开了，每张的实付、成本和合并前一样（合着时记的、删的另算）；件数没改过的，每一笔还在原来那一件上，退回商家的还是原来那件；几张的件数都没改过的，验货记号和记录也还在原来那件上。
  * - 永久删除的那张，它的钱从此算保留的单的。
  *
  * 「挤」的那种：只有一张单件数多，合并时件数照它的，别的单只有一两件、件件动过。它先拆走，剩下的就坐不下了。
@@ -204,7 +204,17 @@ async function round(seed: number, tight = false): Promise<void> {
       }
     }
   }
+  // 有几件标过验货：单独一套随机数，别的都和没有它时一样
+  const marks = rng(seed + 9_000_000);
+  for (const u of (await read()).units) {
+    if (!marks.chance(0.2)) continue;
+    const state = marks.pick(["need", "done"] as const);
+    await api("POST", "/api/stock/check", { unitIds: [u.id], state });
+    log.push(`  ${state === "done" ? "验过货" : "标着要验货"} ${name(born.get(u.id))}第 ${u.seq} 件(${u.id.slice(0, 4)})`);
+  }
   const before = await read();
+  const history = async () => new Map((await rowsOf<{ id: string; n: number }>("select stock_unit_id as id, count(*)::int as n from stock_moves where reason in ('验货完成', '标记需验货') group by 1")).map((r) => [r.id, r.n]));
+  const checkedBefore = await history();
 
   // —— 合并 ——
   const line = r.shuffle(ids);
@@ -339,6 +349,12 @@ async function round(seed: number, tight = false): Promise<void> {
 
   // —— 都拆开了 ——
   const now = await read();
+  const checkedNow = await history();
+  /** 合并前标过验货的，记号、记录还在不在 */
+  const seen = (n: Now, id: string, lines: Map<string, number>) => before.units.filter((u) => before.orderOf(u) === id && (u.needsCheck || u.checkedAt)).map((was) => {
+    const u = n.units.find((x) => x.orderItemId === was.orderItemId && x.seq === was.seq);
+    return `第 ${was.seq} 件 ${u?.needsCheck ? "要验货" : ""}${u?.checkedAt?.toISOString() ?? ""} ${lines.get(u?.id ?? "") ?? 0} 条记录`;
+  }).join("；");
   /** 合并前记着东西的那几件，现在是什么样：退回商家没有，记着哪几笔（合着时记的、删掉的不算） */
   const each = (n: Now, id: string) => before.units.filter((u) => before.orderOf(u) === id).flatMap((was) => {
     const fees = (x: Now, u?: Unit) => x.fees.filter((f) => f.scopeId === u?.id && owner.has(f.id) && before.fees.some((b) => b.id === f.id)).map((f) => `${Number(f.amount)}(${f.id.slice(0, 4)})`).sort().join("、");
@@ -351,6 +367,7 @@ async function round(seed: number, tight = false): Promise<void> {
     if (gone.has(id) || (gone.size && id === keep)) continue;
     if (now.orders.get(id)!.amount !== before.orders.get(id)!.amount) throw bad("都拆开后：实付变了", name(id));
     if (!recounted.has(id) && !gone.size && each(before, id).join("；") !== each(now, id).join("；")) throw bad("都拆开后：不在原来那一件上", { 单: name(id), 原来: each(before, id), 现在: each(now, id) });
+    if (!recounted.size && !gone.size && seen(before, id, checkedBefore) !== seen(now, id, checkedNow)) throw bad("都拆开后：验货记号不在原来那一件上", { 单: name(id), 原来: seen(before, id, checkedBefore), 现在: seen(now, id, checkedNow) });
     const [had, has] = [before, now].map((n) => n.fees.filter((f) => f.scopeType === "package").map((f) => `${f.id} ${f.scopeId}`).sort());
     if (!gone.size && JSON.stringify(had) !== JSON.stringify(has)) throw bad("都拆开后：包裹上的运费和合并前不一样", { had, has });
     // 件数改过、又分过包裹的：运费那个包裹里可能没货了；和件数改过的、永久删除了的单共用包裹的：运费照货值分，分到的跟着变。成本不比

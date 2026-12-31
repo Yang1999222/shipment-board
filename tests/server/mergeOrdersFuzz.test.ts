@@ -4,6 +4,9 @@
  * 每一轮只由种子决定（编号也由种子生成），失败时报种子，单独重跑：
  *   MERGE_FUZZ_SEED=123 npx vitest run tests/server/mergeOrdersFuzz.test.ts
  * 大轮数：MERGE_FUZZ_ROUNDS=2000（从 MERGE_FUZZ_FROM 开始，默认 1）；跑完打印每种问题出现几次、哪一轮最先出现。
+ *
+ * 已知的一种还没改（v3.18.1 也一样，很少见，如种子 1058）：已取消的包裹的运费算在一个和第三张单共用的包裹上，那张单又合进来再拆出去时，
+ * 这笔运费先跟着共用的包裹显示在第三张单上；几张加起来不少，都拆开后各回各的。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
@@ -470,9 +473,16 @@ function checkRestored(before: Dump, after: Dump, add: (sig: string, detail?: un
 }
 
 /** 合掉的里永久删了 gone，再把别的都恢复：gone 带来的归保留的单，别的单和原来一样 */
-function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string, gone: string, backIds: string[], apart: string[], base: string | null, add: (sig: string, detail?: unknown) => void) {
+function checkAfterPurge(before: Dump, merged: Dump, after: Dump, keepId: string, gone: string, backIds: string[], apart: string[], base: string | null, told: string, add: (sig: string, detail?: unknown) => void) {
   for (const t of ["sales", "sale_lines"]) for (const d of diffOf(before, after).filter((x) => x.t === t)) add(`清掉一张后 ${t} 变了：${d.col}`, d);
-  for (const id of ACTED(before)) if (!after.get("stock_units")!.has(id)) add("清掉一张后：动过的件没了", id);
+  // 清掉的那张的件，保留的单没有空位子：上过架、卖过的一件不少；只记过钱的，钱算在别的件上（下面看）；标过验货的，记号留不下要说一声
+  const sold = new Set(list(before, "sale_lines").map((l) => String(l.stock_unit_id)));
+  for (const id of ACTED(before)) {
+    if (after.get("stock_units")!.has(id)) continue;
+    const u = before.get("stock_units")!.get(id)!;
+    const traded = u.sale_state !== "unlisted" || u.listing_id || sold.has(id);
+    if (traded || ((u.needs_check || u.checked_at) && !told.includes("这个记号没留下"))) add("清掉一张后：动过的件没了", u);
+  }
   for (const t of ["tasks", "media_images"]) if (after.get(t)!.size !== before.get(t)!.size) add(`清掉一张后 ${t} 条数变了`, [before.get(t)!.size, after.get(t)!.size]);
   // 费用：恢复的那张和原来一样；归了保留的单的，和别的单记过的同一笔，只算一笔
   const onKeep = list(after, "cost_entries").filter((c) => c.scope_type === "package" && ownersOf(after, String(c.scope_id)).includes(keepId));
@@ -610,8 +620,10 @@ async function round(seed: number): Promise<Round> {
       await purgeExpiredTrash(db, AT(2));
     } else await call(db, "POST", "/api/trash/purge", { ids: [gone.id] });
     for (const d of diffOf(was, await dump())) if (!["deleted_shipments", "audit_logs"].includes(d.t)) add(`永久删除改了 ${d.t}.${d.col}`, d);
+    let told = "";
     for (const t of rest) {
       const x = await call(db, "POST", "/api/trash/restore", { ids: [t.id] });
+      told += x.text;
       if (x.status !== 200 || x.json.failed.length) {
         add("清掉一张后恢复失败", x.text);
         return { seed, merged: true, switched: false, apart: apart.length > 0, purged: true, findings, log };
@@ -620,7 +632,7 @@ async function round(seed: number): Promise<Round> {
     await ensureStock(db);
     const now = await dump();
     const base = (list(after, "audit_logs").find((a) => a.action === "order.merge")!.diff as { itemsFrom: string }).itemsFrom;
-    checkAfterPurge(before, after, now, keepId, gone.orderId, rest.map((t) => t.orderId), apart, base, add);
+    checkAfterPurge(before, after, now, keepId, gone.orderId, rest.map((t) => t.orderId), apart, base, told, add);
     await checkStock(now, [keepId, ...apart, ...rest.map((t) => t.orderId)], add, "清掉一张后");
     return { seed, merged: true, switched: false, apart: apart.length > 0, purged: true, findings, log };
   }
@@ -719,9 +731,11 @@ async function severalMerges(seed: number): Promise<Round> {
   const together = r.chance(0.4);
   // 一张一张来时，说要先恢复别的，就换下一张，回头再来；全都不行才算坏了
   let last = merged;
+  let told = "";
   for (let stuck = 0; left.length && stuck < left.length; ) {
     const batch = together ? left : [left[0]!];
     const x = await call(db, "POST", "/api/trash/restore", { ids: batch.map((t) => t.id) });
+    told += x.text;
     const failed = x.json.failed as { id: string; reason: string }[];
     if (x.status !== 200 || (together && failed.length) || failed.some((f) => !/先恢复那一[张单]/.test(f.reason))) add("恢复失败", x.text);
     log.push(`恢复 ${batch.map((t) => name(t.orderId)).join("、")}${failed.length ? "：要先恢复别的" : ""}`);
@@ -740,7 +754,7 @@ async function severalMerges(seed: number): Promise<Round> {
   await ensureStock(db);
   const now = await dump();
   // 合它的时候还在看板上的那几张，同单号的包裹当时归了它们
-  if (gone) checkAfterPurge(before, merged, now, keepId, gone.orderId, rest, done.get(gone.orderId)!, null, add);
+  if (gone) checkAfterPurge(before, merged, now, keepId, gone.orderId, rest, done.get(gone.orderId)!, null, told, add);
   else checkRestored(before, now, add);
   await checkStock(now, [keepId, ...rest], add, "恢复后");
   return { seed, merged: true, switched: false, apart: false, purged: Boolean(gone), findings, log };
