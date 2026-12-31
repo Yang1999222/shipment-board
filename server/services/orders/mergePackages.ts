@@ -14,7 +14,7 @@ import { mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { packRows, type TableKey } from "../trash.ts";
 import type { MergeLog } from "./merge.ts";
 import { fillBlanks, type Inside, sameCarrier } from "./mergeBlanks.ts";
-import { doubtNotes, feesInCommon, onceNotes, twinFees } from "./mergeFees.ts";
+import { doubtNotes, feesInCommon, hostOf, onceNotes, twinFees } from "./mergeFees.ts";
 import { joinLegs } from "./mergeLegs.ts";
 import { trackingText } from "./queries.ts";
 import { plain, type Plain, type SpareFee } from "./unmerge.ts";
@@ -138,9 +138,9 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   }
 
   for (const x of pkgs) if (owners(x.id).length && dead(x) && !paired.has(x.id)) out.behind.add(x.id);
-  // 费用优先挂在保留的单自己的、还在走的包裹上：别的单带来的，拆开时会跟着走
+  // 费用优先挂在保留的单自己的、还在走的包裹上：别的单带来的，拆开时会跟着走；和别的单共用的，那张单也会分到一份
   const onKeep = pkgs.filter((x) => !out.gone.has(x.id) && !out.behind.has(x.id) && owners(x.id).length && (kept(x) || !p.siblings.has(x.id) || [...out.gone].some(([a, b]) => b === x.id && owners(a).includes(p.keepId))));
-  const host = onKeep.find((x) => !cancelled(x) && kept(x)) ?? onKeep.find((x) => !cancelled(x)) ?? onKeep[0];
+  const host = hostOf(onKeep, kept, (x) => outside.has(x.id) || owners(x.id).length > 1);
   for (const x of pkgs) {
     if (!out.behind.has(x.id) || outside.has(x.id)) continue;
     const name = x.trackingNo?.trim() || "没单号的包裹";
