@@ -109,9 +109,9 @@ describe("手机上点得到、看得全", () => {
   };
   const px = (body: string, prop: string) => Number(new RegExp(`(?:^|[;\\s])${prop}:\\s*(-?[\\d.]+)(?:px)?;`).exec(body)?.[1] ?? NaN);
 
-  it("提示条让开底下的按键条；电脑上还在原来的地方", () => {
-    expect(base(".toast-region")).toContain("bottom: max(20px, env(safe-area-inset-bottom));");
-    expect(inMedia("(max-width: 900px)", ".toast-region")).toBe("bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));");
+  it("提示条让开底下的按键条，手机、电脑都是", () => {
+    expect(base(".toast-region")).toContain("bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));");
+    expect(inMedia("(max-width: 900px)", ".toast-region")).toBe("");
   });
 
   it("「撤销」和 × 在手机上有 40px", () => {
@@ -206,6 +206,73 @@ describe("手机上点得到、看得全", () => {
     // 两组筛选一行放不下就分两行，不把字挤断
     expect(base(".wh-segs")).toContain("flex-wrap: wrap;");
     expect(inMedia("(max-width: 380px)", ".wh-seg-gap")).toBe("display: none;");
+  });
+
+  it("手机上「手动导入」标题、表格导入的「取消」不挤成竖着的字，两个按键一样高", () => {
+    const phone = "(max-width: 640px)";
+    // 说明写不下就到标题下面
+    expect(inMedia(phone, ".import-section > .section-label")).toContain("flex-wrap: wrap;");
+    // 说明自己一行，按键一行
+    expect(inMedia(phone, ".ti-foot")).toBe("flex-wrap: wrap;");
+    expect(inMedia(phone, ".ti-foot > .ti-foot-note")).toBe("flex: 1 0 100%;");
+    expect(inMedia(phone, ".ti-foot > button")).toMatch(/flex: none;\s*min-height: 42px;\s*white-space: nowrap;/);
+  });
+
+  it("手机上账单的全年汇总：日期不断成两行，几张卡片之间有间隔", () => {
+    const phone = "(max-width: 640px)";
+    for (const s of [".bill-orders th:first-child", ".bill-orders td:first-child"]) expect(inMedia(phone, s), s).toBe("white-space: nowrap;");
+    // 日期占的地方从商品那列让出来，表不伸出卡片
+    expect(inMedia(phone, ".bill-orders td:nth-child(2)")).toBe("overflow-wrap: anywhere;");
+    for (const s of [".bill-year-panel > .settings-card", ".bill-year-panel > .bill-split"]) expect(inMedia(phone, s), s).toBe("margin-top: 16px;");
+  });
+
+  it("帮手页头的「配色」菜单：点别处就关，那一下不点到底下的货", () => {
+    // 菜单开着时，菜单以外铺一层看不见的，点它就关；底下的收不到这一下
+    expect(src("../components/ThemePicker.tsx")).toMatch(/\{menuOpen \? \(\s*<>\s*<div className="theme-menu-away" aria-hidden="true" onClick=\{\(\) => setMenuOpen\(false\)\} \/>/);
+    const away = base(".theme-menu-away");
+    expect(away).toMatch(/position: fixed;\s*inset: 0;/);
+    // 盖住页面和页头别的按键，不盖住菜单自己
+    expect(px(away, "z-index")).toBeLessThan(px(base(".theme-menu-panel"), "z-index"));
+    expect(px(base(".helper-top"), "z-index")).toBeGreaterThan(px(base(".trade-bulk"), "z-index"));
+  });
+
+  it("手机上的小按键：样子不变，外面一圈也能点，凑够 40px，挨着的不互相盖住", () => {
+    const phone = "(max-width: 640px)";
+    const small = [".nt-tab", ".nt-tool", ".nt-new-btn", ".nt-open", ".nt-group-toggle", ".nt-menu summary", ".pager-num", ".pager-actions > .btn-ghost", ".fwd-pager button", ".carrier-chip"];
+    for (const s of small) {
+      expect(inMedia(phone, s), s).toContain("position: relative;");
+      const ring = inMedia(phone, `${s}::after`);
+      expect(ring, s).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: max\(100%, 40px\);\s*height: 40px;/);
+    }
+    // 「⋯」左边紧挨着「查看检测」，只往右加
+    expect(inMedia(phone, ".nt-menu summary::after")).toMatch(/left: 0;\s*transform: translateY\(-50%\);/);
+    // 换行时上下两排隔够：按键高 + 间隔 ≥ 40
+    const gap = (s: string, prop = "gap") => px(inMedia(phone, s), prop);
+    expect(28 + gap(".nt-tabs", "row-gap")).toBeGreaterThanOrEqual(40);
+    expect(26 + gap(".carrier-chips", "row-gap")).toBeGreaterThanOrEqual(40);
+    for (const s of [".pager-actions", ".fwd-pager"]) expect(inMedia(phone, s), s).toBe("flex-wrap: wrap;\n    gap: 12px 10px;");
+  });
+
+  it("库存、卖出的卡片：勾选框外面 40×40 都能点", () => {
+    const ring = base(".trade-cards > li > .pick-hit::after");
+    expect(ring).toMatch(/right: -10px;\s*width: 40px;\s*height: 40px;/);
+    // 右边正好到商品名那个按键跟前（卡片里隔 10px）
+    expect(px(base(".trade-cards > li"), "gap")).toBe(10);
+    expect(src("../components/stock/StockTable.tsx")).toMatch(/<li key=\{u\.id\}[^\n]*\n\s*\{selected \? <label className="pick-hit"><input type="checkbox"/);
+    expect(src("SalesPage.tsx")).toContain('{canPick(s) ? <label className="pick-hit">{box(s)}</label> : null}');
+  });
+
+  it("手机上运单详情底部两张表的输入框，和别处一个样", () => {
+    const phone = "(max-width: 640px)";
+    const same = (body: string) => ["width", "min-height", "padding", "border", "border-radius", "background", "color", "font"].map((k) => new RegExp(`(?:^|\\s)${k}: [^;]+;`).exec(body)?.[0].trim());
+    const box = same(base(".field input"));
+    expect(box).not.toContain(undefined);
+    for (const s of ["input", "select", "textarea"]) expect(same(inMedia(phone, `.fulfillment-confirm > label > ${s}`)), s).toEqual(box);
+    expect(inMedia(phone, ".fulfillment-confirm > .btn-complete")).toBe("min-height: 40px;");
+    // 名字在上、框在下，字也和别处一样
+    const name = inMedia(phone, ".fulfillment-confirm > label");
+    expect(name).toMatch(/display: grid;\s*gap: 6px;/);
+    for (const k of ["color", "font-size", "font-weight"]) expect(new RegExp(`${k}: ([^;]+);`).exec(name)?.[1], k).toBe(new RegExp(`${k}: ([^;]+);`).exec(base(".field > span"))?.[1]);
   });
 
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {

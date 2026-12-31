@@ -45,7 +45,7 @@ export function Toast({
     return () => window.clearTimeout(timer);
   }, [message, onDismiss]);
 
-  // 底下有按键条就浮在它上面（只有手机宽度的样式用这个数）。提示开着的几秒里，抽屉可能刚打开、
+  // 底下有按键条就浮在它上面。提示开着的几秒里，抽屉可能刚打开、
   // 列表可能在滚，所以隔一会儿再量一次。
   const region = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

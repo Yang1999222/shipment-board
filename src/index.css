@@ -563,6 +563,13 @@ a {
   font-size: 0.75rem;
 }
 
+/* 菜单开着时铺在菜单底下、看不见的一层：点别处只关菜单，不点到底下的东西 */
+.theme-menu-away {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+
 .theme-menu-panel {
   position: absolute;
   right: 0;
@@ -3326,6 +3333,42 @@ h1 {
   line-height: 1.45;
 }
 
+/* 手机上，运单详情底部「开启下一段运输」「阶段更正」这类框里的输入框，和别处（.field）一个样 */
+@media (max-width: 640px) {
+  .fulfillment-confirm > label {
+    display: grid;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  .fulfillment-confirm > label > input,
+  .fulfillment-confirm > label > select,
+  .fulfillment-confirm > label > textarea {
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 400;
+  }
+
+  .fulfillment-confirm > .btn-complete {
+    min-height: 40px;
+  }
+
+  .fulfillment-confirm > label > input:focus-visible,
+  .fulfillment-confirm > label > select:focus-visible,
+  .fulfillment-confirm > label > textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
 .btn-complete {
   appearance: none;
   border: 1px solid color-mix(in srgb, var(--success) 35%, var(--line));
@@ -3489,7 +3532,9 @@ h1 {
 .toast-region {
   position: fixed;
   left: 50%;
-  bottom: max(20px, env(safe-area-inset-bottom));
+  /* 底下有按键条（抽屉的「更多」「保存」、转运勾选条）时，提示条浮在它上面，两边都点得到。
+     --toast-lift 由 Toast.tsx 量 */
+  bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));
   /* 高过确认框（80）：删除没成功时框还开着，原因不能压在灰底下面 */
   z-index: 90;
   transform: translateX(-50%);
@@ -3575,14 +3620,6 @@ h1 {
 .toast-close:hover {
   background: var(--neutral-bg);
   color: var(--ink);
-}
-
-/* 手机上底下有按键条（抽屉的「保存」、转运勾选条）时，提示条浮在它上面，两边都点得到。
-   --toast-lift 由 Toast.tsx 量；电脑宽度不用。 */
-@media (max-width: 900px) {
-  .toast-region {
-    bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));
-  }
 }
 
 @media (max-width: 640px) {
@@ -9206,6 +9243,27 @@ button.track-watch-thumb:focus-visible {
   }
 }
 
+/* 列表和详情变成上下叠着以后，「左侧」「右侧」改说「上面」「下面」 */
+.say-stacked {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  .say-side {
+    display: none;
+  }
+
+  .say-stacked {
+    display: inline;
+  }
+}
+
+/* 点了一条滚到这里：停在页头下面（手机上顶栏两行） */
+.review-detail,
+.providers-detail-panel {
+  scroll-margin-top: 110px;
+}
+
 .ledger-more-filters {
   margin: 0 0 10px;
   padding: 0 12px;
@@ -10271,6 +10329,24 @@ span.recent-event-track {
 .bill-year-panel .bill-toolbar,
 .bill-year-panel .bill-split {
   margin-top: 0;
+}
+
+@media (max-width: 640px) {
+  /* details 里面不吃上面的 gap，几张卡片会贴在一起 */
+  .bill-year-panel > .settings-card,
+  .bill-year-panel > .bill-split {
+    margin-top: 16px;
+  }
+
+  /* 日期不断成两行；多占的地方从商品那列让，表不伸出卡片 */
+  .bill-orders th:first-child,
+  .bill-orders td:first-child {
+    white-space: nowrap;
+  }
+
+  .bill-orders td:nth-child(2) {
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ── Stitch _14 设置 ───────────────────────────────── */
@@ -14942,6 +15018,23 @@ button.od-thumb {
   margin-right: auto;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* 手机上说明自己一行，按键在下面一行：不把「取消」挤成竖着的字 */
+@media (max-width: 640px) {
+  .ti-foot {
+    flex-wrap: wrap;
+  }
+
+  .ti-foot > .ti-foot-note {
+    flex: 1 0 100%;
+  }
+
+  .ti-foot > button {
+    flex: none;
+    min-height: 42px;
+    white-space: nowrap;
+  }
 }
 
 .ti-done {
@@ -28775,6 +28868,26 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   background: var(--surface);
 }
 
+/* 勾选框样子不变，左右上下一圈（40×40）都能点；右边只到商品名跟前 */
+.trade-cards > li > .pick-hit {
+  position: relative;
+  min-width: 0;
+}
+
+.trade-cards > li > .pick-hit > input {
+  max-width: 100%;
+}
+
+.trade-cards > li > .pick-hit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  width: 40px;
+  height: 40px;
+  transform: translateY(-50%);
+}
+
 .trade-cards > li[data-selected] {
   border-color: var(--accent);
 }
@@ -30874,6 +30987,63 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   white-space: normal;
 }
 
+/* 手机上的小按键：样子不变，外面看不见的一圈也能点，凑够 40px。
+   隔得太近的，把间隔放到刚好一个挨一个，谁也不盖住谁。 */
+@media (max-width: 640px) {
+  .nt-tab,
+  .nt-tool,
+  .nt-new-btn,
+  .nt-open,
+  .nt-group-toggle,
+  .nt-menu summary,
+  .pager-num,
+  .pager-actions > .btn-ghost,
+  .fwd-pager button,
+  .carrier-chip {
+    position: relative;
+  }
+
+  .nt-tab::after,
+  .nt-tool::after,
+  .nt-new-btn::after,
+  .nt-open::after,
+  .nt-group-toggle::after,
+  .nt-menu summary::after,
+  .pager-num::after,
+  .pager-actions > .btn-ghost::after,
+  .fwd-pager button::after,
+  .carrier-chip::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 40px);
+    height: 40px;
+    transform: translate(-50%, -50%);
+  }
+
+  /* 「⋯」左边 2px 就是「查看检测」，只往右边加 */
+  .nt-menu summary::after {
+    left: 0;
+    transform: translateY(-50%);
+  }
+
+  .nt-tabs {
+    row-gap: 12px;
+  }
+
+  .pager-actions,
+  .fwd-pager {
+    flex-wrap: wrap;
+    gap: 12px 10px;
+  }
+
+  .carrier-chips {
+    row-gap: 14px;
+    margin-block: 8px;
+  }
+}
+
 /* 勾选框外面一圈也能点 */
 .pick-hit {
   display: inline-grid;
@@ -30982,7 +31152,8 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
     margin: -12px;
   }
 
-  .add-section > .section-label {
+  .add-section > .section-label,
+  .import-section > .section-label {
     flex-wrap: wrap;
     gap: 2px 12px;
     margin-bottom: 8px;
