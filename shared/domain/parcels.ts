@@ -231,12 +231,31 @@ export function looseParcel(o: { split: boolean; live: readonly string[]; sat?: 
   return o.sat && o.live.includes(o.sat) ? o.sat : null;
 }
 
-/** 这个包裹上的费用现在分给谁：里面的几件；不知道里面是哪几件，先按整单没选包裹的几件分；一件都没有，记着但没进成本。 */
-export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels">, packageId: string): "own" | "loose" | "none" | null {
+/**
+ * 这个包裹上的费用现在分给这一单的谁，和对账（stock/reconcile.ts）同一条规则：
+ *
+ * - own：里面的几件；loose：不知道里面是哪几件，先按没选包裹的几件分；none：一件都没有，记着但没进成本。
+ * - rest：包裹取消了，按这一单剩下的货一起分，不看它们选了哪个包裹。不然货都选好了，花掉的钱就从成本里不见了。
+ * - off：整单取消了，哪一件都不算。
+ */
+export type FeeGoesTo = "own" | "loose" | "none" | "rest" | "off";
+export function feeGoesTo(view: Pick<ParcelsView, "items" | "parcels" | "cancelled">, packageId: string): FeeGoesTo | null {
   const own = view.parcels.find((p) => p.id === packageId);
-  if (!own || !view.items.some((i) => !i.cancelled)) return null;
-  return own.items.length ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
+  if (!own || !view.items.length) return null;
+  if (view.cancelled || view.items.every((i) => i.cancelled)) return "off";
+  if (gone(own)) return "rest";
+  // 里面只剩取消了的那几样，当作没有货
+  const has = own.items.some((s) => !view.items.find((i) => i.id === s.itemId)?.cancelled);
+  return has ? "own" : looseShares(view.items, view.parcels).length ? "loose" : "none";
 }
+
+/** 运单详情「税费和转运费」里的那句话。分给里面几件的，不用说 */
+export const FEE_HINT: Record<Exclude<FeeGoesTo, "own">, string> = {
+  loose: "还没选这个包裹里是哪几件，先按这一单没选包裹的几件一起分。在「包裹和商品」里选好，会自动重新分。",
+  none: "这个包裹里还没有货，这笔钱记着，但没算进哪一件的成本。在「包裹和商品」里选好里面是哪几件，就会算进去。",
+  rest: "这个包裹已经取消，记在它上面的费用按这一单剩下的货一起分。",
+  off: "这一单已经取消，记在这里的费用没算进哪一件的成本。",
+};
 
 export const HELD_WHY: Record<HeldShare["why"], string> = { sold: "已经卖出", written_off: "已经出库", listed: "已经上架", checked: "验过货了" };
 
@@ -278,7 +297,7 @@ export type ParcelView = {
 };
 /** costLines：记过的费用，按名字对看不到钱的角色整个不给（contracts/stock.ts 的 COST_KEYS）；lines：到货方式、转运商、入仓重量 */
 export type ParcelMarks = { costLines?: string[]; lines: string[] };
-export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string; /** 发货信里说的包裹比看板里的多、或者还没选里面是什么，又说不准哪个是哪个的：列出来给人核对（mailParcels.ts 的 mailedBoxes） */ mailed?: MailedBox[] };
+export type ParcelsView = { orderId: string; rowVersion: number; amount: string | null; currency: string | null; items: ParcelLine[]; parcels: ParcelView[]; /** 还没送到的有几个：取消的、合箱里并走了的不算 */ waiting: number; /** 整单取消了；没取消就不带 */ cancelled?: true; /** 打开时看到的商品、件数、分法、单号：存的时候带回来，对不上就是别处改过（删包裹、解绑、商品分配不改订单版本号） */ stamp?: string; /** 发货信里说的包裹比看板里的多、或者还没选里面是什么，又说不准哪个是哪个的：列出来给人核对（mailParcels.ts 的 mailedBoxes） */ mailed?: MailedBox[] };
 
 type Packed = readonly { stage?: string; items: readonly ParcelShare[] }[];
 const packedOf = (itemId: string, parcels: Packed) => parcels.reduce((n, p) => n + (gone(p) ? 0 : p.items.reduce((m, s) => (s.itemId === itemId ? m + s.quantity : m), 0)), 0);

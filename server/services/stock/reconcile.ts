@@ -385,11 +385,13 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
   };
   const ordersOfPkg = group(linkRows, (r) => r.packageId);
   const inPackage = (id: string): Live[] => byPkg.get(id) ?? (ordersOfPkg.get(id) ?? []).flatMap((l) => (byOrder.get(l.orderId) ?? []).filter((x) => x.packageId == null));
+  /** 记在包裹上的：包裹取消了，按这几张单剩下的货分，不看选了哪个包裹；提示照同一条写（shared/domain/parcels.ts 的 feeGoesTo）。整箱的不这样分，箱里还有别人的货 */
+  const paidOn = (id: string): Live[] => (stageOf.get(id) === "cancelled" ? (ordersOfPkg.get(id) ?? []).flatMap((l) => byOrder.get(l.orderId) ?? []) : inPackage(id));
   const pkgsOfBox = group(boxRows.filter((b) => b.role === "inbound"), (b) => b.boxId);
   for (const c of costRows) {
     const targets =
       c.scopeType === "unit" ? unitTargets(c)
-      : [...new Set(c.scopeType === "package" ? inPackage(c.scopeId) : (pkgsOfBox.get(c.scopeId) ?? []).flatMap((b) => inPackage(b.packageId)))].sort((a, b) => a.n - b.n);
+      : [...new Set(c.scopeType === "package" ? paidOn(c.scopeId) : (pkgsOfBox.get(c.scopeId) ?? []).flatMap((b) => inPackage(b.packageId)))].sort((a, b) => a.n - b.n);
     if (!targets.length) continue;
     const cents = toCents(amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate)?.cny);
     if (cents == null) {
