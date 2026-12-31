@@ -120,9 +120,12 @@ export function ThemePicker({
           </span>
         </button>
         {menuOpen ? (
-          <div className="theme-menu-panel" role="listbox" aria-label="界面配色">
-            {swatches}
-          </div>
+          <>
+            <div className="theme-menu-away" aria-hidden="true" onClick={() => setMenuOpen(false)} />
+            <div className="theme-menu-panel" role="listbox" aria-label="界面配色">
+              {swatches}
+            </div>
+          </>
         ) : null}
       </div>
     );

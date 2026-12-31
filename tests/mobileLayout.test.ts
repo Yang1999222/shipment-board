@@ -226,6 +226,16 @@ describe("手机上点得到、看得全", () => {
     for (const s of [".bill-year-panel > .settings-card", ".bill-year-panel > .bill-split"]) expect(inMedia(phone, s), s).toBe("margin-top: 16px;");
   });
 
+  it("帮手页头的「配色」菜单：点别处就关，那一下不点到底下的货", () => {
+    // 菜单开着时，菜单以外铺一层看不见的，点它就关；底下的收不到这一下
+    expect(src("../components/ThemePicker.tsx")).toMatch(/\{menuOpen \? \(\s*<>\s*<div className="theme-menu-away" aria-hidden="true" onClick=\{\(\) => setMenuOpen\(false\)\} \/>/);
+    const away = base(".theme-menu-away");
+    expect(away).toMatch(/position: fixed;\s*inset: 0;/);
+    // 盖住页面和页头别的按键，不盖住菜单自己
+    expect(px(away, "z-index")).toBeLessThan(px(base(".theme-menu-panel"), "z-index"));
+    expect(px(base(".helper-top"), "z-index")).toBeGreaterThan(px(base(".trade-bulk"), "z-index"));
+  });
+
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
     expect(base(".confirm-dialog")).toMatch(/max-height: calc\(100dvh - 32px\);\s*overflow-y: auto;/);
     expect(base(".img-dialog")).toContain("max-height: calc(100dvh - 32px);");
