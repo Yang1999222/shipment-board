@@ -325,6 +325,31 @@ describe("一笔退款，后来单子变了", () => {
       expect(await look()).toEqual([[1, "written_off", -7.5], [2, "unlisted", 22.5], [3, "unlisted", 22.5], [4, "unlisted", 22.5]]);
     });
 
+    it("退回商家的那件标着要验货、验过货：件数改回来，记号和记录还在它身上；撤销出库就又要验货", async () => {
+      const o = await make({ amount: "120", items: [{ name: "DEMO 杯", quantity: 4 }] });
+      const ids = (await bySeq(o)).map((u) => u.id);
+      await call(db, "POST", "/api/stock/check", { unitIds: [ids[1]], state: "done" });
+      await call(db, "POST", "/api/stock/check", { unitIds: [ids[1], ids[2]], state: "need" });
+      await call(db, "POST", "/api/stock/check", { unitIds: [ids[0]], state: "done" });
+      await refund(o, { amount: "60", unitIds: ids.slice(0, 3), back: true });
+      const look = async () => {
+        await settled(o);
+        return (await client.query("select u.seq, u.sale_state, u.needs_check, u.checked_at::text, (select json_agg(json_build_array(m.reason, m.to_state, m.actor, m.at) order by m.at, m.reason) from stock_moves m where m.stock_unit_id = u.id and m.to_state in ('check', 'checked')) as moves from stock_units u join order_items i on i.id = u.order_item_id where i.order_id = $1 order by 1", [o.id])).rows as any[];
+      };
+      const was = await look();
+      expect(was.map((u) => [u.sale_state, u.needs_check, u.checked_at != null, u.moves?.length ?? 0]), "前提").toEqual([["written_off", false, true, 1], ["written_off", true, false, 2], ["written_off", true, false, 1], ["unlisted", false, false, 0]]);
+      // 去掉、放回来两遍，都一样
+      for (const q of [2, 1, 4, 3, 4]) {
+        await quantity(o, q);
+        const now = await look();
+        expect(now).toHaveLength(q);
+        if (q === 4) expect(now).toEqual(was);
+      }
+      const third = (await bySeq(o))[2];
+      await call(db, "POST", "/api/stock/restore", { unitIds: [third.id] });
+      expect((await bySeq(o))[2]).toMatchObject({ saleState: "unlisted", needsCheck: true });
+    });
+
     it("卖出的那件利润不变：它的实付多了、退款也多分了，正好抵掉，不记成本变动", async () => {
       const o = await make();
       const [a, b] = await bySeq(o);

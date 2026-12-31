@@ -5,8 +5,9 @@
  *   MERGE_FUZZ_SEED=123 npx vitest run tests/server/mergeOrdersFuzz.test.ts
  * 大轮数：MERGE_FUZZ_ROUNDS=2000（从 MERGE_FUZZ_FROM 开始，默认 1）；跑完打印每种问题出现几次、哪一轮最先出现。
  *
- * 已知的一种还没改（v3.18.1 也一样，很少见，如种子 1058）：已取消的包裹的运费算在一个和第三张单共用的包裹上，那张单又合进来再拆出去时，
- * 这笔运费先跟着共用的包裹显示在第三张单上；几张加起来不少，都拆开后各回各的。
+ * 已知的一种还没改（很少见，如种子 1058，v3.18.6 查清了）：已取消的包裹不带过来，它的运费要另找一个还在走的包裹挂着（mergePackages.ts 的 host）。
+ * 保留的单只有一个和第三张单共用的包裹时，只能挂在那上面，而包裹上的运费照里面的货分，第三张单就也分到一份：合并那一刻就开始了，不管它自己合没合进来。
+ * 是谁的都记着，不用猜；缺的是能挂的地方：费用只能记在包裹、箱子、件上，不能记在单上。几张加起来不少，都拆开后各回各的。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
