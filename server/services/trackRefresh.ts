@@ -10,7 +10,7 @@ import {
   shouldSkipProviderRefresh,
 } from "../../src/lib/trackRefreshPolicy.ts";
 import { eventTimeMs } from "../../src/domain/eventTime.ts";
-import { carrierKey, carrierName, realCarrier } from "../../shared/domain/names.ts";
+import { carrierName, realCarrier, trackedCarrierKey } from "../../shared/domain/names.ts";
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import type { AppDb } from "../db/client.ts";
 import { auditLogs, events, orderPackages, packages } from "../db/schema.ts";
@@ -291,7 +291,7 @@ async function sameNumberPackages(db: AppDb, pkg: typeof packages.$inferSelect) 
         ne(packages.stage, "cancelled"),
       ),
     );
-  const carrier = (v: string | null) => carrierKey(realCarrier(v, pkg.trackingNo));
+  const carrier = (v: string | null) => trackedCarrierKey(realCarrier(v, pkg.trackingNo));
   const own = carrier(pkg.carrier);
   return rows.filter((r) => !own || !carrier(r.carrier) || carrier(r.carrier) === own);
 }
@@ -605,9 +605,9 @@ export async function ingestTrackWebhook(
   },
 ) {
   const trackingNo = input.trackingNo.trim();
-  const carrier = carrierKey(input.carrier);
+  const carrier = trackedCarrierKey(input.carrier);
   const sameNo = await db.select().from(packages).where(eq(packages.trackingNo, trackingNo));
-  const matches = carrier ? sameNo.filter((p) => carrierKey(p.carrier) === carrier) : sameNo;
+  const matches = carrier ? sameNo.filter((p) => trackedCarrierKey(p.carrier) === carrier) : sameNo;
 
   if (!matches.length) {
     return {
