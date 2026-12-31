@@ -278,6 +278,15 @@ describe("手机上点得到、看得全", () => {
     expect(gap(".refund-hint")).toBeGreaterThanOrEqual((40 - 28) / 2);
   });
 
+  it("名字是不带空格的一长串：在自己那一格里折行，不把抽屉、整页撑宽", () => {
+    const wraps = [
+      ".trade-picker li span:last-child", ".trade-lines > li > span:first-child", ".detail-stock-name", ".detail-stitch-title", ".detail-id", ".bill-fee-title", ".nt-pkg-name", ".ai-chip", ".aib > .trade-panel > .field-hint",
+      ".recent-event-copy", ".search-pick-list button", ".cal-panel-title", ".tm-unknown ul",
+    ];
+    for (const s of wraps) expect(base(s), s).toContain("overflow-wrap: anywhere;");
+    expect(css).toMatch(/\n\.trade-picked > li > span:not\(\.trade-thumb, \.trade-inline\) \{[^}]*overflow-wrap: anywhere;/);
+  });
+
   it("库存、卖出的卡片：勾选框外面 40×40 都能点", () => {
     const ring = base(".trade-cards > li > .pick-hit::after");
     expect(ring).toMatch(/right: -10px;\s*width: 40px;\s*height: 40px;/);

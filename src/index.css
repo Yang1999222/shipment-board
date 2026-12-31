@@ -3807,6 +3807,7 @@ a.btn-ghost {
 
 .detail-id {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 h3 {
@@ -7942,6 +7943,7 @@ button.track-watch-thumb:focus-visible {
   margin: 0 0 8px;
   font-size: 1.125rem;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .detail-stitch-track-row {
@@ -9553,6 +9555,7 @@ span.recent-event-track {
   font-size: 0.8125rem;
   line-height: 1.45;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .recent-event-aside {
@@ -10306,6 +10309,7 @@ span.recent-event-track {
 .bill-fee-title {
   display: block;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .bill-fee-cny {
@@ -11340,6 +11344,7 @@ html[data-theme="slate"] .cal-page {
 .cal-panel-title {
   font-size: 0.8125rem;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .cal-panel-item small {
@@ -12126,6 +12131,7 @@ html[data-theme="slate"] .cal-page {
   font: inherit;
   font-size: 0.8125rem;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -13167,7 +13173,9 @@ html[data-theme="slate"] .nt-tasks {
 }
 
 .nt-pkg-name {
+  min-width: 0;
   color: var(--nt-muted);
+  overflow-wrap: anywhere;
 }
 
 .nt-note {
@@ -18767,6 +18775,7 @@ html[data-theme="ink"] .tm-page {
   margin: 0;
   padding-left: 18px;
   font-size: 0.82rem;
+  overflow-wrap: anywhere;
 }
 
 .tm-summary {
@@ -26031,6 +26040,7 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   gap: 6px;
 }
 .ai-chip {
+  max-width: 100%;
   padding: 5px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
@@ -26038,6 +26048,7 @@ html[data-theme="slate"] .detail-times-cell[data-tone="amber"] .detail-times-sub
   color: var(--ink);
   font: inherit;
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .ai-chip:hover {
@@ -29010,11 +29021,13 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   cursor: pointer;
 }
 
+/* 名字可能是不带空格的一长串：在这一格里折行 */
 .trade-picked > li > span:not(.trade-thumb, .trade-inline) {
   display: grid;
   flex: 1;
   gap: 3px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trade-picked small,
@@ -29073,6 +29086,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .trade-picker li span:last-child {
   display: grid;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trade-foot-sum {
@@ -29146,6 +29160,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   display: grid;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trade-lines b,
@@ -29924,6 +29939,7 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .detail-stock-name {
   flex: 1 1 200px;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: none;
@@ -30024,6 +30040,11 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
 .aib-unsold .od-link {
   padding-inline: 0;
   text-align: left;
+}
+
+/* 「该卖多少钱」选中的那件货名 */
+.aib > .trade-panel > .field-hint {
+  overflow-wrap: anywhere;
 }
 
 .ai-summary-text {
