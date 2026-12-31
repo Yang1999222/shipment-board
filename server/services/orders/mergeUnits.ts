@@ -2,8 +2,10 @@
  * 合并订单时，商品和件数以一张单为准，别的单上动过的件（上架、卖出、出库、验货、挂了费用）搬到它的商品下面。
  * 纯函数：只排怎么搬，不碰数据库。
  */
+import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { sameItem } from "../../../shared/domain/mailItems.ts";
 import { foldRepeats, nameKey, type RepeatRow } from "../../../shared/domain/stock.ts";
+import type { Inside } from "./mergeBlanks.ts";
 import type { UnitRow, UnitUse } from "./usedUnits.ts";
 
 /** repeatOf：和哪一行是同一样商品（记重复了的行）；有件的、件数算数的是那一行 */
@@ -34,6 +36,12 @@ export function matchItems(items: readonly Item[], baseId: string): Map<string, 
     if (hit) out.set(it.id, hit.id);
   }
   return out;
+}
+
+/** 每个包裹里各张单分了什么（mergeBlanks.ts）：商品都写成为准那张的那一行，几张单的才好比 */
+export function insideOf(items: readonly (Item & { boxes: readonly { packageId: string; quantity: number }[] })[], match: ReadonlyMap<string, string>): Inside {
+  const rows = items.flatMap((i) => i.boxes.map((b) => ({ at: b.packageId, of: i.orderId, item: match.get(i.id) ?? i.repeatOf ?? i.id, n: b.quantity })));
+  return new Map([...groupMap(rows, (r) => r.at)].map(([at, list]) => [at, [...groupMap(list, (r) => r.of).values()].map((l) => new Map([...groupMap(l, (r) => r.item)].map(([item, same]) => [item, same.reduce((n, r) => n + r.n, 0)])))]));
 }
 
 export function planUnits(items: readonly Item[], baseId: string, used: readonly UnitUse[], idle: readonly UnitRow[], match: ReadonlyMap<string, string>): UnitPlan {

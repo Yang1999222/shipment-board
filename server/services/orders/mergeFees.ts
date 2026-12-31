@@ -25,10 +25,17 @@ type Log = { payload: Payload; undo: MergeUndo };
 export type Booked = { fee: Fee; of: readonly string[] };
 
 const keyOf = (f: Fee, amount = Number(f.amount)) => [f.kind, amount, f.currency, shanghaiDay(f.paidAt)].join("|");
-const saying = (f: Fee, amount = Number(f.amount)) => `${costLabel(f.kind, f.scopeType)} ${amount} ${f.currency}（${shanghaiDay(f.paidAt)} 付）`;
+export const saying = (f: Fee, amount = Number(f.amount)) => `${costLabel(f.kind, f.scopeType)} ${amount} ${f.currency}（${shanghaiDay(f.paidAt)} 付）`;
 
-/** 两个包裹上有没有一样的费用。 */
-export const feeInCommon = (a: readonly Fee[], b: readonly Fee[]) => a.some((x) => b.some((y) => keyOf(x) === keyOf(y)));
+/** 两个包裹上一样的费用有几笔。 */
+export function feesInCommon(a: readonly Fee[], b: readonly Fee[]): number {
+  const rest = b.map((f) => keyOf(f));
+  return a.filter((f) => {
+    const i = rest.indexOf(keyOf(f));
+    if (i >= 0) rest.splice(i, 1);
+    return i >= 0;
+  }).length;
+}
 
 /** 同一个包裹上的费用里，哪几笔别的单也记过、不用再算：编号 → 替它算数的是哪笔。排在前面的留着算。 */
 export function twinFees(rows: readonly Booked[]): Map<string, SpareFee> {

@@ -1,5 +1,5 @@
 /**
- * 合并过的单再拆开，钱要对：合着时件数改少过、共用的包裹只拆出一张。
+ * 合并过的单再拆开，钱要对：合着时件数改少过、共用的包裹只拆出一张、几个没单号的包裹对几个单号。
  * 拆开后每张单的实付、退款、运费、成本和合并前一样；只拆一部分时，几张加起来不比整单少。数据全是编的。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { costEntries, deletedShipments, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
+import { auditLogs, costEntries, deletedShipments, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, salesChannels, stockUnits } from "../../server/db/schema.ts";
 import { refreshOrderStatus } from "../../server/services/orders/lifecycle.ts";
 import { ensureStock, reconcileStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
@@ -15,8 +15,8 @@ import { call } from "./googleFake.ts";
 const NO = "250-9360001-1000001";
 /** 同一个号的几种写法：旧版本就是这样留下重复的 */
 const NOS = [NO, `订单编号 ${NO}`, `Order # ${NO}`, `\u202b${NO}`] as const;
-const CUP = "DEMO 保温杯 480ml";
-const T1 = "JD9360000001";
+const [CUP, LAMP] = ["DEMO 保温杯 480ml", "DEMO 折叠台灯 暖光"] as const;
+const [T1, T2] = ["JD9360000001", "JD9360000002"] as const;
 const AT = (h: number) => new Date(Date.UTC(2026, 11, 1) + h * 3_600_000);
 
 let db: AppDb;
@@ -287,4 +287,76 @@ describe("两张单共用一个包裹，又一起合进第三张：先拆出一�
       expect(await look(a, b, c)).toEqual(was);
     });
   }
+});
+
+describe("几个没单号的包裹对几个单号：运费不对调", () => {
+  const GUESS = expect.stringMatching(/看不出是哪个单号/);
+  it("记过同一笔运费的配成一对，不看哪个编号在前", async () => {
+    const a = await order({ boxes: [{ no: null, id: 11, fee: "30" }, { no: null, id: 12, fee: "50" }] });
+    const b = await order({ boxes: [{ no: T1, id: 21, fee: "50" }, { no: T2, id: 22, fee: "30" }] });
+    const was = await look(a, b);
+    const notes = await merge(a, [b]);
+    expect(await Promise.all(b.boxes.map(feesOn))).toEqual([[50], [30]]);
+    expect(await all(), "两笔各算一次").toBe(200 + 80);
+    expect(notes).not.toContainEqual(GUESS);
+    expect(notes).not.toContainEqual(expect.stringMatching(/说不准/));
+    await back(b);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("只有一个单号记过运费：也认得出是哪一个，不会多算一笔", async () => {
+    const a = await order({ boxes: [{ no: null, id: 11, fee: "30" }, { no: null, id: 12, fee: "50" }] });
+    const b = await order({ boxes: [{ no: T1, id: 21, fee: "50" }, { no: T2, id: 22 }] });
+    await merge(a, [b]);
+    expect(await Promise.all(b.boxes.map(feesOn))).toEqual([[50], [30]]);
+    expect(await all()).toBe(200 + 80);
+  });
+
+  it("单号自己记着另一笔运费的，不是它：配给没记过运费的那个", async () => {
+    const a = await order({ boxes: [{ no: null, id: 11 }, { no: null, id: 12, fee: "30" }] });
+    const b = await order({ boxes: [{ no: T1, id: 21, fee: "50" }, { no: T2, id: 22 }] });
+    const notes = await merge(a, [b]);
+    expect(await Promise.all(b.boxes.map(feesOn))).toEqual([[50], [30]]);
+    expect(notes).not.toContainEqual(GUESS);
+  });
+
+  it("分过商品的，照里面装的是什么配", async () => {
+    const items: Item[] = [[CUP, 1], [LAMP, 1]];
+    const a = await order({ items, boxes: [{ no: null, id: 11, fee: "30", put: [[CUP, 1]] }, { no: null, id: 12, fee: "50", put: [[LAMP, 1]] }] });
+    const b = await order({ items, boxes: [{ no: T1, id: 21, put: [[LAMP, 1]] }, { no: T2, id: 22, put: [[CUP, 1]] }] });
+    const was = await look(a, b);
+    const notes = await merge(a, [b]);
+    expect(await Promise.all(b.boxes.map(feesOn))).toEqual([[50], [30]]);
+    expect(notes).not.toContainEqual(GUESS);
+    await back(b);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("什么都看不出：先录入的对先录入的，说清哪个单号上算了多少；拆开还是各归各的", async () => {
+    const a = await order({ boxes: [{ no: null, id: 12, fee: "30" }, { no: null, id: 11, fee: "50" }] });
+    const b = await order({ boxes: [{ no: T1, id: 21 }, { no: T2, id: 22 }] });
+    const was = await look(a, b);
+    const notes = await merge(a, [b]);
+    expect(await Promise.all(b.boxes.map(feesOn))).toEqual([[30], [50]]);
+    const guess = new RegExp(`${T1} 上算了转运费 30 CNY.*${T2} 上算了转运费 50 CNY`);
+    expect(notes).toContainEqual(expect.stringMatching(guess));
+    expect((await db.select().from(auditLogs).where(eq(auditLogs.action, "order.merge")))[0]!.summary, "操作记录里也写着，以后还找得到").toMatch(guess);
+    expect(await all()).toBe(200 + 80);
+    await back(b);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("一个没单号的对两个单号：说一声先算在哪个上", async () => {
+    const a = await order({ boxes: [{ no: null, id: 11, fee: "30" }] });
+    const b = await order({ boxes: [{ no: T2, id: 22 }, { no: T1, id: 21 }] });
+    expect(await merge(a, [b])).toContainEqual(expect.stringMatching(new RegExp(`看不出是哪个单号.*${T2} 上算了转运费 30 CNY`)));
+    expect(await feesOn(b.boxes[0]!)).toEqual([30]);
+  });
+
+  it("运费一样的，对调了也没有差别：不啰嗦", async () => {
+    const a = await order({ boxes: [{ no: null, id: 11, fee: "30" }, { no: null, id: 12, fee: "30" }] });
+    const b = await order({ boxes: [{ no: T1, id: 21 }, { no: T2, id: 22 }] });
+    expect(await merge(a, [b])).not.toContainEqual(GUESS);
+    expect(await Promise.all(b.boxes.map(feesOn))).toEqual([[30], [30]]);
+  });
 });
