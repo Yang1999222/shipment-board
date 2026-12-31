@@ -14,7 +14,7 @@ import { afterShipProvider } from "./aftership.mjs";
 import { kdniaoProvider } from "./kdniao.mjs";
 import { kuaidi100Provider } from "./kuaidi100.mjs";
 import { mockProvider } from "./mock.mjs";
-import { seventeenTrackProvider } from "./seventeentrack.mjs";
+import { accountError17, seventeenTrackProvider } from "./seventeentrack.mjs";
 import { sfExpressProvider } from "./sfexpress.mjs";
 import { ship24Provider } from "./ship24.mjs";
 import { trackingMoreProvider } from "./trackingmore.mjs";
@@ -29,7 +29,8 @@ export const PROVIDER_CATEGORIES = [
   { id: "demo", name: "演示", blurb: "不需要密钥，返回模拟轨迹，用来试用看板" },
 ];
 
-async function jsonOrThrow(res, label) {
+/** denied(status, json)：这一家自己认得的错误，返回写好说明的 Error，认不出返回 null。 */
+async function jsonOrThrow(res, label, denied) {
   const text = await res.text();
   let json = null;
   try {
@@ -37,8 +38,10 @@ async function jsonOrThrow(res, label) {
   } catch {
     /* keep null */
   }
+  const known = denied?.(res.status, json);
+  if (known) throw known;
   if (!res.ok) {
-    const msg = json?.meta?.message || json?.message || json?.errors?.[0]?.message || text.slice(0, 160);
+    const msg = json?.meta?.message || json?.message || json?.data?.errors?.[0]?.message || json?.errors?.[0]?.message || text.slice(0, 160);
     throw new Error(`${label} ${res.status}: ${msg}`);
   }
   return json;
@@ -86,7 +89,7 @@ export const PROVIDERS = [
         headers: { "17token": apiKey, "Content-Type": "application/json" },
         body: "{}",
       });
-      const json = await jsonOrThrow(res, "17TRACK");
+      const json = await jsonOrThrow(res, "17TRACK", accountError17);
       if (json?.code !== 0) throw new Error(`17TRACK 401: ${json?.data?.errors?.[0]?.message || "鉴权失败"}`);
       const left = json?.data?.quota_remain;
       return { ok: true, message: left != null ? `密钥有效，剩余额度 ${left}。` : "密钥有效。" };

@@ -15,7 +15,7 @@
  * variable. Secret values never leave this module except toward the provider.
  */
 import { ENV_17_KEY, PROVIDERS, PROVIDER_CATEGORIES, findProvider } from "./catalog.mjs";
-import { classifyProviderError, providerErrorLabel, withProviderErrorClass } from "./errors.mjs";
+import { classifyProviderError, labelledMessage, withProviderErrorClass } from "./errors.mjs";
 import { mockProvider } from "./mock.mjs";
 import { readProviderSettings } from "./settings.mjs";
 
@@ -261,12 +261,12 @@ export async function testProvider(providerId, overrides = {}, trackingNo = "") 
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const m = PROVIDER_LABEL_RE.exec(message);
-      const errorClass = classifyProviderError({ ok: false, message, status: m ? Number(m[2]) : undefined });
+      const errorClass = err?.errorClass || classifyProviderError({ ok: false, message, status: m ? Number(m[2]) : undefined });
       return {
         ok: false,
         verdict: errorClass || "unknown",
         errorClass,
-        message: `${providerErrorLabel(errorClass)}：${message}`,
+        message: labelledMessage(errorClass, message),
         ms: Date.now() - started,
       };
     }
@@ -287,9 +287,9 @@ export async function testProvider(providerId, overrides = {}, trackingNo = "") 
       ? `查询成功：${result.events?.length || 0} 条轨迹。`
       : keyWorks
         ? no
-          ? `密钥有效，但这单${providerErrorLabel(result.errorClass)}：${result.message || ""}`
+          ? `密钥有效。${labelledMessage(result.errorClass, result.message)}`
           : "密钥有效（用示例单号测试，查不到这单是正常的）。"
-        : `${providerErrorLabel(result.errorClass)}：${result.message || ""}`,
+        : labelledMessage(result.errorClass, result.message),
     events: no ? (result.events || []).slice(0, 5) : undefined,
     ms: Date.now() - started,
   };
