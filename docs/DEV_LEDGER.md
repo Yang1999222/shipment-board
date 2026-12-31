@@ -37,11 +37,11 @@
 
 | 任务 | 阶段 | 完成日 | 证据 |
 | --- | --- | --- | --- |
-| 手机走查剩下的几处（v3.18.4） | 小弟3 走查 | @@DATE@@ | CHANGELOG #270 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
-| 信上来的待办不把标题发给 AI（v3.18.4） | 小弟4 看代码 | @@DATE@@ | CHANGELOG #269 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
-| 轨迹【】里的地方写法怪，整句也翻（v3.18.4） | 小弟4 | @@DATE@@ | CHANGELOG #268 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
-| 合并过的订单再拆开，退款和运费各归各的（v3.18.3） | 小弟1 随机测试 | 2026-12-31 | CHANGELOG #266 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
-| 17TRACK 查不了时说清楚是密钥、账号还是要再等等（v3.18.3） | 用户报的 | 2026-12-31 | CHANGELOG #267 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
+| 手机走查剩下的几处（v3.18.4） | 小弟3 走查 | 2026-12-31 | CHANGELOG #270 · 分支 `fix/phone-width-2` → `fix/v3.18.4` → `main` |
+| 信上来的待办不把标题发给 AI（v3.18.4） | 小弟4 看代码 | 2026-12-31 | CHANGELOG #269 · 分支 `fix/v3.18.4` → `main` |
+| 轨迹【】里的地方写法怪，整句也翻（v3.18.4） | 小弟4 | 2026-12-31 | CHANGELOG #268 · 分支 `fix/track-boxed` → `fix/v3.18.4` → `main` |
+| 合并过的订单再拆开，退款和运费各归各的（v3.18.3） | 小弟1 随机测试 | 2026-12-31 | CHANGELOG #266 · 分支 `fix/unmerge-money` → `fix/v3.18.3` → `main` |
+| 17TRACK 查不了时说清楚是密钥、账号还是要再等等（v3.18.3） | 用户报的 | 2026-12-31 | CHANGELOG #267 · 分支 `fix/17track-messages` → `fix/v3.18.3` → `main` |
 | 手机宽度走查：点不到、被挡住、伸到屏幕外的地方修好（v3.18.2） | 小弟3 走查 | 2026-12-31 | CHANGELOG #265 · 分支 `fix/phone-width` → `fix/v3.18.2` → `main` |
 | DPD 中国、顺丰国际的单号查得到了；国内顺丰能填手机号后四位；单改承运商后详情页跟着变（v3.18.1） | 用户 2026-12-31 报的；后一项测试时发现 | 2026-12-31 | CHANGELOG #263、#264 · 分支 `fix/dpd-sf-track` → `main`。测试见 CHANGELOG |
 | 主界面加「录入与运维」快捷入口；新增订单的币种和金额不再被切；看板升级后，还开着的旧页面提示刷新（v3.18.0） | 用户 2026-12-30 要的和截图报的 | 2026-12-31 | CHANGELOG #260–#262 · 分支 `feature/home-quick-entry` → `main`。测试见 CHANGELOG |
