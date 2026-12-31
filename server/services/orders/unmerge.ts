@@ -21,6 +21,7 @@ import { CANCELLED, cancelState, settleSummary, splitCancels } from "./mailCance
 import { feesBack } from "./mergeFees.ts";
 import { amountTyped, moneyBeforeMails, type MoneyMove } from "./touched.ts";
 import { sameNumberOrders, trackingOwners, trackingText } from "./queries.ts";
+import { unitsBack } from "./unmergeUnits.ts";
 
 const MOVED = { packages, packageLegs, orderItems, stockUnits, tasks, events, mediaImages, costEntries, notionMirrors, importBatchItems } as const satisfies Record<string, PgTable>;
 export type MovedTable = keyof typeof MOVED;
@@ -52,8 +53,10 @@ export type MergeUndo = {
   trash: { id: string; own: boolean; swap: [string, string][] }[];
   /** 合并前每件在哪个包裹、到手日期（那时还没到手的没有这一项）；多出来的件还有位置和成本（对账不再算它们）。o = 原来是哪张单的 */
   units: { id: string; o: string; set: Record<string, Plain> }[];
-  /** 被搬来的件顶掉的没动过的件 */
+  /** 被搬来的件顶掉的件：合并时顶掉的都没动过；拆开别的单时，也可能是只标过验货的 */
   replaced: Record<string, unknown>[];
+  /** 拆开别的单时先去掉的件，人动过它的记录（stock_moves）：件回来了一起放回去 */
+  moves?: Record<string, unknown>[];
   /** 永久删除了的那几张留给保留的单的轨迹：和这张的重复，等这张把自己的拿走了才补 */
   lastEvents: Record<string, unknown>[];
   /** 后来又合进同一张、动过它带来的东西的单：它们恢复了才轮到这一张 */
@@ -153,7 +156,7 @@ export async function beforeUnmerge(tx: AppDb, u: MergeUndo, since: Date): Promi
 export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Rows; packages?: Rows; stockUnits?: Rows }, since: Date): Promise<string[]> {
   const others = await stillMerged(tx, u);
   const all = [...others, ...(await sameTexts(tx, u))];
-  await moveBack(tx, u, others, since, p.stockUnits ?? []);
+  const notes = await moveBack(tx, u, others, since, p.stockUnits ?? []);
   await feesBack(tx, u, others);
   // 保留的单自己没分过，是合着时别的单带来的分配删光了才记的
   if (u.split === false && !others.length) await clearSplit(tx, u.keepId);
@@ -189,7 +192,7 @@ export async function afterUnmerge(tx: AppDb, u: MergeUndo, p: { orderItems?: Ro
     if (status !== "已签收" && (id === u.keepId || id === u.dropId)) await notHereYet(tx, id, [...others.flatMap((o) => o.undo.units), ...u.units]);
     await enqueueNotionMirrorJob(tx, id);
   }
-  return others.length ? [] : shortOfWhole(tx, u);
+  return others.length ? notes : [...notes, ...(await shortOfWhole(tx, u))];
 }
 
 /**
@@ -220,7 +223,7 @@ async function notHereYet(tx: AppDb, orderId: string, units: MergeUndo["units"])
 const PLAIN: readonly string[] = ["待发货", "运输中", "待取件", "待集运", "部分签收", "已签收"] satisfies OrderStatus[];
 
 /** 件数照它的：合着时在保留的单上，拆开时跟它走的那几行商品。 */
-const leavingItems = (u: MergeUndo) => new Set(u.moved.flatMap((m) => (m.t === "orderItems" && m.from.orderId === u.dropId ? [m.id] : [])));
+export const leavingItems = (u: MergeUndo) => new Set(u.moved.flatMap((m) => (m.t === "orderItems" && m.from.orderId === u.dropId ? [m.id] : [])));
 
 /**
  * 合着时人在「商品分配」、「包裹和商品」里重新分过的：照人分的，放回来的只补剩下的，不然一样商品会分得比买的多。
@@ -317,14 +320,22 @@ async function shortOfWhole(tx: AppDb, u: MergeUndo): Promise<string[]> {
   return [`合着时来的确认信，整单是 ${whole} ${currency}；${now}`];
 }
 
-/** 每一处只在还是合并时改成的样子才退回去；后面别的单又改过的，把「原来是什么」交给它，等它恢复时再退。 */
-async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date, returned: Rows): Promise<void> {
+/** 每一处只在还是合并时改成的样子才退回去；后面别的单又改过的，把「原来是什么」交给它，等它恢复时再退。返回要告诉人的话。 */
+async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date, returned: Rows): Promise<string[]> {
   const seats = new Map<string, { packageId: string; seq: number }>();
+  const kept = new Set<unknown>((await tx.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.orderId, u.keepId))).map((i) => i.id));
+  const missing: Moved[] = [];
   // 同一处可能先后改过两次，倒着退
   for (const m of [...u.moved].reverse()) {
     const table: PgTable = MOVED[m.t];
     const cols = getTableColumns(table) as Record<string, PgColumn>;
     const [row] = (await tx.select().from(table).where(eq(cols.id!, m.id))) as Record<string, unknown>[];
+    if (m.t === "stockUnits") {
+      // 对账会给件换行（同名的几行），只要还在保留的单上就搬回去；随件数改少去掉了的，下面放回来
+      if (!row) missing.push(m);
+      else if (kept.has(row.orderItemId)) await tx.update(stockUnits).set(m.from).where(eq(stockUnits.id, m.id));
+      continue;
+    }
     if (!row || row[m.own] !== m.to[m.own]) continue;
     if (seats.has(m.id)) row.seq = seats.get(m.id)!.seq;
     const later = others.flatMap((o) => o.undo.moved.filter((x) => x.t === m.t && x.id === m.id && (x.n ?? 0) > (m.n ?? 0)).map((x) => ({ o, x }))).sort((a, b) => a.x.n! - b.x.n!);
@@ -362,6 +373,7 @@ async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date, r
     const taken = new Set((await tx.select({ seq: packageLegs.seq }).from(packageLegs).where(eq(packageLegs.packageId, s.packageId))).map((l) => l.seq));
     await tx.update(packageLegs).set({ seq: taken.has(s.seq) ? Math.max(...taken, 0) + 1 : s.seq }).where(eq(packageLegs.id, id));
   }
+  const notes = await unitsBack(tx, u, others, since, missing);
   const alive = new Set((await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, [...u.units.map((x) => x.set.packageId).filter((x): x is string => typeof x === "string"), u.keepId]))).map((r) => r.id));
   const cols = getTableColumns(stockUnits) as Record<string, PgColumn>;
   // 和它一起合的、比它后合的，件记的是它还在时候的样子：它走了，改记它合进来之前的，那次顶掉的件也是。
@@ -390,6 +402,7 @@ async function moveBack(tx: AppDb, u: MergeUndo, others: Other[], since: Date, r
     if (!Object.keys(set).length) continue;
     await tx.update(stockUnits).set(set).where(eq(stockUnits.id, x.id));
   }
+  return notes;
 }
 
 /** v3.7.0 合的没记每一段是因为并哪个包裹挪的，分几次恢复会差一位：都恢复了，把空出来的位子补上。 */

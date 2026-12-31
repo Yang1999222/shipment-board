@@ -11,7 +11,7 @@ import { costLabel } from "../../../shared/domain/costs.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { refundKey } from "../../../shared/domain/refund.ts";
 import type { AppDb } from "../../db/client.ts";
-import { costEntries } from "../../db/schema.ts";
+import { costEntries, orderPackages, packages } from "../../db/schema.ts";
 import { isRefund } from "../costs.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import type { Payload } from "../trash.ts";
@@ -25,10 +25,17 @@ type Log = { payload: Payload; undo: MergeUndo };
 export type Booked = { fee: Fee; of: readonly string[] };
 
 const keyOf = (f: Fee, amount = Number(f.amount)) => [f.kind, amount, f.currency, shanghaiDay(f.paidAt)].join("|");
-const saying = (f: Fee, amount = Number(f.amount)) => `${costLabel(f.kind, f.scopeType)} ${amount} ${f.currency}（${shanghaiDay(f.paidAt)} 付）`;
+export const saying = (f: Fee, amount = Number(f.amount)) => `${costLabel(f.kind, f.scopeType)} ${amount} ${f.currency}（${shanghaiDay(f.paidAt)} 付）`;
 
-/** 两个包裹上有没有一样的费用。 */
-export const feeInCommon = (a: readonly Fee[], b: readonly Fee[]) => a.some((x) => b.some((y) => keyOf(x) === keyOf(y)));
+/** 两个包裹上一样的费用有几笔。 */
+export function feesInCommon(a: readonly Fee[], b: readonly Fee[]): number {
+  const rest = b.map((f) => keyOf(f));
+  return a.filter((f) => {
+    const i = rest.indexOf(keyOf(f));
+    if (i >= 0) rest.splice(i, 1);
+    return i >= 0;
+  }).length;
+}
 
 /** 同一个包裹上的费用里，哪几笔别的单也记过、不用再算：编号 → 替它算数的是哪笔。排在前面的留着算。 */
 export function twinFees(rows: readonly Booked[]): Map<string, SpareFee> {
@@ -104,8 +111,47 @@ export async function refundTip(tx: AppDb, p: { keepId: string; dropIds: readonl
   return `也可以先删掉${who}上的退款 ${list.slice(0, 3).join("、")}${list.length > 3 ? ` 等 ${list.length} 笔` : ""}，再合并：打开它的详情，在「库存和成本」里删。真是另外退的一笔，合并后再记到留下的单上。`;
 }
 
-/** 一张单刚拆开：还合着的别的单，替它们算数的那笔要是只有拆开的这张记过、跟着走了，换成算它们自己存着的。 */
+/**
+ * 两张单共用的包裹并掉了，只拆出一张：包裹跟着它回来了，搬走的费用当时只记在另一张的恢复资料里（mergePackages.ts 的 absorb），也一起回包裹上。
+ * 不然包裹是空的，钱留在保留的单上。返回跟着走了的那几笔。
+ */
+async function sharedBack(tx: AppDb, others: readonly Other[]): Promise<Set<string>> {
+  const moves = others.flatMap((o) => o.undo.moved.filter((m) => m.t === "costEntries").map((m) => ({ o, m, box: String(m.from.scopeId) })));
+  const alive = new Set(moves.length ? (await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, moves.map((x) => x.box)))).map((r) => r.id) : []);
+  const gone = new Set<string>();
+  for (const { o, m, box } of moves) {
+    if (!alive.has(box)) continue;
+    const done = await tx.update(costEntries).set({ scopeId: box }).where(and(eq(costEntries.id, m.id), eq(costEntries.scopeId, String(m.to.scopeId)))).returning({ id: costEntries.id });
+    for (const r of done) gone.add(r.id);
+    o.undo.moved = o.undo.moved.filter((x) => x !== m);
+    o.dirty = true;
+  }
+  return gone;
+}
+
+/**
+ * 已取消的包裹没带过来的，费用挂在了留下的包裹上（mergePackages.ts 的 leaveBehind）；那个包裹是刚拆开的这张带来的、跟着走了：
+ * 改挂到还在保留的单上的包裹。没有别的包裹可挂，就先留在那里，它自己那张拆开时再拿回去。
+ */
+async function hostAgain(tx: AppDb, undo: MergeUndo, others: readonly Other[]): Promise<void> {
+  const left = new Set(undo.added.packages);
+  const guests = others.flatMap((o) => o.undo.moved.filter((m) => m.t === "costEntries" && left.has(String(m.to.scopeId)) && o.undo.swap.some(([from, to]) => from === m.from.scopeId && to === null)).map((m) => ({ o, m })));
+  if (!guests.length) return;
+  const here = await tx.select({ id: packages.id, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, undo.keepId)).orderBy(orderPackages.createdAt, packages.id);
+  const host = here.find((p) => p.stage !== "cancelled") ?? here[0];
+  if (!host) return;
+  for (const { o, m } of guests) {
+    if (here.some((p) => p.id === m.to.scopeId)) continue;
+    await tx.update(costEntries).set({ scopeId: host.id }).where(and(eq(costEntries.id, m.id), eq(costEntries.scopeId, String(m.to.scopeId))));
+    m.to = { scopeId: host.id };
+    o.dirty = true;
+  }
+}
+
+/** 一张单刚拆开：还合着的别的单，替它们算数的那笔要是只有拆开的这张记过、或者跟着包裹走了，换成算它们自己存着的。 */
 export async function feesBack(tx: AppDb, undo: MergeUndo, others: readonly Other[]): Promise<void> {
+  const left = await sharedBack(tx, others);
+  await hostAgain(tx, undo, others);
   const waiting = others.flatMap((o) => (o.undo.fees ?? []).filter((f) => f.of.includes(undo.dropId)).map((f) => ({ o, f })));
   if (!waiting.length) return;
   // 合着时人删掉了的，就是不要了，不拿存着的顶
@@ -115,7 +161,7 @@ export async function feesBack(tx: AppDb, undo: MergeUndo, others: readonly Othe
   for (const { o, f } of waiting) {
     o.dirty = true;
     f.of = f.of.filter((id) => id !== undo.dropId);
-    if (f.of.length || !alive.has(f.twin)) continue;
+    if ((f.of.length && !left.has(f.twin)) || !alive.has(f.twin)) continue;
     const instead = now.get(f.twin);
     if (instead) {
       Object.assign(f, { twin: instead.id, of: [...instead.by] });

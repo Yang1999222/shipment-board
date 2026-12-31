@@ -39,7 +39,7 @@ import { refundTip, unitDoubts } from "./mergeFees.ts";
 import { mergeFields } from "./mergeFields.ts";
 import { settlePaid } from "./mergeMoney.ts";
 import { mergePackages } from "./mergePackages.ts";
-import { asCounted, matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
+import { asCounted, insideOf, matchItems, planUnits, type UnitPlan } from "./mergeUnits.ts";
 import { emptyUndo, type MergeUndo, plain, type Plain, stillMerged, swapAll, swapIds } from "./unmerge.ts";
 import { type UnitUse, unitsOfItems } from "./usedUnits.ts";
 import { asFieldLocks } from "./writes.ts";
@@ -159,7 +159,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   // —— 包裹 ——
   const links = await tx.select().from(orderPackages).where(inArray(orderPackages.orderId, ids)).orderBy(orderPackages.createdAt, orderPackages.packageId);
   const apart = dropIds.filter((d) => isSeparate(sides.get(d)!, sides.get(keepId)!));
-  const { gone, behind, trashed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, apart: new Set(apart), dead: isDead(keepId) ? (isDead(base) ? "none" : "all") : "dropped", logOf, notes, refuse: (m) => refuse(409, m), now });
+  const { gone, behind, trashed, guessed } = await mergePackages(tx, { keepId, orderIds: ids, links, siblings: siblingBoxes, apart: new Set(apart), inside: insideOf(counted, match), dead: isDead(keepId) ? (isDead(base) ? "none" : "all") : "dropped", logOf, notes, refuse: (m) => refuse(409, m), now });
   notes.push(...(await unitDoubts(tx, new Map(used.map((u) => [u.unit.id, orderOf.get(u.unit.orderItemId)!])))));
   const stays = (id: string) => gone.get(id) ?? id;
   const stayPut = (l: { orderId: string; packageId: string }) => l.orderId === keepId && !gone.has(l.packageId) && !behind.has(l.packageId);
@@ -347,7 +347,7 @@ async function merge(tx: AppDb, keepId: string, dropIds: string[], itemsFrom: st
   }
   await tx.insert(auditLogs).values({
     actor, action: "order.merge", objectType: "order", objectId: keepId,
-    summary: `合并重复订单 ${cleanOrderNo(keep.orderNo)}：${dropIds.length} 张并进这一单，30 天内可在「最近删除」恢复`,
+    summary: `合并重复订单 ${cleanOrderNo(keep.orderNo)}：${dropIds.length} 张并进这一单，30 天内可在「最近删除」恢复${guessed.map((x) => `。${x}`).join("")}`,
     diff: { ...({ dropIds, trashIds, itemsFrom: base, amount: paid } satisfies MergeDiff), filled: f.filled, differs: f.differs, packages: Object.fromEntries(gone), leftPackages: [...trashed], units: plan.moves.length },
   });
   if (separateIds.length) await markSeparate(tx, [keepId, ...separateIds], cleanOrderNo(keep.orderNo));
