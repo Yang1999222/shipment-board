@@ -20179,10 +20179,9 @@ html[data-theme="ink"] .tm-page {
   border-style: dashed;
 }
 
+/* 按行排：名字太长时末尾才有省略号 */
 .ap-preset-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-block;
   max-width: 200px;
   min-height: 30px;
   padding: 3px 12px 3px 4px;
@@ -20210,11 +20209,12 @@ html[data-theme="ink"] .tm-page {
 
 .ap-preset-pick img,
 .ap-preset-pick > span {
-  display: grid;
-  flex: none;
+  display: inline-grid;
   place-items: center;
   width: 22px;
   height: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
   border-radius: 50%;
   background: var(--surface);
   color: var(--muted);

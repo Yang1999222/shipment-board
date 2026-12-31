@@ -317,6 +317,11 @@ describe("手机上点得到、看得全", () => {
     expect(inMedia(phone, ".refund-pick")).toContain("min-height: 40px;");
   });
 
+  it("常用商品名字太长：末尾是省略号，不是硬切掉", () => {
+    // 省略号只在按行排的框里才有，inline-flex 里没有
+    expect(base(".ap-preset-pick")).toMatch(/display: inline-block;[\s\S]*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
+  });
+
   it("按邮件核对、转运商费用：勾选框外面 40×40 都能点", () => {
     expect(base(".trade-picked > li > .pick-hit")).toMatch(/position: relative;\s*flex: none;\s*width: auto;\s*height: auto;/);
     expect(base(".trade-picked > li > .pick-hit::after")).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: 40px;\s*height: 40px;\s*transform: translate\(-50%, -50%\);/);
