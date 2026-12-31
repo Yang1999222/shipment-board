@@ -4,13 +4,15 @@
  * 去掉的时候写操作记录：是哪一行第几件，连它一共几件。费用先转到留下的件上，备注后面加一句给人看的（refund.ts 的 movedNote）。
  * 件数改回来，先没了的后回来：费用回到原来那件上，退回商家的还是退回商家。件数怎么一步步改少的，改回来就怎么一步步退回去。
  */
-import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
-import { movedNote, refundNote } from "../../../shared/domain/refund.ts";
+import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
+import { movedNote, refundNote, SENT_BACK } from "../../../shared/domain/refund.ts";
 import type { AppDb } from "../../db/client.ts";
 import { auditLogs, costEntries } from "../../db/schema.ts";
 
 const MOVE = "cost.move";
 const SENT = "stock.sent_back";
+/** 退回商家那次出库的流水原因 */
+export const SENT_OUT = `出库：${SENT_BACK}`;
 
 type Cost = Pick<typeof costEntries.$inferSelect, "id" | "note" | "amount" | "currency">;
 type Spot = { id: string; item: string; seq: number };
@@ -69,14 +71,49 @@ export function homesOn(item: string, homes: readonly Home[]): Home[] {
   return [...bySeq.values()].sort((a, b) => a.of - b.of);
 }
 
+type Logged = { costId: string; from: string; item?: string; seq?: number; of?: number; left?: number };
+const movesOf = async (db: AppDb, costIds: string[]) => (costIds.length ? db.select({ diff: auditLogs.diff, at: auditLogs.createdAt }).from(auditLogs)
+  .where(and(eq(auditLogs.action, MOVE), inArray(sql`${auditLogs.diff}->>'costId'`, costIds))).orderBy(asc(auditLogs.createdAt)) : []);
+
+/** 一笔费用某个时候坐在哪一件上；left = 那时备注里已经有几句。item、seq = 那件去掉时在哪一行第几件，以前记的没有 */
+export type Seat = { unit: string; item?: string; seq?: number; left: number };
+/** 这几笔费用在 `at` 那时各坐在哪一件上。那以后没转过的给 undefined：就在现在这件上。 */
+export async function seatsAt(db: AppDb, costIds: string[]): Promise<(costId: string, at: Date) => Seat | undefined> {
+  const of = new Map<string, { at: Date; seat: Seat }[]>();
+  const steps = new Map<string, number>();
+  for (const l of await movesOf(db, costIds)) {
+    const { costId, from, item, seq, left } = l.diff as Logged;
+    const n = steps.get(costId) ?? 0;
+    of.set(costId, [...(of.get(costId) ?? []), { at: l.at, seat: { unit: from, left: n, ...(item ? { item } : {}), ...(seq ? { seq } : {}) } }]);
+    steps.set(costId, left ?? n + 1);
+  }
+  return (costId, at) => of.get(costId)?.find((x) => x.at > at)?.seat;
+}
+
+/** 退回商家、随件数改少去掉了的一件。stand = 件数改回来以后顶着它的那件，没有就是还没回来 */
+export type Sent = { item: string; seq: number; sentBack: SentBack; stand?: string };
+/** `after` 以后，这几行里退回商家又去掉了的件，按那件原来的编号找。 */
+export async function sentAfter(db: AppDb, items: string[], after: Date): Promise<Map<string, Sent>> {
+  const logs = items.length ? await db.select({ unit: auditLogs.objectId, diff: auditLogs.diff }).from(auditLogs)
+    .where(and(eq(auditLogs.action, SENT), gt(auditLogs.createdAt, after), inArray(sql`${auditLogs.diff}->>'item'`, items))).orderBy(asc(auditLogs.createdAt)) : [];
+  const spots = new Map<string, Sent & { unit: string }>();
+  for (const l of logs) {
+    const { item, seq, sentBack } = l.diff as Home;
+    const key = `${item}|${seq}`;
+    const was = spots.get(key);
+    if (sentBack) spots.set(key, { unit: was?.stand === l.unit ? was!.unit : l.unit!, item: item!, seq, sentBack });
+    else if (was?.unit === l.unit) spots.delete(key);
+    else if (was) spots.set(key, { ...was, stand: l.unit! });
+  }
+  return new Map([...spots.values()].map(({ unit, ...s }) => [unit, s]));
+}
+
 /**
  * 转走过的费用（`item`、`order`：现在坐在哪一行、哪一单），原来依次记在哪几件上，按费用编号找。
  * 升级以前转走的，操作记录里没写哪一行：照现在坐着的那一行认；后来合并过别的单的，那一行的第几件可能是别人的，不认。
  */
 export async function homesOf(db: AppDb, fees: readonly { id: string; note: string | null; item: string; order: string }[]): Promise<Map<string, Home[]>> {
-  type Logged = { costId: string; from: string; item?: string; of?: number; left?: number };
-  const logs = await db.select({ diff: auditLogs.diff, at: auditLogs.createdAt }).from(auditLogs)
-    .where(and(eq(auditLogs.action, MOVE), inArray(sql`${auditLogs.diff}->>'costId'`, fees.map((f) => f.id)))).orderBy(asc(auditLogs.createdAt));
+  const logs = await movesOf(db, fees.map((f) => f.id));
   const steps = new Map<string, (Logged & { at: Date })[]>();
   for (const l of logs) {
     const d = l.diff as Logged;

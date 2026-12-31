@@ -13,7 +13,8 @@ import {
 import { mirrorPackageOntoOpenLeg } from "../packageLegs.ts";
 import { packRows, type TableKey } from "../trash.ts";
 import type { MergeLog } from "./merge.ts";
-import { doubtNotes, feeInCommon, onceNotes, twinFees } from "./mergeFees.ts";
+import { fillBlanks, type Inside, sameCarrier } from "./mergeBlanks.ts";
+import { doubtNotes, feesInCommon, onceNotes, twinFees } from "./mergeFees.ts";
 import { joinLegs } from "./mergeLegs.ts";
 import { trackingText } from "./queries.ts";
 import { plain, type Plain, type SpareFee } from "./unmerge.ts";
@@ -35,6 +36,8 @@ type Input = {
   dead: "all" | "dropped" | "none";
   /** 和保留的那张像是分开买的两样 */
   apart: ReadonlySet<string>;
+  /** 每个包裹里分了什么 */
+  inside: Inside;
   logOf: (orderIds: string[]) => MergeLog;
   notes: string[];
   refuse: (message: string) => never;
@@ -47,12 +50,14 @@ export type PackagePlan = {
   behind: Set<string>;
   /** 里面跟着单子进最近删除的（还挂着别的单的不算） */
   trashed: Set<string>;
+  /** 没单号的包裹对的是哪个单号，是猜的：要告诉人的话 */
+  guessed: string[];
 };
 
 /** order_packages 由调用方改；gone、trashed 的包裹行由调用方删。 */
 export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   const { links, logOf, notes } = p;
-  const out: PackagePlan = { gone: new Map(), behind: new Set(), trashed: new Set() };
+  const out: PackagePlan = { gone: new Map(), behind: new Set(), trashed: new Set(), guessed: [] };
   const ids = [...new Set([...links.map((l) => l.packageId), ...p.siblings])];
   if (!ids.length) return out;
   const pkgs = await tx.select().from(packages).where(inArray(packages.id, ids)).orderBy(packages.id).for("update");
@@ -92,23 +97,22 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
       else if (!dead(x)) notes.push(`单号 ${x.trackingNo} 有两个包裹，各自合过箱或还挂着别的单，两个都留着。`);
     }
   }
-  // 一边只写了快递、还没单号，另一边有单号：是同一个包裹还没填单号
+  const fees = await tx.select().from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, pkgs.map((x) => x.id)))).orderBy(costEntries.createdAt, costEntries.id);
+  const feesOn = (x: Pkg) => fees.filter((f) => f.scopeId === x.id);
+  // 一边只写了快递、还没单号，另一边有单号：是同一个包裹还没填单号（mergeBlanks.ts）
   const paired = new Set(pairs.flatMap(([a, b]) => [a.id, b.id]));
   const tracked = (x: Pkg) => Boolean(x.trackingNo?.trim());
   const arrived = (x: Pkg) => x.stage === "delivered";
   const blank = (x: Pkg) => owners(x.id).length > 0 && !tracked(x) && !fixed(x) && !eventCount.get(x.id) && !cancelled(x);
-  for (const x of pkgs) {
-    if (!blank(x) || arrived(x)) continue;
-    const mine = owners(x.id);
-    const twin = pkgs.find((q) => owners(q.id).length && tracked(q) && !cancelled(q) && !paired.has(q.id) && !owners(q.id).some((o) => mine.includes(o)) && sameCarrier(x, q));
-    if (!twin) continue;
-    paired.add(x.id).add(twin.id);
-    pairs.push([x, twin]);
+  const boxOf = (x: Pkg) => ({ pkg: x, of: owners(x.id), fees: feesOn(x) });
+  const filled = fillBlanks(pkgs.filter((x) => blank(x) && !arrived(x)).map(boxOf), pkgs.filter((q) => owners(q.id).length && tracked(q) && !cancelled(q) && !paired.has(q.id)).map(boxOf), p.inside);
+  for (const pair of filled.pairs) {
+    paired.add(pair[0].id).add(pair[1].id);
+    pairs.push(pair);
   }
+  notes.push(...(out.guessed = filled.notes));
 
   // 还没对上的，和别的单记过同一笔费用：也是同一个包裹，录了几遍。都没单号的，要么都签收了，要么都没有
-  const fees = await tx.select().from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, pkgs.map((x) => x.id)))).orderBy(costEntries.createdAt, costEntries.id);
-  const feesOn = (x: Pkg) => fees.filter((f) => f.scopeId === x.id);
   const into = (stay: Pkg) => [stay, ...pairs.flatMap(([a, b]) => (b === stay ? [a] : []))];
   const keepFirst = [...pkgs].sort((a, b) => Number(kept(b)) - Number(kept(a)));
   for (const x of keepFirst.toReversed()) {
@@ -117,7 +121,7 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
     const stay = keepFirst.find((q) => {
       if (q === x || !owners(q.id).length || cancelled(q) || pairs.some(([a]) => a === q) || !sameCarrier(x, q) || (arrived(x) !== arrived(q) && !(tracked(q) && arrived(q)))) return false;
       const all = into(q);
-      return !all.some((y) => owners(y.id).some((o) => mine.includes(o) || p.apart.has(o))) && feeInCommon(feesOn(x), all.flatMap(feesOn));
+      return !all.some((y) => owners(y.id).some((o) => mine.includes(o) || p.apart.has(o))) && feesInCommon(feesOn(x), all.flatMap(feesOn)) > 0;
     });
     if (!stay) continue;
     paired.add(x.id).add(stay.id);
@@ -134,9 +138,9 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   }
 
   for (const x of pkgs) if (owners(x.id).length && dead(x) && !paired.has(x.id)) out.behind.add(x.id);
-  // 保留的单上还在走的包裹：费用优先挂它
+  // 费用优先挂在保留的单自己的、还在走的包裹上：别的单带来的，拆开时会跟着走
   const onKeep = pkgs.filter((x) => !out.gone.has(x.id) && !out.behind.has(x.id) && owners(x.id).length && (kept(x) || !p.siblings.has(x.id) || [...out.gone].some(([a, b]) => b === x.id && owners(a).includes(p.keepId))));
-  const host = onKeep.find((x) => !cancelled(x)) ?? onKeep[0];
+  const host = onKeep.find((x) => !cancelled(x) && kept(x)) ?? onKeep.find((x) => !cancelled(x)) ?? onKeep[0];
   for (const x of pkgs) {
     if (!out.behind.has(x.id) || outside.has(x.id)) continue;
     const name = x.trackingNo?.trim() || "没单号的包裹";
@@ -152,14 +156,12 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   return out;
 }
 
-const sameCarrier = (a: Pkg, b: Pkg) => !a.carrier?.trim() || !b.carrier?.trim() || a.carrier.trim().toLowerCase() === b.carrier.trim().toLowerCase();
-
 const saver = (logs: readonly MergeLog[]) => (key: TableKey, rows: Record<string, unknown>[], to = logs) => {
   if (rows.length) for (const l of to) l.payload[key] = [...(l.payload[key] ?? []), ...packRows(key, rows)];
 };
 
 const PKG_COLS = ["carrier", "route", "expectedDeliveryDate", "latestSummary", "stage"] as const;
-const LEG_COLS = ["packageId", "seq", "carrier", "stage", "latestSummary", "closedAt"] as const;
+const LEG_COLS = ["packageId", "seq", "carrier", "trackingNo", "carrierTrackingKey", "stage", "latestSummary", "closedAt"] as const;
 
 /** away 并进 stay：说的是同一个包裹。twins：两边各记过的同一笔费用，哪几笔不算（mergeFees.ts）。 */
 export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly MergeLog[], now: Date, tick: () => number, twins: ReadonlyMap<string, SpareFee>): Promise<void> {
@@ -171,6 +173,11 @@ export async function absorb(tx: AppDb, away: Pkg, stay: Pkg, logs: readonly Mer
   const { twin, order } = joinLegs(stayLegs, awayLegs);
   save("packageLegs", awayLegs.filter((l) => twin.has(l.id)));
   if (order.length > stayLegs.length) await seatLegs(tx, stay.id, order, new Map([...awayLegs, ...stayLegs].map((l) => [l.id, l])), now);
+  // 说的是同一段，留下的没写单号、并掉的写着：补上，不然合着的时候那一段的单号就看不到了
+  for (const l of awayLegs) {
+    const s = l.trackingNo?.trim() ? stayLegs.find((x) => x.id === twin.get(l.id) && !x.trackingNo?.trim()) : undefined;
+    if (s) await tx.update(packageLegs).set({ trackingNo: l.trackingNo, carrierTrackingKey: l.carrierTrackingKey, carrier: l.carrier || s.carrier }).where(eq(packageLegs.id, s.id));
+  }
 
   const known = new Set((await tx.select({ f: events.fingerprint }).from(events).where(and(eq(events.objectType, "package"), eq(events.objectId, stay.id)))).map((r) => r.f).filter(Boolean));
   for (const e of await tx.select().from(events).where(and(eq(events.objectType, "package"), eq(events.objectId, away.id)))) {

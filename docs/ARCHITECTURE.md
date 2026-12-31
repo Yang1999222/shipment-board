@@ -229,6 +229,7 @@ shipment-status/
 | `NotionSyncBar` `ImportCutoverBar` | v3 起没有入口（撤下 Notion），下个大版本删 |
 | `LocalDraftsBar` | v3 录入与运维：早期存在浏览器里的草稿还没入库时才显示，一键补进台账（原「试导入对照」的一半） |
 | `MailSampleCard` | v3 设置 → 数据接入「复制脱敏邮件样本」：选一封 → 看脱敏后的全文 → 漏掉的词自己补上 → 复制 |
+| `services/orders/mergeBlanks.ts`、`unmergeUnits.ts` | v3.18.3 合并时没单号的包裹配单号（纯函数，猜的带一句话）；拆开时把合着期间去掉的件和它上面的钱放回去，费用以前坐在哪看 `stock/goneUnits.ts` |
 | `lib/pageTop.ts`、`lib/toastLift.ts` | v3.18.2 量页头高度，记在外壳的 `--page-top`，勾选条照它停；算提示条该浮多高（`BARS` 是会贴在屏幕底下的按键条） |
 | `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月；接了两个以上邮箱时可以只拉一个（v3.4.0，不记到下次） |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
@@ -469,7 +470,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **双时钟**：详情面板区分「运输段 / 最近物流事件 / 上次拉轨迹」（`track-meta` + `packages.lastEventAt`）；列表 `eventAt` 与「需关注」只用物流事件 `occurredAt`，不用订单 `updatedAt`（轮询写时钟）冒充。  
 - **限流**：`mail/sync`、`track/poll|refresh`、`notion` 镜像、`ledger/export` 滑动窗口限流（`API_RATE_*`）。供应商状态只报密钥是否配置，不回片段。  
 - **自动同步**：邮件 / 查件轮询 / 日同步共用 `sync_runs`（`mail_sync` · `track_poll` · `daily_sync`）；同 kind 互斥锁；日同步由服务端按 `DAILY_SYNC_MINUTES` 定时跑，页面不再在打开时触发；今日同步条显示上次成功、下次计划和各步结果，页面打开时每 2 分钟看一次状态，服务端跑完新一轮就刷新数据；`TRACK_POLL_MINUTES` 定时任务同样落库。  
-- **供应商错误分类**：`scripts/providers/errors.mjs` 归一为 auth/quota/not_found/invalid/network/upstream/empty；详情刷新与 `sync_runs.error` 带可读标签，不把失败误判为包裹丢失。  
+- **供应商错误分类**：`scripts/providers/errors.mjs` 归一为 auth/quota/not_found/invalid/network/upstream/empty；详情刷新与 `sync_runs.error` 带可读标签，不把失败误判为包裹丢失。供应商能明确说出原因的自己带 `errorClass`（17TRACK 的密钥不对、IP 不在白名单、账号停用由 `accountError17` 认，刚登记还没取到轨迹算 `empty`）；标签由 `labelledMessage` 加，只加一遍。  
 - **Ship24**：`TRACK_PROVIDER=ship24` 或 auto 在仅有 `SHIP24_API_KEY` 时启用；`POST /trackers/track` 幂等建单并同步回事件；无密钥时回退 mock。  
 - **运维可观测**：`GET /api/audit` 列出最近操作；`GET /api/health` 仅 `ok` + `authRequired`；`GET /api/ops/health` 含 sync / 供应商配置态（不回密钥）；工具区展示最近审计；webhook 归一 generic / Ship24 载荷。  
 - **T14 访问边界**：配置令牌后无凭证不可读订单/原邮件、不可触发 mail/track/notion 同步；登录后用会话 cookie 访问；`.env` 里残留 `VITE_BOARD_API_TOKEN` 时启动器提示可删（不再打进页面）；Vite `VITE_ALLOWED_HOSTS`（默认 `all`，可收紧为名单）。  

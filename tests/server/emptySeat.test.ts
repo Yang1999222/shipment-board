@@ -49,9 +49,9 @@ type Letter = { track?: string; names?: string[]; carrier?: string; /** 亚马�
 const boxes = async () => (await db.select({ p: packages }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).orderBy(asc(orderPackages.createdAt), asc(packages.id))).map((r) => r.p);
 const numbers = async () => (await boxes()).map((p) => p.trackingNo);
 const theOrder = async () => (await db.select().from(orders))[0]!;
-/** 一单几样东西各一件，几个包裹都还没有单号 */
+/** 一单几样东西各一件（几个包裹里都有的，有几个就几件），几个包裹都还没有单号 */
 async function waiting(...list: Empty[]) {
-  const id = (await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO, items: GOODS.map((name) => ({ name, quantity: 1 })), actor: "user" })).order!.id;
+  const id = (await createOrder(db, { platform: "Amazon.co.jp", orderNo: NO, items: GOODS.map((name) => ({ name, quantity: list.filter((b) => b.items?.includes(name)).length || 1 })), actor: "user" })).order!.id;
   const items = await db.select().from(orderItems);
   const allocations: { orderItemId: string; packageId: string; quantity: number }[] = [];
   for (const b of list) {
@@ -115,6 +115,8 @@ describe.each(Object.keys(WAYS) as Way[])("%s", (way) => {
     ["几个上面记的运费一样多", [{ fee: 30 }, { fee: 30 }], {}, 1],
     ["几个都写着走转运", [{ route: "forwarding" }, { route: "forwarding" }], {}, 1],
     ["记过运费，可信里的商品说得清是哪个", [{ items: [CUP], fee: 30 }, { items: [LAMP], fee: 50 }], { names: [LAMP] }, 2],
+    ["装的一样，记的运费也一样：先建的", [{ items: [CUP], fee: 30 }, { items: [CUP], fee: 30 }], { names: [CUP] }, 1],
+    ["装的一样、运费不一样，可只有一个写着信里那家快递", [{ items: [CUP], fee: 30, carrier: YAMATO }, { items: [CUP], fee: 50, carrier: SAGAWA }], { names: [CUP], carrier: SAGAWA }, 2],
   ])("%s", async (_, list, m, at) => {
     await waiting(...list);
     expect(await letter(way, m)).toBeUndefined();
@@ -139,6 +141,8 @@ describe.each(Object.keys(WAYS) as Way[])("%s", (way) => {
     ["只有一个指定了转运商", [{}, { forwarder: "myus" }], {}],
     ["只有一个记了入仓重量", [{ kg: 1.5 }, {}], {}],
     ["信里没写快递，几个写的又不是同一家", [{ carrier: YAMATO }, { carrier: SAGAWA }], {}],
+    ["装的一样、信里说的就是这样，可记的运费不一样", [{ items: [CUP], fee: 30 }, { items: [CUP], fee: 50 }], { names: [CUP] }],
+    ["装的一样、信里说的就是这样，可只有一个记了运费", [{ items: [CUP] }, { items: [CUP], fee: 50 }], { names: [CUP] }],
   ])("%s：说不准，在等的都不填", async (_, list, m) => {
     await waiting(...list);
     const said = await letter(way, m);

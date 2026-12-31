@@ -169,7 +169,7 @@ export type EmptyBox = { id: string; fits: boolean; has: (rows: readonly Row[]) 
  * 发货信带来一个新单号，填进哪个还没有单号的包裹；没有合适的就是空的，照旧另建。
  * - 只有一个空的：就是它。信里写的几样都认得、却没有一样分在它里面的，不是它。
  * - 有几个空的：信里写的每一样都在它里面才算。件数正好的先选；装得下的只有一个也算，有几个就不猜。
- *   装的一模一样的几个，填哪个都对，选先建的。
+ *   装的一模一样的几个，人在上面记的也一样，填哪个都对，选先建的；记的不一样就不猜：填错了，两个包裹的运费就对调了。
  */
 export function emptyBoxFor(own: readonly Row[], empties: readonly EmptyBox[], items: readonly MailLine[]): string | undefined {
   const live = own.filter((r) => !r.cancelled && r.quantity > 0);
@@ -184,8 +184,9 @@ export function emptyBoxFor(own: readonly Row[], empties: readonly EmptyBox[], i
   }
   if (!known) return undefined;
   const holds = empties.filter((b) => b.fits && b.has(live) >= sum(said) && said.every((x) => inside(b, x) >= x.quantity));
-  const exact = holds.find((b) => b.has(live) === sum(said));
-  return (exact ?? (holds.length === 1 ? holds[0] : undefined))?.id;
+  const exact = holds.filter((b) => b.has(live) === sum(said));
+  const alike = exact.every((b) => b.marks === exact[0]!.marks);
+  return (exact.length ? alike : holds.length === 1) ? (exact[0] ?? holds[0])!.id : undefined;
 }
 
 /**
