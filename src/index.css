@@ -2945,6 +2945,16 @@ h1 {
   font-weight: 650;
 }
 
+/* 链接做成按键的：字上下居中，不带下划线 */
+a.btn-primary,
+a.btn-secondary,
+a.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .btn-primary {
   background: var(--accent);
   border: 1px solid var(--accent);
@@ -9256,6 +9266,10 @@ button.track-watch-thumb:focus-visible {
   .say-stacked {
     display: inline;
   }
+}
+
+.provider-links a {
+  color: var(--accent);
 }
 
 /* 点了一条滚到这里：停在页头下面（手机上顶栏两行） */
