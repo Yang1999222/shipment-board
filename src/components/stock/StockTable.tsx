@@ -113,7 +113,7 @@ function Cards({ units, caption, onOpen, onStep, onDelete, selected, onToggle, n
         const price = priceOf(u);
         return (
           <li key={u.id} data-selected={selected?.has(u.id) || undefined}>
-            {selected ? <input type="checkbox" className="ledger-check" aria-label={`选中 ${u.name}`} checked={selected.has(u.id)} onChange={() => onToggle?.(u.id)} /> : null}
+            {selected ? <label className="pick-hit"><input type="checkbox" className="ledger-check" aria-label={`选中 ${u.name}`} checked={selected.has(u.id)} onChange={() => onToggle?.(u.id)} /></label> : null}
             <button type="button" className="trade-item" onClick={() => onOpen(u)}>
               <Thumb src={u.thumb} name={u.name} />
               <span>

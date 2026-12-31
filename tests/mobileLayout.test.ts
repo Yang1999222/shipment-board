@@ -236,6 +236,32 @@ describe("手机上点得到、看得全", () => {
     expect(px(base(".helper-top"), "z-index")).toBeGreaterThan(px(base(".trade-bulk"), "z-index"));
   });
 
+  it("手机上的小按键：样子不变，外面一圈也能点，凑够 40px，挨着的不互相盖住", () => {
+    const phone = "(max-width: 640px)";
+    const small = [".nt-tab", ".nt-tool", ".nt-new-btn", ".nt-open", ".nt-group-toggle", ".nt-menu summary", ".pager-num", ".pager-actions > .btn-ghost", ".fwd-pager button", ".carrier-chip"];
+    for (const s of small) {
+      expect(inMedia(phone, s), s).toContain("position: relative;");
+      const ring = inMedia(phone, `${s}::after`);
+      expect(ring, s).toMatch(/content: "";\s*position: absolute;\s*top: 50%;\s*left: 50%;\s*width: max\(100%, 40px\);\s*height: 40px;/);
+    }
+    // 「⋯」左边紧挨着「查看检测」，只往右加
+    expect(inMedia(phone, ".nt-menu summary::after")).toMatch(/left: 0;\s*transform: translateY\(-50%\);/);
+    // 换行时上下两排隔够：按键高 + 间隔 ≥ 40
+    const gap = (s: string, prop = "gap") => px(inMedia(phone, s), prop);
+    expect(28 + gap(".nt-tabs", "row-gap")).toBeGreaterThanOrEqual(40);
+    expect(26 + gap(".carrier-chips", "row-gap")).toBeGreaterThanOrEqual(40);
+    for (const s of [".pager-actions", ".fwd-pager"]) expect(inMedia(phone, s), s).toBe("flex-wrap: wrap;\n    gap: 12px 10px;");
+  });
+
+  it("库存、卖出的卡片：勾选框外面 40×40 都能点", () => {
+    const ring = base(".trade-cards > li > .pick-hit::after");
+    expect(ring).toMatch(/right: -10px;\s*width: 40px;\s*height: 40px;/);
+    // 右边正好到商品名那个按键跟前（卡片里隔 10px）
+    expect(px(base(".trade-cards > li"), "gap")).toBe(10);
+    expect(src("../components/stock/StockTable.tsx")).toMatch(/<li key=\{u\.id\}[^\n]*\n\s*\{selected \? <label className="pick-hit"><input type="checkbox"/);
+    expect(src("SalesPage.tsx")).toContain('{canPick(s) ? <label className="pick-hit">{box(s)}</label> : null}');
+  });
+
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
     expect(base(".confirm-dialog")).toMatch(/max-height: calc\(100dvh - 32px\);\s*overflow-y: auto;/);
     expect(base(".img-dialog")).toContain("max-height: calc(100dvh - 32px);");

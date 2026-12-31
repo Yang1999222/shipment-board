@@ -28832,6 +28832,26 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   background: var(--surface);
 }
 
+/* 勾选框样子不变，左右上下一圈（40×40）都能点；右边只到商品名跟前 */
+.trade-cards > li > .pick-hit {
+  position: relative;
+  min-width: 0;
+}
+
+.trade-cards > li > .pick-hit > input {
+  max-width: 100%;
+}
+
+.trade-cards > li > .pick-hit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  width: 40px;
+  height: 40px;
+  transform: translateY(-50%);
+}
+
 .trade-cards > li[data-selected] {
   border-color: var(--accent);
 }
@@ -30929,6 +30949,63 @@ html[data-theme="ink"] .world-clock-icon[data-day="true"] {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   white-space: normal;
+}
+
+/* 手机上的小按键：样子不变，外面看不见的一圈也能点，凑够 40px。
+   隔得太近的，把间隔放到刚好一个挨一个，谁也不盖住谁。 */
+@media (max-width: 640px) {
+  .nt-tab,
+  .nt-tool,
+  .nt-new-btn,
+  .nt-open,
+  .nt-group-toggle,
+  .nt-menu summary,
+  .pager-num,
+  .pager-actions > .btn-ghost,
+  .fwd-pager button,
+  .carrier-chip {
+    position: relative;
+  }
+
+  .nt-tab::after,
+  .nt-tool::after,
+  .nt-new-btn::after,
+  .nt-open::after,
+  .nt-group-toggle::after,
+  .nt-menu summary::after,
+  .pager-num::after,
+  .pager-actions > .btn-ghost::after,
+  .fwd-pager button::after,
+  .carrier-chip::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 40px);
+    height: 40px;
+    transform: translate(-50%, -50%);
+  }
+
+  /* 「⋯」左边 2px 就是「查看检测」，只往右边加 */
+  .nt-menu summary::after {
+    left: 0;
+    transform: translateY(-50%);
+  }
+
+  .nt-tabs {
+    row-gap: 12px;
+  }
+
+  .pager-actions,
+  .fwd-pager {
+    flex-wrap: wrap;
+    gap: 12px 10px;
+  }
+
+  .carrier-chips {
+    row-gap: 14px;
+    margin-block: 8px;
+  }
 }
 
 /* 勾选框外面一圈也能点 */
