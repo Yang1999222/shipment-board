@@ -100,7 +100,7 @@ function SalesTable({ sales, picked, canPick, onToggle, onOpen, onShip }: { sale
       <ul className="trade-cards" aria-label="卖出">
         {sales.map((s) => (
           <li key={s.id}>
-            {box(s)}
+            {canPick(s) ? <label className="pick-hit">{box(s)}</label> : null}
             <button type="button" className="trade-item" onClick={() => onOpen(s)}>
               <Thumb src={s.units[0]?.thumb ?? null} name={title(s)} />
               <span>

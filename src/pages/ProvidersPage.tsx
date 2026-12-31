@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BySide } from "../components/BySide.tsx";
+import { goToBelow } from "../lib/goToBelow.ts";
 import {
   clearProviderFields,
   fetchProviderCatalog,
@@ -39,6 +41,9 @@ export function ProvidersPage({ apiOnline }: { apiOnline: boolean }) {
   const [loadError, setLoadError] = useState("");
   const [pageMsg, setPageMsg] = useState<Msg>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 手机上详情在列表下面：点了一家就滚过去
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,6 +110,7 @@ export function ProvidersPage({ apiOnline }: { apiOnline: boolean }) {
 
       <div className="providers-stitch-split">
         <section
+          ref={listRef}
           className="providers-list-panel"
           aria-label="供应商列表"
         >
@@ -144,7 +150,10 @@ export function ProvidersPage({ apiOnline }: { apiOnline: boolean }) {
                   className="providers-list-item"
                   aria-current={isSelected ? "true" : undefined}
                   data-active={isActive ? "true" : undefined}
-                  onClick={() => setSelectedId(p.id)}
+                  onClick={() => {
+                    setSelectedId(p.id);
+                    goToBelow(listRef.current, detailRef.current);
+                  }}
                 >
                   <div className="providers-list-item-top">
                     <span className="providers-list-item-name">{p.name}</span>
@@ -167,7 +176,7 @@ export function ProvidersPage({ apiOnline }: { apiOnline: boolean }) {
           </div>
         </section>
 
-        <section className="providers-detail-panel" aria-label="供应商详情">
+        <section ref={detailRef} className="providers-detail-panel" aria-label="供应商详情">
           {selected ? (
             <ProviderDetail
               key={selected.id}
@@ -179,7 +188,9 @@ export function ProvidersPage({ apiOnline }: { apiOnline: boolean }) {
               }}
             />
           ) : (
-            <p className="empty">选择左侧供应商查看详情。</p>
+            <p className="empty">
+              <BySide side="选择左侧供应商查看详情。" stacked="点上面一家供应商查看详情。" />
+            </p>
           )}
         </section>
       </div>

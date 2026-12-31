@@ -11,9 +11,11 @@ import {
   reviewReasonText,
   type ApiReviewItem,
 } from "../lib/reviewApi.ts";
+import { goToBelow } from "../lib/goToBelow.ts";
 import { buildReviewCard, filterReviewCards } from "../lib/reviewCard.ts";
 import { createAgainText, mailGoods, reviewAsk } from "../lib/reviewAsk.ts";
 import { reviewProposedHasTracking, reviewSaysCancelled } from "../lib/reviewProposed.ts";
+import { BySide } from "./BySide.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import type { MailTarget } from "../lib/mailNav.ts";
 import { useMailRefs } from "../lib/mailRefs.ts";
@@ -86,6 +88,9 @@ export function ReviewQueue({
   useEffect(() => {
     if (adopted) adoptedRef.current?.scrollIntoView({ block: "nearest" });
   }, [adopted]);
+  // 手机上详情在列表下面：点了一条就滚过去
+  const railRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
   // 没办成的原因在按钮下面：按钮在屏幕最底下时也要看得到
   const problemRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -334,9 +339,13 @@ export function ReviewQueue({
       <div className="section-label">
         <h2 id="review-heading">核实队列</h2>
         <p>
-          {apiOnline
-            ? `待处理 ${openCount} 项 · 左列选记录，右侧对比当前值与候选值`
-            : "服务端离线，核实队列暂不可用"}
+          {apiOnline ? (
+            <>
+              待处理 {openCount} 项 · <BySide side="左列选记录，右侧对比当前值与候选值" stacked="点一条记录，下面对比当前值与候选值" />
+            </>
+          ) : (
+            "服务端离线，核实队列暂不可用"
+          )}
         </p>
       </div>
 
@@ -504,7 +513,7 @@ export function ReviewQueue({
         <p className="empty">当前筛选无结果，试试改原因或清空搜索。</p>
       ) : (
         <div className="review-split">
-          <aside className="review-rail" aria-label="待核实记录列表">
+          <aside ref={railRef} className="review-rail" aria-label="待核实记录列表">
             <header className="review-rail-head">
               <h3>待核实记录</h3>
               <span className="tools-review-pill">⏱ {filtered.length} 条待处理</span>
@@ -518,7 +527,10 @@ export function ReviewQueue({
                     className="review-rail-item"
                     aria-current={item.id === activeId ? "true" : undefined}
                     data-flash={flashId === item.id ? "true" : undefined}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      goToBelow(railRef.current, detailRef.current);
+                    }}
                   >
                     <div className="review-rail-top">
                       <strong>{card.title}</strong>
@@ -574,7 +586,7 @@ export function ReviewQueue({
             ) : null}
           </aside>
 
-          <div className="review-detail" aria-label="字段核实对比">
+          <div ref={detailRef} className="review-detail" aria-label="字段核实对比">
             {active ? (
               <>
                 <header className="review-detail-head">
@@ -743,7 +755,9 @@ export function ReviewQueue({
                 </p>
               </>
             ) : (
-              <p className="empty">选择左侧一条记录开始核实。</p>
+              <p className="empty">
+                <BySide side="选择左侧一条记录开始核实。" stacked="点上面一条记录开始核实。" />
+              </p>
             )}
           </div>
         </div>

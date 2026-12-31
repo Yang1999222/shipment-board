@@ -515,7 +515,7 @@ function noun(raw: string, free: 0 | 1 | 2 = 2): string | null {
   // 【】里的就是名字，写成什么样都留着
   const boxed = /^【([^【】]{1,120})】$/.exec(raw.trim());
   const s = city(bare(boxed ? boxed[1]!.split(/[，。]/)[0]! : raw));
-  if (!s || s.length > 80) return null;
+  if (!s || s.length > (boxed ? 120 : 80)) return null;
   if (/[【】，。]/.test(s)) return null;
   if (HAN.test(s)) return boxed || !KANA.test(s) ? s : null;
   const known = NOUNS.get(norm(s));
@@ -524,7 +524,7 @@ function noun(raw: string, free: 0 | 1 | 2 = 2): string | null {
   const extra = /^([^()]+)\(([^()]+)\)$/.exec(s);
   if (extra) {
     const [a, b] = [noun(extra[1]!, 0), noun(extra[2]!, 0)];
-    return a && b ? `${a}（${b}）` : null;
+    return a && b ? `${a}（${b}）` : boxed ? s : null;
   }
   // FedEx hub、local FedEx facility
   const lead = /^(local|origin|destination) /i.exec(s);
@@ -541,7 +541,7 @@ function noun(raw: string, free: 0 | 1 | 2 = 2): string | null {
   const inside = /^(.+?) (?:in|at) (.+)$/i.exec(s);
   if (inside) {
     const [a, b] = [noun(inside[1]!, 0), noun(inside[2]!, free ? 2 : 0)];
-    return a && b ? join(b, "的", a) : null;
+    return a && b ? join(b, "的", a) : boxed ? s : null;
   }
   const place = exactPlace(s);
   if (place) return place;
@@ -704,6 +704,8 @@ export function trackZh(text: string | null | undefined): string | null {
     .replace(/\bcentre/gi, "center")
     .replace(/\bdespatch/gi, "dispatch")
     .replace(/[™®]/g, "")
+    // 【】里逗号后面是电话、地址：不是地名，太长了还会让整句对不上
+    .replace(/【([^【】，。]+)[，。][^【】]*】/g, "【$1】")
     .replace(/([【】])/g, " $1 ")
     .replace(/\s+/g, " ")
     .trim();

@@ -231,6 +231,7 @@ shipment-status/
 | `MailSampleCard` | v3 设置 → 数据接入「复制脱敏邮件样本」：选一封 → 看脱敏后的全文 → 漏掉的词自己补上 → 复制 |
 | `services/orders/mergeBlanks.ts`、`unmergeUnits.ts` | v3.18.3 合并时没单号的包裹配单号（纯函数，猜的带一句话）；拆开时把合着期间去掉的件和它上面的钱放回去，费用以前坐在哪看 `stock/goneUnits.ts` |
 | `lib/pageTop.ts`、`lib/toastLift.ts` | v3.18.2 量页头高度，记在外壳的 `--page-top`，勾选条照它停；算提示条该浮多高（`BARS` 是会贴在屏幕底下的按键条） |
+| `lib/goToBelow.ts`、`BySide` | v3.18.4 列表和详情上下叠着时，点一条滚到详情；「左侧 / 右侧」和「上面 / 下面」两种说法照宽度换 |
 | `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月；接了两个以上邮箱时可以只拉一个（v3.4.0，不记到下次） |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
 | `RecentUpdates` | 最近动态（v2.67.0 起行首显示商品主图，取图同 `fetchMainThumbs`；没有主图显示类型图标） |

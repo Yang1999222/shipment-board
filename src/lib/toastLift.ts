@@ -17,10 +17,13 @@ export function toastLift(bars: Span[], height: number, screen: number, rest = 2
   return Math.max(0, Math.min(lift, screen - height - gap));
 }
 
-/** 眼前真看得到的按键条。被抽屉盖在底下的、滚到屏幕外的不算；toast 是提示条自己，看的时候当它不在。 */
+/** 眼前真看得到、提示条左右够得着的按键条（电脑上抽屉在右边，提示条在中间，不一定碰得到）。
+    被抽屉盖在底下的、滚到屏幕外的不算；toast 是提示条自己，看的时候当它不在。 */
 export function barsInView(toast: Element): Span[] {
+  const own = toast.getBoundingClientRect();
   return [...document.querySelectorAll(BARS)].flatMap((bar) => {
     const { left, right, top, bottom } = bar.getBoundingClientRect();
+    if (right <= own.left || left >= own.right) return [];
     const middle = (Math.max(top, 0) + Math.min(bottom, window.innerHeight)) / 2;
     const front = document.elementsFromPoint((left + right) / 2, middle).find((el) => !toast.contains(el));
     return front && bar.contains(front) ? [{ top, bottom }] : [];
