@@ -29,7 +29,7 @@ export type CreateTaskInput = {
   actor?: string;
 };
 
-/** 从信上标「要处理」来的待办，source 写这个。标题是信的标题，只留在看板里，不发到 Google 日历。 */
+/** 从信上标「要处理」来的待办，source 写这个。标题是信的标题，只留在看板里，不发到 Google 日历，也不发给 AI。 */
 export const MAIL_TASK = "mail";
 
 const TYPE_RANK: Record<string, number> = {

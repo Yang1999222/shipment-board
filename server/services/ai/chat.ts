@@ -18,6 +18,7 @@ import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
 import { cachedBill } from "../bill.ts";
 import { isoOf, trackTimes } from "../lastTrack.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
+import { MAIL_TASK } from "../tasks.ts";
 import { currentActor, currentIdentity } from "../../identity.ts";
 import { allCustomModels, availability, anyProviderReady, readAiSettings, routeFor } from "./aiSettings.ts";
 import { createTaskWithAiLog, explainContext, explainPrompt, md } from "./explain.ts";
@@ -291,6 +292,7 @@ export type PendingAction = {
 const pending = new Map<string, PendingAction>();
 const ACTION_TTL = 3_600_000;
 const MAX_PENDING_ACTIONS = 200;
+const MAIL_TASK_SAID = "处理一封信（标题不发给你，请用户在「收到的邮件」里看）";
 
 function sweep() {
   const now = Date.now();
@@ -406,16 +408,17 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
       return c ? explainPrompt(c, privacy, nowMs) : json({ error: "读不到这票的资料" });
     }
     case "list_tasks": {
-      const list = await rows<{ title: string; due_at: string | Date | null; tracking_no: string | null; total: number }>(
+      const list = await rows<{ title: string; source: string | null; due_at: string | Date | null; tracking_no: string | null; total: number }>(
         db,
-        sql`SELECT t.title, t.due_at, p.tracking_no, (count(*) OVER ())::int AS total FROM tasks t
+        sql`SELECT t.title, t.source, t.due_at, p.tracking_no, (count(*) OVER ())::int AS total FROM tasks t
             LEFT JOIN packages p ON t.object_type = 'package' AND p.id = t.object_id
             WHERE t.status = 'open' ORDER BY t.due_at ASC NULLS LAST LIMIT 30`,
       );
       return json({
         total: list[0]?.total ?? 0,
         shown: list.length,
-        tasks: list.map((t) => ({ title: inlineUntrusted(redactText(t.title, privacy)), dueAt: t.due_at ? md(t.due_at) : null, trackingNo: t.tracking_no })),
+        // 信上标「要处理」来的，标题就是信的标题：不发给 AI，只说有这么一条
+        tasks: list.map((t) => ({ title: t.source === MAIL_TASK ? MAIL_TASK_SAID : inlineUntrusted(redactText(t.title, privacy)), dueAt: t.due_at ? md(t.due_at) : null, trackingNo: t.tracking_no })),
       });
     }
     case "bill_summary": {
