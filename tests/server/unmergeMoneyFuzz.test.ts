@@ -14,6 +14,9 @@
  *
  * 再有一种：同样几个包裹，一张单全没填单号，一张单都有单号，各写了一部分，合并后每个单号上该是它自己的那几笔（见 blanks）。
  *
+ * 已知的一种还没改（很少见，如「挤」的种子 9237，9001–9300 里只有这一轮）：标过验货的件，合着时退回了商家、又被对账去掉，
+ * 拆开时照操作记录重新建一件，退回商家和退款都在，验货记号和它的记录没跟回来。钱没错。
+ *
  * 每一轮只由种子决定，失败时报种子：UNMERGE_SEED=123 npx vitest run tests/server/unmergeMoneyFuzz.test.ts。多跑几轮：UNMERGE_ROUNDS=300（从 UNMERGE_FROM 开始）
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
