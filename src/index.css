@@ -10273,6 +10273,24 @@ span.recent-event-track {
   margin-top: 0;
 }
 
+@media (max-width: 640px) {
+  /* details 里面不吃上面的 gap，几张卡片会贴在一起 */
+  .bill-year-panel > .settings-card,
+  .bill-year-panel > .bill-split {
+    margin-top: 16px;
+  }
+
+  /* 日期不断成两行；多占的地方从商品那列让，表不伸出卡片 */
+  .bill-orders th:first-child,
+  .bill-orders td:first-child {
+    white-space: nowrap;
+  }
+
+  .bill-orders td:nth-child(2) {
+    overflow-wrap: anywhere;
+  }
+}
+
 /* ── Stitch _14 设置 ───────────────────────────────── */
 .settings-stitch {
   max-width: 1100px;

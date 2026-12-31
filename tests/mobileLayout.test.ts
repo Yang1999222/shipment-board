@@ -218,6 +218,14 @@ describe("手机上点得到、看得全", () => {
     expect(inMedia(phone, ".ti-foot > button")).toMatch(/flex: none;\s*min-height: 42px;\s*white-space: nowrap;/);
   });
 
+  it("手机上账单的全年汇总：日期不断成两行，几张卡片之间有间隔", () => {
+    const phone = "(max-width: 640px)";
+    for (const s of [".bill-orders th:first-child", ".bill-orders td:first-child"]) expect(inMedia(phone, s), s).toBe("white-space: nowrap;");
+    // 日期占的地方从商品那列让出来，表不伸出卡片
+    expect(inMedia(phone, ".bill-orders td:nth-child(2)")).toBe("overflow-wrap: anywhere;");
+    for (const s of [".bill-year-panel > .settings-card", ".bill-year-panel > .bill-split"]) expect(inMedia(phone, s), s).toBe("margin-top: 16px;");
+  });
+
   it("确认框比屏幕高时能滚，底下的按键不掉到屏幕外", () => {
     expect(base(".confirm-dialog")).toMatch(/max-height: calc\(100dvh - 32px\);\s*overflow-y: auto;/);
     expect(base(".img-dialog")).toContain("max-height: calc(100dvh - 32px);");
