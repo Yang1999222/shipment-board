@@ -131,12 +131,29 @@ function viewOf(all: All): ParcelsView {
   return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting, ...(/已取消|cancel/i.test(all.order.status) ? { cancelled: true as const } : {}), stamp: stampOf(items, parcels) };
 }
 
+/** 共用这几个包裹的别的单，那边的货分得到包裹上的费用吗（stock/reconcile.ts 的 inPackage、paidOn）。读之前要对过账 */
+async function othersOf(db: AppDb, orderId: string, ids: string[]): Promise<Map<string, "in" | "share">> {
+  const out = new Map<string, "in" | "share">();
+  if (!ids.length) return out;
+  const rows = await db.selectDistinct({ id: orderPackages.packageId, seat: stockUnits.packageId, stage: packages.stage }).from(orderPackages)
+    .innerJoin(packages, eq(packages.id, orderPackages.packageId))
+    .innerJoin(orderItems, eq(orderItems.orderId, orderPackages.orderId))
+    .innerJoin(stockUnits, eq(stockUnits.orderItemId, orderItems.id))
+    .where(and(inArray(orderPackages.packageId, ids), ne(orderPackages.orderId, orderId), eq(stockUnits.surplus, false)));
+  for (const r of rows) {
+    if (r.seat === r.id) out.set(r.id, "in");
+    else if ((r.seat === null || r.stage === "cancelled") && !out.has(r.id)) out.set(r.id, "share");
+  }
+  return out;
+}
+
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {
   const all = await readAll(db, orderId);
   if (!all) return { ok: false, status: 404, message: (await orderGone(db, orderId)).message };
   const [mailed, marks] = [await mailedBoxes(db, orderId), await marksApart(db, orderId)];
   const view = viewOf(all);
-  const parcels = view.parcels.map((p) => (marks.has(p.id) ? { ...p, marks: marks.get(p.id)! } : p));
+  const others = await othersOf(db, orderId, view.parcels.map((p) => p.id));
+  const parcels = view.parcels.map((p) => ({ ...p, ...(others.has(p.id) ? { others: others.get(p.id)! } : {}), ...(marks.has(p.id) ? { marks: marks.get(p.id)! } : {}) }));
   return { ok: true, view: { ...view, parcels, ...(mailed ? { mailed } : {}) } };
 }
 

@@ -92,5 +92,19 @@ it("包裹取消了：按这一单剩下的货一起分，不管货选了哪个�
   const all = view(items, [["p1", "delivered", {}]]);
   expect(feeGoesTo({ ...all, items: all.items.map((i) => ({ ...i, cancelled: true })) }, "p1"), "商品一样样都取消了").toBe("off");
   // 取消了的包裹里放不进货，不能叫人去选
-  expect([FEE_HINT.rest, FEE_HINT.off].join()).not.toMatch(/选好|没选/);
+  expect([FEE_HINT.rest, FEE_HINT.off, FEE_HINT.offOthers].join()).not.toMatch(/选好|没选/);
+});
+
+it("和别的单共用的包裹：货在那边就说分给了那边；这一单也有货在里面、或者那边也没选的，照旧", () => {
+  const items = { 耳机: 1, 水壶: 1 };
+  const shared = (put: Record<string, number>, others: "in" | "share", mine: Record<string, number> = {}): ParcelsView => {
+    const v = view(items, [["p1", "in_transit", mine], ["p2", "in_transit", put]]);
+    return { ...v, parcels: v.parcels.map((p) => (p.id === "p2" ? { ...p, others } : p)) };
+  };
+  expect(feeGoesTo(shared({}, "in"), "p2")).toBe("others");
+  expect(feeGoesTo(shared({ 耳机: 1 }, "in"), "p2")).toBe("own");
+  expect(feeGoesTo(shared({}, "share"), "p2"), "两张都没选：一起分").toBe("loose");
+  expect(feeGoesTo(shared({}, "share", items), "p2"), "这一张都选好了别的，只剩那边分").toBe("others");
+  expect(feeGoesTo({ ...shared({}, "in"), cancelled: true }, "p2")).toBe("offOthers");
+  expect(FEE_HINT.others).toContain("都分给了别的单的货");
 });

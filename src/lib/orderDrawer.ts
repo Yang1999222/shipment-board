@@ -1,6 +1,8 @@
 /**
  * 清单 · 订单详情抽屉（v2.11.0）的纯逻辑：商品在哪个运单、金额和日期显示。
  */
+import { looseShares, type ParcelsView } from "../../shared/domain/parcels.ts";
+import { nameKey } from "../../shared/domain/stock.ts";
 import { currencyInfo } from "./fxCalc.ts";
 import { shanghaiDateKey } from "./tasksApi.ts";
 
@@ -12,36 +14,30 @@ export type DrawerItem = {
   cancelled?: boolean;
 };
 
-export type DrawerPackage = { id: string; trackingNo: string | null };
-
-export type DrawerAllocation = { orderItemId: string; packageId: string; quantity: number };
+/** 一样商品在哪几个运单里、各几件；left：还没选在哪个包裹的件数 */
+export type ItemPlace = { where: { packageId: string; trackingNo: string | null; quantity: number }[]; left: number };
 
 /**
- * 每个商品行在哪些运单里（带件数）。整单没有分配记录、又只有一个包裹时，
- * 所有商品都算在这个包裹里（和录入与运维「商品分配」的默认一致）。
+ * 每样商品在哪。读的是运单详情「包裹和商品」那一份（服务端按算成本的规矩摆好的），两边说的一样：
+ * 取消了的包裹不算，里面的货等于还没选；只剩一个没取消的、又没分过，就都在它里面。
+ * 商品、整单取消了的，照原来分的写，不问在哪个包裹。
  */
-export function itemParcels(
-  items: DrawerItem[],
-  packages: DrawerPackage[],
-  allocations: DrawerAllocation[],
-): Map<string, { packageId: string; trackingNo: string | null; quantity: number }[]> {
-  const pkgById = new Map(packages.map((p) => [p.id, p]));
-  const out = new Map<string, { packageId: string; trackingNo: string | null; quantity: number }[]>();
-  if (!allocations.length && packages.length === 1) {
-    const only = packages[0]!;
-    for (const it of items) {
-      if (!it.cancelled) out.set(it.id, [{ packageId: only.id, trackingNo: only.trackingNo, quantity: it.quantity }]);
-    }
-    return out;
-  }
-  for (const a of allocations) {
-    const pkg = pkgById.get(a.packageId);
-    if (!pkg) continue;
-    const list = out.get(a.orderItemId) || [];
-    list.push({ packageId: pkg.id, trackingNo: pkg.trackingNo, quantity: a.quantity });
-    out.set(a.orderItemId, list);
-  }
-  return out;
+export function itemParcels(view: Pick<ParcelsView, "items" | "parcels" | "cancelled">): Map<string, ItemPlace> {
+  const loose = new Map(looseShares(view.items, view.parcels).map((s) => [s.itemId, s.quantity]));
+  return new Map(view.items.map((it) => {
+    const off = it.cancelled || view.cancelled;
+    const where = view.parcels.filter((p) => off || p.stage !== "cancelled").flatMap((p) => {
+      const quantity = p.items.find((s) => s.itemId === it.id)?.quantity ?? 0;
+      return quantity ? [{ packageId: p.id, trackingNo: p.trackingNo, quantity }] : [];
+    });
+    return [it.id, { where, left: off || !view.parcels.length ? 0 : (loose.get(it.id) ?? 0) }];
+  }));
+}
+
+/** 抽屉里的一行对上那份里的哪一样：同名的两行那边并成了一样，按名字找 */
+export function placeOf(view: Pick<ParcelsView, "items">, places: ReadonlyMap<string, ItemPlace>, item: DrawerItem): ItemPlace | undefined {
+  const key = nameKey(item.name);
+  return places.get(item.id) ?? places.get(view.items.find((i) => nameKey(i.name) === key)?.id ?? "");
 }
 
 /** 「USD 12.00」；没有金额返回 ""。 */
