@@ -2,12 +2,12 @@
  * v3 后来发生的费用（cost_entries）：转运费、补税，挂在一箱或一个包裹上。
  * 每笔费用只记在这里（consolidations.fee 只读旧值，不再写）。
  */
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { refundKey } from "../../shared/domain/refund.ts";
 import { costLabel, costSign, isCostKind, parseCostAmount, type CostKind, type CostScope, type CostView } from "../../shared/domain/costs.ts";
 import { add } from "../../src/fx/core/money/index.ts";
 import type { AppDb } from "../db/client.ts";
-import { auditLogs, consolidationPackages, consolidations, costEntries, packages, stockUnits } from "../db/schema.ts";
+import { auditLogs, consolidationPackages, consolidations, costEntries, packages, sales, stockUnits } from "../db/schema.ts";
 import { currentActor } from "../identity.ts";
 import { amountToCny, loadFxIndex, normalizeCurrency, shanghaiDay, type FxRow } from "./fxRates.ts";
 
@@ -173,6 +173,14 @@ export type FeeTotals = FeeSum & { /** 商家退款另算，有才写 */ refunds
 
 /** 商家退款：记在件上的 deposit_refund（记在箱子上的是仓库退押金） */
 export const isRefund = (r: CostRow) => r.scopeType === "unit" && r.kind === "deposit_refund";
+
+/** 付过费用、收过退款、卖出过东西的年份（北京时间）。去年买的货今年才卖，今年还没下单，账单里也要选得到今年 */
+export async function moneyYears(db: AppDb): Promise<number[]> {
+  const paid = sql<number>`extract(year from ${costEntries.paidAt} at time zone 'Asia/Shanghai')::int`;
+  const sold = sql<number>`extract(year from ${sales.soldAt} at time zone 'Asia/Shanghai')::int`;
+  const [a, b] = await Promise.all([db.selectDistinct({ y: paid }).from(costEntries), db.selectDistinct({ y: sold }).from(sales).where(ne(sales.status, "cancelled"))]);
+  return [...a, ...b].map((r) => r.y);
+}
 
 /** 账单页另列的一行：某一年付的转运费、税费（按付款日，北京时间）。商家退款不是运费，单独一项。 */
 export async function yearFees(db: AppDb, year: number): Promise<FeeTotals> {

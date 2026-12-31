@@ -6,6 +6,7 @@ import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
 import { runAs, type Identity } from "../../server/identity.ts";
 import { yearFees } from "../../server/services/costs.ts";
+import { shanghaiDay } from "../../server/services/fxRates.ts";
 import { exportLedgerBackup } from "../../server/services/ledgerBackup.ts";
 import { reconcileStock } from "../../server/services/stock/reconcile.ts";
 import { call } from "./googleFake.ts";
@@ -113,7 +114,7 @@ describe("记退款", () => {
 
   it("整单删掉再恢复，退款还在；账单里不混进转运费；帮手进不去", async () => {
     const o = await make();
-    const year = new Date().getFullYear();
+    const year = Number(shanghaiDay().slice(0, 4));
     const before = await yearFees(db, year);
     await refund(o, { amount: "25" });
     const after = await yearFees(db, year);
@@ -543,7 +544,7 @@ describe("一笔退款，后来单子变了", () => {
   });
 
   it("账单里说的笔数：一笔退三件是一笔", async () => {
-    const year = new Date().getFullYear();
+    const year = Number(shanghaiDay().slice(0, 4));
     const before = (await yearFees(db, year)).refunds?.count ?? 0;
     const o = await three();
     await refund(o, { amount: "30" });
