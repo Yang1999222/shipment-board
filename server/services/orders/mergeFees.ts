@@ -11,7 +11,7 @@ import { costLabel } from "../../../shared/domain/costs.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { refundKey } from "../../../shared/domain/refund.ts";
 import type { AppDb } from "../../db/client.ts";
-import { costEntries } from "../../db/schema.ts";
+import { costEntries, packages } from "../../db/schema.ts";
 import { isRefund } from "../costs.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import type { Payload } from "../trash.ts";
@@ -104,8 +104,27 @@ export async function refundTip(tx: AppDb, p: { keepId: string; dropIds: readonl
   return `也可以先删掉${who}上的退款 ${list.slice(0, 3).join("、")}${list.length > 3 ? ` 等 ${list.length} 笔` : ""}，再合并：打开它的详情，在「库存和成本」里删。真是另外退的一笔，合并后再记到留下的单上。`;
 }
 
-/** 一张单刚拆开：还合着的别的单，替它们算数的那笔要是只有拆开的这张记过、跟着走了，换成算它们自己存着的。 */
+/**
+ * 两张单共用的包裹并掉了，只拆出一张：包裹跟着它回来了，搬走的费用当时只记在另一张的恢复资料里（mergePackages.ts 的 absorb），也一起回包裹上。
+ * 不然包裹是空的，钱留在保留的单上。返回跟着走了的那几笔。
+ */
+async function sharedBack(tx: AppDb, others: readonly Other[]): Promise<Set<string>> {
+  const moves = others.flatMap((o) => o.undo.moved.filter((m) => m.t === "costEntries").map((m) => ({ o, m, box: String(m.from.scopeId) })));
+  const alive = new Set(moves.length ? (await tx.select({ id: packages.id }).from(packages).where(inArray(packages.id, moves.map((x) => x.box)))).map((r) => r.id) : []);
+  const gone = new Set<string>();
+  for (const { o, m, box } of moves) {
+    if (!alive.has(box)) continue;
+    const done = await tx.update(costEntries).set({ scopeId: box }).where(and(eq(costEntries.id, m.id), eq(costEntries.scopeId, String(m.to.scopeId)))).returning({ id: costEntries.id });
+    for (const r of done) gone.add(r.id);
+    o.undo.moved = o.undo.moved.filter((x) => x !== m);
+    o.dirty = true;
+  }
+  return gone;
+}
+
+/** 一张单刚拆开：还合着的别的单，替它们算数的那笔要是只有拆开的这张记过、或者跟着包裹走了，换成算它们自己存着的。 */
 export async function feesBack(tx: AppDb, undo: MergeUndo, others: readonly Other[]): Promise<void> {
+  const left = await sharedBack(tx, others);
   const waiting = others.flatMap((o) => (o.undo.fees ?? []).filter((f) => f.of.includes(undo.dropId)).map((f) => ({ o, f })));
   if (!waiting.length) return;
   // 合着时人删掉了的，就是不要了，不拿存着的顶
@@ -115,7 +134,7 @@ export async function feesBack(tx: AppDb, undo: MergeUndo, others: readonly Othe
   for (const { o, f } of waiting) {
     o.dirty = true;
     f.of = f.of.filter((id) => id !== undo.dropId);
-    if (f.of.length || !alive.has(f.twin)) continue;
+    if ((f.of.length && !left.has(f.twin)) || !alive.has(f.twin)) continue;
     const instead = now.get(f.twin);
     if (instead) {
       Object.assign(f, { twin: instead.id, of: [...instead.by] });

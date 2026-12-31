@@ -1,5 +1,5 @@
 /**
- * 合并过的单再拆开，钱要对：合着时件数改少过。
+ * 合并过的单再拆开，钱要对：合着时件数改少过、共用的包裹只拆出一张。
  * 拆开后每张单的实付、退款、运费、成本和合并前一样；只拆一部分时，几张加起来不比整单少。数据全是编的。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ const NO = "250-9360001-1000001";
 /** 同一个号的几种写法：旧版本就是这样留下重复的 */
 const NOS = [NO, `订单编号 ${NO}`, `Order # ${NO}`, `\u202b${NO}`] as const;
 const CUP = "DEMO 保温杯 480ml";
+const T1 = "JD9360000001";
 const AT = (h: number) => new Date(Date.UTC(2026, 11, 1) + h * 3_600_000);
 
 let db: AppDb;
@@ -264,4 +265,26 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     await back(first ? b : c);
     expect(await look(a, b, c)).toEqual(was);
   });
+});
+
+describe("两张单共用一个包裹，又一起合进第三张：先拆出一张，运费不少", () => {
+  for (const [what, own] of [["运费不一样", "50"], ["记过同一笔运费", "30"], ["没记过运费", undefined]] as const) for (const first of [0, 1] as const) {
+    it(`保留的那张${what}，先拆共用包裹的${first ? "后" : "前"}一张`, async () => {
+      const one: Item[] = [[CUP, 1]];
+      const a = await order({ items: one, amount: "100", boxes: [{ no: T1, legs: 3, ...(own ? { fee: own } : {}) }] });
+      const b = await order({ items: one, amount: "100", boxes: [{ no: T1, fee: "30" }] });
+      const c = await order({ items: one, amount: "100", share: b.boxes });
+      const [box, shared] = [a.boxes[0]!, b.boxes[0]!];
+      const mine = own ? [Number(own)] : [];
+      const was = await look(a, b, c);
+      await merge(a, [b, c]);
+      const whole = await all();
+      expect(whole, "前提：整单 = 买的钱 + 每笔运费算一次").toBe(100 + 30 + (own === "50" ? 50 : 0));
+      await back(first ? c : b);
+      expect([await feesOn(shared), await feesOn(box)], "共用的包裹带着自己的运费走，保留的留着自己的").toEqual([[30], mine]);
+      expect(await all(), "拆出来的那张 100，加上原来的").toBeGreaterThanOrEqual(whole + 100);
+      await back(first ? b : c);
+      expect(await look(a, b, c)).toEqual(was);
+    });
+  }
 });
