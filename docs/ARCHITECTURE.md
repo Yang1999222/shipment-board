@@ -229,6 +229,7 @@ shipment-status/
 | `NotionSyncBar` `ImportCutoverBar` | v3 起没有入口（撤下 Notion），下个大版本删 |
 | `LocalDraftsBar` | v3 录入与运维：早期存在浏览器里的草稿还没入库时才显示，一键补进台账（原「试导入对照」的一半） |
 | `MailSampleCard` | v3 设置 → 数据接入「复制脱敏邮件样本」：选一封 → 看脱敏后的全文 → 漏掉的词自己补上 → 复制 |
+| `services/orders/mergeBlanks.ts`、`unmergeUnits.ts` | v3.18.3 合并时没单号的包裹配单号（纯函数，猜的带一句话）；拆开时把合着期间去掉的件和它上面的钱放回去，费用以前坐在哪看 `stock/goneUnits.ts` |
 | `lib/pageTop.ts`、`lib/toastLift.ts` | v3.18.2 量页头高度，记在外壳的 `--page-top`，勾选条照它停；算提示条该浮多高（`BARS` 是会贴在屏幕底下的按键条） |
 | `lib/useMailPull.ts` | v3 拉邮件的状态和动作（开始、分次、停止、结果文字），`MailIntakeCard`（`remember: true`，记住范围）和主界面（不记）共用；`MailRangePicker` 的 `direct` = 选好直接拉、没有「自上次拉取以来」、手机上只显示一个月；接了两个以上邮箱时可以只拉一个（v3.4.0，不记到下次） |
 | `BoardSearch` / `FilterBar` / `PlatformFilter` / `PaginationBar` | 搜索筛选分页 |
