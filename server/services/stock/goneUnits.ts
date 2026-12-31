@@ -3,11 +3,12 @@
  *
  * 去掉的时候写操作记录：是哪一行第几件，连它一共几件。费用先转到留下的件上，备注后面加一句给人看的（refund.ts 的 movedNote）。
  * 件数改回来，先没了的后回来：费用回到原来那件上，退回商家的还是退回商家。件数怎么一步步改少的，改回来就怎么一步步退回去。
+ * 退回商家的那件标着要验货、验过货，也写进去，回来时还在它身上（v3.18.6）：撤销出库以后还认得。
  */
 import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { movedNote, refundNote, SENT_BACK } from "../../../shared/domain/refund.ts";
 import type { AppDb } from "../../db/client.ts";
-import { auditLogs, costEntries } from "../../db/schema.ts";
+import { auditLogs, costEntries, stockMoves, stockUnits } from "../../db/schema.ts";
 
 const MOVE = "cost.move";
 const SENT = "stock.sent_back";
@@ -16,8 +17,10 @@ export const SENT_OUT = `出库：${SENT_BACK}`;
 
 type Cost = Pick<typeof costEntries.$inferSelect, "id" | "note" | "amount" | "currency">;
 type Spot = { id: string; item: string; seq: number };
-/** 退回商家那次出库 */
-export type SentBack = { at: string; note: string | null };
+/** 一件上的验货记号和那几条记录 */
+export type Check = { needsCheck: boolean; checkedAt: string | null; moves: { from: string | null; to: string; reason: string; note: string | null; actor: string; at: string }[] };
+/** 退回商家那次出库。check = 去掉时身上的验货记号，没标过的没有这一项 */
+export type SentBack = { at: string; note: string | null; check?: Check };
 /** 去掉了的一件：原来的编号、在哪一行第几件，连它一共几件 */
 export type Home = { unit?: string; item: string | null; seq: number; of: number; sentBack?: SentBack };
 /** 一笔费用换到别的件上：那件去掉了（of），或者回到原来那件（left：备注里还剩几句） */
@@ -45,6 +48,24 @@ export async function moveFees(tx: AppDb, steps: readonly FeeStep[]): Promise<vo
     });
   }
 }
+
+/** 这几件里标过验货的，各是什么样。 */
+export async function checksOf(db: AppDb, unitIds: string[]): Promise<Map<string, Check>> {
+  if (!unitIds.length) return new Map();
+  const units = await db.select({ id: stockUnits.id, needsCheck: stockUnits.needsCheck, checkedAt: stockUnits.checkedAt }).from(stockUnits).where(inArray(stockUnits.id, unitIds));
+  const moves = await db.select().from(stockMoves).where(and(inArray(stockMoves.stockUnitId, unitIds), inArray(stockMoves.to, ["check", "checked"]))).orderBy(asc(stockMoves.at));
+  return new Map(units.flatMap((u) => {
+    const own = moves.filter((m) => m.stockUnitId === u.id).map(({ from, to, reason, note, actor, at }) => ({ from, to, reason, note, actor, at: at.toISOString() }));
+    return u.needsCheck || u.checkedAt || own.length ? [[u.id, { needsCheck: u.needsCheck, checkedAt: u.checkedAt?.toISOString() ?? null, moves: own }] as const] : [];
+  }));
+}
+
+/** 退回商家的件又算进来了：它的状态和流水 */
+export const sentUnit = ({ check }: SentBack) => ({ saleState: "written_off", ...(check ? { needsCheck: check.needsCheck, checkedAt: check.checkedAt ? new Date(check.checkedAt) : null } : {}) });
+export const sentMoves = (stockUnitId: string, { at, note, check }: SentBack): (typeof stockMoves.$inferInsert)[] => [
+  ...(check?.moves ?? []).map((m) => ({ ...m, stockUnitId, at: new Date(m.at) })),
+  { stockUnitId, from: "unlisted", to: "written_off", reason: SENT_OUT, note, actor: "system", at: new Date(at) },
+];
 
 export async function noteSent(tx: AppDb, steps: readonly SentStep[]): Promise<void> {
   if (!steps.length) return;

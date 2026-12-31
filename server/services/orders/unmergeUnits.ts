@@ -19,7 +19,7 @@ import { sameItem } from "../../../shared/domain/mailItems.ts";
 import { nameKey } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
 import { costEntries, orderItems, stockMoves, stockUnits } from "../../db/schema.ts";
-import { movedFrom, moveFees, noteSent, seatsAt, SENT_OUT, sentAfter, type FeeStep, type SentStep } from "../stock/goneUnits.ts";
+import { checksOf, movedFrom, moveFees, noteSent, seatsAt, sentAfter, sentMoves, sentUnit, type FeeStep, type SentStep } from "../stock/goneUnits.ts";
 import { packRows } from "../trash.ts";
 import type { MergeUndo, Moved, Other } from "./unmerge.ts";
 import { unitsOfItems } from "./usedUnits.ts";
@@ -55,14 +55,16 @@ export async function unitsBack(tx: AppDb, u: MergeUndo, others: readonly Other[
     const was = sent.get(id);
     const stand = was?.stand ? units.get(was.stand) : undefined;
     const out = was && (!was.stand || stand?.saleState === "written_off");
-    const [row] = await tx.insert(stockUnits).values({ id, ...spot, ...(out ? { saleState: "written_off" } : {}) }).returning();
+    // 顶着它的那件上，人可能又标过：照那件的
+    const how = out ? { ...was.sentBack, check: stand ? (await checksOf(tx, [stand.id])).get(stand.id) : was.sentBack.check } : undefined;
+    const [row] = await tx.insert(stockUnits).values({ id, ...spot, ...(how ? sentUnit(how) : {}) }).returning();
     units.set(id, row!);
     made.add(id);
     if (!was) return;
-    if (out) await tx.insert(stockMoves).values({ stockUnitId: id, from: "unlisted", to: "written_off", reason: SENT_OUT, note: was.sentBack.note, actor: "system", at: new Date(was.sentBack.at) });
+    if (how) await tx.insert(stockMoves).values(sentMoves(id, how));
     // 那一行以后件数再改多，不能又把它当成自己的退货放回来
     if (!was.stand) back.push({ name: itemOf.get(spot.orderItemId)!.name, unit: { id, item: was.item, seq: was.seq }, sentBack: was.sentBack });
-    else if (out) stands.set(stand!.id, id);
+    else if (how) stands.set(stand!.id, id);
   };
 
   for (const m of missing) if (itemOf.has(String(m.from.orderItemId))) await create(m.id, free(String(m.from.orderItemId), Number(m.from.seq)));

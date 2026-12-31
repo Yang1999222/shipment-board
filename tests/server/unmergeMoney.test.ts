@@ -160,6 +160,27 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     expect(await look(a, b)).toEqual(was);
   });
 
+  for (const again of [false, true]) it(`退回商家的那件标着要验货，合着时件数改少又改回来${again ? "、又点了验货完成：照后来点的" : "：拆开后还标着"}`, async () => {
+    const [a, b] = [await order(), await order()];
+    const mine = await nthUnit(a, 1);
+    await check(mine, "need");
+    await refund(a, mine, "20", true);
+    const [wasA, wasB] = (await checks(a, b)) as [string[], string[]];
+    await merge(b, [a]);
+    await count(b, 1);
+    await count(b, 2);
+    const stand = (await unitsOf(b)).filter((u) => u.saleState === "written_off");
+    expect(stand.map((u) => [u.id === mine[0], u.needsCheck]), "前提：放回来的是新的一件，还标着要验货").toEqual([[false, true]]);
+    if (again) await check([stand[0]!.id], "done");
+    await back(a);
+    const [nowA, nowB] = (await checks(a, b)) as [string[], string[]];
+    expect(nowB, "留下的那张没有多出记号").toEqual(wasB);
+    expect((await unitsOf(a))[0]).toMatchObject({ saleState: "written_off", needsCheck: !again, checkedAt: again ? expect.any(Date) : null });
+    expect(nowA[1]).toBe(wasA[1]);
+    if (again) expect(nowA[0]!.match(/标记需验货|出库：退回商家|验货完成/g)?.sort()).toEqual(["出库：退回商家", "标记需验货", "验货完成"].sort());
+    else expect(nowA).toEqual(wasA);
+  });
+
   it("一笔退款分在两件上，两件都去掉了：两份都回来", async () => {
     const [a, b] = [await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 3]] })];
     await refund(a, await nthUnit(a, 1, 2), "30");
@@ -276,6 +297,23 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     expect((await look(a))[0]!.件).toEqual([expect.stringMatching(money ? /^1 listed 170 退30/ : /^1 listed 200$/)]);
     await back(c);
     expect([await look(a, b, c), await checks(a, b, c)]).toEqual(was);
+  });
+
+  for (const state of ["need", "done"] as const) it(`商品照的那张先拆走，还合着的那张有一件${state === "done" ? "验过货" : "标着要验货"}、合着时又退回了商家，保留的单没有空位子：那张也拆开，记号和记录都回来`, async () => {
+    const [a, b, c] = [await order({ items: [[LAMP, 1]] }), await order({ items: [[CUP, 5]] }), await order()];
+    await refund(a, await nthUnit(a, 1), "20", true);
+    const [one, two] = await nthUnit(c, 1, 2);
+    await extra(one!, "14");
+    await extra(two!, "8");
+    await check([two!], state);
+    const [wasA, wasB, [first, second]] = (await checks(a, b, c)) as [string[], string[], string[]];
+    await merge(a, [b, c], b);
+    await refund(a, [two!], "10", true);
+    await back(b);
+    expect((await unitsOf(a)).map((u) => u.id), "前提：没有空位子，这件去掉了").not.toContain(two);
+    await back(c);
+    expect(await checks(a, b, c), "和合并前一样，只多合着时退回商家的那一条").toEqual([wasA, wasB, [first, `${second} 出库：退回商家`]]);
+    expect((await look(c))[0]!.件[1]).toMatch(/^2 written_off .*另8 退10$/);
   });
 
   it("验过货的那张永久删除了，保留的单又没有空位子：记号留不下，恢复完说一声", async () => {
