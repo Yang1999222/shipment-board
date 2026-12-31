@@ -11,7 +11,7 @@ import { costLabel } from "../../../shared/domain/costs.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { refundKey } from "../../../shared/domain/refund.ts";
 import type { AppDb } from "../../db/client.ts";
-import { costEntries, packages } from "../../db/schema.ts";
+import { costEntries, orderPackages, packages } from "../../db/schema.ts";
 import { isRefund } from "../costs.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import type { Payload } from "../trash.ts";
@@ -129,9 +129,29 @@ async function sharedBack(tx: AppDb, others: readonly Other[]): Promise<Set<stri
   return gone;
 }
 
+/**
+ * 已取消的包裹没带过来的，费用挂在了留下的包裹上（mergePackages.ts 的 leaveBehind）；那个包裹是刚拆开的这张带来的、跟着走了：
+ * 改挂到还在保留的单上的包裹。没有别的包裹可挂，就先留在那里，它自己那张拆开时再拿回去。
+ */
+async function hostAgain(tx: AppDb, undo: MergeUndo, others: readonly Other[]): Promise<void> {
+  const left = new Set(undo.added.packages);
+  const guests = others.flatMap((o) => o.undo.moved.filter((m) => m.t === "costEntries" && left.has(String(m.to.scopeId)) && o.undo.swap.some(([from, to]) => from === m.from.scopeId && to === null)).map((m) => ({ o, m })));
+  if (!guests.length) return;
+  const here = await tx.select({ id: packages.id, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, undo.keepId)).orderBy(orderPackages.createdAt, packages.id);
+  const host = here.find((p) => p.stage !== "cancelled") ?? here[0];
+  if (!host) return;
+  for (const { o, m } of guests) {
+    if (here.some((p) => p.id === m.to.scopeId)) continue;
+    await tx.update(costEntries).set({ scopeId: host.id }).where(and(eq(costEntries.id, m.id), eq(costEntries.scopeId, String(m.to.scopeId))));
+    m.to = { scopeId: host.id };
+    o.dirty = true;
+  }
+}
+
 /** 一张单刚拆开：还合着的别的单，替它们算数的那笔要是只有拆开的这张记过、或者跟着包裹走了，换成算它们自己存着的。 */
 export async function feesBack(tx: AppDb, undo: MergeUndo, others: readonly Other[]): Promise<void> {
   const left = await sharedBack(tx, others);
+  await hostAgain(tx, undo, others);
   const waiting = others.flatMap((o) => (o.undo.fees ?? []).filter((f) => f.of.includes(undo.dropId)).map((f) => ({ o, f })));
   if (!waiting.length) return;
   // 合着时人删掉了的，就是不要了，不拿存着的顶

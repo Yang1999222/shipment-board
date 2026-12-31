@@ -4,6 +4,7 @@
  * 还合着的别的单，恢复资料是按「它也还在」记的，恢复时会把两张都带来过的包裹、标签一起拿走。这里改成按「已经归了保留的单」来记：
  * - 它碰过的包裹定在保留的单上。本来是别的单自己的，那张恢复后两张单共用这个包裹，物流、费用两边都看得到。
  * - 保留的单原来那个并掉的包裹不再放回来，不然同一个单号会有两个。它上面没算的费用见 mergeFees.ts 的 settleFees。
+ * - 它那个已取消的包裹没带过来、费用挂在别的单带来的包裹上的：那张拆走时，这笔留给保留的单。
  * - 来信记录、核实项里它的编号换成保留的单。
  * 先合的那张要靠后合的恢复时（later），后合的不能单独永久删除，见 trash.ts 的 purgeTrash。
  */
@@ -14,7 +15,7 @@ import type { Payload } from "../trash.ts";
 import { CANCELLED } from "./mailCancel.ts";
 import { settleFees } from "./mergeFees.ts";
 import { trackingText } from "./queries.ts";
-import { stillMerged, swapIds, type MergeUndo, type Moved } from "./unmerge.ts";
+import { leavingItems, stillMerged, swapIds, type MergeUndo, type Moved } from "./unmerge.ts";
 
 type Rows = Record<string, unknown>[];
 
@@ -41,7 +42,11 @@ export async function settleMerge(tx: AppDb, gone: MergeUndo, payload: Payload, 
     const rest = o.payload as Payload;
     const { undo } = o;
     settlePackages(gone, undo, rest);
+    keepHosted(gone, undo, rest);
     await settleTwins(tx, gone, rest);
+    // 它把自己包裹里的货分在这张的商品上的：商品拆走时，这几条不带走
+    const leaving = leavingItems(undo);
+    undo.added.allocations.push(...gone.added.allocations.filter(([item]) => leaving.has(item)));
     undo.added.tags = undo.added.tags.filter((id) => !payload.orderTags?.some((t) => t.tagId === id));
     settleTexts(gone, undo);
     // 它的信也算保留的单自己的了，这张恢复时别当成合着时来的
@@ -92,6 +97,18 @@ function settlePackages(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
     if (m.t === "packages") return !stays.has(m.id);
     return !(m.t === "packageLegs" && m.from.packageId === m.to.packageId && stays.has(String(m.to.packageId)));
   });
+}
+
+/** gone 已取消的包裹的费用挂在了 undo 那张单带来的包裹上，保留的单自己的包裹也并在里面：那张拆走时，这笔放到保留的单自己的包裹上。 */
+function keepHosted(gone: MergeUndo, undo: MergeUndo, rest: Payload): void {
+  const left = new Set(gone.swap.flatMap(([from, to]) => (to === null ? [from] : [])));
+  const into = new Map(undo.swap);
+  for (const m of gone.moved) {
+    const at = String(m.to.scopeId);
+    if (m.t !== "costEntries" || !left.has(String(m.from.scopeId)) || !undo.added.packages.includes(at)) continue;
+    const own = rest.orderPackages?.find((l) => l.orderId === gone.keepId && into.get(String(l.packageId)) === at);
+    if (own) undo.moved.push({ t: "costEntries", id: m.id, own: "scopeId", from: { scopeId: String(own.packageId) }, to: { scopeId: at } });
+  }
 }
 
 /** 只从保留的单上摘下来的包裹（已取消、还挂着别的单）：它带来的同单号的那个归了保留的单，摘下来的就不再挂回来。 */

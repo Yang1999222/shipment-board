@@ -138,9 +138,9 @@ export async function mergePackages(tx: AppDb, p: Input): Promise<PackagePlan> {
   }
 
   for (const x of pkgs) if (owners(x.id).length && dead(x) && !paired.has(x.id)) out.behind.add(x.id);
-  // 保留的单上还在走的包裹：费用优先挂它
+  // 费用优先挂在保留的单自己的、还在走的包裹上：别的单带来的，拆开时会跟着走
   const onKeep = pkgs.filter((x) => !out.gone.has(x.id) && !out.behind.has(x.id) && owners(x.id).length && (kept(x) || !p.siblings.has(x.id) || [...out.gone].some(([a, b]) => b === x.id && owners(a).includes(p.keepId))));
-  const host = onKeep.find((x) => !cancelled(x)) ?? onKeep[0];
+  const host = onKeep.find((x) => !cancelled(x) && kept(x)) ?? onKeep.find((x) => !cancelled(x)) ?? onKeep[0];
   for (const x of pkgs) {
     if (!out.behind.has(x.id) || outside.has(x.id)) continue;
     const name = x.trackingNo?.trim() || "没单号的包裹";

@@ -221,7 +221,7 @@ async function notHereYet(tx: AppDb, orderId: string, units: MergeUndo["units"])
 const PLAIN: readonly string[] = ["待发货", "运输中", "待取件", "待集运", "部分签收", "已签收"] satisfies OrderStatus[];
 
 /** 件数照它的：合着时在保留的单上，拆开时跟它走的那几行商品。 */
-const leavingItems = (u: MergeUndo) => new Set(u.moved.flatMap((m) => (m.t === "orderItems" && m.from.orderId === u.dropId ? [m.id] : [])));
+export const leavingItems = (u: MergeUndo) => new Set(u.moved.flatMap((m) => (m.t === "orderItems" && m.from.orderId === u.dropId ? [m.id] : [])));
 
 /**
  * 合着时人在「商品分配」、「包裹和商品」里重新分过的：照人分的，放回来的只补剩下的，不然一样商品会分得比买的多。

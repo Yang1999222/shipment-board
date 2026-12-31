@@ -250,6 +250,20 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     expect(await look(a, b, c)).toEqual(was);
   });
 
+  it("商品照的那张拆走：永久删除了的那张的退款、分在包裹里的货，都留给保留的单", async () => {
+    const [a, b] = [await order(), await order({ boxes: [{ no: T1, fee: "12" }] })];
+    const c = await order({ boxes: [{ no: T2, fee: "30", put: [[CUP, 1]] }] });
+    await refund(c, await nthUnit(c, 1), "20");
+    const was = await look(b);
+    await merge(a, [b, c], b);
+    const [gone] = await db.select({ id: deletedShipments.id }).from(deletedShipments).where(eq(deletedShipments.orderId, c.id));
+    await ok("POST", "/api/trash/purge", { ids: [gone!.id] });
+    await back(b);
+    expect(await look(b)).toEqual(was);
+    expect((await look(a))[0]!.件.join()).toMatch(/ 退20/);
+    expect(await feesOn(c.boxes[0]!)).toEqual([30]);
+  });
+
   for (const first of [0, 1] as const) it(`三张合在一起，商品照第二张的，先拆${first ? "第三" : "第二"}张：还合着的那张的退款不跟着走`, async () => {
     const [a, b, c] = [await order(), await order(), await order()];
     await refund(c, await nthUnit(c, 1), "20");
@@ -287,6 +301,49 @@ describe("两张单共用一个包裹，又一起合进第三张：先拆出一�
       expect(await look(a, b, c)).toEqual(was);
     });
   }
+});
+
+describe("已取消的包裹不带过来，它的运费先挂在留下的包裹上：不跟着别的单走", () => {
+  const T3 = "JD9360000003";
+  it("挂在保留的单自己的包裹上，别的单先拆走也还在", async () => {
+    const a = await order({ boxes: [{ no: T1, id: 9 }] });
+    const b = await order({ boxes: [{ no: T2, id: 5, fee: "30", stage: "cancelled" }] });
+    const c = await order({ boxes: [{ no: T3, id: 1 }] });
+    const was = await look(a, b, c);
+    await merge(a, [b, c]);
+    await back(c);
+    expect(await look(c)).toEqual([was[2]]);
+    expect(await feesOn(a.boxes[0]!)).toEqual([30]);
+    await back(b);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+
+  it("保留的单的包裹并进了别的单的：那一张先拆走，运费跟着保留的单自己的包裹回来", async () => {
+    const a = await order({ boxes: [{ no: T1, id: 9 }] });
+    const b = await order({ boxes: [{ no: T2, id: 5, fee: "30", stage: "cancelled" }] });
+    const c = await order({ boxes: [{ no: T1, id: 1, legs: 3, fee: "12" }] });
+    const was = await look(a, b, c);
+    await merge(a, [b, c]);
+    expect(await feesOn(c.boxes[0]!), "前提：合着时都在一个包裹上").toEqual([12, 30]);
+    await back(c);
+    expect(await look(c)).toEqual([was[2]]);
+    expect(await feesOn(a.boxes[0]!)).toEqual([30]);
+    await back(b);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+
+  it("那张已取消的永久删除了：运费从此是保留的单的，另一张拆走带不走", async () => {
+    const a = await order({ boxes: [{ no: T1, id: 9 }] });
+    const b = await order({ boxes: [{ no: T2, id: 5, fee: "30", stage: "cancelled" }] });
+    const c = await order({ boxes: [{ no: T1, id: 1, legs: 3, fee: "12" }] });
+    const was = await look(c);
+    await merge(a, [c, b]);
+    const [gone] = await db.select({ id: deletedShipments.id }).from(deletedShipments).where(eq(deletedShipments.orderId, b.id));
+    await ok("POST", "/api/trash/purge", { ids: [gone!.id] });
+    await back(c);
+    expect(await look(c)).toEqual(was);
+    expect(await feesOn(a.boxes[0]!)).toEqual([30]);
+  });
 });
 
 describe("几个没单号的包裹对几个单号：运费不对调", () => {
