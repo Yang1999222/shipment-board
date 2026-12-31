@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { COST_KIND_LABEL } from "../../shared/domain/costs.ts";
-import { feeGoesTo } from "../../shared/domain/parcels.ts";
+import { FEE_HINT, feeGoesTo } from "../../shared/domain/parcels.ts";
 import { addCost, BOXES_KEY, fetchPackageCosts, packageCostsKey, removeCost, restoreCost } from "../lib/boxesApi.ts";
 import { costText } from "../lib/costText.ts";
 import { fetchParcels, PARCELS_KEY, parcelsKey } from "../lib/parcelsApi.ts";
@@ -16,6 +16,8 @@ export function PackageCostsCard({ packageId, orderId, onNotify }: { packageId: 
   // 和「包裹和商品」卡片读同一份：里面是哪几件还没选的，说清这笔钱先怎么分
   const parcels = useQuery({ queryKey: parcelsKey(orderId ?? ""), queryFn: () => fetchParcels(orderId!), staleTime: 30_000, enabled: Boolean(orderId) });
   const to = parcels.data ? feeGoesTo(parcels.data, packageId) : null;
+  // 取消了的，还没记费用也先说清楚：下面那句「会分到这个包裹里每件货」对它不成立
+  const off = to === "rest" || to === "off";
   const [adding, setAdding] = useState(false);
   const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: TRADE_KEY }), qc.invalidateQueries({ queryKey: PARCELS_KEY })]);
 
@@ -45,9 +47,8 @@ export function PackageCostsCard({ packageId, orderId, onNotify }: { packageId: 
         <h3 id="detail-costs-h">税费和转运费</h3>
       </header>
       {q.error ? <p className="form-msg form-msg-error">{(q.error as Error).message}</p> : null}
-      {q.data && !q.data.length && !adding ? <p className="field-hint">到货被税、付了转运费，在这里记一笔，会分到这个包裹里每件货的成本上。预收的税后来退了，选「押金退回」；商家退的货款记在上面「退款」里。</p> : null}
-      {to === "loose" && (q.data?.length || adding) ? <p className="field-hint">还没选这个包裹里是哪几件，先按这一单没选包裹的几件一起分。在「包裹和商品」里选好，会自动重新分。</p> : null}
-      {to === "none" && (q.data?.length || adding) ? <p className="field-hint">这个包裹里还没有货，这笔钱记着，但没算进哪一件的成本。在「包裹和商品」里选好里面是哪几件，就会算进去。</p> : null}
+      {q.data && !q.data.length && !adding && !off ? <p className="field-hint">到货被税、付了转运费，在这里记一笔，会分到这个包裹里每件货的成本上。预收的税后来退了，选「押金退回」；商家退的货款记在上面「退款」里。</p> : null}
+      {to && to !== "own" && (off || q.data?.length || adding) ? <p className="field-hint">{FEE_HINT[to]}</p> : null}
       {(q.data || []).map((c) => (
         <p key={c.id} className="cost-row">
           <span>

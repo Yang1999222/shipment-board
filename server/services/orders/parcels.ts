@@ -128,7 +128,7 @@ function viewOf(all: All): ParcelsView {
     const held = heldOf(all, p.id);
     if (held.length) p.held = held;
   }
-  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting, stamp: stampOf(items, parcels) };
+  return { orderId: all.order.id, rowVersion: all.order.rowVersion, amount: all.order.amount, currency: all.order.currency, items, parcels, waiting: all.waiting, ...(/已取消|cancel/i.test(all.order.status) ? { cancelled: true as const } : {}), stamp: stampOf(items, parcels) };
 }
 
 export async function readParcels(db: AppDb, orderId: string): Promise<{ ok: true; view: ParcelsView } | { ok: false; status: 404; message: string }> {

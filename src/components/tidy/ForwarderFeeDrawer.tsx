@@ -63,7 +63,7 @@ function FeeRow({ fee: f, mail, checked, busy, onToggle, onSkip }: { fee: Forwar
   const why = `fee-why-${f.mailId}`;
   return (
     <li className="fee-row">
-      {f.reason ? null : <input type="checkbox" className="ledger-check" checked={checked} disabled={busy} onChange={onToggle} aria-label={`记这笔转运费：${name}`} aria-describedby={f.note ? why : undefined} />}
+      {f.reason ? null : <label className="pick-hit"><input type="checkbox" className="ledger-check" checked={checked} disabled={busy} onChange={onToggle} aria-label={`记这笔转运费：${name}`} aria-describedby={f.note ? why : undefined} /></label>}
       <span>
         <strong>{name}</strong>
         <small>{[f.forwarder, `${f.day} 来信`, f.weightText].filter(Boolean).join(" · ")}</small>

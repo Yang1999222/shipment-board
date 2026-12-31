@@ -14,7 +14,7 @@ import { call } from "./googleFake.ts";
 
 const NO = "250-9360001-1000001";
 /** 同一个号的几种写法：旧版本就是这样留下重复的 */
-const NOS = [NO, `订单编号 ${NO}`, `Order # ${NO}`, `\u202b${NO}`] as const;
+const NOS = [NO, `订单编号 ${NO}`, `Order # ${NO}`, `\u202b${NO}`, `Order Number ${NO}`] as const;
 const [CUP, LAMP] = ["DEMO 保温杯 480ml", "DEMO 折叠台灯 暖光"] as const;
 const [T1, T2] = ["JD9360000001", "JD9360000002"] as const;
 const AT = (h: number) => new Date(Date.UTC(2026, 11, 1) + h * 3_600_000);
@@ -160,6 +160,27 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     expect(await look(a, b)).toEqual(was);
   });
 
+  for (const again of [false, true]) it(`退回商家的那件标着要验货，合着时件数改少又改回来${again ? "、又点了验货完成：照后来点的" : "：拆开后还标着"}`, async () => {
+    const [a, b] = [await order(), await order()];
+    const mine = await nthUnit(a, 1);
+    await check(mine, "need");
+    await refund(a, mine, "20", true);
+    const [wasA, wasB] = (await checks(a, b)) as [string[], string[]];
+    await merge(b, [a]);
+    await count(b, 1);
+    await count(b, 2);
+    const stand = (await unitsOf(b)).filter((u) => u.saleState === "written_off");
+    expect(stand.map((u) => [u.id === mine[0], u.needsCheck]), "前提：放回来的是新的一件，还标着要验货").toEqual([[false, true]]);
+    if (again) await check([stand[0]!.id], "done");
+    await back(a);
+    const [nowA, nowB] = (await checks(a, b)) as [string[], string[]];
+    expect(nowB, "留下的那张没有多出记号").toEqual(wasB);
+    expect((await unitsOf(a))[0]).toMatchObject({ saleState: "written_off", needsCheck: !again, checkedAt: again ? expect.any(Date) : null });
+    expect(nowA[1]).toBe(wasA[1]);
+    if (again) expect(nowA[0]!.match(/标记需验货|出库：退回商家|验货完成/g)?.sort()).toEqual(["出库：退回商家", "标记需验货", "验货完成"].sort());
+    else expect(nowA).toEqual(wasA);
+  });
+
   it("一笔退款分在两件上，两件都去掉了：两份都回来", async () => {
     const [a, b] = [await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 3]] })];
     await refund(a, await nthUnit(a, 1, 2), "30");
@@ -278,6 +299,23 @@ describe("合着时件数改少，再拆开：各种记法", () => {
     expect([await look(a, b, c), await checks(a, b, c)]).toEqual(was);
   });
 
+  for (const state of ["need", "done"] as const) it(`商品照的那张先拆走，还合着的那张有一件${state === "done" ? "验过货" : "标着要验货"}、合着时又退回了商家，保留的单没有空位子：那张也拆开，记号和记录都回来`, async () => {
+    const [a, b, c] = [await order({ items: [[LAMP, 1]] }), await order({ items: [[CUP, 5]] }), await order()];
+    await refund(a, await nthUnit(a, 1), "20", true);
+    const [one, two] = await nthUnit(c, 1, 2);
+    await extra(one!, "14");
+    await extra(two!, "8");
+    await check([two!], state);
+    const [wasA, wasB, [first, second]] = (await checks(a, b, c)) as [string[], string[], string[]];
+    await merge(a, [b, c], b);
+    await refund(a, [two!], "10", true);
+    await back(b);
+    expect((await unitsOf(a)).map((u) => u.id), "前提：没有空位子，这件去掉了").not.toContain(two);
+    await back(c);
+    expect(await checks(a, b, c), "和合并前一样，只多合着时退回商家的那一条").toEqual([wasA, wasB, [first, `${second} 出库：退回商家`]]);
+    expect((await look(c))[0]!.件[1]).toMatch(/^2 written_off .*另8 退10$/);
+  });
+
   it("验过货的那张永久删除了，保留的单又没有空位子：记号留不下，恢复完说一声", async () => {
     const [a, b, c] = [await order({ items: [[CUP, 1]] }), await order({ items: [[CUP, 3]] }), await order({ items: [[CUP, 1]] })];
     await list(await nthUnit(a, 1));
@@ -355,6 +393,99 @@ describe("已取消的包裹不带过来，它的运费先挂在留下的包裹�
     expect(await feesOn(a.boxes[0]!)).toEqual([30]);
     await back(b);
     expect(await look(a, b, c)).toEqual(was);
+  });
+
+  for (const [ownFirst, id] of [[true, 1], [true, 9], [false, 1], [false, 9]] as const) it(`保留的单有一个自己的包裹、一个和第三张单共用的（自己的${ownFirst ? "先" : "后"}建、编号排在${id < 5 ? "前" : "后"}面）：运费挂在自己的上，没合进来的第三张成本不变；拆开都回到原样`, async () => {
+    const [own, both]: Box[] = [{ no: T1, id }, { no: T2, id: 5, fee: "10" }];
+    const a = await order({ items: [[CUP, 1]], amount: "100", boxes: ownFirst ? [own!, both!] : [both!, own!] });
+    const shared = a.boxes[ownFirst ? 1 : 0]!;
+    const mine = a.boxes[ownFirst ? 0 : 1]!;
+    const c = await order({ items: [[LAMP, 1]], amount: "100", share: [shared] });
+    const b = await order({ items: [[CUP, 1]], amount: "100", boxes: [{ no: T3, id: 7, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, b, c);
+    const whole = await all();
+    await merge(a, [b]);
+    expect([await feesOn(mine), await feesOn(shared)]).toEqual([[30], [10]]);
+    expect(await look(c), "没合进来的那张").toEqual([was[2]]);
+    expect(await all(), "合进来的那张整单取消了，没有货；它的运费算进来了").toBe(whole + 30);
+    await back(b);
+    expect(await look(a, b, c)).toEqual(was);
+  });
+
+  it("保留的单有两个自己的包裹：挂在先建的那个上，不看编号", async () => {
+    const a = await order({ boxes: [{ no: T1, id: 9 }, { no: T2, id: 1 }] });
+    const b = await order({ boxes: [{ no: T3, id: 5, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, b);
+    await merge(a, [b]);
+    expect(await Promise.all(a.boxes.map(feesOn))).toEqual([[30], []]);
+    await back(b);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("保留的单有一个已取消的包裹、一个还在走的：挂在还在走的上", async () => {
+    const a = await order({ boxes: [{ no: T1, id: 1, stage: "cancelled" }, { no: T2, id: 9 }] });
+    const b = await order({ boxes: [{ no: T3, id: 5, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, b);
+    await merge(a, [b]);
+    expect(await Promise.all(a.boxes.map(feesOn))).toEqual([[], [30]]);
+    await back(b);
+    expect(await look(a, b)).toEqual(was);
+  });
+
+  it("保留的单只有一个和第三张单共用的，别的单还带来了一个：先挂保留的单自己的", async () => {
+    const b = await order({ boxes: [{ no: T1, id: 1 }] });
+    const c = await order({ items: [[LAMP, 1]], boxes: [{ no: T2, id: 5, fee: "10" }] });
+    const a = await order({ share: c.boxes });
+    const d = await order({ boxes: [{ no: T3, id: 7, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, b, c, d);
+    await merge(a, [b, d]);
+    expect([await feesOn(c.boxes[0]!), await feesOn(b.boxes[0]!)]).toEqual([[10, 30], []]);
+    await back(b, d);
+    expect(await look(a, b, c, d)).toEqual(was);
+  });
+
+  it("挂着的那个跟着拆走了，还合着的单也带来了一个、建得更早：回到保留的单自己的上", async () => {
+    const [c, e] = [await order({ boxes: [{ no: T1, id: 1, legs: 3 }] }), await order({ boxes: [{ no: T2, id: 2 }] })];
+    const a = await order({ boxes: [{ no: T1, id: 9 }] });
+    const d = await order({ boxes: [{ no: T3, id: 7, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, c, e, d);
+    await merge(a, [c, e, d]);
+    expect(await feesOn(c.boxes[0]!), "前提：合着时挂在先建的那个上").toEqual([30]);
+    await back(c);
+    expect([await feesOn(a.boxes[0]!), await feesOn(e.boxes[0]!)]).toEqual([[30], []]);
+    await back(e, d);
+    expect(await look(a, c, e, d)).toEqual(was);
+  });
+
+  it("保留的单自己没有包裹，挂着的那个拆走的单也用着：换到只有保留的单用的那个上", async () => {
+    const [c, a] = [await order({ items: [[LAMP, 1]], boxes: [{ no: T1, id: 1, legs: 3 }] }), await order()];
+    const b = await order({ boxes: [{ no: T1, id: 5 }] });
+    const e = await order({ boxes: [{ no: T2, id: 9 }] });
+    const d = await order({ boxes: [{ no: T3, id: 7, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, b, c, e, d);
+    await merge(a, [b, c, e, d]);
+    expect(await feesOn(c.boxes[0]!), "前提：合着时挂在先建的那个上").toEqual([30]);
+    await back(c);
+    expect([await look(c), await feesOn(e.boxes[0]!)]).toEqual([[was[2]], [30]]);
+    await back(b, e, d);
+    expect(await look(a, b, c, e, d)).toEqual(was);
+  });
+
+  it("保留的单的包裹都并进了别的单的，那一张先拆走：运费回到保留的单独用的那个上，不挂到共用的上", async () => {
+    const T4 = "JD9360000004";
+    const b = await order({ items: [[LAMP, 1]], boxes: [{ no: T1, id: 1, fee: "10" }] });
+    const a = await order({ items: [[CUP, 1]], boxes: [{ no: T2, id: 9 }], share: b.boxes });
+    const c = await order({ items: [[CUP, 1]], boxes: [{ no: T1, id: 2, legs: 3 }, { no: T2, id: 3, legs: 3 }] });
+    const d = await order({ items: [[CUP, 1]], boxes: [{ no: T4, id: 7, fee: "30", stage: "cancelled" }] });
+    const was = await look(a, b, c, d);
+    await merge(a, [b, c, d]);
+    await back(c);
+    expect([await feesOn(a.boxes[0]!), await feesOn(c.boxes[0]!)], "独用的；拆走的那张和保留的单都还用着的，只剩它自己那笔").toEqual([[30], [10]]);
+    await back(b);
+    expect([await feesOn(a.boxes[0]!), await feesOn(b.boxes[0]!)], "独用的、共用的").toEqual([[30], [10]]);
+    expect(await look(b, c)).toEqual([was[1], was[2]]);
+    await back(d);
+    expect(await look(a, b, c, d)).toEqual(was);
   });
 
   it("保留的单的包裹并进了别的单的：那一张先拆走，运费跟着保留的单自己的包裹回来", async () => {

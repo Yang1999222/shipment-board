@@ -353,4 +353,38 @@ describe("track refresh + webhook", () => {
     );
     expect(full?.status).toBe("待集运");
   });
+
+  /** 两张单各一个包裹，单号一样，各写各的快递 */
+  const pair = async (no: string, a: string, b: string) => {
+    const made = [];
+    for (const [i, carrier] of [a, b].entries()) made.push((await createOrder(db, { platform: "Amazon.co.jp", orderNo: `250-${no}-${i}`, package: { carrier, trackingNo: no, stage: "in_transit" }, actor: "test" })).order!);
+    const [x, y] = made.map((o) => ({ orderId: o.id, id: o.packages![0]!.id, carrier: o.packages![0]!.carrier }));
+    const seen = async (orderId: string) => (await getOrder(db, orderId))!;
+    return { x: x!, y: y!, seen };
+  };
+
+  it.each<[string, string, string, boolean]>([
+    ["SFSAMENO001", "顺丰速运", "顺丰国际", true],
+    ["SFSAMENO002", "SF International", "顺丰", true],
+    ["SFSAMENO003", "顺丰速运", "顺丰速运", true],
+    ["SFSAMENO004", "顺丰国际", "中通快递", false],
+    ["SFSAMENO005", "DHL", "DHL 转运部", false],
+    ["SFSAMENO006", "UPS", "UPS（USPS 派送）", false],
+  ])("单号 %s 记在两个包裹上，一个写「%s」、一个写「%s」：查一次两个都更新 = %s，写着的快递不改", async (no, a, b, same) => {
+    const { x, y, seen } = await pair(no, a, b);
+    const r = await refreshPackageTrack(db, x.id, { actor: "test", force: true });
+    expect(r).toMatchObject({ ok: true, siblingIds: same ? [y.id] : [] });
+    const [one, two] = [await seen(x.orderId), await seen(y.orderId)];
+    expect(one.packageEvents![0]!.events.length).toBeGreaterThan(0);
+    expect(two.packageEvents?.[0]?.events.length ?? 0).toBe(same ? one.packageEvents![0]!.events.length : 0);
+    expect([one.packages[0]!.carrier, two.packages[0]!.carrier]).toEqual([x.carrier, y.carrier]);
+  });
+
+  it("推送过来写的是顺丰国际：写着「顺丰速运」的也收；别的快递的不收", async () => {
+    const { x, y, seen } = await pair("SFSAMENO007", "顺丰速运", "中通快递");
+    const r = await ingestTrackWebhook(db, { trackingNo: "SFSAMENO007", carrier: "sfb2c", status: "运输中", events: [{ time: "2026-12-02T01:00:00.000Z", description: "DEMO 已揽收" }] });
+    expect(r).toMatchObject({ ok: true, matched: 1, packages: [{ packageId: x.id, inserted: 1 }] });
+    expect((await seen(x.orderId)).packages[0]!.carrier).toBe("顺丰速运");
+    expect((await seen(y.orderId)).packageEvents?.[0]?.events.length ?? 0).toBe(0);
+  });
 });

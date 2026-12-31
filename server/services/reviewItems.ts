@@ -133,7 +133,7 @@ type Numbered = { carrier?: string; /** 只写了承运商的是空的 */ tracki
  * - 没写单号，看得出是又发了一箱的（another），另建一个等填单号。
  * - 几个都可能是、分不出来的（ask），请人自己填：填错了，以后的签收就记到别的商品上。
  */
-async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; known?: string; ask?: Awaited<ReturnType<typeof askWhich>>; left?: string; another?: true }> {
+async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by, items: list }: Numbered, mail?: { id: string; fromShop: boolean }): Promise<{ fillEmpty?: string | true; swap?: string; known?: string; ask?: Awaited<ReturnType<typeof askWhich>>; left?: string; another?: true }> {
   const items = list.map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 }));
   const ask = async (ids: string[]) => {
     const { message, open } = await askWhich(db, orderId, ids, trackingNo);
@@ -149,10 +149,10 @@ async function boxOfNumber(db: AppDb, orderId: string, { trackingNo, carrier: by
   const known = await parcelOnceNumbered(db, orderId, no);
   if (known) return { known };
   const into = await emptySeatFor(db, orderId, { trackingNo, carrier: by, items });
-  if (into.id) return { fillEmpty: into.id };
+  if (into.id) return { fillEmpty: into.id, swap: into.swap };
+  if (into.unsure) return ask(into.open);
   const carrier = carrierKey(await savedCarrier(db, by, trackingNo));
   const waiting = (await waitingParcels(db, orderId)).filter((p) => !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier);
-  if (into.unsure) return ask(waiting.map((p) => p.id));
   // 商家的单号不往转运那一段里填
   return waiting.length || mail?.fromShop ? {} : { fillEmpty: true };
 }
@@ -653,6 +653,9 @@ async function resolveItem(db: AppDb, id: string, input: ResolveInput) {
           | undefined) || "in_transit",
         linkSource: "review",
         fillEmpty: into.fillEmpty,
+        swap: into.swap,
+        // 新增订单时一次填了几个包裹的，单号是人填的
+        letter: Boolean(mail) && !typed.length,
         items: (normalizeReviewProposed(proposed).items ?? []).map(({ name, quantity }) => ({ name, quantity: quantity ?? 1 })),
         arrived: normalizeReviewProposed(proposed).status === "已签收",
         another: into.another,
@@ -668,7 +671,7 @@ async function resolveItem(db: AppDb, id: string, input: ResolveInput) {
       for (const p of more) {
         const to = await boxOfNumber(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, items: p.items });
         if (to.ask) return { ok: false as const, ...to.ask };
-        const next = to.known ? { id: to.known } : await linkPackage(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, stage: "in_transit", linkSource: "review", fillEmpty: to.fillEmpty });
+        const next = to.known ? { id: to.known } : await linkPackage(db, targetOrderId, { carrier: p.carrier || undefined, trackingNo: p.trackingNo!, stage: "in_transit", linkSource: "review", fillEmpty: to.fillEmpty, swap: to.swap });
         if (next?.id && !to.known) await seedLinkedPackageFromReview(db, next.id, { ...proposed, package: p });
         if (next?.id) at.set(p.trackingNo!, next.id);
       }

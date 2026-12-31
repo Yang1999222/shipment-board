@@ -1,7 +1,7 @@
 /** 一单几个包裹：删除框、「包裹已齐」、费用分给谁，这几句什么时候出、怎么写。数据是编造的。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteNote, sumFees } from "../shared/domain/deletePreview.ts";
-import { feeGoesTo, type ParcelsView } from "../shared/domain/parcels.ts";
+import { FEE_HINT, feeGoesTo, type ParcelsView } from "../shared/domain/parcels.ts";
 import { watchPreview, type PreviewState } from "../src/lib/trashApi.ts";
 import { fulfillmentAsk, mayAskFulfillment } from "../src/lib/fulfillment.ts";
 
@@ -80,4 +80,17 @@ it("包裹上的费用分给谁：里面的几件、没选包裹的几件、谁�
   expect(feeGoesTo(view(items, [["p1", "delivered", { 耳机: 1 }], ["p2", "in_transit", {}]]), "p2")).toBe("loose");
   expect(feeGoesTo(view(items, [["p1", "delivered", { 耳机: 1, 水壶: 1 }], ["p2", "in_transit", {}]]), "p2")).toBe("none");
   expect(feeGoesTo(view({}, [["p1", "delivered", {}]]), "p1")).toBeNull();
+});
+
+it("包裹取消了：按这一单剩下的货一起分，不管货选了哪个包裹；整单取消的哪一件都不算", () => {
+  const items = { 耳机: 1, 水壶: 1 };
+  const gone: P = ["p2", "cancelled", {}];
+  expect(feeGoesTo(view(items, [["p1", "delivered", { 耳机: 1, 水壶: 1 }], gone]), "p2")).toBe("rest");
+  expect(feeGoesTo(view(items, [["p1", "delivered", { 耳机: 1 }], gone]), "p2")).toBe("rest");
+  expect(feeGoesTo(view(items, [["p1", "delivered", { 耳机: 1 }], ["p2", "cancelled", { 水壶: 1 }]]), "p2"), "取消前放在里面的，也等于没选").toBe("rest");
+  expect(feeGoesTo({ ...view(items, [gone]), cancelled: true }, "p2")).toBe("off");
+  const all = view(items, [["p1", "delivered", {}]]);
+  expect(feeGoesTo({ ...all, items: all.items.map((i) => ({ ...i, cancelled: true })) }, "p1"), "商品一样样都取消了").toBe("off");
+  // 取消了的包裹里放不进货，不能叫人去选
+  expect([FEE_HINT.rest, FEE_HINT.off].join()).not.toMatch(/选好|没选/);
 });

@@ -7,16 +7,20 @@ import type { PGlite } from "@electric-sql/pglite";
 import { asc, eq } from "drizzle-orm";
 import { createMemoryDb, type AppDb } from "../../server/db/client.ts";
 import { applyMigrations } from "../../server/db/migrate.ts";
-import { auditLogs, orderItemAllocations, orderItems, orderPackages, orders, packages, reviewItems } from "../../server/db/schema.ts";
+import { auditLogs, events, orderItemAllocations, orderItems, orderPackages, orders, packageLegs, packages, reviewItems, sourceRecords } from "../../server/db/schema.ts";
 import { replaceOrderAllocations } from "../../server/services/allocations.ts";
+import { moveMail } from "../../server/services/mailIngest/move.ts";
 import { processSourceRecord } from "../../server/services/mailIngest/process.ts";
 import { upsertSourceRecord } from "../../server/services/mailIngest/sourceStore.ts";
 import { setPackageForwarding } from "../../server/services/forwarding.ts";
-import { createOrder, linkPackage } from "../../server/services/orders.ts";
-import { addFollowupLeg } from "../../server/services/packageLegs.ts";
+import { appendPackageEvent, completePackage, createOrder, linkPackage } from "../../server/services/orders.ts";
+import { mergeOrders } from "../../server/services/orders/merge.ts";
+import { addFollowupLeg, setPackageTracking } from "../../server/services/packageLegs.ts";
 import { setPackageInbound } from "../../server/services/packageInbound.ts";
 import { setPackageRoute } from "../../server/services/packageRoute.ts";
 import { resolveReviewItem } from "../../server/services/reviewItems.ts";
+import { carrierName } from "../../shared/domain/names.ts";
+import { buildTrackingKey } from "../../src/domain/mergeKey.ts";
 import { call } from "./googleFake.ts";
 
 let db: AppDb;
@@ -179,6 +183,254 @@ it("两封信同时到：各填一个", async () => {
 });
 
 /**
+ * 先来的信没写快递，几个空包裹记的又一样，就随手填了没写快递的那个。后来一封写明了快递，剩下的对不上：
+ * 看得出前一个填反了，把两个包裹上写着的快递对调，单号、轨迹都不搬。
+ */
+describe("前一封没写快递、填反了：对调写着的快递", () => {
+  /** 每个包裹：单号 快递，一个包裹一条 */
+  const shown = async () => (await boxes()).map((p) => `${p.trackingNo ?? "空"} ${p.carrier ?? "没写"}`);
+  const [S, Y] = ["佐川急便", "黑猫（Yamato）"] as const;
+  const swaps = async () => (await db.select().from(auditLogs).where(eq(auditLogs.action, "package.carrier_swap"))).map((l) => l.objectId);
+
+  describe.each(Object.keys(WAYS) as Way[])("%s", (way) => {
+    it.each<[string, Empty[], Letter, Letter, string[]]>([
+      ["两个包裹，信都没列商品", [{}, { carrier: SAGAWA }], { track: T2 }, { track: T1, carrier: YAMATO }, [`${T2} ${S}`, `${T1} ${Y}`]],
+      ["写着快递的那个在前", [{ carrier: SAGAWA }, {}], { track: T2 }, { track: T1, carrier: YAMATO }, [`${T1} ${Y}`, `${T2} ${S}`]],
+      ["两封都列了商品", [{}, { carrier: SAGAWA }], { track: T2, names: [LAMP] }, { track: T1, names: [CUP], carrier: YAMATO }, [`${T2} ${S}`, `${T1} ${Y}`]],
+      ["前一封带着编号，照信分了商品", [{}, { carrier: SAGAWA }], { track: T2, names: [LAMP], box: "DEMOp2" }, { track: T1, names: [CUP], carrier: YAMATO }, [`${T2} ${S}`, `${T1} ${Y}`]],
+      ["记的费用、转运商、重量都一样", [{ fee: 30, forwarder: "myus", kg: 1 }, { fee: 30, forwarder: "myus", kg: 1, carrier: SAGAWA }], { track: T2 }, { track: T1, carrier: YAMATO }, [`${T2} ${S}`, `${T1} ${Y}`]],
+      ["人分的商品也一样", [{ items: [CUP] }, { items: [CUP], carrier: SAGAWA }], { track: T2, names: [CUP] }, { track: T1, names: [CUP], carrier: YAMATO }, [`${T2} ${S}`, `${T1} ${Y}`]],
+      ["种子 171 那样，后一封列了商品", [{ fee: 30 }, { items: [LAMP] }, { fee: 30, carrier: SAGAWA }], { track: T3, names: [BOX], box: "DEMOp2" }, { track: T1, names: [CUP], carrier: YAMATO }, [`${T3} ${S}`, "空 没写", `${T1} ${Y}`]],
+    ])("%s：填对，不多建", async (_, list, first, second, after) => {
+      await waiting(...list);
+      expect([await letter(way, first), await letter(way, second)]).toEqual([undefined, undefined]);
+      expect(await shown()).toEqual(after);
+      expect(await swaps()).toHaveLength(1);
+      // 运输段、认重复用的那个键跟着换
+      for (const p of await boxes()) {
+        const key = buildTrackingKey(p.carrier, p.trackingNo);
+        const [leg, ...more] = await db.select().from(packageLegs).where(eq(packageLegs.packageId, p.id));
+        expect([p.carrierTrackingKey, leg!.carrier, leg!.trackingNo, leg!.carrierTrackingKey, more.length]).toEqual([key, p.carrier, p.trackingNo, key, 0]);
+      }
+      // 往后的信各说各的
+      await letter("自动收信", { ...first, carrier: SAGAWA, kind: "配送途中" });
+      expect(await shown()).toEqual(after);
+    });
+
+    it("种子 171 那样，后一封没列商品：说不准，不猜，什么都不动", async () => {
+      await waiting({ fee: 30 }, { items: [LAMP] }, { fee: 30, carrier: SAGAWA });
+      await letter(way, { track: T3, names: [BOX], box: "DEMOp2" });
+      const was = await shown();
+      const said = await letter(way, { track: T1, carrier: YAMATO });
+      expect([was, await shown(), await swaps()]).toEqual([[`${T3} 没写`, "空 没写", `空 ${S}`], was, []]);
+      if (way === "核实队列") expect(said).toContain(`这一单有 2 个包裹在等单号，说不准 ${T1} 是哪一个`);
+      else expect((await db.select().from(auditLogs)).map((l) => l.summary)).toContain(`信里写着单号 ${T1}，没有填：说不准是哪个包裹的`);
+    });
+
+    const alsoOnAnother = async (packageId: string) => {
+      const o = (await createOrder(db, { platform: "Amazon.co.jp", orderNo: "250-9610009-1000009", items: [{ name: BOX, quantity: 1 }], actor: "user" })).order!;
+      await db.insert(orderPackages).values({ orderId: o.id, packageId });
+    };
+    /** 第一封信填进没写快递的那个以后，又发生了什么 */
+    type Then = (filled: string, other: string, orderId: string) => Promise<unknown>;
+    it.each<[string, Then]>([
+      ["人改过单号", (id) => setPackageTracking(db, id, { trackingNo: T3 })],
+      ["人改过快递，又清空了", async (id) => { await setPackageTracking(db, id, { trackingNo: T2, carrier: "UPS" }); await setPackageTracking(db, id, { trackingNo: T2, carrier: "" }); }],
+      ["人记了一笔费用，两个不一样了", (id) => call(db, "POST", `/api/packages/${id}/costs`, { kind: "forwarding_fee", amount: 30, currency: "CNY", paidDay: "2026-12-01" })],
+      ["人后来重新分过商品", async (id, other, orderId) => {
+        const [item] = await db.select().from(orderItems).where(eq(orderItems.name, CUP));
+        const r = await call(db, "PUT", `/api/orders/${orderId}/parcels`, { parcels: [{ id, items: [{ itemId: item!.id, quantity: 1 }] }, { id: other, items: [] }] });
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+      }],
+      ["已经签收了", (id) => completePackage(db, id)],
+      ["查到轨迹，说明了是哪家快递", (id) => db.update(packages).set({ carrier: "日本郵便" }).where(eq(packages.id, id))],
+      ["查到轨迹，就是佐川", (id) => db.update(packages).set({ carrier: S }).where(eq(packages.id, id))],
+      ["又开了后一段", (id) => addFollowupLeg(db, id, { trackingNo: T3 })],
+      ["这个包裹也在别的单上", (id) => alsoOnAnother(id)],
+      ["空着的那个也在别的单上", (_, other) => alsoOnAnother(other)],
+    ])("%s：不换", async (_, then) => {
+      const orderId = await waiting({}, { carrier: SAGAWA });
+      await letter(way, { track: T2 });
+      const [a, b] = await boxes();
+      expect([a!.trackingNo, a!.carrier]).toEqual([T2, null]);
+      await then(a!.id, b!.id, orderId);
+      const was = await shown();
+      const said = await letter(way, { track: T1, carrier: YAMATO });
+      expect([said, await shown(), await swaps()]).toEqual([undefined, [...was, `${T1} ${Y}`], []]);
+    });
+
+    it("单号本来就是人填的：不换", async () => {
+      await waiting({}, { carrier: SAGAWA });
+      await setPackageTracking(db, (await boxes())[0]!.id, { trackingNo: T2 });
+      await letter(way, { track: T2 });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect([await shown(), await swaps()]).toEqual([[`${T2} 没写`, `空 ${S}`, `${T1} ${Y}`], []]);
+    });
+
+    it("写着佐川的那个是后来才加的：填前一封的时候没得选，不算填反", async () => {
+      const orderId = await waiting({});
+      await letter(way, { track: T2 });
+      await linkPackage(db, orderId, { stage: "pending_ship", carrier: SAGAWA, linkSource: "manual" });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect([await shown(), await swaps()]).toEqual([[`${T2} 没写`, `空 ${S}`, `${T1} ${Y}`], []]);
+    });
+
+    it("前一个单号一看就是哪家的，读信时已经写上了快递：不换", async () => {
+      await waiting({}, { carrier: SAGAWA });
+      await letter(way, { track: "1ZDEM0000000000001" });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect([await shown(), await swaps()]).toEqual([["1ZDEM0000000000001 UPS", `空 ${S}`, `${T1} ${Y}`], []]);
+    });
+
+    it("空着那个写的那家，查件已经在另一个包裹上认出来了：不拿别的去换", async () => {
+      await waiting({ carrier: SAGAWA }, {}, {});
+      await letter(way, { track: T2 });
+      await letter(way, { track: T3 });
+      await db.update(packages).set({ carrier: S }).where(eq(packages.trackingNo, T2));
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect([await shown(), await swaps()]).toEqual([[`空 ${S}`, `${T2} ${S}`, `${T3} 没写`, `${T1} ${Y}`], []]);
+    });
+
+    it("可能填反的有两个，一个查到是别家的：就是另一个，和它换", async () => {
+      await waiting({ carrier: SAGAWA }, {}, {});
+      await letter(way, { track: T2 });
+      await letter(way, { track: T3 });
+      await db.update(packages).set({ carrier: "日本邮政" }).where(eq(packages.trackingNo, T2));
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect(await shown()).toEqual([`${T1} ${Y}`, `${T2} 日本邮政`, `${T3} ${S}`]);
+    });
+
+    it("可能填反的有两个，一个已经签收了：还是说不准，不换", async () => {
+      await waiting({ carrier: SAGAWA }, {}, {});
+      await letter(way, { track: T2 });
+      await letter(way, { track: T3 });
+      await completePackage(db, (await boxes())[1]!.id);
+      const said = await letter(way, { track: T1, carrier: YAMATO });
+      expect([Boolean(said), await swaps(), (await shown()).slice(0, 3)]).toEqual([way === "核实队列", [], [`空 ${S}`, `${T2} 没写`, `${T3} 没写`]]);
+    });
+
+    it("对调以后，同一个单号的信写明是另一家：照信改过来，记一笔；说得一样的、人改过的不动", async () => {
+      await waiting({}, { carrier: SAGAWA });
+      await letter(way, { track: T2 });
+      await letter(way, { track: T1, carrier: YAMATO });
+      await letter(way, { track: T2, carrier: SAGAWA, kind: "配送途中" });
+      expect(await shown()).toEqual([`${T2} ${S}`, `${T1} ${Y}`]);
+      await letter(way, { track: T2, carrier: YAMATO, kind: "配送途中" });
+      expect(await shown()).toEqual([`${T2} ${Y}`, `${T1} ${Y}`]);
+      const [a] = await boxes();
+      const [leg] = await db.select().from(packageLegs).where(eq(packageLegs.packageId, a!.id));
+      expect([a!.carrierTrackingKey, leg!.carrier, leg!.carrierTrackingKey]).toEqual([buildTrackingKey(Y, T2), Y, buildTrackingKey(Y, T2)]);
+      const fixes = await db.select().from(auditLogs).where(eq(auditLogs.action, "package.carrier_swap_fix"));
+      expect(fixes).toEqual([expect.objectContaining({ objectId: a!.id, summary: expect.stringContaining(`${S} → ${Y}`), diff: { trackingNo: T2, from: S, to: Y } })]);
+      await setPackageTracking(db, a!.id, { trackingNo: T2, carrier: SAGAWA });
+      await letter(way, { track: T2, carrier: YAMATO, kind: "已送达" });
+      expect((await shown())[0]).toBe(`${T2} ${S}`);
+    });
+
+    it("不是对调写上的快递，信里写的不一样：照旧不动", async () => {
+      await waiting({ carrier: SAGAWA });
+      await letter(way, { track: T2, carrier: SAGAWA });
+      await letter(way, { track: T2, carrier: YAMATO, kind: "配送途中" });
+      expect(await shown()).toEqual([`${T2} ${S}`]);
+    });
+
+    it("后来又加了一个写着别家的：只和填前一封时就空着的那个换", async () => {
+      const orderId = await waiting({}, { carrier: SAGAWA });
+      await letter(way, { track: T2 });
+      await linkPackage(db, orderId, { stage: "pending_ship", carrier: "日本郵便", linkSource: "manual" });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect(await shown()).toEqual([`${T2} ${S}`, `${T1} ${Y}`, "空 日本邮政"]);
+    });
+
+    it.each<[string, string, string[]]>([
+      ["是别家的：不换", SAGAWA, ["SF9610000000001 没写", `空 ${S}`, `${T1} ${Y}`]],
+      ["就是空着那个写的那家：换", "顺丰", ["SF9610000000001 顺丰速运", `${T1} ${Y}`]],
+    ])("信里没写快递，可前一个单号一看就知道是哪家，%s", async (_, carrier, after) => {
+      await waiting({}, { carrier });
+      await letter(way, { track: "SF9610000000001" });
+      expect((await boxes())[0]).toMatchObject({ trackingNo: "SF9610000000001", carrier: null });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect(await shown()).toEqual(after);
+    });
+
+    it.each<[string, string, string[]]>([
+      ["是别家的：不换", YAMATO, [`${T2} 没写`, `空 ${S}`, `${T1} ${Y}`]],
+      ["就是空着那个写的那家：换", SAGAWA, [`${T2} ${S}`, `${T1} ${Y}`]],
+    ])("后来又有一封信写了前一个单号是哪家，%s", async (_, carrier, after) => {
+      await waiting({}, { carrier: SAGAWA });
+      await letter(way, { track: T2 });
+      await letter(way, { track: T2, carrier, kind: "配送途中" });
+      expect(await shown()).toEqual([`${T2} 没写`, `空 ${S}`]);
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect(await shown()).toEqual(after);
+    });
+
+    it("已经有一个空着的写着信里这家：填它，用不着换", async () => {
+      await waiting({}, { carrier: SAGAWA }, { carrier: YAMATO });
+      await letter(way, { track: T2 });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect([await shown(), await swaps()]).toEqual([[`${T2} 没写`, `空 ${S}`, `${T1} ${Y}`], []]);
+    });
+
+    it.each<[string, Empty[], Letter[], string[]]>([
+      ["空着的有两个", [{}, { carrier: SAGAWA }, { carrier: SAGAWA }], [{ track: T2 }], [`${T2} 没写`, `空 ${S}`, `空 ${S}`]],
+      ["填反的可能有两个", [{}, {}, { carrier: SAGAWA }], [{ track: T2 }, { track: T3 }], [`${T2} 没写`, `${T3} 没写`, `空 ${S}`]],
+    ])("%s：不止一种换法，不换，请人填", async (_, list, before, left) => {
+      await waiting(...list);
+      for (const m of before) await letter(way, m);
+      const said = await letter(way, { track: T1, carrier: YAMATO });
+      expect(await swaps()).toEqual([]);
+      if (way === "核实队列") expect([said, await shown()]).toEqual([expect.stringContaining(`说不准 ${T1} 是哪一个`), left]);
+      // 自动收信照旧另记一个
+      else expect(await shown()).toEqual([...left, `${T1} ${Y}`]);
+    });
+
+    it("还有一个没写快递、记的一样的空着：填它，用不着换", async () => {
+      await waiting({}, { carrier: SAGAWA }, {});
+      await letter(way, { track: T2 });
+      await letter(way, { track: T1, carrier: YAMATO });
+      expect([await shown(), await swaps()]).toEqual([[`${T2} 没写`, `空 ${S}`, `${T1} ${Y}`], []]);
+    });
+  });
+
+  it("轨迹、阶段不动；操作记录写明从什么换成什么；这封信改过什么里列着两个包裹，认错了照着改得回来", async () => {
+    const orderId = await waiting({}, { carrier: SAGAWA });
+    await letter("自动收信", { track: T2 });
+    const [a, b] = await boxes();
+    await appendPackageEvent(db, a!.id, { occurredAt: "2026-12-20T02:00:00Z", summary: "DEMO 已揽收", eventType: "track" });
+    const events1 = await db.select().from(events).where(eq(events.objectId, a!.id));
+    await letter("自动收信", { track: T1, carrier: YAMATO });
+    expect(await db.select().from(events).where(eq(events.objectId, a!.id))).toEqual(events1);
+    expect((await boxes())[0]).toMatchObject({ id: a!.id, trackingNo: T2, stage: "in_transit", latestSummary: "DEMO 已揽收" });
+    const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, "package.carrier_swap"));
+    expect(logs).toEqual([expect.objectContaining({ objectType: "package", objectId: a!.id, summary: expect.stringContaining(`空着 → ${S}`), diff: expect.objectContaining({ trackingNo: T2, from: null, to: S, with: b!.id, withFrom: S, withTo: Y }) })]);
+
+    // 这封信归错了：原来那张不自动改回，改过的三处都列着
+    const other = (await createOrder(db, { platform: "Amazon.co.jp", orderNo: "250-9610009-1000009", items: [{ name: BOX, quantity: 1 }], actor: "user" })).order!;
+    const mail = (await db.select().from(sourceRecords)).find((r) => r.rawText!.includes(T1))!;
+    const moved = await moveMail(db, mail.id, other.id, "user");
+    expect(moved).toMatchObject({ ok: true, left: [{ orderId, sure: true }] });
+    expect((moved as { left: { lines: string[] }[] }).left[0]!.lines).toEqual(expect.arrayContaining([
+      `包裹（单号 ${T2}）的承运商：空着 → ${S}`, `包裹的单号：空着 → ${T1}`, `包裹（单号 ${T1}）的承运商：${S} → ${Y}`,
+    ]));
+    // 照着改回去：两个包裹的快递都存得上
+    const r = await call(db, "PUT", `/api/orders/${orderId}/parcels`, { parcels: [{ id: a!.id, carrier: "", items: [] }, { id: b!.id, trackingNo: T3, carrier: S, items: [] }] });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    // 第三个是归过去的那一单的
+    expect(await shown()).toEqual([`${T2} 没写`, `${T3} ${S}`, `${T1} ${Y}`]);
+  });
+
+  it("还并着别的单的：不换", async () => {
+    const orderId = await waiting({}, { carrier: SAGAWA });
+    await letter("自动收信", { track: T2 });
+    const [other] = await db.insert(orders).values({ platform: "Amazon.co.jp", orderNo: NO, mergeKey: "DEMO-again", currency: "JPY" }).returning();
+    expect(await mergeOrders(db, { keepId: orderId, dropIds: [other!.id] })).toMatchObject({ ok: true });
+    await letter("自动收信", { track: T1, carrier: YAMATO });
+    expect([await swaps(), (await shown())[0]]).toEqual([[], `${T2} 没写`]);
+  });
+});
+
+/**
  * 随机：几个包裹先建好等单号，有的分好了里面是哪样，有的记了运费，有的写了快递；带单号的信打乱了来，自动收的、人关联的混着。
  * 每一轮只由种子决定，出错时打印做过的步骤。单独重跑：SEAT_SEED=123 npx vitest run tests/server/emptySeat.test.ts -t 随机。多跑：SEAT_ROUNDS=300（从 SEAT_FROM 开始，默认 1）。
  */
@@ -214,7 +466,12 @@ describe("随机", () => {
       if (plain && (said || now.length !== truth.length || !numbered.includes(m.track))) bad.push("几个都空着，应该填进其中一个");
       const at = ids.indexOf(now.find((p) => p.trackingNo === m.track)?.id ?? "");
       if (at >= 0 && like(at) !== like(i)) bad.push(`填进了第 ${at + 1} 个，它${like(at)}`);
-      if (at >= 0 && m.carrier && !was[at]!.trackingNo && list[at]!.carrier && list[at]!.carrier !== m.carrier) bad.push(`填进了第 ${at + 1} 个，它写着 ${list[at]!.carrier}`);
+      const swaps = (await db.select().from(auditLogs).where(eq(auditLogs.action, "package.carrier_swap"))).map((l) => [l.objectId, (l.diff as { with: string }).with]);
+      for (const p of now) {
+        const t = truth.find((x) => x.track === p.trackingNo);
+        if (t && swaps.some((pair) => pair.includes(p.id)) && buildTrackingKey(p.carrier, "-") !== buildTrackingKey(carrierName(t.carrier), "-")) bad.push(`对调错了：${t.track.slice(-1)} 是 ${t.carrier}，写成了 ${p.carrier}`);
+      }
+      if (at >= 0 && m.carrier && !was[at]!.trackingNo && list[at]!.carrier && list[at]!.carrier !== m.carrier && !swaps.some(([, id]) => id === ids[at])) bad.push(`填进了第 ${at + 1} 个，它写着 ${list[at]!.carrier}`);
       expect(bad, `种子 ${seed}\n${steps.join("\n")}`).toEqual([]);
     }
   });

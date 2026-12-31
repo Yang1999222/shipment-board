@@ -6,7 +6,7 @@
  * - 几张合在一起、只拆出一张：算数的那笔是它带来的，会跟它走，还合着的单存着的那笔顶上。永久删除的那张也一样，它存着的从此算保留的单的。
  * - 不在同一个包裹上的，说不准是不是同一笔：都算着，说一声。
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { costLabel } from "../../../shared/domain/costs.ts";
 import { groupMap } from "../../../shared/domain/groupMap.ts";
 import { refundKey } from "../../../shared/domain/refund.ts";
@@ -130,18 +130,29 @@ async function sharedBack(tx: AppDb, others: readonly Other[]): Promise<Set<stri
 }
 
 /**
- * 已取消的包裹没带过来的，费用挂在了留下的包裹上（mergePackages.ts 的 leaveBehind）；那个包裹是刚拆开的这张带来的、跟着走了：
- * 改挂到还在保留的单上的包裹。没有别的包裹可挂，就先留在那里，它自己那张拆开时再拿回去。
+ * 已取消的包裹不带过来，它的费用挂在哪个包裹上：保留的单自己的、还在走的 → 别的还在走的 → 剩下的；和别的单共用的，费用照里面的货分，
+ * 那张单也会分到一份，所以每一档里独用的在前，再是先建的。合并时、拆开一张后重新找地方挂，都照这个。
+ */
+export function hostOf<T extends Pick<typeof packages.$inferSelect, "id" | "stage" | "createdAt">>(boxes: readonly T[], own: (x: T) => boolean, shared: (x: T) => boolean): T | undefined {
+  const rank = (x: T) => (x.stage === "cancelled" ? 4 : own(x) ? 0 : 2) + Number(shared(x));
+  return [...boxes].sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1))[0];
+}
+
+/**
+ * 已取消的包裹没带过来的，费用挂在了留下的包裹上（mergePackages.ts 的 leaveBehind）；那个包裹是刚拆开的这张带来的，跟着走了，
+ * 或者两边都还用着：改挂到保留的单上更靠前的那个（hostOf）。没有别的包裹可挂，就先留在那里，它自己那张拆开时再拿回去。
  */
 async function hostAgain(tx: AppDb, undo: MergeUndo, others: readonly Other[]): Promise<void> {
   const left = new Set(undo.added.packages);
   const guests = others.flatMap((o) => o.undo.moved.filter((m) => m.t === "costEntries" && left.has(String(m.to.scopeId)) && o.undo.swap.some(([from, to]) => from === m.from.scopeId && to === null)).map((m) => ({ o, m })));
   if (!guests.length) return;
-  const here = await tx.select({ id: packages.id, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, undo.keepId)).orderBy(orderPackages.createdAt, packages.id);
-  const host = here.find((p) => p.stage !== "cancelled") ?? here[0];
-  if (!host) return;
+  const here = await tx.select({ id: packages.id, stage: packages.stage, createdAt: packages.createdAt }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, undo.keepId));
+  if (!here.length) return;
+  const theirs = new Set(others.flatMap((o) => o.undo.added.packages));
+  const shared = new Set((await tx.select({ id: orderPackages.packageId }).from(orderPackages).where(and(inArray(orderPackages.packageId, here.map((p) => p.id)), ne(orderPackages.orderId, undo.keepId)))).map((r) => r.id));
+  const host = hostOf(here, (p) => !theirs.has(p.id), (p) => shared.has(p.id))!;
   for (const { o, m } of guests) {
-    if (here.some((p) => p.id === m.to.scopeId)) continue;
+    if (host.id === m.to.scopeId) continue;
     await tx.update(costEntries).set({ scopeId: host.id }).where(and(eq(costEntries.id, m.id), eq(costEntries.scopeId, String(m.to.scopeId))));
     m.to = { scopeId: host.id };
     o.dirty = true;

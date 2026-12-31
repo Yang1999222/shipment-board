@@ -19,7 +19,7 @@ import { dayDiff, holdsMoney, nameKey, STOCK_STATUS_LABEL, stockStatus, type Sal
 import type { AppDb } from "../../db/client.ts";
 import { keep } from "../../db/keep.ts";
 import {
-  aiSummaries, brands, categories, events, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderPackages, orders, saleLines, sales, salesChannels, stockMoves, stockSettings,
+  aiSummaries, brands, categories, events, consolidationPackages, costEntries, listings, mediaImages, orderCategories, orderPackages, orders, packages, saleLines, sales, salesChannels, stockMoves, stockSettings,
 } from "../../db/schema.ts";
 import { actorName } from "../../identity.ts";
 import { isRefund } from "../costs.ts";
@@ -504,11 +504,11 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
   const data = await loadStock(db);
   const unit = data.byId.get(id);
   if (!unit) return null;
-  const [moves, fx, [order], boxes] = await Promise.all([
+  const [moves, fx, [order], linked] = await Promise.all([
     db.select().from(stockMoves).where(eq(stockMoves.stockUnitId, id)).orderBy(desc(stockMoves.at)),
     loadFxIndex(db),
     db.select({ amount: orders.amount, currency: orders.currency, fxRate: orders.fxRate }).from(orders).where(eq(orders.id, unit.orderId)),
-    unit.packageId ? db.select({ id: consolidationPackages.consolidationId }).from(consolidationPackages).where(eq(consolidationPackages.packageId, unit.packageId)) : Promise.resolve([]),
+    db.select({ id: packages.id, stage: packages.stage }).from(orderPackages).innerJoin(packages, eq(packages.id, orderPackages.packageId)).where(eq(orderPackages.orderId, unit.orderId)),
   ]);
   const lines: CostLine[] = [];
   const conv = order?.amount != null ? amountToCny(fx, order.amount, order.currency, unit.orderedDay, order.fxRate) : null;
@@ -519,16 +519,18 @@ export async function stockUnitDetail(db: AppDb, id: string): Promise<StockUnitD
     detail: order?.amount == null ? (unit.cost?.item ? "按这件的标价折算" : "这单没登记金额") : `订单实付 ${Number(order.amount)} ${order.currency ?? ""}${conv && order.currency !== "CNY" ? ` × ${conv.rate}（${conv.rateSource === "manual" ? "锁定的汇率" : `${conv.rateDay} 汇率${unit.dayRecorded ? "，没有下单日期，按录入那天" : ""}`}）` : ""}${unit.surplus ? "，以前摊到这一件的那份" : siblings > 1 ? `，全单 ${siblings} 件里摊到这一件` : ""}`,
     cny: unit.cost?.item ?? null,
   });
-  const scopes = [id, unit.packageId, ...boxes.map((b) => b.id)].filter((x): x is string => Boolean(x));
-  const orderPkgs = unit.packageId ? [] : (await db.select({ id: orderPackages.packageId }).from(orderPackages).where(eq(orderPackages.orderId, unit.orderId))).map((r) => r.id);
+  // 费用从哪几个包裹分到这一件，和对账同一条（reconcile.ts）：所在的那个；没选包裹的，看里面还没有货的那几个；取消了的，这一单剩下的货都有份
+  const through = unit.packageId ? [unit.packageId] : linked.map((p) => p.id).filter((p) => !data.units.some((u) => u.packageId === p && !u.surplus));
+  const off = linked.filter((p) => p.stage === "cancelled").map((p) => p.id);
+  const boxes = through.length ? await db.select({ id: consolidationPackages.consolidationId }).from(consolidationPackages).where(and(inArray(consolidationPackages.packageId, through), eq(consolidationPackages.role, "inbound"))) : [];
   // 退款：那件不算在单子里了的，整单一起减（reconcile.ts）；没填实付的不减
   const gone = new Set(mates.filter((u) => u.surplus).map((u) => u.id));
   const whole = (c: typeof costEntries.$inferSelect) => !unit.surplus && isRefund(c) && (gone.has(c.scopeId) || movedFrom(c.note).length > 0);
-  const costs = (await db.select().from(costEntries).where(inArray(costEntries.scopeId, [...scopes, ...orderPkgs, ...mates.map((u) => u.id)])).orderBy(asc(costEntries.paidAt)))
+  const costs = (await db.select().from(costEntries).where(inArray(costEntries.scopeId, [id, ...through, ...off, ...boxes.map((b) => b.id), ...mates.map((u) => u.id)])).orderBy(asc(costEntries.paidAt)))
     .filter((c) => c.scopeType !== "unit" || c.scopeId === id || (whole(c) && order?.amount != null));
   for (const c of costs) {
     const v = amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate);
-    const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? "整个包裹" : whole(c) ? "整单" : "这一件";
+    const where = c.scopeType === "consolidation" ? "整箱" : c.scopeType === "package" ? (off.includes(c.scopeId) ? "已取消的包裹" : "整个包裹") : whole(c) ? "整单" : "这一件";
     const why = where !== "整单" ? "" : order?.amount != null ? "，退的那件不在单子里了，从整单里减" : "，退的那件不在单子里了，这单没填实付，不用减";
     const note = why ? refundNote(c.note) : c.note;
     lines.push({ label: costLabel(c.kind, c.scopeType), detail: `${where} ${Number(c.amount)} ${c.currency}${v && c.currency !== "CNY" ? ` × ${v.rate}（${v.rateDay} 汇率）` : v ? "" : "，那天没有汇率，先没算进去"}${why}${note ? ` · ${note}` : ""}`, cny: null });

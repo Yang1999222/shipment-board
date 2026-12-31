@@ -36,7 +36,7 @@ import { assignBrands } from "../brands.ts";
 import { isRefund } from "../costs.ts";
 import { amountToCny, loadFxIndex, orderDay, shanghaiDay } from "../fxRates.ts";
 import { arrivalsOf, noteLeaving, noteSwept, sweptBack, type Leaving, type Swept } from "./arrivals.ts";
-import { homeKey, homesOf, homesOn, movedFrom, moveFees, noteSent, SENT_OUT, sentAway, type FeeStep, type Home, type SentBack, type SentStep } from "./goneUnits.ts";
+import { checksOf, homeKey, homesOf, homesOn, movedFrom, moveFees, noteSent, SENT_OUT, sentAway, sentMoves, sentUnit, type FeeStep, type Home, type SentBack, type SentStep } from "./goneUnits.ts";
 import { itemRows as readItems, linkRows as readLinks, orderRows as readOrders, packageRows as readPackages, unitRows as readUnits, type StockUnitRow as Unit } from "./rows.ts";
 
 type NewUnit = typeof stockUnits.$inferInsert;
@@ -163,12 +163,14 @@ function seatApart(items: readonly Row[], folded: ReadonlyMap<string, Row>, unit
 /** 是哪一行第几件；这次新建的件，编号先定下来 */
 const spotOf = (u: Unit | NewUnit) => ({ id: (u.id ??= randomUUID()), item: u.orderItemId, seq: u.seq });
 
-/** 件比件数多的时候，哪几件是退回商家了的，什么时候退的。 */
+/** 件比件数多的时候，哪几件是退回商家了的，什么时候退的，标过验货没有。 */
 async function sentBack(db: AppDb, have: readonly Unit[], want: number): Promise<Map<string, SentBack>> {
   const out = have.length > want ? have.filter((u) => u.saleState === "written_off").map((u) => u.id) : [];
   if (!out.length) return new Map();
   const last = new Map((await db.select({ id: stockMoves.stockUnitId, reason: stockMoves.reason, at: stockMoves.at, note: stockMoves.note }).from(stockMoves).where(and(inArray(stockMoves.stockUnitId, out), eq(stockMoves.to, "written_off"))).orderBy(asc(stockMoves.at))).map((m) => [m.id, m]));
-  return new Map([...last].flatMap(([id, m]) => (m.reason === SENT_OUT ? [[id, { at: m.at.toISOString(), note: m.note }] as const] : [])));
+  const back = [...last.values()].filter((m) => m.reason === SENT_OUT);
+  const checks = await checksOf(db, back.map((m) => m.id));
+  return new Map(back.map(({ id, at, note }) => [id, { at: at.toISOString(), note, ...(checks.has(id) ? { check: checks.get(id)! } : {}) }]));
 }
 
 /** 整体核对一遍；写过库返回 true。 */
@@ -335,13 +337,13 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
         const item = costs.get(it.id)?.[i] ?? null;
         let draft: NewUnit | null = null;
         const at: Live["at"] = fresh ? { orderItemId: it.id, seq } : undefined;
-        if (at && !u) create.push((draft = { ...at, ...(home?.sentBack ? { saleState: "written_off" } : {}) }));
+        if (at && !u) create.push((draft = { ...at, ...(home?.sentBack ? sentUnit(home.sentBack) : {}) }));
         const one: Live = { n: live.length, unit: u, draft, at, orderId: o.id, packageId, item, approx: approxOf(it.id), fees: 0, byCount: false, surplus: false, place };
         live.push(one);
         const was = home ?? (u?.surplus ? (waits.find((h) => h.unit === u.id) ?? { unit: u.id, item: it.id, seq, of: want }) : undefined);
         if (was) came.set(homeKey(was), one);
         if (was?.sentBack) sent.push({ name: it.name, unit: spotOf(u ?? draft!), sentBack: was.sentBack });
-        if (draft && was?.sentBack) moves.push({ stockUnitId: spotOf(draft).id, from: "unlisted", to: "written_off", reason: SENT_OUT, note: was.sentBack.note, actor: "system", at: new Date(was.sentBack.at) });
+        if (draft && was?.sentBack) moves.push(...sentMoves(spotOf(draft).id, was.sentBack));
         staying.set(it.id, [...(staying.get(it.id) ?? []), one]);
       });
     }
@@ -383,11 +385,13 @@ export async function reconcileStock(db: AppDb, now = new Date()): Promise<boole
   };
   const ordersOfPkg = group(linkRows, (r) => r.packageId);
   const inPackage = (id: string): Live[] => byPkg.get(id) ?? (ordersOfPkg.get(id) ?? []).flatMap((l) => (byOrder.get(l.orderId) ?? []).filter((x) => x.packageId == null));
+  /** 记在包裹上的：包裹取消了，按这几张单剩下的货分，不看选了哪个包裹；提示照同一条写（shared/domain/parcels.ts 的 feeGoesTo）。整箱的不这样分，箱里还有别人的货 */
+  const paidOn = (id: string): Live[] => (stageOf.get(id) === "cancelled" ? (ordersOfPkg.get(id) ?? []).flatMap((l) => byOrder.get(l.orderId) ?? []) : inPackage(id));
   const pkgsOfBox = group(boxRows.filter((b) => b.role === "inbound"), (b) => b.boxId);
   for (const c of costRows) {
     const targets =
       c.scopeType === "unit" ? unitTargets(c)
-      : [...new Set(c.scopeType === "package" ? inPackage(c.scopeId) : (pkgsOfBox.get(c.scopeId) ?? []).flatMap((b) => inPackage(b.packageId)))].sort((a, b) => a.n - b.n);
+      : [...new Set(c.scopeType === "package" ? paidOn(c.scopeId) : (pkgsOfBox.get(c.scopeId) ?? []).flatMap((b) => inPackage(b.packageId)))].sort((a, b) => a.n - b.n);
     if (!targets.length) continue;
     const cents = toCents(amountToCny(fx, c.amount, c.currency, shanghaiDay(c.paidAt), c.fxRate)?.cny);
     if (cents == null) {

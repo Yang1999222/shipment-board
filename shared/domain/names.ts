@@ -65,6 +65,15 @@ export function realCarrier(raw: string | null | undefined, trackingNo: string |
 
 export const carrierKey = (raw: unknown): string => carrierName(raw == null ? "" : String(raw)).normalize("NFKC").replace(/\s/g, "").toLowerCase();
 
+/**
+ * 查件时的同一家：单号分不出是国内顺丰还是顺丰国际，两种写法当一家（v3.18.1 起，scripts/providers/carrierCodes.mjs 的 SAME 也是）。
+ * 别的快递和 carrierKey 一样。只用来比，写着的名字不改。
+ */
+export const trackedCarrierKey = (raw: unknown): string => {
+  const key = carrierKey(raw);
+  return key === "顺丰国际" ? "顺丰速运" : key;
+};
+
 export type NameKind = "platform" | "carrier";
 
 /**
