@@ -10,9 +10,11 @@ import { seatFor, type EmptyBox } from "../../../shared/domain/mailParcels.ts";
 import { carrierKey } from "../../../shared/domain/names.ts";
 import { foldRepeats } from "../../../shared/domain/stock.ts";
 import type { AppDb } from "../../db/client.ts";
-import { consolidationPackages, costEntries, orderItems, orderPackages, packageForwarding, packageInbound, packageLegs, packages } from "../../db/schema.ts";
+import { consolidationPackages, orderItems, orderPackages, packageLegs, packages } from "../../db/schema.ts";
 import { savedCarrier } from "../savedNames.ts";
 import { withBoxes } from "./boxes.ts";
+import { swapsFor } from "./carrierSwap.ts";
+import { marksKey, marksOn, type Marks } from "./parcelMarks.ts";
 import { trackingText } from "./roughMatch.ts";
 
 /** 这个单号是这一单哪个包裹用过的（包括前几段）；取消了的不算。 */
@@ -36,23 +38,10 @@ export async function waitingParcels(db: AppDb, orderId: string): Promise<{ id: 
   return bare.filter((p) => !out.some((o) => o.id === p.id) && legs.filter((l) => l.packageId === p.id).length < 2 && !legs.some((l) => l.packageId === p.id && l.box)).map(({ id, carrier, stage }) => ({ id, carrier, stage }));
 }
 
-/** 人在一个包裹上另外记的 */
-export type Marks = { route: string | null; forwarder: string | null; warehouse: string | null; kg: string | null; at: Date | null; fees: { kind: string; amount: string; currency: string }[] };
-/** 人在这几个包裹上另外记了什么：费用（先记的在前）、到货方式、转运商、入仓重量和时间。 */
-export async function marksOn(db: AppDb, ids: string[]): Promise<Map<string, Marks>> {
-  const [rows, fees] = await Promise.all([
-    db.select({ id: packages.id, route: packages.route, forwarder: packageForwarding.forwarder, warehouse: packageForwarding.warehouse, kg: packageInbound.weightKg, at: packageInbound.inboundAt })
-      .from(packages).leftJoin(packageForwarding, eq(packageForwarding.packageId, packages.id)).leftJoin(packageInbound, eq(packageInbound.packageId, packages.id)).where(inArray(packages.id, ids)),
-    db.select({ id: costEntries.scopeId, kind: costEntries.kind, amount: costEntries.amount, currency: costEntries.currency }).from(costEntries).where(and(eq(costEntries.scopeType, "package"), inArray(costEntries.scopeId, ids))).orderBy(asc(costEntries.createdAt), asc(costEntries.id)),
-  ]);
-  return new Map(rows.map(({ id, ...mark }) => [id, { ...mark, fees: fees.filter((f) => f.id === id).map(({ id: _, ...f }) => f) }]));
-}
-/** 拿来比一不一样的 */
-const marksKey = (m: Marks | undefined): string => (m ? JSON.stringify({ ...m, fees: m.fees.map((f) => `${f.kind} ${f.amount} ${f.currency}`).sort() }) : "");
-
 /**
  * 等单号的几个包裹和这一单的商品，seatFor 照它们选。这个单号是哪个包裹前一段用过的，不是新的包裹，一个都不列。
  * 写着同一家快递的排前面；信里没写快递的，没写的排前面：填进写着别家的，以后就查不到轨迹。一样的，先建的在前。
+ * 写着别家的，要是前一封没写快递的信填反了、对调一下就对得上，也算对得上，排最后（carrierSwap.ts）。已经有写着信里这家的，用不着换。
  */
 export async function emptyBoxes(db: AppDb, orderId: string, mail: { trackingNo: string; carrier?: string }) {
   const waiting = await waitingParcels(db, orderId);
@@ -65,10 +54,13 @@ export async function emptyBoxes(db: AppDb, orderId: string, mail: { trackingNo:
   const marks = waiting.length > 1 ? await marksOn(db, waiting.map((p) => p.id)) : new Map<string, Marks>();
   // 信里没写快递、这几个又都写着的：不是同一家的，分得出彼此
   const apart = !carrier && waiting.every((p) => p.carrier?.trim());
-  const near = (p: { carrier: string | null }) => Number(carrierKey(p.carrier) !== carrier);
+  const fits = (p: { carrier: string | null }) => !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier;
+  const swaps = carrier && !waiting.some((p) => carrierKey(p.carrier) === carrier) ? await swapsFor(db, orderId, waiting.filter((p) => !fits(p))) : new Map<string, string[]>();
+  const near = (p: { id: string; carrier: string | null }) => Number(carrierKey(p.carrier) !== carrier) + Number(swaps.has(p.id));
   return { own: foldRepeats(rows), empties: waiting.sort((a, b) => near(a) - near(b)).map((p): EmptyBox => ({
     id: p.id,
-    fits: !carrier || !p.carrier?.trim() || carrierKey(p.carrier) === carrier,
+    fits: fits(p) || swaps.has(p.id),
+    swap: swaps.get(p.id),
     has: (list) => list.flatMap((r) => [r.id, ...r.repeats]).flatMap((id) => boxesOf.get(id) ?? []).reduce((n, b) => n + (b.packageId === p.id ? b.quantity : 0), 0),
     marks: `${marksKey(marks.get(p.id))}${apart ? carrierKey(p.carrier) : ""}`,
   })) };
@@ -76,14 +68,11 @@ export async function emptyBoxes(db: AppDb, orderId: string, mail: { trackingNo:
 
 type Numbered = { trackingNo: string; carrier?: string; items: readonly MailLine[] };
 
-/** 带单号的信说的是哪个在等单号的包裹（seatFor）。要在锁着这一单的事务里调。 */
-export async function emptySeatFor(db: AppDb, orderId: string, mail: Numbered): Promise<ReturnType<typeof seatFor>> {
+/** 带单号的信说的是哪个在等单号的包裹（seatFor）；open：对得上的有哪几个。要在锁着这一单的事务里调。 */
+export async function emptySeatFor(db: AppDb, orderId: string, mail: Numbered): Promise<ReturnType<typeof seatFor> & { open: string[] }> {
   const { own, empties } = await emptyBoxes(db, orderId, mail);
-  return seatFor(own, empties, mail.items);
+  return { ...seatFor(own, empties, mail.items), open: empties.filter((b) => b.fits).map((b) => b.id) };
 }
-
-/** 填进哪个包裹；没有合适的、说不准的，返回空的。 */
-export const emptyParcelFor = async (db: AppDb, orderId: string, mail: Numbered): Promise<string | undefined> => (await emptySeatFor(db, orderId, mail)).id;
 
 /**
  * 信里只写了哪家在送、没写单号：说的可能是这一单的哪几个包裹，最像的在前。都不像的返回空的，另建。

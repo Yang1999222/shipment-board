@@ -30,7 +30,8 @@ import { idsAfter, idsInOrder } from "./itemIds.ts";
 import { refreshOrderStatus } from "./lifecycle.ts";
 import { withOrder } from "./lock.ts";
 import { backByShipMail, bornCancelled, cancelByMail, cancelState, CANCELLED, SHIPPED } from "./mailCancel.ts";
-import { emptyParcelFor, parcelOnceNumbered } from "./emptyParcel.ts";
+import { fixSwapped } from "./carrierSwap.ts";
+import { emptySeatFor, parcelOnceNumbered } from "./emptyParcel.ts";
 import { linkPackage } from "./packageOps.ts";
 import { getOrder, sameNumberOrders, sameOrdersInLedger } from "./queries.ts";
 import { amountTyped, type MoneyMove, sameMoney } from "./touched.ts";
@@ -434,9 +435,11 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
           .set({ stage, updatedAt: new Date() })
           .where(eq(packages.id, already.pkg.id));
       }
+      if (input.fillEmpty) await fixSwapped(db, already.pkg, input.package.carrier);
     } else if ((linkedPackageId = await parcelOnceNumbered(db, orderId, input.package.trackingNo))) {
       // 合过箱、换过后续单号的，商家的信还写着前一段的：说的是那个包裹，不另建；它现在走到哪了，不看前一段的
     } else {
+      const seat = input.fillEmpty && input.package.trackingNo ? await emptySeatFor(db, orderId, { trackingNo: input.package.trackingNo, carrier: input.package.carrier, items: input.fillEmpty }) : undefined;
       const pkg = await linkPackage(db, orderId, {
         carrier: input.package.carrier,
         trackingNo: input.package.trackingNo,
@@ -448,7 +451,9 @@ async function applyMail(db: AppDb, orderId: string, input: MailExtractUpdateInp
         items: input.fillEmpty,
         arrived: input.status === "已签收",
         another: input.another,
-        fillEmpty: input.fillEmpty && input.package.trackingNo ? await emptyParcelFor(db, orderId, { trackingNo: input.package.trackingNo, carrier: input.package.carrier, items: input.fillEmpty }) : undefined,
+        fillEmpty: seat?.id,
+        swap: seat?.swap,
+        letter: true,
       });
       linkedPackageId = pkg?.id;
     }

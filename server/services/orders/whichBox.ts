@@ -9,7 +9,7 @@ export async function askWhich(db: AppDb, orderId: string, ids: readonly string[
   const apart = read.ok ? whichBoxText(read.view, ids, seesMoney()) : "";
   const first = read.ok ? read.view.parcels.find((p) => ids.includes(p.id))?.id : undefined;
   return {
-    message: `这一单有 ${ids.length} 个包裹在等单号，说不准${trackingNo ? ` ${trackingNo} ` : ""}是哪一个。${apart}打开这一单，在「包裹和商品」里填到对应的包裹`,
+    message: `这一单有 ${ids.length} 个包裹在等单号，${ids.length === 1 ? "写着的快递和信里的不一样，" : ""}说不准${trackingNo ? ` ${trackingNo} ` : ""}是哪一个。${apart}打开这一单，在「包裹和商品」里填到对应的包裹`,
     open: { orderId, ...(first ? { packageId: first } : {}) },
   };
 }

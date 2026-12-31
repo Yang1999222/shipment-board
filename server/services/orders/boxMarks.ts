@@ -11,7 +11,8 @@ import type { AppDb } from "../../db/client.ts";
 import { forwarderName, listPackageForwarding } from "../forwarding.ts";
 import { shanghaiDay } from "../fxRates.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
-import { marksOn, waitingParcels, type Marks } from "./emptyParcel.ts";
+import { waitingParcels } from "./emptyParcel.ts";
+import { marksOn, type Marks } from "./parcelMarks.ts";
 
 const num = (v: string) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 });
 
