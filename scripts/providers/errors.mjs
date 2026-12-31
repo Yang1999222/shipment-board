@@ -44,7 +44,7 @@ export function classifyProviderError(input = {}) {
     status === 401 ||
     status === 403 ||
     code === 401 ||
-    /unauthorized|forbidden|invalid.?token|invalid.?key|缺少.*api.?key|未配置.*key|凭证|鉴权|auth/i.test(
+    /unauthorized|forbidden|invalid.?token|invalid.?key|(?:token|key) is invalid|缺少.*api.?key|未配置.*key|凭证|鉴权|auth/i.test(
       message,
     )
   ) {
@@ -107,6 +107,14 @@ export function providerErrorLabel(errorClass) {
   return PROVIDER_ERROR_LABELS[errorClass] || PROVIDER_ERROR_LABELS.unknown;
 }
 
+/** 「分类：原因」；原因里已经写着分类的不再写一遍。 */
+export function labelledMessage(errorClass, message) {
+  const label = providerErrorLabel(errorClass);
+  const text = String(message || "");
+  if (!label || !text) return label || text;
+  return text.includes(label) ? text : `${label}：${text}`;
+}
+
 /** Attach errorClass (+ keep original message) onto a provider result. */
 export function withProviderErrorClass(result, extras = {}) {
   const eventCount = Array.isArray(result?.events) ? result.events.length : 0;
@@ -121,15 +129,9 @@ export function withProviderErrorClass(result, extras = {}) {
     provider: result?.provider || extras.provider,
   });
   if (!errorClass) return { ...result };
-  const label = providerErrorLabel(errorClass);
-  const message = result?.message
-    ? result.message.includes(label)
-      ? result.message
-      : `${label}：${result.message}`
-    : label;
   return {
     ...result,
     errorClass,
-    message,
+    message: labelledMessage(errorClass, result?.message),
   };
 }
