@@ -18754,6 +18754,7 @@ html[data-theme="ink"] .tm-page {
 
 .tm-feed-body strong {
   font-size: 0.84rem;
+  overflow-wrap: anywhere;
 }
 
 .tm-feed-body > span {

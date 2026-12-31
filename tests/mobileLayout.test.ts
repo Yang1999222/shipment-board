@@ -281,7 +281,7 @@ describe("手机上点得到、看得全", () => {
   it("名字是不带空格的一长串：在自己那一格里折行，不把抽屉、整页撑宽", () => {
     const wraps = [
       ".trade-picker li span:last-child", ".trade-lines > li > span:first-child", ".detail-stock-name", ".detail-stitch-title", ".detail-id", ".bill-fee-title", ".nt-pkg-name", ".ai-chip", ".aib > .trade-panel > .field-hint",
-      ".recent-event-copy", ".search-pick-list button", ".cal-panel-title", ".tm-unknown ul",
+      ".recent-event-copy", ".search-pick-list button", ".cal-panel-title", ".tm-unknown ul", ".tm-feed-body strong",
     ];
     for (const s of wraps) expect(base(s), s).toContain("overflow-wrap: anywhere;");
     expect(css).toMatch(/\n\.trade-picked > li > span:not\(\.trade-thumb, \.trade-inline\) \{[^}]*overflow-wrap: anywhere;/);
