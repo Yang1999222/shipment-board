@@ -10,6 +10,7 @@ import { StalePageBar } from "../components/StalePageBar.tsx";
 import { ThemePicker } from "../components/ThemePicker.tsx";
 import { Toast, type ToastMessage } from "../components/Toast.tsx";
 import { fetchMe, type Me } from "../lib/membersApi.ts";
+import { usePageTop } from "../lib/pageTop.ts";
 import { logout } from "../lib/sessionApi.ts";
 import { HELPER_PAGES, type HelperPage } from "./helperPages.tsx";
 import { HelperContext } from "./role.ts";
@@ -42,6 +43,9 @@ export function HelperShell({ pages = HELPER_PAGES }: { pages?: HelperPage[] }) 
   }, []);
   const dismiss = useCallback(() => setToast(null), []);
 
+  // 勾选条要停在页头下面，页头多高得量：窄屏上标签会换行
+  const shell = usePageTop(".helper-top");
+
   const signOut = async () => {
     setLeaving(true);
     await logout();
@@ -53,7 +57,7 @@ export function HelperShell({ pages = HELPER_PAGES }: { pages?: HelperPage[] }) 
 
   return (
     <HelperContext.Provider value={true}>
-      <div className="helper-shell">
+      <div className="helper-shell" ref={shell}>
         <header className="helper-top">
           <StalePageBar />
           <div className="board-topbar">
