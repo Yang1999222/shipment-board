@@ -109,9 +109,9 @@ describe("手机上点得到、看得全", () => {
   };
   const px = (body: string, prop: string) => Number(new RegExp(`(?:^|[;\\s])${prop}:\\s*(-?[\\d.]+)(?:px)?;`).exec(body)?.[1] ?? NaN);
 
-  it("提示条让开底下的按键条；电脑上还在原来的地方", () => {
-    expect(base(".toast-region")).toContain("bottom: max(20px, env(safe-area-inset-bottom));");
-    expect(inMedia("(max-width: 900px)", ".toast-region")).toBe("bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));");
+  it("提示条让开底下的按键条，手机、电脑都是", () => {
+    expect(base(".toast-region")).toContain("bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));");
+    expect(inMedia("(max-width: 900px)", ".toast-region")).toBe("");
   });
 
   it("「撤销」和 × 在手机上有 40px", () => {

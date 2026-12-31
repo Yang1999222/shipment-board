@@ -3496,7 +3496,9 @@ h1 {
 .toast-region {
   position: fixed;
   left: 50%;
-  bottom: max(20px, env(safe-area-inset-bottom));
+  /* 底下有按键条（抽屉的「更多」「保存」、转运勾选条）时，提示条浮在它上面，两边都点得到。
+     --toast-lift 由 Toast.tsx 量 */
+  bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));
   /* 高过确认框（80）：删除没成功时框还开着，原因不能压在灰底下面 */
   z-index: 90;
   transform: translateX(-50%);
@@ -3582,14 +3584,6 @@ h1 {
 .toast-close:hover {
   background: var(--neutral-bg);
   color: var(--ink);
-}
-
-/* 手机上底下有按键条（抽屉的「保存」、转运勾选条）时，提示条浮在它上面，两边都点得到。
-   --toast-lift 由 Toast.tsx 量；电脑宽度不用。 */
-@media (max-width: 900px) {
-  .toast-region {
-    bottom: max(20px, env(safe-area-inset-bottom), var(--toast-lift, 0px));
-  }
 }
 
 @media (max-width: 640px) {

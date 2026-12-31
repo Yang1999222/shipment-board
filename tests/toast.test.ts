@@ -1,9 +1,10 @@
 /** 结果提示：能带两个按钮（顺着再问一句的在前，「撤销」在后），每个按钮各做各的。 */
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { Toast, type ToastMessage } from "../src/components/Toast.tsx";
-import { toastLift } from "../src/lib/toastLift.ts";
+import { barsInView, toastLift } from "../src/lib/toastLift.ts";
 
 const run = () => {};
 const labels = (over: Partial<ToastMessage>) =>
@@ -37,4 +38,27 @@ it("手机上底下有按键条：浮在它上面，不压住「保存」；没�
   expect(toastLift([{ top: 600, bottom: 690 }], toast, screen)).toBe(0);
   // 横过来拿、屏幕很矮：挪上去也不出屏幕
   expect(360 - toastLift([{ top: 60, bottom: 360 }], toast, 360) - toast).toBeGreaterThanOrEqual(0);
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("电脑上也让开抽屉底下的按键：只算提示条左右够得着的那几排", () => {
+  const box = (left: number, right: number, top: number, bottom: number) => {
+    const el = { getBoundingClientRect: () => ({ left, right, top, bottom }), contains: (x: unknown) => x === el };
+    return el;
+  };
+  const seen = (toast: ReturnType<typeof box>, bar: ReturnType<typeof box>) => {
+    vi.stubGlobal("window", { innerHeight: 900 });
+    vi.stubGlobal("document", { querySelectorAll: () => [bar], elementsFromPoint: () => [bar] });
+    return barsInView(toast as unknown as Element);
+  };
+  const foot = box(865, 1425, 829, 900);
+  // 1440 宽：提示条右边压着抽屉左下的「更多」
+  expect(seen(box(440, 1000, 820, 880), foot)).toEqual([{ top: 829, bottom: 900 }]);
+  expect(toastLift([{ top: 829, bottom: 900 }], 60, 900)).toBe(81);
+  // 屏幕宽，够不着：照平常放
+  expect(seen(box(300, 860, 820, 880), foot)).toEqual([]);
+  // 这个数在哪个宽度都用，不只手机
+  const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  expect(css).toMatch(/\n\.toast-region \{[^}]*bottom: max\(20px, env\(safe-area-inset-bottom\), var\(--toast-lift, 0px\)\);/);
 });
