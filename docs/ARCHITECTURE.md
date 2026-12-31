@@ -367,6 +367,7 @@ carrierCodes.mjs  v2.61.1 看板承运商名称 → TrackingMore courier_code（
 
 - 适配器统一接口：`query(运单号, 承运商提示, apiKey, creds) → { ok, events[{time, description, location}], carrier, status, message, provider }`，失败抛 `"<名称> <HTTP码>: 说明"` 交给 `errors.mjs` 归类。
 - **选哪家**：设置页手动选择优先，且严格：选中的那家缺密钥时查件直接返回「未配置密钥」（auth），不回退别家或 mock。没选过时按 `.env`：`TRACK_PROVIDER=<编号>`（缺密钥回退 mock 并带警告）或 `auto`（TrackingMore → 17TRACK → Ship24 → AfterShip → 快递100 → 快递鸟 → mock；顺丰直连只查顺丰单，不参与 auto）。
+- **17TRACK 的承运商和额度**（v3.18.7）：名字对代码的表在 `scripts/providers/carrierCodes.mjs` 的 `seventeenTrackCarrier`，只收公开清单里唯一对得上的。`seventeentrack.mjs` 先 `gettrackinfo`（不写承运商），回「没登记」才 `register`；登记错了不自动 `changecarrier`。手机号后四位由 `index.mjs` 的 `savedPhoneTail` 从别的供应商那一栏取，只给 17TRACK 用。
 - **凭证来源**：每个字段先看设置页，空的再看 `.env`。目录接口只返回「是否已配置 / 来源」，密钥字段永远不返回值；非密钥字段（如快递100 customer、快递鸟用户ID）会显示当前值。
 - **测试连接**：有「只验密钥」接口的用它（TrackingMore / AfterShip 列承运商，17TRACK 查额度，Ship24 列承运商，快递鸟单号识别 2002，顺丰用一次签名请求），不扣查询次数；快递100 没有，用示例单号查一次，查不到也算密钥有效。填了单号则真查一次。
 - **签名**：快递鸟 `DataSign = Base64(md5十六进制小写(RequestData + AppKey))`；顺丰 `msgDigest = Base64(MD5原始字节(URLEncoder(msgData + timestamp + checkWord)))`；快递100 `sign = MD5大写(param + key + customer)`。快递鸟和顺丰的签名细节各方资料不一，按最常见写法实现，**尚未用真实密钥验证**，以「测试连接」结果为准。

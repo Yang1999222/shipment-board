@@ -17,7 +17,7 @@ export function PackageCostsCard({ packageId, orderId, onNotify }: { packageId: 
   const parcels = useQuery({ queryKey: parcelsKey(orderId ?? ""), queryFn: () => fetchParcels(orderId!), staleTime: 30_000, enabled: Boolean(orderId) });
   const to = parcels.data ? feeGoesTo(parcels.data, packageId) : null;
   // 取消了的，还没记费用也先说清楚：下面那句「会分到这个包裹里每件货」对它不成立
-  const off = to === "rest" || to === "off";
+  const off = to === "rest" || to === "off" || to === "offOthers";
   const [adding, setAdding] = useState(false);
   const reload = () => Promise.all([qc.invalidateQueries({ queryKey: packageCostsKey(packageId) }), qc.invalidateQueries({ queryKey: BOXES_KEY }), qc.invalidateQueries({ queryKey: TRADE_KEY }), qc.invalidateQueries({ queryKey: PARCELS_KEY })]);
 

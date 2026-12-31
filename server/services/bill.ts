@@ -146,7 +146,7 @@ export async function buildBill(db: AppDb, opts: { year?: number; fetchHistory?:
   const rows = await loadFxIndex(db);
 
   const years = [...new Set(live.map((o) => Number(o.day.slice(0, 4))))].sort((a, b) => b - a);
-  const year = opts.year || years[0] || Number(new Date().getFullYear());
+  const year = opts.year || years[0] || Number(shanghaiDay().slice(0, 4));
 
   const orders: BillOrder[] = [];
   for (const o of live) {

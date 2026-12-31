@@ -234,8 +234,8 @@ async function secretAmounts(w: World): Promise<Set<number>> {
   const secrets = new Set<number>();
   // 1000 以下的不查：0、1、件数这类会误报；编造的成本都在 1000 以上
   for (const raw of out) for (const n of numbersIn(raw)) if (n >= 1000) for (const x of [n, Math.round(n), Math.round(n * 100)]) secrets.add(x);
-  // 卖价帮手能看
-  for (const n of [9000, 9001, 9003, 9004, 19002, 2026]) secrets.delete(n);
+  // 卖价帮手能看；年份（编的数据是 2026 年的，卖出记在今天）会出现在日期里
+  for (const n of [9000, 9001, 9003, 9004, 19002, 2026, Number(shanghaiDay().slice(0, 4))]) secrets.delete(n);
   return secrets;
 }
 

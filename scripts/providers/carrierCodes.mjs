@@ -1,3 +1,6 @@
+import { trackedCarrierKey } from "../../shared/domain/names.ts";
+import { guessCarrier, sureCarrier } from "../../shared/domain/tracking.ts";
+
 /**
  * v2.61.1 看板上的承运商名称 → TrackingMore courier_code。
  * 代码核对自 TrackingMore 官网承运商清单（download-couriers.php，2026-12-17；DPD、顺丰国际 2026-12-30）。
@@ -46,4 +49,51 @@ const SAME = [["sf-express", "sfb2c"]];
 export function trackingMoreFamily(code) {
   if (!code) return [];
   return [code, ...(SAME.find((g) => g.includes(code)) ?? []).filter((c) => c !== code)];
+}
+
+/**
+ * v3.18.7 看板上的承运商名称 → 17TRACK 的数字代码，后面注的是官方清单里的名字。
+ * 核对自 17TRACK 公开的承运商清单（res.17track.net/asset/carrier/info/apicarrier.all.json，2026-12-31）。
+ *
+ * 一个名字对得上清单里好几家的不写，让 17TRACK 按单号认（登记错一家要多花额度）：
+ * 顺丰（国际 100012、国内 190766，看板分不出）、DHL（Express、Paket、eCommerce……）、极兔（各国各一个）、
+ * 菜鸟（三个）、韵达（只有快运和国际）、没写国家的 DPD / GLS / Hermes、「UPS（USPS 派送）」；
+ * 「中国邮政 EMS」是看单号格式猜的，别国邮政的单号也在里面。
+ */
+const CODES_17 = new Map(
+  [
+    ["中通快递", 190455], // ZTO Express 中通快递
+    ["圆通速递", 190157], // YTO Express 圆通速递
+    ["申通快递", 190324], // STO Express 申通快递
+    ["京东物流", 191121], // JD Logistics 京东物流
+    ["黑猫（Yamato）", 100062], // Yamato (ヤマト運輸)
+    ["佐川急便", 100040], // Sagawa (佐川急便)
+    ["日本邮政", 10021], // Japan Post
+    ["UPS", 100002], // UPS
+    ["FedEx", 100003], // FedEx 联邦快递
+    ["USPS", 21051], // USPS
+    ["DPD 中国", 101032], // DPD (CN)
+    ["ECMS", 190168], // ECMS 易客满
+    ["中国邮政", 3011], // China Post 中国邮政
+    ["DHL Paket", 7041], // DHL Paket
+    ["Royal Mail", 11031], // Royal Mail 英国皇家邮政
+    ["Parcelforce", 11033], // Parcelforce
+    ["Evri", 100331], // EVRi
+    ["4PX", 190094], // 4PX 递四方
+    ["递四方", 190094],
+  ].map(([name, code]) => [trackedCarrierKey(name), code]),
+);
+/** 要手机号后四位的（同一处的 additional_parameters.json：国内顺丰 190766、中通 190455） */
+const PHONE_17 = new Set(["顺丰速运", "中通快递"].map(trackedCarrierKey));
+
+/**
+ * 登记到 17TRACK 时带什么。code：没有 = 让它认；sure = false：这个名字和光凭几位数字猜的一样（12 位的 FedEx、黑猫），
+ * 先让 17TRACK 认；phone：这家要手机号后四位。
+ */
+export function seventeenTrackCarrier(carrierHint, trackingNo) {
+  const key = trackedCarrierKey(carrierHint);
+  const code = CODES_17.get(key);
+  const guess = guessCarrier(String(trackingNo ?? ""));
+  const guessed = Boolean(guess) && !sureCarrier(String(trackingNo ?? "")) && trackedCarrierKey(guess.name) === key;
+  return { code, sure: Boolean(code) && !guessed, phone: PHONE_17.has(key) };
 }

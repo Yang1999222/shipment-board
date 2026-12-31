@@ -3,7 +3,7 @@ import type { Route } from "../http/router.ts";
 import { send } from "../http/respond.ts";
 import { checkRateLimit } from "../rateLimit.ts";
 import { cachedBill } from "../services/bill.ts";
-import { yearFees } from "../services/costs.ts";
+import { moneyYears, yearFees } from "../services/costs.ts";
 import { latestRatesView, refreshIfStale } from "../services/fxRates.ts";
 
 export const fxRoutes: Route[] = [
@@ -53,9 +53,12 @@ export const fxRoutes: Route[] = [
           return;
         }
       }
-      const bill = await cachedBill(db, { year });
+      let bill = await cachedBill(db, { year });
+      // 没下单、只付过费用或者卖出过的年份也能选；没指定就打开最近的一年
+      const years = [...new Set([...bill.years, ...(await moneyYears(db))])].sort((a, b) => b - a);
+      if (year === undefined && years[0] !== bill.year) bill = await cachedBill(db, { year: years[0] });
       // v3 转运费、税费另列一行：不混进订单合计，也不进账单缓存（记一笔费用不改订单）
-      send(res, 200, { ...bill, fees: await yearFees(db, bill.year) });
+      send(res, 200, { ...bill, years, fees: await yearFees(db, bill.year) });
     },
   },
 ];

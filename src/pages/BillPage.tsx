@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Profit, yuan } from "../components/stock/parts.tsx";
 import { fetchSummary, summaryKey } from "../lib/stockApi.ts";
 import { normalizeCurrency } from "../fx/currencyCode.ts";
+import { shanghaiDateKey } from "../lib/tasksApi.ts";
 
 const BILL_ROWS_FIRST = 100;
 const BILL_ROWS_MORE = 200;
@@ -93,11 +94,9 @@ function BillProfit({ year, month }: { year: number; month: string | null }) {
 }
 
 function currentMonthKey(year: number): string {
-  const now = new Date();
-  if (now.getFullYear() === year) {
-    return `${year}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  }
-  return `${year}-12`;
+  // 按北京时间，和账单里的日期一样
+  const now = shanghaiDateKey(Date.now()).slice(0, 7);
+  return now.startsWith(`${year}-`) ? now : `${year}-12`;
 }
 
 function monthLabel(month: string): string {

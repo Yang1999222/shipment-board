@@ -90,6 +90,7 @@
 | `names.ts` 的 `trackedCarrierKey` | v3.18.6 查件时比是不是同一家：两种顺丰算一家，别的同 `carrierKey`。`trackRefresh.ts` 的 `sameNumberPackages` 和推送找包裹用它；只用来比，不改写着的名字 |
 | `orders/mergeFees.ts` 的 `hostOf` | v3.18.6 已取消的包裹不带过来时，它的费用挂在哪个包裹：保留的单自己的、还在走的 → 别的还在走的 → 剩下的，每一档里独用的在前，再是先建的。合并和拆开后重新挂（`hostAgain`）共用 |
 | `stock/reconcile.ts` 的 `paidOn` | v3.18.6 记在包裹上的费用分给谁：包裹取消了，按它所在的几张单剩下的货分；没取消的照旧（`inPackage`）。提示用的 `shared/domain/parcels.ts` 的 `feeGoesTo`、详情用的 `stock/view.ts` 的 `stockUnitDetail` 是同一条规则，`tests/server/goneParcelFee.test.ts` 把三处放在一起比 |
+| `orders/parcels.ts` 的 `othersOf` | v3.18.7 共用这个包裹的别的单分不分得到它的费用（`in` 有货在里面，`share` 没在里面也有份），放在包裹视图的 `others`；`feeGoesTo` 照它写提示。清单抽屉（`src/lib/orderDrawer.ts` 的 `itemParcels`）和运单详情读同一个 `GET /api/orders/:id/parcels` |
 | `orders/mailParcels.ts` | v3.11.0 发货、派送、签收信里写的商品分到各自的包裹：`packFromMails` 每次把这一单收到过的信合起来重算，重读、先后颠倒结果一样；怎么分在 `shared/domain/mailParcels.ts`，只在说得清时分。人分过的、还并着别的单的不动。v3.13.0 起亚马逊的信照它自己的包裹编号认（`shared/domain/shopParcel.ts` 从链接里读），信里的包裹是看板里哪一个由 `shared/domain/pairParcels.ts` 对：对上的、新的、说不准的、人删掉过的分开；新的先建一个没有单号的（`addBare`），每封信对上了哪个包裹记在它的 `process_result.packageId`。说不准的由 `mailedBoxes` 交给页面列出来 |
 | `orders/addByHand.ts` | v3.13.0 人填一个单号（运单详情、录入、粘贴、我的转运）：这一单只有一个包裹在等单号的，填进它；有几个的回 409 说到哪里填；没有的照旧新建 |
 | `orders/itemIds.ts` | v3.13.0 商品行的编号：各处按编号列，编号从小到大就是填的先后。一次填几样用 `idsInOrder`，往已有的单里加用 `idsAfter`（比现有的都大）。加商品行的地方都从这里取编号，不用数据库自带的随机编号 |
@@ -137,7 +138,7 @@
 | `observationCleanup.ts` | G5 §10.6 观察期清理门槛（只读评估 / 归档提示） |
 | `snapshotPath.ts` | Notion 快照路径解析（默认 `data/`，兼容旧版本留在本机的 `server/data/notion-snapshot.json`；两处都不进 git，仓库里不放任何快照或真实订单） |
 | `consolidations.ts` | v3 合箱：`createBox`（校验 → 可选填单号和转运费）/ `updateBox`（填、改单号）/ `undoBox`（拆开）/ `listBoxes`；填单号 = 给每个包裹 `openPackageLeg({consolidationId})`，不另建包裹。`createSplit` 是 T09 拆箱 |
-| `costs.ts` | v3 费用 `cost_entries`：记在箱（转运费）或包裹（进口税 / 转运费 / 其他）；`yearFees` 给账单页一行合计，按付款日汇率折算；`restoreCost` 照操作记录里那一行原样放回删掉的费用（v3.10.1）；`insertFreight` 记新增订单时填的运费（v3.13.0，付款日 = 下单日）。撞上已有的单、从核实队列合并的，由 `reviewItems.ts` 的 `carryFees` 带过去，已有转运费的不再加 |
+| `costs.ts` | v3 费用 `cost_entries`：记在箱（转运费）或包裹（进口税 / 转运费 / 其他）；`moneyYears`（v3.18.7）给 `/api/bill` 补上付过费用、卖出过东西的年份；`yearFees` 给账单页一行合计，按付款日汇率折算；`restoreCost` 照操作记录里那一行原样放回删掉的费用（v3.10.1）；`insertFreight` 记新增订单时填的运费（v3.13.0，付款日 = 下单日）。撞上已有的单、从核实队列合并的，由 `reviewItems.ts` 的 `carryFees` 带过去，已有转运费的不再加 |
 
 ### 4.3 数据模型 (`server/db/schema.ts`)
 
