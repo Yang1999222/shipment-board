@@ -1,6 +1,7 @@
 import type { BoardViewId } from "./boardNav.ts";
 import type { Shipment, Tone } from "../types.ts";
 import { dateTimeFormat } from "./intlCache.ts";
+import { formatSyncClock } from "./syncHealth.ts";
 import { isStaleShipment, shipmentPhase } from "./shipmentLight.ts";
 
 export type RecentUpdateCta =
@@ -200,13 +201,7 @@ export function formatRelativeEventAt(
   if (!ms) return "时间未知";
   const delta = nowMs - ms;
   if (delta < 0) {
-    return dateTimeFormat("zh-CN", {
-      timeZone: "Asia/Shanghai",
-      month: "numeric",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(ms));
+    return formatSyncClock(iso, nowMs);
   }
   const mins = Math.floor(delta / 60_000);
   if (mins < 1) return "刚刚";
@@ -215,11 +210,5 @@ export function formatRelativeEventAt(
   if (hours < 24) return `${hours} 小时前`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days} 天前`;
-  return dateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(ms));
+  return formatSyncClock(iso, nowMs);
 }

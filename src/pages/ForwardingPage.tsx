@@ -43,7 +43,7 @@ import { copyText } from "../lib/aboutApi.ts";
 import { pageWindow } from "../lib/pageWindow.ts";
 import { PARCELS_KEY } from "../lib/parcelsApi.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
-import { shanghaiMinute } from "../lib/shanghaiTime.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 import { allWordsMatch, normNumber, normText, typoMatches, typoNumberMatches } from "../lib/fuzzyMatch.ts";
 import { pinyinMatches, usePinyinVersion } from "../lib/pinyinMatch.ts";
 import { TAG_FILTER_ALL, TAG_FILTER_NONE, matchesTagFilter, tagOptions, tagText } from "../lib/shipmentTags.ts";
@@ -461,7 +461,7 @@ export function ForwardingPage({
             查看各家转运商的包裹和物流进度
             {q.data && whs.data ? (
               <span className="fwd-sync-note" title="包裹的仓库和阶段一改，转运仓库页跟着变">
-                已与转运仓库同步 · {syncStamp(Math.max(q.dataUpdatedAt, whs.dataUpdatedAt))}
+                已与转运仓库同步 · {minuteInYear(Math.max(q.dataUpdatedAt, whs.dataUpdatedAt))}
               </span>
             ) : null}
           </p>
@@ -804,7 +804,6 @@ export function ForwardingPage({
 }
 
 /** 「12-17 10:20」（北京时间） */
-const syncStamp = (ms: number): string => shanghaiMinute(ms).slice(5);
 
 function FwdRow({
   row,

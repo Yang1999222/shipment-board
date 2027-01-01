@@ -23,9 +23,9 @@ describe("上海日期（固定 +8）", () => {
   it("地图上的「MM-DD HH:mm」与原写法一致，空和坏时间回空", () => {
     for (let ms = Date.parse("2026-01-01T00:00:00Z"); ms < Date.parse("2026-12-31T00:00:00Z"); ms += 3_600_000 * 5 + 17_000) {
       const iso = new Date(ms).toISOString();
-      expect(stamp(iso)).toBe(oldStamp(iso));
+      expect(stamp(iso, ms)).toBe(oldStamp(iso));
     }
-    expect(stamp("2026-12-31T16:05:00+00:00")).toBe("01-01 00:05");
+    expect(stamp("2026-12-31T16:05:00+00:00", Date.parse("2027-01-02T00:00:00Z"))).toBe("01-01 00:05");
     expect(stamp(null)).toBe("");
     expect(stamp("not a date")).toBe("");
   });

@@ -7,7 +7,7 @@ import { useState } from "react";
 import type { SummaryKind, SummaryView } from "../../shared/contracts/aiStock.ts";
 import { modelLabel } from "../lib/aiCatalog.ts";
 import { fetchSummaries, regenerateSummary, SUMMARIES_KEY } from "../lib/aiStockApi.ts";
-import { shanghaiMinute } from "../lib/shanghaiTime.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 import { TODAY_KEY } from "../lib/stockApi.ts";
 
 const NAME: Record<SummaryKind, string> = { daily: "今日小结", weekly: "每周小结" };
@@ -68,7 +68,7 @@ export function SummaryBody({ s, onOpenUnit, onOpenShipment }: { s: SummaryView;
         </ul>
       ) : null}
       <p className="field-hint">
-        {s.kind === "daily" ? s.period : f ? `${f.from} 到 ${f.to}` : s.period} · {shanghaiMinute(Date.parse(s.createdAt)).slice(5)} 生成
+        {s.kind === "daily" ? s.period : f ? `${f.from} 到 ${f.to}` : s.period} · {minuteInYear(Date.parse(s.createdAt))} 生成
         <span className="ai-tag" title={s.reason ?? undefined}>{s.model ? modelLabel(s.model) : `由规则生成${s.reason ? `：${s.reason}` : ""}`}</span>
       </p>
     </>

@@ -7,6 +7,7 @@ import { overdueText } from "../../../shared/domain/arrival.ts";
 import { dialogOpen } from "../../lib/dialogOpen.ts";
 import { stockLight } from "../../lib/stockLight.ts";
 import { StatusLight } from "../StatusLight.tsx";
+import { dayInYear } from "../../lib/shanghaiTime.ts";
 
 const fmt = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** 人民币金额；null = 不知道，写「—」不写 0。 */
@@ -47,7 +48,7 @@ export function DateTag({ date, label }: { date: ArrivalDate; label?: boolean })
   return (
     <span className="trade-date" data-actual={date.actual || undefined} data-overdue={date.overdue || undefined}>
       {label ? <em>{name}</em> : null}
-      {date.day ? <time dateTime={date.day}>{date.overdue ? <OverdueText text={overdueText(date.day, date.overdue, date.source === "estimate")} /> : date.day.slice(5)}</time> : <span className="trade-none">未知</span>}
+      {date.day ? <time dateTime={date.day}>{date.overdue ? <OverdueText text={overdueText(date.day, date.overdue, date.source === "estimate")} /> : dayInYear(date.day)}</time> : <span className="trade-none">未知</span>}
       {src ? <i data-source={date.source} title={`${name}日期：${src[1]}`}>{src[0]}</i> : null}
     </span>
   );

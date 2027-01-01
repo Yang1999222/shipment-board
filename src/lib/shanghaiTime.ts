@@ -17,3 +17,14 @@ export function shanghaiMinute(ms: number): string {
   if (iso.length !== 24) return "";
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
 }
+
+/** "YYYY-MM-DD" → 今年的「12-27」；不是今年的写全「2026-12-27」。今年是哪年按北京时间。 */
+export function dayInYear(day: string, nowMs = Date.now()): string {
+  return day.slice(shanghaiMinute(nowMs).slice(0, 5) === day.slice(0, 5) ? 5 : 0, 10);
+}
+
+/** ms → 今年的「12-27 08:40」；不是今年的「2026-12-27 08:40」（北京时间）；不是时间 ""。 */
+export function minuteInYear(ms: number, nowMs = Date.now()): string {
+  const text = shanghaiMinute(ms);
+  return text && dayInYear(text, nowMs) + text.slice(10);
+}

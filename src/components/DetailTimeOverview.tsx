@@ -6,6 +6,7 @@ import { fetchPackageTrackMeta } from "../lib/ordersApi.ts";
 import { formatRelativeZh } from "../lib/relativeTime.ts";
 import { shipmentStaleHours } from "../lib/shipmentLight.ts";
 import type { Shipment } from "../types.ts";
+import { dayInYear } from "../lib/shanghaiTime.ts";
 
 type Cell = {
   id: string;
@@ -68,7 +69,7 @@ export function DetailTimeOverview({
     {
       id: "eta",
       label: eta ? (eta.overdue ? eta.name.replace("预计", "原定") : eta.name) : "预计送达",
-      value: etaDay ? `${etaDay.slice(5)} ${weekdayOfDay(etaDay)}` : "暂无",
+      value: etaDay ? `${dayInYear(etaDay, nowMs)} ${weekdayOfDay(etaDay)}` : "暂无",
       sub: etaDay ? etaCountdown(etaDay, nowMs) : "到「预计送达」卡片里设",
       tone: eta?.overdue ? "amber" : etaDay ? "accent" : undefined,
       tag: etaDay && etaManual ? "手动" : undefined,

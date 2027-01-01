@@ -6,6 +6,7 @@
  * 第一次打开时搬过来。
  */
 import { MAX_KEPT, type ChatContext, type ChatMessage } from "./aiChat.ts";
+import { shanghaiMinute } from "./shanghaiTime.ts";
 
 export type ChatSession = {
   id: string;
@@ -189,17 +190,15 @@ export function removeSession(id: string) {
   saveSessions(loadSessions().filter((s) => s.id !== id));
 }
 
-/** 「今天 / 昨天 / 本周 / 更早」（本机时间，周一算一周开始）；q 按标题和内容搜 */
+/** 「今天 / 昨天 / 本周 / 更早」（北京时间，周一算一周开始）；q 按标题和内容搜 */
 export function groupChatSessions(list: ChatSession[], q = "", nowMs = Date.now()): { label: string; items: ChatSession[] }[] {
   const needle = q.trim().toLowerCase();
   const hits = needle
     ? list.filter((s) => s.title.toLowerCase().includes(needle) || s.messages.some((m) => m.content.toLowerCase().includes(needle)))
     : list;
-  const d0 = new Date(nowMs);
-  d0.setHours(0, 0, 0, 0);
-  const today = d0.getTime();
+  const today = Date.parse(`${shanghaiMinute(nowMs).slice(0, 10)}T00:00:00+08:00`);
   const yesterday = today - 86_400_000;
-  const week = today - ((d0.getDay() + 6) % 7) * 86_400_000;
+  const week = today - ((new Date(nowMs + 8 * 3_600_000).getUTCDay() + 6) % 7) * 86_400_000;
   const groups: { label: string; items: ChatSession[] }[] = [
     { label: "今天", items: [] },
     { label: "昨天", items: [] },

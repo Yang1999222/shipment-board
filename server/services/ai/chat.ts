@@ -15,6 +15,7 @@ import type { AppDb } from "../../db/client.ts";
 import { packages } from "../../db/schema.ts";
 import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } from "../../../src/lib/aiCatalog.ts";
 import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
+import { dayInYear } from "../../../src/lib/shanghaiTime.ts";
 import { cachedBill } from "../bill.ts";
 import { isoOf, trackTimes } from "../lastTrack.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
@@ -324,7 +325,7 @@ function addRefs(ctx: ToolCtx, list: PkgRow[], explicit = false) {
       trackingNo: r.tracking_no,
       label: ctx.privacy.allowProductName && r.product ? r.product : r.carrier || "包裹",
       stage: packageStageLabel(r.stage),
-      eta: r.eta && !r.to_warehouse ? r.eta.slice(5, 10) : null,
+      eta: r.eta && !r.to_warehouse ? dayInYear(r.eta, ctx.nowMs) : null,
       staleHours: staleHours(lightOf(r), ctx.nowMs),
       explicit: explicit || Boolean(prev?.explicit),
     });

@@ -1,5 +1,5 @@
 /** v2.20.0 邮件接入状态卡片：状态标签、进度、上次拉取、拉取结果、拉取偏好、打开设置。 */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   MAIL_PULL_PREFS_KEY,
   mailLastLine,
@@ -18,6 +18,10 @@ import {
   type MailboxStateView,
 } from "../src/lib/mailApi.ts";
 import { presetSettingsSection, takeSettingsSection } from "../src/lib/settingsNav.ts";
+
+/** 这一份里的日期都在这一天前后：今年的才省掉年份 */
+beforeAll(() => void vi.useFakeTimers({ now: Date.parse("2026-12-15T02:00:00Z"), toFake: ["Date"] }));
+afterAll(() => void vi.useRealTimers());
 
 const store = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {

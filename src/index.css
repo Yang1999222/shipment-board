@@ -22990,11 +22990,11 @@ html[data-theme="ink"] .tm-page {
   margin: 4px 0 0;
 }
 
+/* 不是今年的日期带年份，手机上一格放不下：在日期和时间之间换行 */
 .detail-times-value {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 1rem;
   font-weight: 700;
-  white-space: nowrap;
 }
 
 .detail-times-sub {
@@ -23089,6 +23089,10 @@ html[data-theme="ink"] .tm-page {
   font-size: 0.75rem;
   font-weight: 700;
   text-align: right;
+}
+
+.detail-tl-day-label > span {
+  white-space: nowrap;
 }
 
 .detail-tl-row {

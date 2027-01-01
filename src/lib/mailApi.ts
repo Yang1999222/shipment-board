@@ -2,6 +2,7 @@ import { boardFetch } from "./boardFetch.ts";
 import type { MailState } from "../../shared/contracts/mailInbox.ts";
 import { MAIL_STATES, mailCountsText } from "../../shared/domain/mailInbox.ts";
 import { MAIL_PRESETS, presetWindow, shMs, windowShort, type MailPreset, type MailWindow } from "../domain/mailWindow.ts";
+import { minuteInYear } from "./shanghaiTime.ts";
 export type MailStatus = {
   configured: boolean;
   provider: string | null;
@@ -234,21 +235,9 @@ export function mailPullButtonLabel(p: Pick<MailPullPrefs, "preset" | "window">,
   return w ? `拉取 ${windowShort(w)} 邮件` : "拉取新邮件";
 }
 
-/** 「12-11 09:30」, Asia/Shanghai. */
-export function mailShortTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
-  return `${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+/** 「12-11 09:30」, Asia/Shanghai；不是今年的带上年份。 */
+export function mailShortTime(iso: string | null | undefined, nowMs = Date.now()): string {
+  return iso ? minuteInYear(Date.parse(iso), nowMs) : "";
 }
 
 export function mailPill(state: MailCardState | "offline", errorKind?: MailErrorKind | null): { label: string; tone: "run" | "warn" | "error" | "off" | "ok" } {

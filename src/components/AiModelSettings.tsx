@@ -37,9 +37,9 @@ import {
   type AiRegion,
   type CustomModel,
 } from "../lib/aiCatalog.ts";
-import { shanghaiMinute } from "../lib/shanghaiTime.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
-const shortTime = (iso: string | null) => (iso ? shanghaiMinute(Date.parse(iso)).slice(5) : "");
+const shortTime = (iso: string | null) => (iso ? minuteInYear(Date.parse(iso)) : "");
 
 type Draft = {
   routes: Record<AiFeatureId, { model: string | null; fallback: string | null }>;

@@ -3,6 +3,7 @@
  * the page never calls an exchange-rate site itself.
  */
 import { boardFetch } from "./boardFetch.ts";
+import { dayInYear } from "./shanghaiTime.ts";
 
 export type FxRatesView = {
   ok: boolean;
@@ -104,18 +105,18 @@ export const SKIP_LABEL: Record<NonNullable<BillOrder["skipped"]>, string> = {
   no_rate: "没有这种币的汇率",
 };
 
-/** Which rate converted an amount: "11-03 汇率" / "内置汇率" / "手动汇率"; "" for CNY. */
-export function rateLabel(v: CnyValue | null | undefined): string {
+/** Which rate converted an amount: "11-03 汇率"（不是今年的带上年份） / "内置汇率" / "手动汇率"; "" for CNY. */
+export function rateLabel(v: CnyValue | null | undefined, nowMs = Date.now()): string {
   if (!v || v.rateSource === "same") return "";
   if (v.rateSource === "builtin") return "内置汇率";
   if (v.rateSource === "manual") return "手动汇率";
-  return `${v.rateDay.slice(5)} 汇率`;
+  return `${dayInYear(v.rateDay, nowMs)} 汇率`;
 }
 
 /** The converted line under an order amount: "≈ ¥123.45（11-03 汇率）". */
-export function describeCny(v: CnyValue | null | undefined): string {
+export function describeCny(v: CnyValue | null | undefined, nowMs = Date.now()): string {
   if (!v || v.rateSource === "same") return "";
-  return `≈ ${formatCny(v.cny)}（${rateLabel(v)}）`;
+  return `≈ ${formatCny(v.cny)}（${rateLabel(v, nowMs)}）`;
 }
 
 /** Bill rows → CSV text (UTF-8 BOM so Excel opens Chinese correctly). */

@@ -11,9 +11,9 @@ import { BrandPicker } from "../BrandPicker.tsx";
 import { MarketPricePanel } from "../MarketPricePanel.tsx";
 import type { TradeActions } from "./useTrade.tsx";
 import { DateTag, Drawer, LogisticsState, Profit, StatusChip, Thumb, yuan } from "./parts.tsx";
+import { minuteInYear } from "../../lib/shanghaiTime.ts";
 
 const MOVE_LABEL: Record<string, string> = { ...STOCK_STATUS_LABEL, unlisted: "未上架", check: "需验货", checked: "验好了" };
-const when = (iso: string) => new Date(iso).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 /** 卖出后成本又变了：前后值就是成本（server/services/stock/reconcile.ts 写的），帮手的数据里没有这种记录 */
 const COST_MOVE = "成本变动";
 const costOf = (v: string | null) => (v == null || !Number.isFinite(Number(v)) ? "未填" : yuan(v));
@@ -106,7 +106,7 @@ export function StockDrawer({ id: first, pieces = [], trade, onClose }: { id: st
         <details className="trade-more">
           <summary>发生过什么（{q.data.moves.length}）</summary>
           <ul className="trade-lines">
-            {q.data.moves.map((m, i) => <li key={i}><span><strong>{m.reason}</strong><small>{[when(m.at), m.actor, m.reason === COST_MOVE ? `${costOf(m.from)} → ${costOf(m.to)}` : (MOVE_LABEL[m.to] ?? ""), m.note].filter(Boolean).join(" · ")}</small></span></li>)}
+            {q.data.moves.map((m, i) => <li key={i}><span><strong>{m.reason}</strong><small>{[minuteInYear(Date.parse(m.at)), m.actor, m.reason === COST_MOVE ? `${costOf(m.from)} → ${costOf(m.to)}` : (MOVE_LABEL[m.to] ?? ""), m.note].filter(Boolean).join(" · ")}</small></span></li>)}
           </ul>
         </details>
       ) : null}

@@ -45,11 +45,11 @@ describe("fx history", () => {
   });
 
   it("formats times relative to today", () => {
-    const now = new Date(2026, 11, 8, 15, 0);
-    expect(historyTime(new Date(2026, 11, 8, 14, 5).toISOString(), now)).toBe("今天 14:05");
-    expect(historyTime(new Date(2026, 11, 7, 9, 30).toISOString(), now)).toBe("昨天 09:30");
-    expect(historyTime(new Date(2026, 11, 3, 18, 0).toISOString(), now)).toBe("12/3 18:00");
-    expect(historyTime(new Date(2025, 11, 3, 18, 0).toISOString(), now)).toBe("2025/12/3");
+    const now = new Date("2026-12-08T15:00:00+08:00");
+    expect(historyTime("2026-12-08T14:05:00+08:00", now)).toBe("今天 14:05");
+    expect(historyTime("2026-12-07T09:30:00+08:00", now)).toBe("昨天 09:30");
+    expect(historyTime("2026-12-03T18:00:00+08:00", now)).toBe("12/3 18:00");
+    expect(historyTime("2025-12-03T18:00:00+08:00", now)).toBe("2025/12/3");
     expect(historyTime("garbage", now)).toBe("");
   });
 });

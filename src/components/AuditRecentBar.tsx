@@ -1,20 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchRecentAudits } from "../lib/auditApi.ts";
 import { boardKeys } from "../queries/boardData.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
-function formatClock(iso?: string | null) {
-  if (!iso) return "";
-  try {
-    return new Date(iso).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
+const formatClock = (iso?: string | null) => (iso ? minuteInYear(Date.parse(iso)) || iso : "");
 
 export function AuditRecentBar({ apiOnline }: { apiOnline: boolean }) {
   const { data: rows = [] } = useQuery({

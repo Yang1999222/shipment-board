@@ -40,12 +40,11 @@ describe("matchProducts", () => {
 describe("productMeta / markName", () => {
   it("来源 · 转运商 仓库 · 上次日期 · 次数", () => {
     const fw = (id: string) => ({ buyandship: "Buy&Ship" })[id] || id;
-    const d = new Date("2026-12-03T08:00:00Z");
-    const day = `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    expect(productMeta(p("x", { platform: "日本亚马逊", forwarder: "buyandship", warehouse: "日本仓", uses: 3 }), fw)).toBe(
-      `日本亚马逊 · Buy&Ship 日本仓 · 上次 ${day} 使用 · 已用 3 次`,
+    const now = Date.parse("2026-12-15T02:00:00Z");
+    expect(productMeta(p("x", { platform: "日本亚马逊", forwarder: "buyandship", warehouse: "日本仓", uses: 3 }), fw, now)).toBe(
+      `日本亚马逊 · Buy&Ship 日本仓 · 上次 12-03 使用 · 已用 3 次`,
     );
-    expect(productMeta(p("x"), fw)).toBe(`上次 ${day} 使用`);
+    expect(productMeta(p("x"), fw, now)).toBe(`上次 12-03 使用`);
   });
 
   it("标出第一个词", () => {

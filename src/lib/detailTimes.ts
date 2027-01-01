@@ -4,7 +4,7 @@
  */
 import { FUTURE_GRACE_MS } from "../../shared/domain/packageLight.ts";
 import { formatRelativeZh } from "./relativeTime.ts";
-import { shanghaiMinute } from "./shanghaiTime.ts";
+import { dayInYear, minuteInYear, shanghaiMinute } from "./shanghaiTime.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -30,12 +30,10 @@ export function shanghaiParts(ms: number): { day: string; md: string; time: stri
   return { day: s.slice(0, 10), md: s.slice(5, 10), time: s.slice(11, 16) };
 }
 
-/** "12-11 08:40"；没有时间时 ""。 */
-export function mdTime(iso: string | null | undefined): string {
+/** "12-11 08:40"，不是今年的带上年份；没有时间时 ""。 */
+export function mdTime(iso: string | null | undefined, nowMs = Date.now()): string {
   const ms = toMs(iso);
-  if (ms === null) return "";
-  const p = shanghaiParts(ms);
-  return `${p.md} ${p.time}`;
+  return ms === null ? "" : minuteInYear(ms, nowMs);
 }
 
 /** 两条轨迹之间隔了多久："间隔 1 天 6 小时" / "间隔 3 小时" / "间隔 25 分钟" / "间隔不到 1 分钟"。 */
@@ -125,7 +123,7 @@ export function groupTimeline(rows: TimelineInput[], nowMs = Date.now()): Timeli
     const p = shanghaiParts(r.ms);
     const last = out[out.length - 1];
     if (last && last.day === p.day) last.rows.push(r);
-    else out.push({ day: p.day, label: `${p.md} ${weekdayOfDay(p.day)}`, rows: [r] });
+    else out.push({ day: p.day, label: `${dayInYear(p.day, nowMs)} ${weekdayOfDay(p.day)}`, rows: [r] });
   }
   if (unknown.length) out.push({ day: "", label: "时间不详", rows: unknown });
   return out;

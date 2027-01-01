@@ -5,8 +5,8 @@
 import { useEffect, useState } from "react";
 import { AnalysisView } from "./AnalysisView.tsx";
 import { loadPins, PINS_EVENT, savePins, type PinnedAnalysis } from "../lib/aiAnalysis.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
-const mdHm = (iso: string) => new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(5, 16).replace("T", " ");
 
 /** 去掉 **粗体**、`代码` 记号，最多 160 字 */
 const plain = (t: string) => {
@@ -48,7 +48,7 @@ export function PinnedAnalyses({ onOpen }: { onOpen?: () => void }) {
             </div>
             {p.data ? <AnalysisView data={p.data} compact /> : null}
             <p className="aia-pin-text">{plain(p.text)}</p>
-            <p className="field-hint">固定于 {mdHm(p.at)}</p>
+            <p className="field-hint">固定于 {minuteInYear(Date.parse(p.at))}</p>
           </article>
         ))}
       </div>

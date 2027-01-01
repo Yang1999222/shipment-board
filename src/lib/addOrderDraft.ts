@@ -6,6 +6,7 @@
 import { MAX_PARCELS } from "../../shared/domain/parcels.ts";
 import { EMPTY_ITEM, itemTyped, MAX_NEW_ITEMS, parcelTyped, type ItemDraft, type ParcelDraft } from "./newParcelForm.ts";
 import type { PasteCandidate } from "./pasteParse.ts";
+import { shanghaiMinute } from "./shanghaiTime.ts";
 
 export type AddOrderDraft = {
   mode: "paste" | "manual";
@@ -34,10 +35,9 @@ export type AddOrderDraft = {
   parcels: ParcelDraft[];
 };
 
-/** 本地时区的今天，YYYY-MM-DD（给日期框做默认值）。 */
+/** 北京时间的今天，YYYY-MM-DD（给日期框做默认值）。 */
 export function todayDay(now = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  return shanghaiMinute(now.getTime()).slice(0, 10);
 }
 
 const PREFIX = "wuliu-add-order-draft-v1:";

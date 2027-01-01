@@ -11,7 +11,7 @@ describe("detailTimes", () => {
     expect(weekdayOfDay("2026-12-13")).toBe("周日");
     expect(weekdayOfDay("bad")).toBe("");
     // 2026-12-10 18:40Z = 12-11 02:40 北京时间（跨日）
-    expect(mdTime("2026-12-10T18:40:00Z")).toBe("12-11 02:40");
+    expect(mdTime("2026-12-10T18:40:00Z", NOW)).toBe("12-11 02:40");
     expect(mdTime("")).toBe("");
   });
 

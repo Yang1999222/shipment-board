@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { SAMPLE_KIND_LABEL, type MailSample, type SampleKind } from "../../shared/domain/mailSample.ts";
 import { boardFetch } from "../lib/boardFetch.ts";
-import { dateTimeFormat } from "../lib/intlCache.ts";
+import { dayInYear, shanghaiMinute } from "../lib/shanghaiTime.ts";
 
 type MailRow = { id: string; subject: string | null; sender: string | null; receivedAt: string; status: string };
 
@@ -16,8 +16,6 @@ async function getJson<T>(path: string, body?: unknown): Promise<T> {
   return data;
 }
 
-const day = (iso: string) =>
-  dateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit" }).format(new Date(iso)).replace("/", "-");
 
 /** v3 复制脱敏样本：识别错的邮件，换掉能认出人的内容后复制给开发者补规则。只在本机处理，不外发。 */
 export function MailSampleCard() {
@@ -70,7 +68,7 @@ export function MailSampleCard() {
                     setPicked(m.id);
                     setCopied("");
                   }}>
-                  <time>{day(m.receivedAt)}</time>
+                  <time>{dayInYear(shanghaiMinute(Date.parse(m.receivedAt)))}</time>
                   <span>{m.subject || "（没有标题）"}</span>
                 </button>
               </li>
