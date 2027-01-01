@@ -1,5 +1,5 @@
 import { isPlausibleItemName } from "../lib/displayName.ts";
-import { readArrivalDay, siteOfMerchant } from "./mailArrival.ts";
+import { readArrivalDay, readOrderedDay, siteOfMerchant } from "./mailArrival.ts";
 import { parsePasteHeuristic } from "../lib/pasteParse.ts";
 import { normalizeTrackingNo } from "../lib/tracking.ts";
 import { UPS_USPS_CARRIER, findUspsImpb, isUspsImpb } from "./uspsImpb.ts";
@@ -406,7 +406,9 @@ export function extractMail(input: MailExtractInput, linesOnly = false): MailExt
   const heuristic = fromHeuristic(parts);
 
   const crowded = (parts.body.match(DATE_LIKE)?.length ?? 0) > DATES_MAX;
-  const eta = crowded ? undefined : readArrivalDay({ subject: parts.subject, body: calmText(parts.body), receivedAt: input.receivedAt, pasted: input.pasted, site: siteOfMerchant(merchant?.merchant) });
+  const dated = { subject: parts.subject, body: calmText(parts.body), receivedAt: input.receivedAt, pasted: input.pasted, site: siteOfMerchant(merchant?.merchant) };
+  const eta = crowded ? undefined : readArrivalDay(dated);
+  if (!merchant?.orderedAt && !heuristic.orderedAt && !crowded) heuristic.orderedAt = readOrderedDay(dated);
 
   const bodyBullet = amazonBodyBulletProducts(parts.body)[0];
 

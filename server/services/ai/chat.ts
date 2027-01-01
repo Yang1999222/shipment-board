@@ -17,6 +17,7 @@ import { callCostCny, modelOptions, parseModelRef, redactText, type AiPrivacy } 
 import { packageStageLabel } from "../../../src/lib/syncHealth.ts";
 import { dayInYear } from "../../../src/lib/shanghaiTime.ts";
 import { cachedBill } from "../bill.ts";
+import { shanghaiDay } from "../eta.ts";
 import { isoOf, trackTimes } from "../lastTrack.ts";
 import { listPackageRoutes } from "../packageRoute.ts";
 import { MAIL_TASK } from "../tasks.ts";
@@ -386,7 +387,7 @@ export async function runTool(ctx: ToolCtx, name: string, input: Record<string, 
         : f === "exception"
           ? sql`${open} AND coalesce(array_length(p.anomaly_flags, 1), 0) > 0`
           : f === "due_soon"
-            ? sql`${open} AND COALESCE(o.expected_delivery_date, p.expected_delivery_date) BETWEEN ${new Date(nowMs).toISOString().slice(0, 10)}::date AND ${new Date(nowMs + 3 * DAY).toISOString().slice(0, 10)}::date`
+            ? sql`${open} AND COALESCE(o.expected_delivery_date, p.expected_delivery_date) BETWEEN ${shanghaiDay(nowMs)}::date AND ${shanghaiDay(nowMs + 3 * DAY)}::date`
             : f === "delivered_recent"
               ? sql`p.stage = 'delivered' AND p.updated_at > ${new Date(nowMs - 7 * DAY)}`
               : open;
