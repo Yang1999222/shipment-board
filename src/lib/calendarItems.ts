@@ -325,6 +325,9 @@ export function shiftMonth(month: string, delta: number): string {
   return d.toISOString().slice(0, 7);
 }
 
+/** 列表里「收起已过去的」只用在本月：翻到以前的月份就是来看过去的，整月直接列出来。 */
+export const foldsPast = (month: string, today: string): boolean => month === today.slice(0, 7);
+
 /** Days of `month` that have items, ascending. */
 export function daysInMonthWithItems(index: CalIndex, month: string): string[] {
   const out: string[] = [];
