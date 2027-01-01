@@ -23,12 +23,12 @@ const SITE_ZONE: Record<AmazonSite | "cn", string> = { jp: "Asia/Tokyo", de: "Eu
 
 const EN_MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DE_MONTHS = "jan(?:uar)?|feb(?:ruar)?|m(?:ä|ae)rz|apr(?:il)?|mai|juni?|juli?|aug(?:ust)?|sept?(?:ember)?|okt(?:ober)?|nov(?:ember)?|dez(?:ember)?";
-const MONTHS = `(?:${EN_MONTHS}|${DE_MONTHS})`;
+export const MONTHS = `(?:${EN_MONTHS}|${DE_MONTHS})`;
 const MONTH_NO: [RegExp, number][] = [
   [/^jan/, 1], [/^feb/, 2], [/^m(?:ar|är|aer)/, 3], [/^apr/, 4], [/^ma[iy]/, 5], [/^jun/, 6],
   [/^jul/, 7], [/^aug/, 8], [/^sep/, 9], [/^o[ck]t/, 10], [/^nov/, 11], [/^de[cz]/, 12],
 ];
-const monthNo = (s: string) => MONTH_NO.find(([re]) => re.test(s.toLowerCase()))![1];
+export const monthNo = (s: string) => MONTH_NO.find(([re]) => re.test(s.toLowerCase()))![1];
 
 const EN_WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const DE_WEEK = ["sonntag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag"];

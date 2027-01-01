@@ -1,5 +1,6 @@
 /** orders · writes (split from server/services/orders.ts). */
 import { noteBefore } from "../mailIngest/changed.ts";
+import { parseEventTime } from "../../../src/domain/eventTime.ts";
 import { parseLooseDay, parseOrderedAt } from "../../../src/domain/orderInput.ts";
 import { currentActor } from "../../identity.ts";
 import { insertFreight } from "../costs.ts";
@@ -103,8 +104,10 @@ function readableDate(v: unknown): Date | undefined {
   // 只写了哪一天的（「2026/12/01」），存写的那天：直接 new Date 会按电脑的时区算，差一天
   const day = /^\s*\d{4}\s*\D\s*\d{1,2}\s*\D\s*\d{1,2}\s*日?\s*$/.test(String(v)) ? parseLooseDay(String(v)) : null;
   if (day) return new Date(`${day}T00:00:00Z`);
-  const d = v instanceof Date ? v : new Date(String(v));
-  if (Number.isFinite(d.getTime())) return d;
+  if (v instanceof Date) return Number.isFinite(v.getTime()) ? v : undefined;
+  // 没写年份的不猜，空着
+  const d = /\d{4}/.test(String(v)) ? parseEventTime(v) : null;
+  if (d) return d;
   const iso = parseOrderedAt(String(v));
   return iso ? new Date(iso) : undefined;
 }
