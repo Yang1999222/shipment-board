@@ -97,14 +97,13 @@ export function mapCurrencyToNotion(
   return null;
 }
 
+/** 北京那天。手动录入、编辑里选的日期存成北京零点，按 UTC 切会早一天 */
 function toDateOnly(value?: string | Date | null): string | null {
   if (!value) return null;
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) {
-    const s = String(value).slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
-  }
-  return d.toISOString().slice(0, 10);
+  const t = new Date(value).getTime();
+  if (Number.isFinite(t)) return new Date(t + 8 * 3_600_000).toISOString().slice(0, 10);
+  const s = String(value).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
 function toDateTime(value?: string | Date | null): string | null {
@@ -319,7 +318,7 @@ export function snapshotShipmentToFlat(
     最新进展: latest,
     备注: shipment.note || null,
     原邮件链接: shipment.mailUrl || null,
-    下单日期: shipment.orderedAt?.slice(0, 10) || null,
+    下单日期: toDateOnly(shipment.orderedAt),
     预计送达日期: shipment.eta?.slice(0, 10) || null,
     同步时间: toDateTime(now),
     物流事件时间: shipment.eventAt
