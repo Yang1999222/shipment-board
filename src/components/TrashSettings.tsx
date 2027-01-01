@@ -132,16 +132,18 @@ export function TrashSettings({
             <thead>
               <tr>
                 <th className="fwd-pick">
-                  <input
-                    type="checkbox"
-                    aria-label="全选"
-                    checked={allPicked}
-                    disabled={!shown.length}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      setPicked(on ? new Set(shown.map((x) => x.id)) : new Set());
-                    }}
-                  />
+                  <label className="pick-hit">
+                    <input
+                      type="checkbox"
+                      aria-label="全选"
+                      checked={allPicked}
+                      disabled={!shown.length}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setPicked(on ? new Set(shown.map((x) => x.id)) : new Set());
+                      }}
+                    />
+                  </label>
                 </th>
                 <th>商品</th>
                 <th>单号</th>
@@ -157,7 +159,7 @@ export function TrashSettings({
                 return (
                   <tr key={e.id} data-picked={picked.has(e.id) || undefined}>
                     <td className="fwd-pick">
-                      <input type="checkbox" aria-label={`选择 ${e.title}`} checked={picked.has(e.id)} onChange={(x) => pick(e.id, x.target.checked)} />
+                      <label className="pick-hit"><input type="checkbox" aria-label={`选择 ${e.title}`} checked={picked.has(e.id)} onChange={(x) => pick(e.id, x.target.checked)} /></label>
                     </td>
                     <td className="fwd-c-item">
                       <div className="fwd-item">
