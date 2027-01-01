@@ -41,8 +41,8 @@ export function defaultCurrency(platform: string, registered: string | null): st
 
 const ORDER_NO = /(?<![\dA-Z-])(?:\d{3}|D\d{2})-\d{7}-\d{7}(?![\d-])/g;
 /** 前面是这些字的，说的是退货、换货或上次购买，不是这一单的下单日 */
-const NOT_PLACED = /(?:return|replacement|exchange|refund|last|previous(?:ly)?|zuletzt|ersatz|umtausch|rücksendung|retoure|(?:前回|交換品?|返品)の?|(?:上次|上一次|换货|換貨|退货|退貨)的?)\s*$/i;
-const PLACED = /Order placed|Ordered on|Placed on|(?<![\p{L}-])Order date|Bestellung aufgegeben(?: am)?|Bestellt am|Aufgegeben am|注文日|注文確定日|下单日期|下單日期|下单时间|订购日期|訂購日期|订单日期|訂單日期|(?:已下单|已下單)(?!\s?\d+\s?[笔筆个個])/giu;
+export const NOT_PLACED = /(?:return|replacement|exchange|refund|last|previous(?:ly)?|zuletzt|ersatz|umtausch|rücksendung|retoure|(?:前回|交換品?|返品)の?|(?:上次|上一次|换货|換貨|退货|退貨)的?)\s*$/i;
+export const PLACED = /Order placed|Ordered on|Placed on|(?<![\p{L}-])Order date|Bestellung aufgegeben(?: am)?|Bestellt am|Aufgegeben am|注文日|注文確定日|下单日期|下單日期|下单时间|订购日期|訂購日期|订单日期|訂單日期|(?:已下单|已下單)(?!\s?\d+\s?[笔筆个個])/giu;
 /** 紧跟在这些字后面的单号是换货之前的那一单，不是这一张的 */
 const OTHER_ORDER = /(?:交換元|元の注文|换货前|換貨前|原订单|原訂單|原来的订单|original order|ursprüngliche|(?:replacement|exchange) for|(?:ersatz|umtausch) für)\D{0,30}$/i;
 /** 列表页里跟在单号后面的按钮和状态：有这些，单号就是前面那张的 */
