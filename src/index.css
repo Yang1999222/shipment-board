@@ -3438,6 +3438,7 @@ a.btn-ghost {
 /* 主界面的卡片整张是一个大按钮，不能再套一个：放在卡片上面，占右下角，和时间同一行 */
 .home-kanban-list > li {
   position: relative;
+  container-type: inline-size;
 }
 
 .home-kanban-received {
@@ -3448,11 +3449,45 @@ a.btn-ghost {
 
 .home-focus-kanban li:has(> .home-kanban-received) .home-kanban-card-foot {
   min-height: 36px;
-  padding-right: 64px;
+  padding-right: calc(2.5rem + 24px);
 }
 
 .home-focus-kanban li:has(> .home-kanban-received) .home-kanban-eta {
   margin-left: 0;
+}
+
+/* 卡片窄（电脑上几列并排）时，按键旁边放不下「最后轨迹 2026-12-21 15:30」，会盖住字。
+   最后轨迹单独一行，在按键上面；下面几行都给按键让出右边，放不下就换行 */
+@container (max-width: 18rem) {
+  .home-kanban-received {
+    right: 6px;
+    bottom: 6px;
+  }
+
+  .home-focus-kanban li:has(> .home-kanban-received) .home-kanban-card-foot {
+    display: block;
+    min-height: 0;
+    padding-right: 3.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .home-focus-kanban li:has(> .home-kanban-received) :is(.home-kanban-card-clock, .home-kanban-card-clock > span, .home-kanban-eta) {
+    display: block;
+    white-space: normal;
+    word-break: keep-all;
+  }
+
+  /* 多借 6px 右边的空白：1280 宽的窗口正好差 1px */
+  .home-focus-kanban li:has(> .home-kanban-received) .home-kanban-card-clock > span:first-child:not(:only-child) {
+    margin-right: calc(-3.5rem - 6px);
+  }
+
+  /* 没有预计送达：最后一行要有按键那么高，按键才不会伸到最后轨迹那行 */
+  .home-focus-kanban li:has(> .home-kanban-received) .home-kanban-card-clock:last-child > span:last-child {
+    display: flex;
+    align-items: flex-end;
+    min-height: 1.6rem;
+  }
 }
 
 .track-watch-table .track-watch-act {
