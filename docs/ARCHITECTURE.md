@@ -254,7 +254,7 @@ shipment-status/
 | 本地态 | `localPackages` `sourceRecords` | `localPackages`：旧本机草稿的只读存档（只能列出、标记已入库）；`sourceRecords`：粘贴来源 |
 | 列表 | `boardSearch` `platformFilter` `pagination` `recentUpdates` | 查询与分页 |
 | 录入解析 | `src/domain/orderInput.ts` | v2.4.0：录入页和服务端共用。`parseLooseDay` / `parseOrderedAt` 认各种日期写法（范围取第一天），`parseAmountText` 认千分位、货币符号与代码，`checkOrderFields` 给 POST / PATCH 订单逐字段检查，出错返回 400 + 字段名 |
-| 日历 / 关联订单 | `calendarItems` `orderPick` | v2.3.0：`buildCalendarIndex` 一次遍历把运单、待办、核实、订单按上海日分桶（v2.6.1 `calendarIndexFor`：同一份数据、同一天、10 分钟内复用，离开再进日历不重算），`monthGrid` 周一开头；v2.61.0 周视图 `weekStart` / `weekDays` / `weekCounts` / `weekLabel` / `shiftDay`；`buildOrderPickIndex` 预拼搜索文本，`searchOrderPick` 多词全中、凑够就停 |
+| 日历 / 关联订单 | `calendarItems` `orderPick` | v2.3.0：`buildCalendarIndex` 一次遍历把运单、待办、核实、订单按上海日分桶（v2.6.1 `calendarIndexFor`：同一份数据、同一天、10 分钟内复用，离开再进日历不重算），`monthGrid` 周一开头；v2.61.0 周视图 `weekStart` / `weekDays` / `weekCounts` / `weekLabel` / `shiftDay`；v3.18.8 `foldsPast`：列表只在本月收起已过去的；`buildOrderPickIndex` 预拼搜索文本，`searchOrderPick` 多词全中、凑够就停 |
 
 ### 3.3 领域层 (`src/domain/`) — 纯函数，无 I/O
 
@@ -274,7 +274,7 @@ shipment-status/
 | `shared/domain/mailBody.ts` | v3.9.0 整页网页的信去掉样式、脚本、标签变成文字，纯文字的不动。**先 `mailBody` 再截长度**：认信、`amounts`、`forwarderMail`、`extract`、`classify`、脱敏样本、存信都用它，别处不要再先截后认 |
 | `shared/domain/needsTrack.ts` | v3.9.0 轨迹在等收件人办哪几样 `waitingFor`（v3.17.0 前叫 `waitingPapers`，只认证件）、来信以后办好没有 `doneByTrack`（哪种事看哪几种轨迹）；首页、核实队列、运单详情共用 |
 | `shared/domain/pickupPoint.ts` | v3.16.0 轨迹说没说到了国内自提点：`atPickupPoint`（只看一句话；被海关扣着、要补税交证件、没放成的不算，清关用 `packageLight.inCustoms`）、`trackInChina`、`pickupLines`（连着几条在自提点） |
-| `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空；v3.5.0 到货日由 `mailArrival.ts` 的 `readArrivalDay` 读（四种语言，拿不准不给） |
+| `extract.ts` | 抽订单号 / 运单号 / 金额 / 品名等；亚马逊四站用 `shared/domain/amazonSite.ts` 判断站点，认不出时平台留空；v3.5.0 到货日由 `mailArrival.ts` 的 `readArrivalDay` 读（四种语言，拿不准不给）；v3.18.8 没写年份的下单日期由同一个文件的 `readOrderedDay` 读（商家模板和粘贴识别都没读到时才用，按收信那天往回推） |
 | `match.ts` | update / create / review 决策；亚马逊订单号全站唯一，记错站的老订单按订单号更新 |
 | `mergeKey.ts` | 合并键、运单键、去重键 |
 | `fields.ts` | 字段合并补丁 |
@@ -447,7 +447,7 @@ v2.0.0 起各页按 Stitch 设计稿（_1–_17）排版，v2.2.0 按设计稿�
 - **操作后只刷新相关订单**：单个订单 / 包裹的写操作成功后用 `patchServerOrders` / `patchOrdersForPackage`（`src/lib/orderPatch.ts`）刷新受影响的订单；只有批量操作才整表 `refreshServerOrders`。结果统一用 `notify()` 弹底部提示（`Toast`）。
 - **等别的网站授权、弹出面板（v3.10.1）**：等授权用 `src/lib/stoppableWait.ts` 一段一段地等，点「不等了」马上停；按钮下面弹出的面板用 `src/lib/popLeft.ts` 算位置，不压侧栏、不出屏幕。
 - **能撤销的操作（v3.10.1）**：做完用 `notify(文字, "ok", ...undoToast(撤销))`；`Notify` 类型在 `src/components/Toast.tsx`，往下传时直接用它，不要另写参数类型，否则「撤销」按钮会丢。
-- **前端格式化器复用**：数字 / 日期格式化一律用 `src/lib/intlCache.ts` 的 `numberFormat` / `dateTimeFormat`，不要在渲染或循环里 `new Intl.*`。上海时间「YYYY-MM-DD HH:mm」用 `src/lib/shanghaiTime.ts` 的 `shanghaiMinute`（固定 +8，v2.6.1），卡片列表里不要逐张 `Intl.format`。
+- **前端格式化器复用**：数字 / 日期格式化一律用 `src/lib/intlCache.ts` 的 `numberFormat` / `dateTimeFormat`，不要在渲染或循环里 `new Intl.*`。上海时间「YYYY-MM-DD HH:mm」用 `src/lib/shanghaiTime.ts` 的 `shanghaiMinute`（固定 +8，v2.6.1），只写月日的短日期用同一个文件的 `dayInYear` / `minuteInYear`（不是今年的自动带年份，v3.18.8），不要自己 `slice(5)`；卡片列表里不要逐张 `Intl.format`。
 - **大量可选项不要整列画出来**：几千个包裹 / 订单让人挑时用 `src/components/SearchPick.tsx`（搜索 + 只显示前 30 个，v2.6.1），不要 `<select>` 或勾选框列表全量渲染。  
 - **正式切换（G3）**：停写窗口内豁免 import preview/commit/reconcile/release；`GET|POST …/reconcile` 对账与确认；`POST …/release` 放行并可解冻；**T18** webhook/mail 停写期入队 `deferred_inbounds`，解冻自动冲刷；**T16** `GET /api/ledger/delta?since=`；本机草稿 `source=local_packages` 走同一批次；详见 `docs/G3_CUTOVER.md`。  
 - **迁移 provenance（T13）**：`GET /api/import/batches` 返回 `releasedAt`/`reconciledAt` 与 `latestReleased`；工具区 `ImportCutoverBar` 展示最近放行批次。  
