@@ -6,7 +6,7 @@ import type { Shipment } from "../types.ts";
 import type { HomeColumnId } from "./homePipeline.ts";
 import { HOME_COLUMNS, isStaleShipment } from "./homePipeline.ts";
 import { formatRelativeZh } from "./relativeTime.ts";
-import { shanghaiMinute } from "./shanghaiTime.ts";
+import { dayInYear, minuteInYear } from "./shanghaiTime.ts";
 import { isShipmentDone } from "./shipmentDone.ts";
 import { lightPackageOf } from "./shipmentLight.ts";
 import { quietSince } from "../../shared/domain/packageLight.ts";
@@ -18,8 +18,7 @@ const SHANGHAI_MS = 8 * 3_600_000;
 export function lastTrackParts(eventAt: string | null | undefined, nowMs = Date.now()): [string, string] {
   const ms = Date.parse(eventAt || "");
   if (!Number.isFinite(ms)) return ["暂无轨迹时间", ""];
-  const abs = shanghaiMinute(ms).slice(5); // MM-DD HH:mm
-  return [`最后轨迹 ${abs}`, formatRelativeZh(eventAt, nowMs)];
+  return [`最后轨迹 ${minuteInYear(ms, nowMs)}`, formatRelativeZh(eventAt, nowMs)];
 }
 
 /** "最后轨迹 12-11 08:40 · 5 小时前"；没有时间时 "暂无轨迹时间"。 */
@@ -28,10 +27,9 @@ export function lastTrackLine(eventAt: string | null | undefined, nowMs = Date.n
   return rel ? `${abs} · ${rel}` : abs;
 }
 
-/** "YYYY-MM-DD…" → "MM/DD"；不是日期时 ""。 */
-export function etaShort(eta: string | null | undefined): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(eta || "");
-  return m ? `${m[2]}/${m[3]}` : "";
+/** "YYYY-MM-DD…" → "MM/DD"，不是今年的 "YYYY/MM/DD"；不是日期时 ""。 */
+export function etaShort(eta: string | null | undefined, nowMs = Date.now()): string {
+  return dayInYear(etaDay(eta), nowMs).replaceAll("-", "/");
 }
 
 function etaDay(eta: string | null | undefined): string {

@@ -53,8 +53,8 @@ describe("homeFocus", () => {
   });
 
   it("shortens ETA dates", () => {
-    expect(etaShort("2026-12-22")).toBe("12/22");
-    expect(etaShort("2026-12-22T00:00:00Z")).toBe("12/22");
+    expect(etaShort("2026-12-22", NOW)).toBe("12/22");
+    expect(etaShort("2026-12-22T00:00:00Z", NOW)).toBe("12/22");
     expect(etaShort("")).toBe("");
     expect(etaShort("下周")).toBe("");
   });

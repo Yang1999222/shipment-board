@@ -10,6 +10,7 @@ import {
   parseSnapshotCarrier,
   snapshotShipmentToFlat,
 } from "../../src/domain/notionMirror.ts";
+import { bj, everywhere } from "../everywhere.ts";
 
 describe("notionMirror mapping", () => {
   it("maps 部分签收 to 运输中 with progress hint", () => {
@@ -142,5 +143,20 @@ describe("notionMirror mapping", () => {
       new Date("2026-11-30T09:00:00Z"),
     );
     expect(notionPayloadHash(a)).toBe(notionPayloadHash(b));
+  });
+});
+
+describe("写进 Notion 的下单日期", () => {
+  everywhere("是北京那天，不是前一天（1 月 1 日的不写成去年）", () => {
+    const flat = (orderedAt: string | Date) => orderToNotionFlat({ status: "运输中", orderedAt, expectedDeliveryDate: "2027-01-05" }, bj("2027-01-02 09:00"));
+    // 手动录入的存成北京零点
+    expect(flat(bj("2027-01-01 00:00"))).toMatchObject({ 下单日期: "2027-01-01", 预计送达日期: "2027-01-05" });
+    expect(flat("2026-12-31T16:00:00.000Z").下单日期).toBe("2027-01-01");
+    expect(flat("2027-01-01T00:00:00.000Z").下单日期).toBe("2027-01-01");
+    expect(flat("2026-12-31").下单日期).toBe("2026-12-31");
+    const snap = (orderedAt?: string) => snapshotShipmentToFlat({ orderedAt, eta: "2027-01-05" } as never).下单日期;
+    expect(snap("2026-12-31T16:00:00.000Z")).toBe("2027-01-01");
+    expect(snap("2026-12-31")).toBe("2026-12-31");
+    expect(snap()).toBeNull();
   });
 });

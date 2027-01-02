@@ -4,6 +4,7 @@
 import { boardFetch } from "./boardFetch.ts";
 import type { DeletePreview } from "../../shared/domain/deletePreview.ts";
 import type { Shipment } from "../types.ts";
+import { dayInYear, shanghaiMinute } from "./shanghaiTime.ts";
 
 export type TrashEntry = {
   id: string;
@@ -137,7 +138,7 @@ export function matchTrash(e: TrashEntry, q: string): boolean {
   return [e.title, e.trackingNo, e.platform].some((v) => v && v.toLowerCase().includes(needle));
 }
 
-/** 「今天 10:24」/「11-20」（北京时间）。 */
+/** 「今天 10:24」/「11-20」，不是今年的带上年份（北京时间）。 */
 export function formatDeletedAt(iso: string, nowMs = Date.now()): string {
   const fmt = (ms: number, opts: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", ...opts }).format(ms);
@@ -146,6 +147,5 @@ export function formatDeletedAt(iso: string, nowMs = Date.now()): string {
   const day = (ms: number) => fmt(ms, { year: "numeric", month: "2-digit", day: "2-digit" });
   if (day(t) === day(nowMs)) return `今天 ${fmt(t, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
   if (day(t) === day(nowMs - 86_400_000)) return `昨天 ${fmt(t, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-  const [, m, d] = day(t).split(/\D+/);
-  return `${m}-${d}`;
+  return dayInYear(shanghaiMinute(t), nowMs);
 }

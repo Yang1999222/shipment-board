@@ -1,11 +1,12 @@
 /**
- * 从邮件正文读到货日（中、日、德、英）。
+ * 从邮件正文读到货日（中、日、德、英），和没写年份的下单日期。
  *
  * 先找出正文里所有日期（范围取最后一天），再看它前后的字是不是在说「什么时候送到」；
  * 不是说送达的（下单日、退货期限、扣款日）不要。没写年份的、「明天」「周四」这类，
  * 按收信那天推，没有收信时间就不推。整封信说了几个不同的日子，或者哪里拿不准，都当没读到。
  */
 import { AMAZON_SITES, type AmazonSite } from "../../shared/domain/amazonSite.ts";
+import { NOT_PLACED, PLACED } from "../../shared/domain/orderPaste.ts";
 
 const DAY = 86_400_000;
 /** 比收信早一天以内还算（时差），再早就不是「将要送到」；太远的也不信。 */
@@ -14,17 +15,20 @@ const LATEST = 180;
 /** 手动粘贴的信只知道哪天粘的，信可能更早，写的日子往回多认一段 */
 const EARLIEST_PASTED = -60;
 
+/** 下单日期只往回认这么多天 */
+const ORDERED_WITHIN = -180;
+
 /** 「今天」「明天」是写信人那边的日子 */
-const SITE_ZONE: Record<AmazonSite, string> = { jp: "Asia/Tokyo", de: "Europe/Berlin", uk: "Europe/London", us: "America/Los_Angeles" };
+const SITE_ZONE: Record<AmazonSite | "cn", string> = { jp: "Asia/Tokyo", de: "Europe/Berlin", uk: "Europe/London", us: "America/Los_Angeles", cn: "Asia/Shanghai" };
 
 const EN_MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DE_MONTHS = "jan(?:uar)?|feb(?:ruar)?|m(?:ä|ae)rz|apr(?:il)?|mai|juni?|juli?|aug(?:ust)?|sept?(?:ember)?|okt(?:ober)?|nov(?:ember)?|dez(?:ember)?";
-const MONTHS = `(?:${EN_MONTHS}|${DE_MONTHS})`;
+export const MONTHS = `(?:${EN_MONTHS}|${DE_MONTHS})`;
 const MONTH_NO: [RegExp, number][] = [
   [/^jan/, 1], [/^feb/, 2], [/^m(?:ar|är|aer)/, 3], [/^apr/, 4], [/^ma[iy]/, 5], [/^jun/, 6],
   [/^jul/, 7], [/^aug/, 8], [/^sep/, 9], [/^o[ck]t/, 10], [/^nov/, 11], [/^de[cz]/, 12],
 ];
-const monthNo = (s: string) => MONTH_NO.find(([re]) => re.test(s.toLowerCase()))![1];
+export const monthNo = (s: string) => MONTH_NO.find(([re]) => re.test(s.toLowerCase()))![1];
 
 const EN_WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const DE_WEEK = ["sonntag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag"];
@@ -59,10 +63,13 @@ const FORMS: { re: string; read: (g: (string | undefined)[]) => Ymd | null; grou
 const ONLY_DAY_AFTER = new RegExp(`^${TO}(\\d{1,2})(?:\\s*日|(?:st|nd|rd|th)?\\b(?!\\s*(?:[:.]\\d|月|am\\b|pm\\b|uhr)))${TAIL}`, "i");
 const NEXT_DATE = new RegExp(`^${TO}${LEAD}$`, "i");
 
-const RELATIVE: [RegExp, (today: number) => number | null][] = [
-  [/后天|明後日|übermorgen|day after tomorrow/gi, () => 2],
-  [/明天|明日|\bmorgen\b|\btomorrow\b/gi, () => 1],
-  [/今天|今日|本日|\bheute\b|\btoday\b/gi, () => 0],
+const DE_WORD = new RegExp(`^(?:heute|morgen|übermorgen|${DE_WEEK.join("|")})$`, "i");
+/** 中文也写「今日」「明日」：信里有假名才当日文 */
+const JA_WORD = /^(?:今日|本日|明日|明後日|[日月火水木金土]曜日?)$/;
+const RELATIVE: [RegExp, days: number][] = [
+  [/后天|明後日|übermorgen|day after tomorrow/gi, 2],
+  [/明天|明日|\bmorgen\b|\btomorrow\b/gi, 1],
+  [/今天|今日|本日|\bheute\b|\btoday\b/gi, 0],
 ];
 
 const utc = (y: number, m: number, d: number) => {
@@ -72,25 +79,37 @@ const utc = (y: number, m: number, d: number) => {
 };
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-/** 写信那边的「今天」 */
-function localDay(at: Date | string | null | undefined, site: AmazonSite | undefined): number | null {
-  const t = at ? new Date(at) : null;
-  if (!t || !Number.isFinite(t.getTime())) return null;
-  return Date.parse(`${t.toLocaleDateString("en-CA", { timeZone: site ? SITE_ZONE[site] : "Asia/Shanghai" })}T00:00:00Z`);
+type Received = Pick<ArrivalInput, "receivedAt" | "site">;
+/**
+ * 写信那边的「今天」。不是亚马逊的信看不出从哪国来：德文、日文写的「明天」是那边的明天
+ * （柏林晚上七点，北京已经是第二天），别的照北京。word 是信里写的那个词，不给就是整封信的今天。
+ */
+function writerDay({ receivedAt, site }: Received, text: string): (word?: string) => number | null {
+  const at = receivedAt ? new Date(receivedAt) : null;
+  if (!at || !Number.isFinite(at.getTime())) return () => null;
+  const kana = /[\p{sc=Hira}\p{sc=Kana}]/u.test(text);
+  const days = new Map<string, number>();
+  return (word = "") => {
+    const zone = SITE_ZONE[site ?? (DE_WORD.test(word) ? "de" : kana && JA_WORD.test(word) ? "jp" : "cn")];
+    if (!days.has(zone)) days.set(zone, Date.parse(`${at.toLocaleDateString("en-CA", { timeZone: zone })}T00:00:00Z`));
+    return days.get(zone)!;
+  };
 }
 
-function resolve(v: Ymd, today: number | null, earliest: number): number | null {
+/** 离「今天」几天到几天之间才信 */
+type Span = readonly [from: number, to: number];
+function resolve(v: Ymd, today: number | null, [from, to]: Span): number | null {
   if (!v.m) return null;
   if (v.y) {
     const t = utc(v.y, v.m, v.d);
     if (t == null || today == null) return t;
-    return t >= today + earliest * DAY && t <= today + LATEST * DAY ? t : null;
+    return t >= today + from * DAY && t <= today + to * DAY ? t : null;
   }
   if (today == null) return null;
   const y = new Date(today).getUTCFullYear();
   for (const year of [y - 1, y, y + 1]) {
     const t = utc(year, v.m, v.d);
-    if (t != null && t >= today + earliest * DAY && t <= today + LATEST * DAY) return t;
+    if (t != null && t >= today + from * DAY && t <= today + to * DAY) return t;
   }
   return null;
 }
@@ -103,7 +122,8 @@ function weekdayOffset(today: number, dow: number, nextWeek: boolean): number | 
   return gap || null;
 }
 
-function findDates(text: string, today: number | null, pasted = false): Found[] {
+function findDates(text: string, dayOf: (word?: string) => number | null, span: Span, pasted = false): Found[] {
+  const today = dayOf();
   const raw: { at: number; end: number; v: Ymd | null }[] = [];
   // 已经认作日期的位置，后面的不再认
   const taken = new Uint8Array(text.length);
@@ -136,21 +156,23 @@ function findDates(text: string, today: number | null, pasted = false): Found[] 
         end += tail[0].length;
       }
     }
-    const t = last && resolve(last, today, pasted ? EARLIEST_PASTED : EARLIEST);
+    const t = last && resolve(last, today, span);
     // 读不懂的也占住位置：信里明明写了，只是拿不准
     out.push({ at, end, day: t == null ? "" : iso(t), relative: false });
     taken.fill(1, at, end);
   }
   if (today == null) return out;
-  const add = (at: number, end: number, days: number | null) => {
+  const add = (m: RegExpExecArray, days: (today: number) => number | null) => {
+    const [at, end, day] = [m.index, m.index + m[0].length, dayOf(m[0])!];
     if (!free(at, end)) return;
-    out.push({ at, end, day: days == null || pasted ? "" : iso(today + days * DAY), relative: true });
+    const n = days(day);
+    out.push({ at, end, day: n == null || pasted ? "" : iso(day + n * DAY), relative: true });
     taken.fill(1, at, end);
   };
-  for (const [re, days] of RELATIVE) for (const m of text.matchAll(re)) add(m.index, m.index + m[0].length, days(today));
-  for (const m of text.matchAll(/(下)?(?:周|星期)([一二三四五六日天])/g)) add(m.index, m.index + m[0].length, weekdayOffset(today, "日一二三四五六".indexOf(m[2] === "天" ? "日" : m[2]!), Boolean(m[1])));
-  for (const m of text.matchAll(/([日月火水木金土])曜日?/g)) add(m.index, m.index + m[0].length, weekdayOffset(today, "日月火水木金土".indexOf(m[1]!), false));
-  for (const names of [EN_WEEK, DE_WEEK]) for (const m of text.matchAll(new RegExp(`\\b(?:${names.join("|")})\\b`, "gi"))) add(m.index, m.index + m[0].length, weekdayOffset(today, names.indexOf(m[0].toLowerCase()), false));
+  for (const [re, days] of RELATIVE) for (const m of text.matchAll(re)) add(m, () => days);
+  for (const m of text.matchAll(/(下)?(?:周|星期)([一二三四五六日天])/g)) add(m, (day) => weekdayOffset(day, "日一二三四五六".indexOf(m[2] === "天" ? "日" : m[2]!), Boolean(m[1])));
+  for (const m of text.matchAll(/([日月火水木金土])曜日?/g)) add(m, (day) => weekdayOffset(day, "日月火水木金土".indexOf(m[1]!), false));
+  for (const names of [EN_WEEK, DE_WEEK]) for (const m of text.matchAll(new RegExp(`\\b(?:${names.join("|")})\\b`, "gi"))) add(m, (day) => weekdayOffset(day, names.indexOf(m[0].toLowerCase()), false));
   return out;
 }
 
@@ -164,10 +186,13 @@ const BEFORE = [
   /(?:paket|sendung|bestellung|artikel|lieferung)\s+(?:kommt|trifft)(?:\s+(?:voraussichtlich|jetzt|nun|erst)){0,2}\s*(?:(?:am|bis|zwischen)(?:\s+(?:zum|dem|den))?)?\s*$/i,
   /\b(?:arriving|arrives|will arrive|expected to arrive|(?:estimated|expected|guaranteed) (?:delivery|arrival)(?: date)?|(?:delivery|arrival) (?:date|estimate)|will be delivered|delivery\s*:|expected\s*:)[\s:]*(?:(?:on|by|between|from)\b)?\s*$/i,
 ];
+/** 日期后面是下一栏的名字：「送达日」「送达：」「送达日本仓库：」。没有冒号的「送达日本仓库」是送到日本，不是栏目名 */
+const LABEL = String.raw`日(?!本(?!日))|(?:日本[^\s:,;()。、]{0,8})?\s*:`;
 /** 日期后面紧挨着这些字 = 在说送达日 */
 const AFTER = [
-  /^\s*(?:日?(?:之前|以前|前))?\s*(?:送达|送到)(?!了|时间|日期|失败)/,
-  /^\s*(?:頃|ごろ|まで)?\s*に?\s*(?:お届け(?:予定|します|いたします|する予定)?|配達予定|到着予定|到着します|到着する予定)(?!し?ました|済|完了|いたしました)/,
+  new RegExp(String.raw`^\s*(?:日?(?:之前|以前|前))?\s*(?:送达|送到)(?!了|时间|失败|${LABEL})`),
+  // 「注文日：12月29日⏎お届け予定日：1月4日」：后面是下一栏的名字，不是在说前面这个日期
+  new RegExp(String.raw`^\s*(?:頃|ごろ|まで)?\s*に?\s*(?!(?:お届け|配達|到着)(?:予定)?(?:${LABEL}))(?:お届け(?:予定|します|いたします|する予定)?|配達予定|到着予定|到着します|到着する予定)(?!し?ました|済|完了|いたしました)`),
   /^\s*(?:zugestellt|geliefert)\s+werden/i,
 ];
 /** 「将于 X 到达」：到达、抵达两个字轨迹里也常有，前面写了「将」才算 */
@@ -190,20 +215,40 @@ const newSentence = (text: string, end: number): boolean => text[end - 1] === ".
 
 export type ArrivalInput = { subject?: string | null; body?: string | null; receivedAt?: Date | string | null; site?: AmazonSite; /** 手动粘贴的：receivedAt 是粘贴那天，「明天」「周四」不推 */ pasted?: boolean };
 
+/** 全角半角统一、空白和换行收成一个空格：这句话常被排版拆成几行 */
+const flat = (input: ArrivalInput) =>
+  `${input.subject ?? ""}\n${input.body ?? ""}`.normalize("NFKC").replace(/https?:\/\/\S+/g, " ").replace(/[ \t\u00a0\u200b]+/g, " ").replace(/(?<!\s)\s*\n\s*/g, "\n");
+const sole = (days: ReadonlySet<string>) => (days.size === 1 ? [...days][0] || undefined : undefined);
+
 /** 邮件说的到货日（YYYY-MM-DD）；没说、拿不准都是 undefined。 */
 export function readArrivalDay(input: ArrivalInput): string | undefined {
-  // 全角半角统一、空白和换行收成一个空格：这句话常被排版拆成几行
-  const text = `${input.subject ?? ""}\n${input.body ?? ""}`.normalize("NFKC").replace(/https?:\/\/\S+/g, " ").replace(/[ \t\u00a0\u200b]+/g, " ").replace(/(?<!\s)\s*\n\s*/g, "\n");
+  const text = flat(input);
   const days = new Set<string>();
-  for (const f of findDates(text, localDay(input.receivedAt, input.site), input.pasted)) {
+  for (const f of findDates(text, writerDay(input, text), [input.pasted ? EARLIEST_PASTED : EARLIEST, LATEST], input.pasted)) {
     const left = text.slice(Math.max(0, f.at - 60), f.at);
     const right = text.slice(f.end, f.end + 40);
     if (OTHER_EVENT.test(right) || NOT_NEW.test(left) || NOT_NEW_DE.test(left) || NOT_THEN_DE.test(left) || (!newSentence(text, f.end) && FAILED_DE.test(right))) continue;
     if (!BEFORE.some((re) => re.test(left)) && !AFTER.some((re) => re.test(right)) && !(WILL.test(left) && AFTER_WILL.test(right)) && !(WILL_DE.test(left) && AFTER_WILL_DE.test(right))) continue;
     days.add(f.day);
   }
-  const [only] = days;
-  return days.size === 1 && only ? only : undefined;
+  return sole(days);
+}
+
+const PLACED_BEFORE = new RegExp(`(?:${PLACED.source})[\\s:]*(?:(?:on|am) )?$`, "iu");
+/**
+ * 「注文日：12月30日」这种没写年份的下单日期（YYYY-MM-DD）：下单总在收信以前，1 月收到、说 12 月的是去年。
+ * 写了两个不同的、半年以前的、不知道哪天收的，都是 undefined。
+ */
+export function readOrderedDay(input: ArrivalInput): string | undefined {
+  const text = flat(input);
+  if (text.search(PLACED) < 0) return undefined;
+  const days = new Set<string>();
+  for (const f of findDates(text, writerDay(input, text), [ORDERED_WITHIN, 0])) {
+    const left = text.slice(Math.max(0, f.at - 60), f.at);
+    const m = f.relative ? null : PLACED_BEFORE.exec(left);
+    if (m && !NOT_PLACED.test(left.slice(0, m.index))) days.add(f.day);
+  }
+  return sole(days);
 }
 
 export function siteOfMerchant(merchant: string | undefined): AmazonSite | undefined {

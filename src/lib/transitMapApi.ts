@@ -6,6 +6,7 @@ import { shipmentLight } from "./shipmentLight.ts";
 import { placeByKey, setCustomPlaces, type CustomPlace, type Place } from "../domain/places.ts";
 import { project } from "../domain/worldMap.ts";
 import type { Shipment } from "../types.ts";
+import { minuteInYear } from "./shanghaiTime.ts";
 
 /** v2.22.0 运输地图。和 server/services/transitMap.ts 对应；pickup（待取件）只有运单卡认得出，服务端不给。 */
 export type MapPhase = "inbound" | "warehouse" | "intl" | "customs" | "domestic" | "pickup";
@@ -266,14 +267,9 @@ export const shortDay = (iso: string) => {
 };
 
 
-/** 「MM-DD HH:mm」（上海时间）。 */
-export function stamp(iso: string | null): string {
-  if (!iso) return "";
-  // v2.60.2：固定 +8 小时（上海无夏令时），不再每行新建格式器
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  const s = new Date(ms + 8 * 3_600_000).toISOString();
-  return `${s.slice(5, 10)} ${s.slice(11, 16)}`;
+/** 「MM-DD HH:mm」（上海时间），不是今年的带上年份。 */
+export function stamp(iso: string | null, nowMs = Date.now()): string {
+  return iso ? minuteInYear(Date.parse(iso), nowMs) : "";
 }
 
 // ---- 这台电脑上记住的设置 ----

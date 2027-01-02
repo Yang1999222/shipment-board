@@ -105,8 +105,8 @@ describe("AI 助手会话", () => {
   });
 
   it("groups by today / yesterday / this week / earlier and searches titles and messages", () => {
-    const now = new Date(2026, 11, 18, 10, 0).getTime(); // 周五
-    const at = (d: number, h = 9) => new Date(2026, 11, d, h, 0).toISOString();
+    const now = Date.parse("2026-12-18T10:00:00+08:00"); // 周五
+    const at = (d: number, h = 9) => new Date(Date.UTC(2026, 11, d, h - 8)).toISOString();
     const s = (id: string, q: string, when: string, extra: ChatMessage[] = []): ChatSession => ({ id, title: q, at: when, messages: [user(q, when), ...extra], context: null, model: null });
     const list = [s("t", "今天的", at(18, 8)), s("y", "昨天的", at(17)), s("w", "周一的", at(14)), s("e", "上周的", at(12)), s("n", "空的", at(18))];
     list[4]!.messages = [];

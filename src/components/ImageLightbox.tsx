@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes, imageUrl, isPdf, kindLabel, pdfName, switchKinds, type ImageKind, type OrderImage } from "../lib/imagesApi.ts";
 import { PdfIcon } from "./PdfFile.tsx";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
 /**
  * 大图查看（v2.13.0，Stitch「运单详情 · 大图查看」）：遮罩上看原图，← → 翻页，Esc 关闭。
@@ -87,14 +88,11 @@ export function ImageLightbox({
     }
   }
 
-  const when = new Date(img.createdAt);
   const meta = [
     kindLabel(img.kind),
     img.width && img.height ? `${img.width}×${img.height}` : "",
     formatBytes(img.byteSize),
-    Number.isFinite(when.getTime())
-      ? when.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
-      : "",
+    minuteInYear(Date.parse(img.createdAt)),
   ].filter(Boolean);
 
   return (

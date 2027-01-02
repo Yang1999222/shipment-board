@@ -2,6 +2,7 @@ import { boardFetch, boardSend } from "./boardFetch.ts";
 import { overdueDays, overdueText } from "../../shared/domain/arrival.ts";
 import type { PortStat, WarehouseTrip } from "../domain/detailFocus.ts";
 import { setCustomPlaces, type CustomPlace } from "../domain/places.ts";
+import { shanghaiMinute } from "./shanghaiTime.ts";
 
 /** 预计送达（v2.19.0）。和 server/services/eta.ts 的 EtaView 对应。 */
 export type EtaEstimate = {
@@ -94,8 +95,8 @@ export async function restoreSystemEta(orderId: string, expectedVersion: number 
   return { ok: res.ok && json.ok !== false, message: json.message || (res.ok ? undefined : `服务端返回 ${res.status}`) };
 }
 
-/** 「12 月 16 日」；跨年时带年份。 */
-export function dayZh(day: string | null | undefined, nowYear = new Date().getFullYear()): string {
+/** 「12 月 16 日」；跨年时带年份（今年是哪年按北京时间）。 */
+export function dayZh(day: string | null | undefined, nowYear = Number(shanghaiMinute(Date.now()).slice(0, 4))): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day || "");
   if (!m) return "";
   const md = `${Number(m[2])} 月 ${Number(m[3])} 日`;

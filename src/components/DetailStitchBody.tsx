@@ -11,7 +11,7 @@ import type { ApiOrder } from "../lib/ordersApi.ts";
 import { DetailStockCard } from "./stock/DetailStockCard.tsx";
 import { ProductImagesCard } from "./ProductImagesCard.tsx";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { aiExplainKey, fetchExplanation } from "../lib/aiApi.ts";
 import { numberEvents } from "../lib/aiExplain.ts";
 import { legState, nowNote, timelineLight } from "../lib/detailLight.ts";
@@ -203,7 +203,7 @@ export function DetailStitchBody({
   const dayList = (list: TimelineDay[]) =>
     list.map((day) => (
       <li key={day.day || "unknown"} className="detail-tl-day">
-        <h4 className="detail-tl-day-label tabular-nums">{day.label}</h4>
+        <h4 className="detail-tl-day-label tabular-nums">{day.label.split(" ").map((w, i) => <Fragment key={w}>{i ? " " : ""}<span>{w}</span></Fragment>)}</h4>
         <ol className="detail-tl-rows">
           {day.rows.map((row) => {
             const newest = row.key === lit;

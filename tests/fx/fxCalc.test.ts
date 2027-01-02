@@ -128,7 +128,7 @@ describe("currency text, CNY labels and CSV", () => {
 
   it("describes a converted amount", () => {
     expect(formatCny("1234.5")).toBe("¥1,234.50");
-    expect(describeCny({ cny: "720", rate: "0.05", rateDay: "2026-03-06", rateSource: "history", exact: true })).toBe(
+    expect(describeCny({ cny: "720", rate: "0.05", rateDay: "2026-03-06", rateSource: "history", exact: true }, Date.parse("2026-12-15T00:00:00Z"))).toBe(
       "≈ ¥720.00（03-06 汇率）",
     );
     expect(describeCny({ cny: "1", rate: "1", rateDay: "x", rateSource: "same", exact: true })).toBe("");

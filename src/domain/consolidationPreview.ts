@@ -5,6 +5,7 @@
  * 能合箱 = 同一家转运商、同一个仓库、都已入仓，并且至少 2 票。
  * 免费期截止 = 入仓日 + 仓库的免费存放天数（「转运仓库」里设的）。日期按上海时间。
  */
+import { dayInYear } from "../lib/shanghaiTime.ts";
 
 export const CONSOLIDATE_MIN = 2;
 
@@ -155,9 +156,9 @@ export function consolidateGate(
   return { ok: true, reason: `可合箱：${fwd[0]} · ${names[0]} · ${parcels.length} 票` };
 }
 
-/** 「12-25」. */
-export function shortDay(day: string): string {
-  return day.slice(5);
+/** 「12-25」，不是今年的带上年份。 */
+export function shortDay(day: string, nowMs = Date.now()): string {
+  return dayInYear(day, nowMs);
 }
 
 /** Plain text to paste into a forwarder's site or a chat. */

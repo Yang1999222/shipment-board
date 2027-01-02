@@ -5,7 +5,7 @@ import type { ShippingRate } from "../domain/shippingRate.ts";
 import { matchWarehouse } from "../../shared/domain/warehouseMatch.ts";
 import { freeDeadline } from "../domain/consolidationPreview.ts";
 import { markFreshPage } from "./freshPage.ts";
-import { shanghaiMinute } from "./shanghaiTime.ts";
+import { dayInYear, minuteInYear, shanghaiMinute } from "./shanghaiTime.ts";
 
 /** 转运仓库（v2.18.0）。和 server/services/warehouses.ts 对应。 */
 export type Warehouse = {
@@ -170,12 +170,12 @@ export function cnyText(n: number): string {
   return `CNY ${Math.round(n).toLocaleString("en-US")}`;
 }
 
-/** 「12-14 09:12」（北京时间）；只有日期的「12-14」。看不懂的原样。 */
-export function shortTime(iso: string | null | undefined): string {
+/** 「12-14 09:12」（北京时间）；只有日期的「12-14」；不是今年的带上年份。看不懂的原样。 */
+export function shortTime(iso: string | null | undefined, nowMs = Date.now()): string {
   if (!iso) return "";
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return iso;
-  return iso.length === 10 ? iso.slice(5) : shanghaiMinute(t).slice(5);
+  return iso.length === 10 ? dayInYear(iso, nowMs) : minuteInYear(t, nowMs);
 }
 
 /**
@@ -186,10 +186,10 @@ export function freeDaysLeft(freeDays: number, inboundAt: string | null | undefi
   return freeDeadline({ inboundAt: inboundAt ?? null, warehouse: { id: "", code: "", name: "", freeDays } }, nowMs)?.daysLeft ?? null;
 }
 
-/** 入仓日（北京时间）「12-04」；看不懂 ""。 */
-export function inboundDayLabel(iso: string | null | undefined): string {
+/** 入仓日（北京时间）「12-04」，不是今年的带上年份；看不懂 ""。 */
+export function inboundDayLabel(iso: string | null | undefined, nowMs = Date.now()): string {
   const t = iso ? Date.parse(iso) : NaN;
-  return Number.isFinite(t) ? new Date(t + 8 * 3_600_000).toISOString().slice(5, 10) : "";
+  return Number.isFinite(t) ? dayInYear(shanghaiMinute(t), nowMs) : "";
 }
 
 /** 迷你进度条的四个节点。 */

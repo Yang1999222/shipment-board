@@ -6,6 +6,7 @@ import type { PackageLight } from "../../shared/domain/packageLight.ts";
 import type { Shipment } from "../types.ts";
 import { mdTime, shanghaiParts, toMs, type TimelineRow } from "./detailTimes.ts";
 import { enrichShipmentWithOrderDetail, type ApiOrderDetail, type ApiTimelineEvent } from "./orderTimeline.ts";
+import { minuteInYear } from "./shanghaiTime.ts";
 
 const DAY = 86_400_000;
 
@@ -56,7 +57,7 @@ function whenText(ms: number, nowMs: number): string {
   const at = shanghaiParts(ms);
   if (at.day === shanghaiParts(nowMs).day) return `今天 ${at.time}`;
   if (at.day === shanghaiParts(nowMs - DAY).day) return `昨天 ${at.time}`;
-  return `${at.md} ${at.time}`;
+  return minuteInYear(ms, nowMs);
 }
 
 /** 「现在」那一行下面的小字：为什么没有这个包裹的最新轨迹。 */

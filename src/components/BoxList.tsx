@@ -17,6 +17,7 @@ import { CopyButton } from "./CopyButton.tsx";
 import { CostForm } from "./CostForm.tsx";
 import { StatusLight } from "./StatusLight.tsx";
 import { undoToast, type Notify } from "./Toast.tsx";
+import { dayInYear, shanghaiMinute } from "../lib/shanghaiTime.ts";
 
 /** 都签收了的箱子默认收起。 */
 const isDone = (b: BoxView) => b.packages.every((p) => p.stage === "delivered" || p.stage === "cancelled");
@@ -171,7 +172,7 @@ function BoxCard({
             {packed ? "待填单号" : light.text}
           </span>
         </span>
-        <span className="box-date">{new Date(Date.parse(b.createdAt) + 8 * 3_600_000).toISOString().slice(5, 10)} 合箱</span>
+        <span className="box-date">{dayInYear(shanghaiMinute(Date.parse(b.createdAt)))} 合箱</span>
       </div>
       {b.trackingNo ? (
         <p className="box-no">

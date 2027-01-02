@@ -1,6 +1,10 @@
 /** v2.35.0 我的转运 · 合箱预览：合箱条件、重量合计、免费期截止、预览单号、复制文字。 */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildPreview, freeDeadline, previewText, type PreviewParcel } from "../src/domain/consolidationPreview.ts";
+
+/** 这一份里的日期都在这一天前后：今年的才省掉年份 */
+beforeAll(() => void vi.useFakeTimers({ now: Date.parse("2026-12-14T02:00:00Z"), toFake: ["Date"] }));
+afterAll(() => void vi.useRealTimers());
 
 // 2026-12-14 10:00 Shanghai.
 const NOW = Date.parse("2026-12-14T02:00:00Z");

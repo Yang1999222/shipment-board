@@ -15,6 +15,7 @@ import {
   calendarIndexFor,
   dayHeading,
   daysInMonthWithItems,
+  foldsPast,
   itemsOn,
   monthCounts,
   monthGrid,
@@ -238,6 +239,7 @@ export function CalendarPage({
         </div>
       ) : (
         <ListView
+          month={month}
           days={daysInMonthWithItems(index, month)}
           today={index.today}
           showPast={showPast}
@@ -565,6 +567,7 @@ function DayPanel({
 }
 
 function ListView({
+  month,
   days,
   today,
   showPast,
@@ -572,6 +575,7 @@ function ListView({
   items,
   onOpen,
 }: {
+  month: string;
   days: string[];
   today: string;
   showPast: boolean;
@@ -581,18 +585,20 @@ function ListView({
 }) {
   const [more, setMore] = useState<Record<string, number>>({});
   const groups = days.map((day) => ({ day, list: items(day) })).filter((g) => g.list.length);
-  const past = groups.filter((g) => g.day < today);
-  const shown = showPast ? groups : groups.filter((g) => g.day >= today);
-  const pastCount = past.reduce((n, g) => n + g.list.length, 0);
+  const fold = foldsPast(month, today);
+  const shown = showPast || !fold ? groups : groups.filter((g) => g.day >= today);
+  const pastCount = groups.reduce((n, g) => n + (g.day < today ? g.list.length : 0), 0);
 
   return (
     <div className="cal-list">
-      <div className="cal-list-bar">
-        <button type="button" className="btn-ghost btn-sm" aria-expanded={showPast} onClick={onTogglePast}>
-          {showPast ? "隐藏已过去的事项" : `显示已过去的事项（${pastCount}）`}
-        </button>
-      </div>
-      {shown.length ? null : <p className="field-hint">{groups.length ? "本月之后没有事项。" : "本月没有事项。"}</p>}
+      {fold ? (
+        <div className="cal-list-bar">
+          <button type="button" className="btn-ghost btn-sm" aria-expanded={showPast} onClick={onTogglePast}>
+            {showPast ? "隐藏已过去的事项" : `显示已过去的事项（${pastCount}）`}
+          </button>
+        </div>
+      ) : null}
+      {shown.length ? null : <p className="field-hint">{groups.length ? "今天起到月底没有事项。" : "这个月没有事项。"}</p>}
       {shown.map((g) => {
         const n = more[g.day] ?? LIST_DAY_FIRST;
         return (

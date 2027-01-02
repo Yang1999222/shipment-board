@@ -10,6 +10,7 @@ import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PdfCard, PdfIcon } from "./PdfFile.tsx";
 import { useOrderImages } from "./useOrderImages.ts";
 import { dialogOpen } from "../lib/dialogOpen.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
 /** v2.32.0 第四个标签「单据」：面单、订单截图、其他（整单的）；v3.10.0 第五个「发票」，也是整单的。 */
 type Tab = (typeof IMAGE_KINDS)[number]["id"] | "docs" | "invoice";
@@ -20,13 +21,7 @@ const EMPTY_TEXT: Partial<Record<Tab, string>> = {
   invoice: "这一单还没有发票，PDF 和图片都能放。",
 };
 
-function shortTime(iso: string): string {
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return "";
-  return d
-    .toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
-    .replace(/\//g, "-");
-}
+const shortTime = (iso: string) => minuteInYear(Date.parse(iso));
 
 const IMAGES_OPEN_KEY = "wuliu-detail-images-open-v1";
 /** 缩略图条最多放几张 */

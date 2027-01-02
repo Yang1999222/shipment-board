@@ -31,13 +31,13 @@ import {
   type AnalysisSession,
   type PinnedAnalysis,
 } from "../lib/aiAnalysis.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
 type AssistantMsg = Extract<ChatMessage, { role: "assistant" }>;
 
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const nowIso = () => new Date().toISOString();
-const mdHm = (iso: string) => new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(5, 16).replace("T", " ");
 
 function emptySession(model: string | null): AnalysisSession {
   const at = nowIso();
@@ -397,7 +397,7 @@ export function AiAnalysisPage({
         ) : (
           <p className="field-hint">回答里提到的运单会列在这里，点一下打开运单详情。</p>
         )}
-        {focused ? <p className="aia-refs-foot">数据查询于 {mdHm(focused.at)}{focused.sources?.length ? ` · ${focused.sources.join("、")}` : ""}</p> : null}
+        {focused ? <p className="aia-refs-foot">数据查询于 {minuteInYear(Date.parse(focused.at))}{focused.sources?.length ? ` · ${focused.sources.join("、")}` : ""}</p> : null}
       </aside>
     </section>
   );

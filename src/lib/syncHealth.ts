@@ -1,4 +1,5 @@
 import { dateTimeFormat } from "./intlCache.ts";
+import { shanghaiMinute } from "./shanghaiTime.ts";
 /** Present Notion mirror sync_runs / failed mirrors for the board strip. */
 
 export type SyncRunView = {
@@ -20,12 +21,14 @@ export type MirrorFailView = {
   attempts?: number;
 };
 
-export function formatSyncClock(iso?: string | null): string {
+/** 「1/3 08:40」，不是今年的「2026/12/27 08:40」（北京时间） */
+export function formatSyncClock(iso?: string | null, nowMs = Date.now()): string {
   if (!iso) return "—";
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return "—";
   return dateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai",
+    ...(shanghaiMinute(ms).slice(0, 4) === shanghaiMinute(nowMs).slice(0, 4) ? {} : { year: "numeric" as const }),
     month: "numeric",
     day: "numeric",
     hour: "2-digit",

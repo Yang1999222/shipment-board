@@ -3,6 +3,7 @@
  * 只复用商品图、商品名称、采购来源、仓库；物流单号和转运商不复用。
  */
 import { boardFetch } from "./boardFetch.ts";
+import { dayInYear, shanghaiMinute } from "./shanghaiTime.ts";
 
 export type ReuseProduct = {
   key: string;
@@ -55,9 +56,9 @@ export function matchProducts(history: ReuseProduct[], query: string, limit = MA
 }
 
 /** 「美国亚马逊 · Buy&Ship 日本仓 · 上次 12-03 使用 · 已用 3 次」 */
-export function productMeta(p: ReuseProduct, forwarderName: (id: string) => string): string {
-  const d = new Date(p.lastUsedAt);
-  const day = Number.isNaN(d.getTime()) ? "" : `上次 ${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} 使用`;
+export function productMeta(p: ReuseProduct, forwarderName: (id: string) => string, nowMs = Date.now()): string {
+  const used = dayInYear(shanghaiMinute(Date.parse(p.lastUsedAt)), nowMs);
+  const day = used && `上次 ${used} 使用`;
   const fw = p.forwarder ? [forwarderName(p.forwarder), p.warehouse].filter(Boolean).join(" ") : p.warehouse;
   return [p.platform, fw, day, p.uses > 1 ? `已用 ${p.uses} 次` : ""].filter(Boolean).join(" · ");
 }

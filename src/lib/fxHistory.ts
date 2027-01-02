@@ -4,6 +4,7 @@
  * 点一条可以把算式、币种、折扣恢复回计算器。
  */
 import type { Adjustment } from "../fx/core/pricing/index.ts";
+import { shanghaiMinute } from "./shanghaiTime.ts";
 
 export const HISTORY_KEY = "fx.history.v1";
 export const HISTORY_MAX = 50;
@@ -87,15 +88,15 @@ export function removeHistory(list: FxHistoryEntry[], id: string): FxHistoryEntr
   return list.filter((e) => e.id !== id);
 }
 
-/** 「今天 14:05」「昨天 09:30」「12/3 18:00」「2025/12/3」 */
+/** 「今天 14:05」「昨天 09:30」「12/3 18:00」「2025/12/3」（北京时间） */
 export function historyTime(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day(now) - day(d)) / 86_400_000);
+  const at = shanghaiMinute(Date.parse(iso));
+  if (!at) return "";
+  const today = shanghaiMinute(now.getTime());
+  const [day, hm] = at.split(" ") as [string, string];
+  const diff = Math.round((Date.parse(today.slice(0, 10)) - Date.parse(day)) / 86_400_000);
   if (diff === 0) return `今天 ${hm}`;
   if (diff === 1) return `昨天 ${hm}`;
-  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  const [y, m, d] = day.split("-").map(Number);
+  return day.slice(0, 4) === today.slice(0, 4) ? `${m}/${d} ${hm}` : `${y}/${m}/${d}`;
 }

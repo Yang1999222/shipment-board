@@ -26,8 +26,9 @@ afterEach(() => {
 });
 
 describe("数量和下单日期", () => {
-  it("todayDay is the local date", () => {
-    expect(todayDay(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
+  it("todayDay is the Beijing date", () => {
+    expect(todayDay(new Date("2026-01-05T15:30:00Z"))).toBe("2026-01-05");
+    expect(todayDay(new Date("2026-01-05T16:30:00Z"))).toBe("2026-01-06");
   });
 
   it("defaults to 1 and today, and those defaults alone are not a draft", () => {

@@ -75,10 +75,10 @@ export function DetailFocusCard({
   // 到了清关才会有国内段单号：清关中或已经转国内派送、走转运、还没填国内段单号
   const arrived = customsWindow(evs, { delivered: false }) != null;
   const canVerify = Boolean(onOpenForwarding && fwd.data && f.forwarder !== "other" && !f.domesticTrackingNo && arrived && shipment.trackingNo);
-  const nowYear = new Date(nowMs).getFullYear();
 
   const v = eta.data;
   const today = shanghaiToday(nowMs);
+  const nowYear = Number(today.slice(0, 4));
   let etaMain = "待定";
   let etaSub = "";
   let etaLabel = "预计送达";

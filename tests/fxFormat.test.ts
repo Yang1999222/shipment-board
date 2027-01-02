@@ -11,7 +11,7 @@ describe("shared money formatters", () => {
   });
 
   it("describeCny uses the same format", () => {
-    expect(describeCny({ cny: "126", rateSource: "live", rateDay: "2026-12-09" } as never)).toBe(
+    expect(describeCny({ cny: "126", rateSource: "live", rateDay: "2026-12-09" } as never, Date.parse("2026-12-15T00:00:00Z"))).toBe(
       "≈ ¥126.00（12-09 汇率）",
     );
   });

@@ -12,6 +12,7 @@ import type { CalIndex, CalItem } from "./calendarItems.ts";
 import { allWordsMatch, normNumber, normText, queryWords, typoBudget, typoMatches, typoNumberMatches } from "./fuzzyMatch.ts";
 import { tagText } from "./shipmentTags.ts";
 import { pinyinMatches } from "./pinyinMatch.ts";
+import { dayInYear } from "./shanghaiTime.ts";
 
 export const SHOW_SHIPMENTS = 6;
 export const SHOW_ORDERS = 3;
@@ -220,8 +221,8 @@ export function matchNav(ids: string[], current: string): { index: number; total
   };
 }
 
-/** 「12-14」这种短日期 */
-export const shortDay = (day: string) => day.slice(5);
+/** 「12-14」这种短日期，不是今年的带上年份 */
+export const shortDay = (day: string) => dayInYear(day);
 
 // ---- 运单详情「来自搜索」：搜索框和返回条之间传话 ----
 export const SEARCH_OPEN_EVENT = "board-search-open";

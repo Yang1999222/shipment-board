@@ -8,7 +8,7 @@ import { useState } from "react";
 import { AI_LOGS_KEY, aiLogCsvUrl, cny, fetchAiLogs, undoAiLog, type AiLogFilter, type AiLogRow } from "../lib/aiApi.ts";
 import { boardKeys } from "../queries/boardData.ts";
 import { modelShort } from "../lib/aiCatalog.ts";
-import { shanghaiMinute } from "../lib/shanghaiTime.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 
 const FILTERS: { id: AiLogFilter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -171,7 +171,7 @@ function LogRows({
   return (
     <>
       <tr data-status={r.status}>
-        <td className="tabular-nums ai-nowrap">{shanghaiMinute(Date.parse(r.at)).slice(5)}</td>
+        <td className="tabular-nums ai-nowrap">{minuteInYear(Date.parse(r.at))}</td>
         <td className="ai-nowrap">{r.sourceLabel}</td>
         <td>
           {r.summary}

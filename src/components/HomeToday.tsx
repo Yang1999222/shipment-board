@@ -7,7 +7,7 @@ import type { TidyKind } from "../../shared/domain/tidy.ts";
 import { turnStarterOn } from "../lib/categoryStarter.ts";
 import type { BoardViewId } from "../lib/boardNav.ts";
 import { taskMailId, type MailTarget } from "../lib/mailNav.ts";
-import { shanghaiMinute } from "../lib/shanghaiTime.ts";
+import { minuteInYear } from "../lib/shanghaiTime.ts";
 import { fetchStock, fetchToday, HOME_STOCK, presetSales, presetStock, stockKey, TODAY_KEY } from "../lib/stockApi.ts";
 import { formatTaskDay, isDueByToday } from "../lib/taskList.ts";
 import { completeTask, reopenTask, type ApiTask } from "../lib/tasksApi.ts";
@@ -113,7 +113,7 @@ export function HomeToday({ apiOnline, tasks, notify, onOpenView, onOpenShipment
 
       <TidyPanel enabled={apiOnline} onOpen={openTidy} />
 
-      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{shanghaiMinute(Date.parse(d.summary.createdAt)).slice(5)} 写的</small></summary><p>{d.summary.content}</p></details> : null}
+      {d?.summary ? <details className="trade-panel home-ai" open={d.summary.kind === "daily" || undefined}><summary>AI {summaryName(d.summary, d.day)}小结<small title="之后的变化不在里面，上面的数是现在的">{minuteInYear(Date.parse(d.summary.createdAt))} 写的</small></summary><p>{d.summary.content}</p></details> : null}
 
       <section aria-labelledby="home-stock-title" className="home-stock">
         <div className="od-section-head"><h2 id="home-stock-title">手上所有的货</h2><button type="button" className="od-link" onClick={() => goStock({ status: "instock" })}>去库存总表筛选、批量处理</button></div>
