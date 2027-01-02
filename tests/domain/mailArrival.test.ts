@@ -106,6 +106,26 @@ describe("拿不准就空着", () => {
   });
 });
 
+describe("「送达日」是栏目名，「送达日本」是送到日本", () => {
+  // 2027-01-02 是周六
+  const at = "2027-01-02T03:00:00Z";
+  it.each([
+    "1月4日送达日本仓库", "1月4日前送达日本仓", "1月4日之前送达日本", "1月4日送到日本仓库", "2027年1月4日送达日本仓库", "1月3日至1月4日送达日本仓库", "下周一送达日本仓库",
+    "1月4日送达日本仓库，单号：1234567890", "1月4日送达日本仓库\n单号：1234567890",
+    "1月4日送达", "预计1月4日送达日本仓库", "将于1月4日送达日本仓库",
+    "1月4日お届け予定日本郵便", "1月4日お届け予定\n日本郵便",
+  ])("%s → 1 月 4 日", (body) => expect(read(body, "jp", at)).toBe("2027-01-04"));
+
+  it.each(["1月4日送达日期", "1月4日送达日：", "1月4日送达日本仓库：", "1月4日送达了日本仓库", "已于1月2日送达日本仓库"])("%s：不读", (body) => expect(read(body, "jp", at)).toBeNull());
+
+  it("上一行是下单日期，下一行才是送达那一栏：不把下单那天当到货日", () => {
+    for (const label of ["送达日", "送达日期"]) expect(read(`下单时间：1月3日\n${label}：1月4日`, "jp", at), label).toBe("2027-01-04");
+    for (const label of ["送达日本仓库", "送达日本时间", "送达日本仓库时间", "送到日本"]) expect(read(`下单时间：1月3日\n${label}：1月4日`, "jp", at), label).toBeNull();
+    expect(read("注文日：1月3日\nお届け予定日：1月4日", "jp", at)).toBe("2027-01-04");
+    expect(read("注文日：1月3日\nお届け予定日本日", "jp", at)).toBe("2027-01-02");
+  });
+});
+
 describe("德文：没送成、不送的那天不是到货日", () => {
   it.each([
     "Die Zustellung am 9. Dezember war leider nicht möglich.", "Zustellung am 9. Dezember fehlgeschlagen.", "Die Lieferung am 15. Dezember ist gescheitert.", "Ihr Paket wird nicht am 15. Dezember zugestellt.", "Die Zustellung am 15. Dezember wurde storniert.",

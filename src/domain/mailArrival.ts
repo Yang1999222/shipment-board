@@ -186,11 +186,13 @@ const BEFORE = [
   /(?:paket|sendung|bestellung|artikel|lieferung)\s+(?:kommt|trifft)(?:\s+(?:voraussichtlich|jetzt|nun|erst)){0,2}\s*(?:(?:am|bis|zwischen)(?:\s+(?:zum|dem|den))?)?\s*$/i,
   /\b(?:arriving|arrives|will arrive|expected to arrive|(?:estimated|expected|guaranteed) (?:delivery|arrival)(?: date)?|(?:delivery|arrival) (?:date|estimate)|will be delivered|delivery\s*:|expected\s*:)[\s:]*(?:(?:on|by|between|from)\b)?\s*$/i,
 ];
+/** 日期后面是下一栏的名字：「送达日」「送达：」「送达日本仓库：」。没有冒号的「送达日本仓库」是送到日本，不是栏目名 */
+const LABEL = String.raw`日(?!本(?!日))|(?:日本[^\s:,;()。、]{0,8})?\s*:`;
 /** 日期后面紧挨着这些字 = 在说送达日 */
 const AFTER = [
-  /^\s*(?:日?(?:之前|以前|前))?\s*(?:送达|送到)(?!了|时间|日|失败|\s*:)/,
+  new RegExp(String.raw`^\s*(?:日?(?:之前|以前|前))?\s*(?:送达|送到)(?!了|时间|失败|${LABEL})`),
   // 「注文日：12月29日⏎お届け予定日：1月4日」：后面是下一栏的名字，不是在说前面这个日期
-  /^\s*(?:頃|ごろ|まで)?\s*に?\s*(?!(?:お届け|配達|到着)(?:予定)?(?:日|\s*:))(?:お届け(?:予定|します|いたします|する予定)?|配達予定|到着予定|到着します|到着する予定)(?!し?ました|済|完了|いたしました)/,
+  new RegExp(String.raw`^\s*(?:頃|ごろ|まで)?\s*に?\s*(?!(?:お届け|配達|到着)(?:予定)?(?:${LABEL}))(?:お届け(?:予定|します|いたします|する予定)?|配達予定|到着予定|到着します|到着する予定)(?!し?ました|済|完了|いたしました)`),
   /^\s*(?:zugestellt|geliefert)\s+werden/i,
 ];
 /** 「将于 X 到达」：到达、抵达两个字轨迹里也常有，前面写了「将」才算 */
